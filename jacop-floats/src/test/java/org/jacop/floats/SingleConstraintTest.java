@@ -1180,4 +1180,31 @@ class SingleConstraintTest {
     assertThat(store.consistency()).isTrue();
     assertThat(x.max()).isLessThanOrEqualTo(1e-12);
   }
+
+  /**
+   * A disequality of floats within the precision of each other fails, as its notSatisfied() and the
+   * satisfied() of the equality say: under a reification of float_lin_eq rewritten to the negated
+   * row once rb = false, the row only removed exact points and the search accepted a box on which
+   * the equality holds with rb = false.
+   */
+  @Test
+  void floatDisequalitiesWithinPrecisionFail() {
+    List<BiFunction<FloatVar, FloatVar, Constraint>> cases =
+        List.of(
+            (x, y) -> new LinearFloat(new FloatVar[] {x, y}, new double[] {1, -1}, "!=", 0),
+            PneqQ::new,
+            (x, y) -> new PneqC(x, 1.0),
+            (x, y) -> new Not(new PeqC(x, 1.0)),
+            (x, y) ->
+                new Not(new LinearFloat(new FloatVar[] {x, y}, new double[] {1, -1}, "==", 0)));
+    for (BiFunction<FloatVar, FloatVar, Constraint> make : cases) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 1 - 1e-12, 1 + 1e-12);
+      FloatVar y = new FloatVar(store, "y", 1 - 1e-12, 1 + 1e-12);
+      Constraint c = make.apply(x, y);
+      assertThat(((PrimitiveConstraint) c).notSatisfied()).as(c.toString()).isTrue();
+      store.impose(c);
+      assertThat(store.consistency()).as(c.toString()).isFalse();
+    }
+  }
 }

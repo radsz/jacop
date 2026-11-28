@@ -12006,4 +12006,28 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("rb = true;\n----------\n=========="), out[0] + out[1]);
     assertFalse(out[1].contains("violates"), out[1]);
   }
+
+  /**
+   * float_lin_eq with its own reification forces rb = true. With rb = false tried first, the
+   * negated row removed only exact points, and the search accepted a box within the precision of
+   * the equality with rb = false (and --presolve check rejected it in the parent). The narrow
+   * domain of y0 keeps the subtree of rb = false, which has no solution, small.
+   */
+  @Test
+  void aFloatEqualityWithItsReificationIsTrue() throws IOException {
+    String model =
+        """
+        var -5.0..-4.9999999999: y0 :: output_var;
+        var float: y1 :: output_var;
+        var -0.5..16.5: y2 :: output_var;
+        var bool: rb :: output_var;
+        constraint float_lin_eq([0.5,-1.0,0.0], [y0,y1,y2], 2.2);
+        constraint float_lin_eq_reif([0.5,-1.0,0.0], [y0,y1,y2], 2.2, rb);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-t", "10000");
+    assertTrue(out[0].contains("rb = true;"), out[0] + out[1]);
+    out = run(model, "--presolve", "check", "-t", "10000");
+    assertTrue(out[0].contains("rb = true;"), out[0] + out[1]);
+  }
 }
