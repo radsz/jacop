@@ -11979,4 +11979,31 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  /**
+   * A float variable within the precision is a singleton, but propagation still narrows it. The
+   * negated row that rb = false rewrote the reification to was imposed on such variables and not
+   * attached to them, so it never ran again: the search accepted a box on which the row held
+   * everywhere with rb = false, and --presolve check found that the parent rejects it.
+   */
+  @Test
+  void aReificationRewrittenOnFloatsWithinPrecisionKeepsChecking() throws IOException {
+    String model =
+        """
+        var float: y0 :: output_var;
+        var -10.0..14.0: y1 :: output_var;
+        var 1.0..4.5: y2 :: output_var;
+        var float: o :: output_var;
+        var bool: rb :: output_var;
+        constraint float_lin_le([-3.0,-1.0,-2.0], [y0,y1,y2], -3.5);
+        constraint float_lin_eq([2.0,-2.0,1.0], [y0,y1,y2], -15.0);
+        constraint float_lin_eq([1.0,0.0,-1.0,0.0], [o,y0,y1,y2], 0.0);
+        constraint float_lin_le_reif([-3.0,-1.0,-2.0], [y0,y1,y2], -3.5, rb);
+        solve :: seq_search([float_search([o,y0,y1,y2], 1e-06, anti_first_fail, indomain_split, \
+        complete)]) maximize o;
+        """;
+    String[] out = run(model, "--presolve", "check", "-t", "10000");
+    assertTrue(out[0].contains("rb = true;\n----------\n=========="), out[0] + out[1]);
+    assertFalse(out[1].contains("violates"), out[1]);
+  }
 }

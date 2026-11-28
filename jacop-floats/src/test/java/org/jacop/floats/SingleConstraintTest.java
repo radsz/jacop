@@ -47,6 +47,7 @@ import org.jacop.constraints.Constraint;
 import org.jacop.constraints.IfThen;
 import org.jacop.constraints.Implies;
 import org.jacop.constraints.Not;
+import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.constraints.Reified;
 import org.jacop.constraints.XeqC;
 import org.jacop.core.FailException;
@@ -76,6 +77,7 @@ import org.jacop.floats.constraints.PltQ;
 import org.jacop.floats.constraints.PlteqQ;
 import org.jacop.floats.constraints.PmulCeqR;
 import org.jacop.floats.constraints.PmulQeqR;
+import org.jacop.floats.constraints.PneqC;
 import org.jacop.floats.constraints.PneqQ;
 import org.jacop.floats.constraints.PplusCeqR;
 import org.jacop.floats.constraints.PplusQeqR;
@@ -1156,5 +1158,26 @@ class SingleConstraintTest {
     } finally {
       FloatDomain.setPrecision(precision);
     }
+  }
+
+  /**
+   * A float variable narrower than the precision is a singleton, but propagation can still narrow
+   * it; a constraint imposed during search on such variables was not attached to them and never ran
+   * again. Under a reification fixed to false and rewritten to the negated row, q5 of the float
+   * fuzz printed rb = false on a box where the row held everywhere.
+   */
+  @Test
+  void constraintImposedOnFloatsWithinPrecisionRunsWhenTheyNarrow() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 5e-12);
+    FloatVar y = new FloatVar(store, "y", 0, 5e-12);
+    assertThat(x.singleton()).isTrue();
+    store.setLevel(1);
+    store.impose(new PlteqQ(x, y));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(2);
+    y.domain.inMax(2, y, 1e-12);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isLessThanOrEqualTo(1e-12);
   }
 }

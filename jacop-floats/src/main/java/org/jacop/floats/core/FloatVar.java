@@ -34,6 +34,7 @@ import static org.jacop.core.Store.ASSERTS_ENABLED;
 
 import java.util.ArrayList;
 import org.jacop.constraints.Constraint;
+import org.jacop.core.Domain;
 import org.jacop.core.IntDomain;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
@@ -241,6 +242,37 @@ public class FloatVar extends Var {
    */
   public double min() {
     return domain.min();
+  }
+
+  /**
+   * Attaches a constraint unless the bounds of the variable are equal. A float variable whose width
+   * is within the precision is a {@link #singleton()} for search and printing, but propagation can
+   * still narrow it; a constraint imposed on it during search (the negation of a linear row that a
+   * fixed reification is rewritten to) was not attached and so never ran again, and a box that the
+   * row holds on all of was accepted with the reification false.
+   */
+  @Override
+  public void putModelConstraint(Constraint c, int pruningEvent) {
+    if (min() == max() || pruningEvent == Domain.NONE) {
+      return;
+    }
+    int before = originalDegreeBefore(c);
+    domain.putModelConstraint(store.level, this, c, pruningEvent);
+    weighDegree(c, before);
+    store.recordChange(this);
+  }
+
+  /**
+   * Attaches a search constraint unless the bounds of the variable are equal, see {@link
+   * #putModelConstraint(Constraint, int)}.
+   */
+  @Override
+  public void putSearchConstraint(Constraint c) {
+    if (min() == max()) {
+      return;
+    }
+    domain.putSearchConstraint(store.level, this, c);
+    store.recordChange(this);
   }
 
   /**
