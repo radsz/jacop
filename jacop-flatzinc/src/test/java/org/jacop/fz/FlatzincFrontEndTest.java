@@ -6730,6 +6730,25 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void minimisationImprovingByOneWithoutConflictsEndsWithoutTimeLimit() {
+    // p = f * c with c unbounded has no finite optimum; the clamp of c gives -536870909. Branch and
+    // bound improves p by 1 per solution without a conflict, and its runs, budgeted by conflicts
+    // only, never ended without -t (5e8 solutions); a solution now counts as a conflict of a run
+    String model =
+        """
+        var -1..1: f :: output_var;
+        var int: c :: output_var;
+        var int: p :: output_var;
+        constraint int_le(0, c);
+        constraint int_times(f, c, p);
+        solve minimize p;
+        """;
+    String out =
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> run(model, "--lcg", "on")[0]);
+    assertTrue(out.contains("p = -536870909;"), out);
+  }
+
+  @Test
   void medianSearchSeesTheFirstHoleOfALargeDomain() throws IOException {
     // x has 100000 values, so its holes are kept as intervals; the first hole, x != -1, was not
     // seen
