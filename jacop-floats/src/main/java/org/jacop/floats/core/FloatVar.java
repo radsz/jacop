@@ -59,6 +59,15 @@ public class FloatVar extends Var {
   /** It stores pointer to a current domain, which has stamp equal to store stamp. */
   public FloatDomain domain;
 
+  /** The part of the width that a narrowing must remove once the variable is stalled. */
+  static final double STALL_RATIO = 1e-3;
+
+  /** The call of {@link Store#consistency()} in which {@link #narrowings} counts. */
+  private transient long narrowingRun = -1;
+
+  /** The narrowings asked through {@link #stalledNarrowing(double, double)} in that call. */
+  private transient int narrowings;
+
   /**
    * It creates a variable in a given store, with a given name and a given domain.
    *
@@ -224,6 +233,40 @@ public class FloatVar extends Var {
    */
   public boolean singleton() {
     return domain.singleton();
+  }
+
+  /**
+   * Tells whether a propagator should skip narrowing this variable to [min, max] as a step of a
+   * slow convergence. Interval propagation can move bounds by a few ulps per pass for a very long
+   * time: y0 + 0.5 y1 {@literal >=} 6.5 with y0 + 0.5 y1 {@literal <} 6.5, or x {@literal <} y with
+   * y {@literal <=} x, fail only after about one pass per float of the width. After {@link
+   * FloatDomain#stallLimit()} narrowings of this variable in one call of {@link
+   * Store#consistency()}, a narrowing that removes less than {@link #STALL_RATIO} of the width is
+   * skipped (a weak fixpoint, O. Lhomme, IJCAI 1993). Skipping is sound, the domain stays a
+   * superset; a narrowing that empties the domain is never skipped.
+   *
+   * @param min the new minimum.
+   * @param max the new maximum.
+   * @return true if the narrowing should be skipped.
+   */
+  public boolean stalledNarrowing(double min, double max) {
+    double oldMin = min();
+    double oldMax = max();
+    if (min <= oldMin && max >= oldMax || min > max || min > oldMax || max < oldMin) {
+      return false;
+    }
+    long run = store.consistencyRuns();
+    if (run != narrowingRun) {
+      narrowingRun = run;
+      narrowings = 0;
+    }
+    if (narrowings < FloatDomain.stallLimit()) {
+      narrowings++;
+      return false;
+    }
+    double width = oldMax - oldMin;
+    double removed = Math.max(min, oldMin) - oldMin + (oldMax - Math.min(max, oldMax));
+    return Double.isFinite(width) && removed < STALL_RATIO * width;
   }
 
   /**

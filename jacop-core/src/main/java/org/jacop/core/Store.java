@@ -242,6 +242,9 @@ public class Store {
   /** The number of domain changes reported so far, to tell whether a constraint pruned. */
   private long domainChanges;
 
+  /** The number of calls of consistency() so far, see {@link #consistencyRuns()}. */
+  private long consistencyRuns;
+
   /** Whether consistency() returns after each constraint that changed a domain. */
   private boolean returnAfterPruning;
 
@@ -902,6 +905,16 @@ public class Store {
   }
 
   /**
+   * It returns the number of calls of {@link #consistency()} so far, so that a domain can count its
+   * narrowings within one propagation to a fixpoint.
+   *
+   * @return the number of calls of consistency().
+   */
+  public long consistencyRuns() {
+    return consistencyRuns;
+  }
+
+  /**
    * It sets the time after which consistency() fails at once. A failure caused by the deadline is
    * not a proof of inconsistency: the caller must check its own time-out after a failure.
    *
@@ -1076,6 +1089,8 @@ public class Store {
     if (strict && isLastConsistencyFailure) {
       return false;
     }
+
+    consistencyRuns++;
 
     if (raiseLevelBeforeConsistency) {
       raiseLevelBeforeConsistency = false;

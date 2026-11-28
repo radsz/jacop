@@ -1207,4 +1207,35 @@ class SingleConstraintTest {
       assertThat(store.consistency()).as(c.toString()).isFalse();
     }
   }
+
+  /**
+   * Rows on one line with opposite directions, one strict, have no common point, but bounds
+   * propagation moved the bounds by a few ulps per pass and needed about one pass per float of the
+   * width: y0 + 0.5 y1 >= 6.5 with y0 + 0.5 y1 < 6.5 ran for 10^7 propagations without an end after
+   * the first split, and so did x < y with y <= x. Propagation now stops the small steps.
+   */
+  @Test
+  void slowlyConvergingFloatRowsReachAFixpoint() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          Store store = new Store();
+          FloatVar y0 = new FloatVar(store, "y0", -2.5, 1.75);
+          FloatVar y1 = new FloatVar(store, "y1", -100, 100);
+          FloatVar[] ys = {y0, y1};
+          store.impose(new LinearFloat(ys, new double[] {-1, -0.5}, "<=", -6.5));
+          store.impose(new LinearFloat(ys, new double[] {1, 0.5}, "<", 6.5));
+          assertThat(store.consistency()).isTrue();
+          store.setLevel(1);
+          store.impose(new PgtC(y0, (y0.min() + y0.max()) / 2));
+          store.consistency();
+
+          store = new Store();
+          FloatVar x = new FloatVar(store, "x", 0, 1);
+          FloatVar y = new FloatVar(store, "y", 0, 1);
+          store.impose(new PltQ(x, y));
+          store.impose(new PlteqQ(y, x));
+          store.consistency();
+        });
+  }
 }

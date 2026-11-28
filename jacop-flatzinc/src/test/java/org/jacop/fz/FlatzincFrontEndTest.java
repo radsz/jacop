@@ -8723,16 +8723,31 @@ class FlatzincFrontEndTest {
   void freeSearchStopsAPropagationAtTheTimeOut() {
     // FreeSearch read the clock at its nodes only: the propagation of a = 1 ran for minutes
     // in process (the command line watchdog ended it at -t + 1 s)
-    assertEndsAtTheTimeOut(FLOAT_CRAWL + "solve maximize a;\n");
+    withoutFloatStalls(() -> assertEndsAtTheTimeOut(FLOAT_CRAWL + "solve maximize a;\n"));
   }
 
   @Test
   void probingStopsAPropagationAtItsBudget() {
     // a probe of presolve propagated without a deadline: probing b = 1 ran for minutes in process
-    assertEndsAtTheTimeOut(
-        FLOAT_CRAWL + "solve :: int_search([a], input_order, indomain_max, complete) minimize a;\n",
-        "--presolve",
-        "on");
+    withoutFloatStalls(
+        () ->
+            assertEndsAtTheTimeOut(
+                FLOAT_CRAWL
+                    + "solve :: int_search([a], input_order, indomain_max, complete) minimize a;\n",
+                "--presolve",
+                "on"));
+  }
+
+  // the float crawl moves its bounds by an ulp per pass, which the stall of float narrowings
+  // (FloatDomain.stallLimit) ends after a thousand passes
+  private void withoutFloatStalls(Runnable test) {
+    int limit = FloatDomain.stallLimit();
+    FloatDomain.setStallLimit(Integer.MAX_VALUE);
+    try {
+      test.run();
+    } finally {
+      FloatDomain.setStallLimit(limit);
+    }
   }
 
   @Test
@@ -12029,5 +12044,25 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("rb = true;"), out[0] + out[1]);
     out = run(model, "--presolve", "check", "-t", "10000");
     assertTrue(out[0].contains("rb = true;"), out[0] + out[1]);
+  }
+
+  /**
+   * A float row with its own reification: under rb = false the row and its strict negation lie on
+   * one line, and propagation moved the bounds by a few ulps per pass for about 10^15 passes, so
+   * the search never got past the third node and printed UNKNOWN at the time-out.
+   */
+  @Test
+  void aFloatRowWithItsReificationIsSolvedQuickly() throws IOException {
+    String model =
+        """
+        var -2.5..1.75: y0 :: output_var;
+        var float: y1 :: output_var;
+        var bool: rb :: output_var;
+        constraint float_lin_le([-1.0,-0.5], [y0,y1], -6.5);
+        constraint float_lin_le_reif([-1.0,-0.5], [y0,y1], -6.5, rb);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-t", "20000");
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
   }
 }
