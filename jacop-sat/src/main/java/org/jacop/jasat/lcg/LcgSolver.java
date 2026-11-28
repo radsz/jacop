@@ -7977,7 +7977,7 @@ public final class LcgSolver implements ExternalPropagator {
           on = true;
           toDecisions = true;
         }
-        case "false" -> {
+        case FALSE -> {
           on = false;
           toDecisions = false;
         }

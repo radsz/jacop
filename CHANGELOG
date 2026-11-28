@@ -9890,6 +9890,15 @@ Version 5.0 (unreleased)
    1,667 -> 321 s, 12 -> 14 decided in both (army13, 5_6_26 UNSAT in 75 s,
    compression64_9 UNSAT 342-411 -> 111-115 s).
 
+545. Lazy clause generation: an improving solution counts as a conflict
+   of a run of branch and bound and of a neighbourhood run when
+   minimising, which ended only on their conflicts. An objective that
+   improves by 1 per solution without a conflict never ended without a
+   time limit: p = f * c with f in -1..1 and c >= 0 unbounded (no finite
+   optimum, -536870909 with the clamp of c) now ends in 0.8 s, as with
+   -t. wide-quick, 240 s, virtual clock: the same results on all 62
+   instances, -f and default.
+
 Version 4.11
 =============
 
