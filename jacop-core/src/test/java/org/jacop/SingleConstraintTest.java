@@ -15271,4 +15271,33 @@ class SingleConstraintTest extends TestHelper {
           }
         });
   }
+
+  @Test
+  void knapsackDpGateCountsTheValuesOfEachQuantity() {
+    // a layer costs (c + 1) cells per value of its quantity below c / weight, while the gate
+    // counted (n + 1) * (c + 1); the first adaptive call also overflowed its work estimate
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (boolean adaptive : new boolean[] {false, true}) {
+            Store store = new Store();
+            int wide = adaptive ? -536870909 : 0;
+            IntVar[] q = {
+              new IntVar(store, "q0", wide, 536870909), new IntVar(store, "q1", wide, 536870909)
+            };
+            IntVar capacity = new IntVar(store, "capacity", -536870909, 536870909);
+            IntVar profit = new IntVar(store, "profit", -536870909, 536870909);
+            store.impose(
+                new KnapsackDP(new int[] {2, 3}, new int[] {3, 4}, q, capacity, profit)
+                    .adaptive(adaptive));
+            assertThat(store.consistency()).isTrue();
+            store.setLevel(store.level + 1);
+            q[0].domain.in(store.level, q[0], 0, 66_666);
+            q[1].domain.in(store.level, q[1], 0, 50_000);
+            capacity.domain.in(store.level, capacity, 0, 200_000);
+            assertThat(store.consistency()).isTrue();
+            assertThat(q[0].max()).isEqualTo(66_666);
+          }
+        });
+  }
 }
