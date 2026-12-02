@@ -68,6 +68,7 @@ import org.jacop.constraints.AbsXeqY;
 import org.jacop.constraints.AllDifferentLists;
 import org.jacop.constraints.AllEqual;
 import org.jacop.constraints.Alldiff;
+import org.jacop.constraints.Alldifferent;
 import org.jacop.constraints.AlldifferentExcept;
 import org.jacop.constraints.AlldifferentExceptZero;
 import org.jacop.constraints.Alldistinct;
@@ -15241,6 +15242,32 @@ class SingleConstraintTest extends TestHelper {
             store.impose(new XeqC(x[2], 5));
             assertThat(store.consistency()).isTrue();
             assertThat(cost.singleton(measure == ViolationMeasure.VARIABLE_BASED ? 2 : 3)).isTrue();
+          }
+        });
+  }
+
+  @Test
+  void alldifferentMatchesWideVariablesWithoutTheirValues() {
+    // the matching check of Alldifferent and AlldifferentExcept listed every value of a var int
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (boolean except : new boolean[] {false, true}) {
+            Store store = new Store();
+            IntVar[] x = new IntVar[5];
+            for (int i = 0; i < 3; i++) {
+              x[i] = new IntVar(store, "x" + i, -536870909, 536870909);
+            }
+            x[3] = new IntVar(store, "x3", 1, 2);
+            x[4] = new IntVar(store, "x4", 1, 2);
+            IntVar[] y = {
+              new IntVar(store, "y0", -536870909, 536870909), new IntVar(store, "y1", 1, 2)
+            };
+            IntVar[] all = {x[0], x[1], x[2], x[3], x[4], y[0], y[1]};
+            store.impose(
+                except ? new AlldifferentExcept(all, new IntervalDomain()) : new Alldifferent(all));
+            // three variables over 1..2 have no matching
+            assertThat(store.consistency()).isFalse();
           }
         });
   }
