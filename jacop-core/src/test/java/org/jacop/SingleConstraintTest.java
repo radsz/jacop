@@ -15146,4 +15146,25 @@ class SingleConstraintTest extends TestHelper {
           assertThat(m.domain.contains(1)).isTrue();
         });
   }
+
+  @Test
+  void allDifferentListsOpensAWideRowByTheFixedRows() {
+    // a row left with one var int: its candidate values were listed from the domain, 2^30 of them
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar a1 = new IntVar(store, "a1", 5, 5);
+          IntVar a2 = new IntVar(store, "a2", -536870909, 536870909);
+          IntVar b1 = new IntVar(store, "b1", 5, 5);
+          IntVar b2 = new IntVar(store, "b2", 7, 7);
+          IntVar c1 = new IntVar(store, "c1", 6, 6);
+          IntVar c2 = new IntVar(store, "c2", 8, 8);
+          store.impose(new AllDifferentLists(new IntVar[][] {{a1, a2}, {b1, b2}, {c1, c2}}));
+          assertThat(store.consistency()).isTrue();
+          assertThat(a2.domain.contains(7)).isFalse();
+          assertThat(a2.domain.contains(8)).isTrue();
+          assertThat(a2.getSize()).isEqualTo(1073741818);
+        });
+  }
 }
