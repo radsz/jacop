@@ -1660,7 +1660,9 @@ public final class XcspReader {
     if (index != null) {
       // the index of an extremum: first by default
       List<Expr> idx = items(index.text.toString(), args, rest);
-      int start = Integer.parseInt(c.child("list").attrs.getOrDefault("startIndex", "0"));
+      // the list may be given without its tags, as element allows
+      Elem list = c.child("list");
+      int start = Integer.parseInt(list == null ? "0" : list.attrs.getOrDefault("startIndex", "0"));
       String rank = index.attrs.getOrDefault("rank", "any");
       FznVar i = ec.var(idx.get(0));
       if (rank.equals("any")) {
