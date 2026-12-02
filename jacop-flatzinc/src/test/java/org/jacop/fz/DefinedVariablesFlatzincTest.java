@@ -97,6 +97,34 @@ class DefinedVariablesFlatzincTest {
     assertThat(tables.definedLastVariables()).contains(r).doesNotContain(b);
   }
 
+  // MiniZinc Challenge 2012 amaze: the Booleans b <-> x = c and b <-> x != c are value literals of
+  // the cells, and free search branches on them with the cells, also under a search annotation
+  // (Solve.definedLast: on x alone amaze 2012-03-29 took 250,000 nodes instead of 4,000)
+  @Test
+  void valueLiteralsAreNotLeftLast() throws IOException {
+    Path model = dir.resolve("literals.fzn");
+    Files.writeString(
+        model,
+        """
+        var 0..3: x :: output_var;
+        var 0..3: y :: output_var;
+        var bool: e :: is_defined_var :: output_var;
+        var bool: n :: is_defined_var :: output_var;
+        var bool: r :: is_defined_var :: output_var;
+        constraint int_eq_reif(x, 1, e) :: defines_var(e);
+        constraint int_ne_reif(0, y, n) :: defines_var(n);
+        constraint int_eq_reif(x, y, r) :: defines_var(r);
+        solve :: int_search([x,y], input_order, indomain_min, complete) satisfy;
+        """);
+    Tables tables = load(model);
+    Var e = tables.getVariable("e");
+    Var n = tables.getVariable("n");
+    Var r = tables.getVariable("r");
+    assertThat(tables.definedVariables).contains(e, n, r);
+    assertThat(tables.valueLiterals).containsExactly(e, n);
+    assertThat(tables.definedLastVariables()).containsExactly(r);
+  }
+
   // MiniZinc Challenge 2026 atp-stage2: under a search annotation the b of int_eq_imp are value
   // choices of the annotated variables and stay after them (Solve.definedLast)
   @Test
