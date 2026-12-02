@@ -12326,4 +12326,28 @@ class FlatzincFrontEndTest {
     String[] out = run(model, "--lcg", "on", "--symmetry", "on", "-t", "5000");
     assertTrue(out[0].contains("----------"), out[0] + out[1]);
   }
+
+  /**
+   * Elements whose index is a var int: IndexDisjunctionDetector listed the 2^30 values of the index
+   * in an array before it found that one of them lies outside the arrays, and ran out of memory.
+   */
+  @Test
+  void indexDisjunctionLeavesAWideIndexBeforeListingItsValues() throws IOException {
+    String model =
+        """
+        var 0..5: a1; var 0..5: a2; var 0..5: a3;
+        var 0..5: b1; var 0..5: b2; var 0..5: b3;
+        var int: k;
+        var 0..5: r1;
+        var 0..5: r2;
+        var 0..9: z :: output_var;
+        constraint array_var_int_element(k, [a1,a2,a3], r1);
+        constraint array_var_int_element(k, [b1,b2,b3], r2);
+        constraint int_lin_le([1,-1],[r1,r2],-1);
+        constraint int_le(z, 3);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-t", "10000");
+    assertTrue(out[0].contains("z = 0;"), out[0] + out[1]);
+  }
 }
