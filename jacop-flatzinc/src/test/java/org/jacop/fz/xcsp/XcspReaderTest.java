@@ -843,4 +843,20 @@ class XcspReaderTest {
               && moved == t[3];
         });
   }
+
+  /**
+   * The collect of the single list of a slide gives the size of each window: it was replaced by the
+   * highest parameter of the template, so a template of %... collected no variable and the slide
+   * posted nothing.
+   */
+  @Test
+  void aSlideOfOneListCollectsAsManyVariablesAsItsCollect() throws IOException {
+    check(
+        vars(4, 0, 2),
+        "<slide><list collect=\"2\"> x[0..3] </list><allDifferent> %... </allDifferent></slide>",
+        4,
+        0,
+        2,
+        t -> t[0] != t[1] && t[1] != t[2] && t[2] != t[3]);
+  }
 }

@@ -2572,7 +2572,8 @@ public final class XcspReader {
       offsets[i] = Integer.parseInt(lists.get(i).attrs.getOrDefault("offset", "1"));
       collects[i] = Integer.parseInt(lists.get(i).attrs.getOrDefault("collect", "1"));
     }
-    if (lists.size() == 1) {
+    if (lists.size() == 1 && lists.get(0).attr("collect") == null) {
+      // without a collect, a window holds the parameters of the template
       collects[0] = maxParameter(template) + 1;
     }
     int[] idx = new int[lists.size()];
