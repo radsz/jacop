@@ -12382,4 +12382,23 @@ class FlatzincFrontEndTest {
     String[] out = run(model.toString() + constraints, "-t", "10000");
     assertTrue(out[0].contains("u = {-536870909, 536870909};"), out[0] + out[1]);
   }
+
+  /**
+   * jacop_alldistinct over a variable of JaCoP's whole range: Alldistinct listed the union of the
+   * domains, 2^30 values, and ran out of memory; Alldiff takes its place over such wide domains.
+   */
+  @Test
+  void alldistinctOverWideDomainsIsPostedAsAlldiff() throws IOException {
+    String model =
+        """
+        var 1..2: a :: output_var;
+        var 1..2: b :: output_var;
+        var -536870909..536870909: c :: output_var;
+        var 1..2: d :: output_var;
+        constraint jacop_alldistinct([a,b,c,d]);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-t", "10000");
+    assertTrue(out[0].contains("=====UNSATISFIABLE====="), out[0] + out[1]);
+  }
 }
