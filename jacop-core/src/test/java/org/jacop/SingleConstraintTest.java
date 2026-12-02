@@ -15215,4 +15215,33 @@ class SingleConstraintTest extends TestHelper {
           }
         });
   }
+
+  @Test
+  void softAlldifferentOverWideDomainsCountsWithoutTheFlowNetwork() {
+    // var int variables: the flow network had a node per value of the union of the domains
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (ViolationMeasure measure :
+              new ViolationMeasure[] {
+                ViolationMeasure.VARIABLE_BASED, ViolationMeasure.DECOMPOSITION_BASED
+              }) {
+            Store store = new Store();
+            IntVar[] x = new IntVar[3];
+            for (int i = 0; i < x.length; i++) {
+              x[i] = new IntVar(store, "x" + i, -536870909, 536870909);
+            }
+            IntVar cost = new IntVar(store, "cost", 0, 3);
+            store.imposeDecompositionWithConsistency(new SoftAlldifferent(x, cost, measure));
+            assertThat(store.consistency()).isTrue();
+            store.impose(new XeqC(x[0], 5));
+            store.impose(new XeqC(x[1], 5));
+            assertThat(store.consistency()).isTrue();
+            assertThat(cost.min()).isEqualTo(1);
+            store.impose(new XeqC(x[2], 5));
+            assertThat(store.consistency()).isTrue();
+            assertThat(cost.singleton(measure == ViolationMeasure.VARIABLE_BASED ? 2 : 3)).isTrue();
+          }
+        });
+  }
 }
