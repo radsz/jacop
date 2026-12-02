@@ -9848,6 +9848,48 @@ Version 5.0 (unreleased)
    as stalled and LCG does not take over.
    -Dorg.jacop.fz.conditionalEquality=false turns it off.
 
+543. Lazy clause generation shrinks learnt clauses again in free search,
+   but only to a literal that propagation set (all-UIP shrinking, M.
+   Fleury and A. Biere, "Efficient all-UIP learned clause minimization",
+   SAT 2021): a lower level is replaced by one literal only when that
+   literal is not the decision of the level, so the clause is not pinned
+   to one prefix of the search, the reason item 541 turned shrinking off.
+   Fixed search (a search annotation that is not free) keeps it off.
+   Item 541 made free search slower: black-hole 19 (MiniZinc Challenge)
+   -f 13,200 / 10,700 nodes against 3,600 / 2,600 with shrinking (two
+   seeds), now 1,800; bacp-16 -f back to 1,552 nodes; wbo_30_30_1 -f is
+   proved only with it. wide-quick, 240 s, virtual clock, unsolved at
+   240 s: total -f 2,365 -> 2,217 s, 51 -> 52 proved (evm); default 2,940
+   -> 2,875 s.
+   -Djacop.lcg.shrink=true shrinks to any literal, as before item 541,
+   =propagated to propagated literals in every search, =false never.
+
+544. fzn-jacop killed by SIGTERM or SIGINT without -s (as MiniZinc and the
+   competition scripts end a solver at their time limit) prints what it
+   prints at its own time-out: the solution it kept and
+   "%% =====TIME-OUT=====", or "=====UNKNOWN=====" when it printed none.
+   Before, without -a a run printed its solutions only when it ended, so
+   a killed run printed nothing and lost the solutions it had found. The
+   exit code stays 143, -s prints as before, and runs started in process
+   (Fz2jacop.callMain) register no hook.
+
+544. Pseudo-Boolean models of clauses and cardinality rows go to JaSAT
+   whole. A linear constraint over 0/1 variables with weights 1 and -1
+   (at most, at least or exactly k of its literals) now counts as clauses
+   too: the sequential counter of C. Sinz, "Towards an optimal CNF
+   encoding of Boolean cardinality constraints", CP 2005, with (n - 1) k
+   new variables, at most 100,000 for a model
+   (-Dorg.jacop.fz.cardinalityClauses). A row that lazy clause generation
+   split into blocks, or that the flattening wrote over a named sum, is
+   read back over the terms of its blocks first, and the domain of a sum
+   left out becomes two rows. -s prints pureClauseCardinalities. army13
+   (Pseudo-Boolean Competition 2016: clauses and two rows "at least 24 of
+   169") had no solution in 240 s and now has one in 3-5 s. It fires on
+   14 satisfaction models of the Pseudo-Boolean Competition 2016 and on
+   none of the wide set. 600 s, those 14: total -f 1,745 -> 314 s, default
+   1,667 -> 321 s, 12 -> 14 decided in both (army13, 5_6_26 UNSAT in 75 s,
+   compression64_9 UNSAT 342-411 -> 111-115 s).
+
 Version 4.11
 =============
 

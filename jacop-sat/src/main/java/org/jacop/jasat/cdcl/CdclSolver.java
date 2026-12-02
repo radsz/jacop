@@ -248,6 +248,8 @@ public final class CdclSolver {
   private int stamp;
   // all-UIP shrinking (Fleury and Biere 2020): marks of one level's block, and the sort keys
   private boolean shrink = true;
+  // whether a block may shrink to the decision of its level, not only to a propagated literal
+  private boolean shrinkToDecisions = true;
   private int[] shrinkMark = new int[0];
   private int shrinkStamp;
   // the depth of the minimisation's search, as CaDiCaL's minimizedepth
@@ -888,7 +890,10 @@ public final class CdclSolver {
         && !eliminationTried
         && conflicts == 0
         && !externalUsed
-        && numUnits == 0) {
+        && numUnits == 0
+        && !(interrupted || now() > deadline)) {
+      // past the deadline the search below stops at once: no elimination first, which takes
+      // seconds on large formulas and is tried again by a later call
       eliminationTried = true;
       if (!eliminate()) {
         return UNSAT;
@@ -1291,6 +1296,28 @@ public final class CdclSolver {
    */
   public void setShrink(boolean on) {
     shrink = on;
+  }
+
+  /**
+   * Lets all-UIP shrinking replace a block only by a propagated literal of its level, not by the
+   * decision of that level (on by default: any UIP).
+   *
+   * @param on whether a block may shrink to the decision of its level
+   */
+  public void setShrinkToDecisions(boolean on) {
+    shrinkToDecisions = on;
+  }
+
+  /**
+   * Tells how learnt clauses are shrunk: 0 not at all, 1 only to propagated UIPs, 2 to any UIP.
+   *
+   * @return the shrinking mode
+   */
+  public int shrinkMode() {
+    if (!shrink) {
+      return 0;
+    }
+    return shrinkToDecisions ? 2 : 1;
   }
 
   /**
@@ -2529,7 +2556,7 @@ public final class CdclSolver {
         continue;
       }
       if (--open == 0) {
-        return t;
+        return shrinkToDecisions || reasonRef(v) != NO_REASON ? t : -1;
       }
       int r = reasonRef(v);
       if (r == NO_REASON || r == UNIT_REASON) {
@@ -4720,9 +4747,12 @@ public final class CdclSolver {
       n = input.length;
     }
     Congruence cc = null;
-    if (substitution) {
+    // past the deadline the substitution is left out: it is optional, and its set-up alone takes
+    // a second on millions of clauses
+    if (substitution && !(interrupted || now() > deadline)) {
       long t0 = System.nanoTime();
       cc = new Congruence(numVars, input, n, frozen, proof);
+      cc.setDeadline(virtualClock ? Long.MAX_VALUE : deadline);
       cc.gatesOn = congruence && gatesPaid;
       sat = cc.run();
       gatesPaid = cc.gatesOn && cc.andGates + cc.xorGates + cc.iteGates > 0;
@@ -4746,6 +4776,9 @@ public final class CdclSolver {
         external != null
             ? new Eliminator(numVars, elimInput, elimCount, frozen, proof)
             : new Eliminator(numVars, elimInput, elimCount, frozen, proof, limits);
+    // the time-out stops the elimination as its effort limit does; under the virtual clock the
+    // effort limit alone, as the deadline is a time of the solver's work
+    e.setDeadline(virtualClock ? Long.MAX_VALUE : deadline);
     sat = sat && e.run();
     gateEliminations += e.numGateEliminations();
     // the bound rises by one step after each complete run, so the first run before the search
