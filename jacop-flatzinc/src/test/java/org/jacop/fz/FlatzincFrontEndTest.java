@@ -12350,4 +12350,36 @@ class FlatzincFrontEndTest {
     String[] out = run(model, "-t", "10000");
     assertTrue(out[0].contains("z = 0;"), out[0] + out[1]);
   }
+
+  /**
+   * A chain of set unions of singletons over a sparse upper bound of two values at the ends of
+   * JaCoP's range: the channel of SetUnionDetector had one variable per value between them, 2^30,
+   * and ran out of memory.
+   */
+  @Test
+  void setUnionLeavesASparseWideUpperBound() throws IOException {
+    StringBuilder model = new StringBuilder();
+    StringBuilder constraints = new StringBuilder();
+    String lub = "{-536870909,536870909}";
+    int n = 10;
+    for (int i = 0; i < n; i++) {
+      model.append("var ").append(lub).append(": e").append(i).append(";\n");
+      model.append("var set of ").append(lub).append(": s").append(i);
+      model.append(" :: var_is_introduced;\n");
+      constraints.append("constraint set_card(s").append(i).append(",1);\n");
+      constraints.append("constraint set_in(e").append(i).append(",s").append(i).append(");\n");
+    }
+    String previous = "s0";
+    for (int i = 1; i < n; i++) {
+      String u = i == n - 1 ? "u" : "t" + i;
+      model.append("var set of ").append(lub).append(": ").append(u);
+      model.append(i == n - 1 ? " :: output_var;\n" : " :: var_is_introduced;\n");
+      constraints.append("constraint set_union(").append(previous).append(",s").append(i);
+      constraints.append(",").append(u).append(");\n");
+      previous = u;
+    }
+    constraints.append("constraint set_card(u,2);\nsolve satisfy;\n");
+    String[] out = run(model.toString() + constraints, "-t", "10000");
+    assertTrue(out[0].contains("u = {-536870909, 536870909};"), out[0] + out[1]);
+  }
 }
