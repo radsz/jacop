@@ -37,7 +37,8 @@ import org.jacop.constraints.Constraint;
 /**
  * A variable domain kept as bounds plus a bit set that is created only when the first hole appears,
  * after the domain variables of OR-Tools' constraint solver. A domain of {@link #MAX_SPAN} values
- * or more keeps its holes as a sorted list of intervals instead of bits.
+ * or more keeps its holes as a sorted list of intervals instead of bits, until the intervals are
+ * many enough for a bit set to cost less than saving them at every level.
  *
  * <p>Unlike the other domains, which install a new domain object the first time a variable changes
  * at a search level, this domain is changed in place and saves its old state on the store's {@link
@@ -78,7 +79,8 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   private int[] wordStamp;
 
   /**
-   * Whether the holes are kept in ranges instead of bits, for domains of MAX_SPAN values or more.
+   * Whether the holes are kept in ranges instead of bits, for domains of MAX_SPAN values or more;
+   * the holes move to bits when they are many, and back to ranges when backtracking undoes that.
    */
   final boolean rangeHoles;
 
@@ -342,6 +344,59 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     }
   }
 
+  /**
+   * Above this many intervals for each word a bit set would take, a domain whose holes are kept as
+   * intervals switches to a bit set: every level saves the intervals in a new array, so a variable
+   * that loses a value at each level (an alldifferent over 65,536 values, debruijn_binary) keeps
+   * memory quadratic in the depth, while a bit set saves only the words that change.
+   */
+  private static final int WORDS_PER_INTERVAL = 32;
+
+  /** Whether the holes are kept as intervals now, for tests. */
+  boolean holesAsIntervals() {
+    return rangeHoles && bits == null;
+  }
+
+  /** Whether the intervals of the holes are many enough to be kept in a bit set instead. */
+  private boolean bitsPayOff() {
+    long words = (((long) maxBound - minBound) >>> 6) + 1;
+    return words <= (long) WORDS_PER_INTERVAL * (ranges.length >>> 1);
+  }
+
+  /**
+   * Moves the holes, kept as intervals, to a bit set over the bounds. The level must have been
+   * saved already: its entry keeps the intervals and restores the bit set to null.
+   */
+  private void rangesToBits(int storeLevel) {
+    int[] r = ranges;
+    createBits(storeLevel);
+    ranges = null;
+    int n = r.length >>> 1;
+    int from = minBound;
+    for (int i = find(r, minBound); i < n && from <= maxBound; i++) {
+      int a = r[2 * i];
+      if (a > from) {
+        clearBits(from, Math.min(a - 1, maxBound));
+      }
+      from = Math.max(from, r[2 * i + 1] + 1);
+    }
+    if (from <= maxBound) {
+      clearBits(from, maxBound);
+    }
+  }
+
+  /** Clears the bits of lo..hi in a bit set whose words need no saving. */
+  private void clearBits(int lo, int hi) {
+    for (int value = lo; value <= hi; ) {
+      int index = value - base;
+      int word = index >>> 6;
+      int last = Math.min(hi - base, (word << 6) + 63);
+      long mask = (-1L << index) & (-1L >>> (63 - (last & 63)));
+      bits[word] &= ~mask;
+      value = base + last + 1;
+    }
+  }
+
   private void createBits(int storeLevel) {
     base = minBound;
     int words = ((maxBound - minBound) >>> 6) + 1;
@@ -358,8 +413,11 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
    * values were removed. The level must have been saved already.
    */
   private int clear(int storeLevel, int lo, int hi) {
-    if (rangeHoles) {
-      return clearRanges(lo, hi);
+    if (rangeHoles && bits == null) {
+      if (ranges == null || !bitsPayOff()) {
+        return clearRanges(lo, hi);
+      }
+      rangesToBits(storeLevel);
     }
     bitsVersion++;
     if (bits == null) {
@@ -933,7 +991,7 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     if (lo > hi) {
       throw failException;
     }
-    if (rangeHoles) {
+    if (rangeHoles && bits == null) {
       keepOnlyRuns(storeLevel, v, other, shift, lo, hi);
       return;
     }
@@ -1103,7 +1161,7 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   private static boolean byIntervals(IntDomain domain) {
     return domain.domainId() == INTERVAL_DOMAIN_ID
         || domain.domainId() == BOUND_DOMAIN_ID
-        || domain instanceof LazyBitSetDomain lazy && lazy.rangeHoles;
+        || domain instanceof LazyBitSetDomain lazy && lazy.rangeHoles && lazy.bits == null;
   }
 
   // ---------- constraints ----------
