@@ -15073,4 +15073,21 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isTrue();
     return new java.lang.ref.WeakReference<>(fsm);
   }
+
+  @Test
+  void spreadWithANegativeCostBoundFailsAtOnce() {
+    // narrow() lowered the root of the cost bound while root * root > cost.max(), which a negative
+    // cost.max() keeps true until the square overflows: about 3e9 steps, a second per propagation
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (int k = 0; k < 20; k++) {
+            Store store = new Store();
+            IntVar[] x = {new IntVar(store, "x0", 0, 3), new IntVar(store, "x1", 0, 3)};
+            IntVar cost = new IntVar(store, "cost", -50, -1);
+            store.impose(new Spread(x, 2, 3, 3, cost));
+            assertThat(store.consistency()).isFalse();
+          }
+        });
+  }
 }
