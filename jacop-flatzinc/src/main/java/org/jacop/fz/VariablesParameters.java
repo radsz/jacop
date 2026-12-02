@@ -1393,6 +1393,13 @@ public class VariablesParameters implements ParserTreeConstants {
       return switch (((ASTScalarFlatExpr) child).getType()) {
         case 5 -> // float
             ((ASTScalarFlatExpr) child).getFloat();
+        // a float parameter, which constant_float accepts too
+        case 2 -> // ident
+            dictionary.getFloat(((ASTScalarFlatExpr) child).getIdent());
+        case 3 -> // array acces
+            dictionary
+                .getFloatArray(((ASTScalarFlatExpr) child).getIdent())[
+                ((ASTScalarFlatExpr) child).getInt()];
         default ->
             throw new IllegalArgumentException(
                 "Not supported scalar in parameter; compilation aborted.");

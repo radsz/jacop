@@ -12146,4 +12146,24 @@ class FlatzincFrontEndTest {
     assertTrue(
         out[0].contains("b = array2d(0..1, 1..2, [true, false, false, true]);"), out[0] + out[1]);
   }
+
+  /**
+   * A float variable declared equal to a float parameter or to an element of a float parameter
+   * array: the declaration was taken for a constant, whose value was then read only from a float
+   * literal, so the run ended with "Not supported scalar in parameter".
+   */
+  @Test
+  void aFloatVariableDeclaredEqualToAFloatParameterIsPrinted() throws IOException {
+    String model =
+        """
+        float: p = 2.5;
+        array [1..2] of float: q = [0.5, -1.25];
+        var float: y :: output_var = p;
+        var -3.0..3.0: z :: output_var = q[2];
+        solve satisfy;
+        """;
+    String[] out = run(model);
+    assertTrue(out[0].contains("y = 2.5;"), out[0] + out[1]);
+    assertTrue(out[0].contains("z = -1.25;"), out[0] + out[1]);
+  }
 }
