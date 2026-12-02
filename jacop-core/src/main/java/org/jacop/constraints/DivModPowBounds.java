@@ -133,6 +133,9 @@ final class DivModPowBounds {
 
   // with at most limit divisors enumerated
   static boolean div(long[] b, int limit) {
+    if ((b[4] > 0 || b[5] < 0) && !divisorMagnitudes(b)) {
+      return false;
+    }
     Hull h = new Hull(b);
     long m = Math.max(Math.abs(b[0]), Math.abs(b[1]));
     if (!enumerate(h, m, DivModPowBounds::divFixed, limit)) {
@@ -150,6 +153,35 @@ final class DivModPowBounds {
       }
     }
     return h.store();
+  }
+
+  // with a quotient q != 0, |y| * |q| <= |x| < |y| * (|q| + 1) and x has the sign of y * q: bounds
+  // y
+  // on each sign by the x of that sign and the least |q|, and from below by the least |x| and the
+  // largest |q|, so that a wide y does not reach its bounds by the search from its ends,
+  // ENUMERATION_LIMIT divisors per call; false when no divisor is left
+  private static boolean divisorMagnitudes(long[] b) {
+    long positiveQ = Math.max(1, b[4]);
+    long negativeQ = Math.max(1, -b[5]);
+    boolean canPositiveQ = b[5] >= 1;
+    boolean canNegativeQ = b[4] <= -1;
+    long posX = b[1] >= 1 ? b[1] : 0;
+    long negX = b[0] <= -1 ? -b[0] : 0;
+    // y > 0: q > 0 with x > 0, or q < 0 with x < 0; y < 0 the other way round
+    long positiveY =
+        Math.max(canPositiveQ ? posX / positiveQ : 0, canNegativeQ ? negX / negativeQ : 0);
+    long negativeY =
+        Math.max(canPositiveQ ? negX / positiveQ : 0, canNegativeQ ? posX / negativeQ : 0);
+    long leastX = b[0] > 0 ? b[0] : b[1] < 0 ? -b[1] : 0;
+    long least = leastX / (Math.max(Math.abs(b[4]), Math.abs(b[5])) + 1) + 1;
+    long low = negativeY >= least ? -negativeY : least;
+    long high = positiveY >= least ? positiveY : -least;
+    if (low > high) {
+      return false;
+    }
+    b[2] = Math.max(b[2], low);
+    b[3] = Math.min(b[3], high);
+    return b[2] <= b[3];
   }
 
   // the solutions with y = v (v != 0): the quotient is monotone in x

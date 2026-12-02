@@ -15090,4 +15090,27 @@ class SingleConstraintTest extends TestHelper {
           }
         });
   }
+
+  @Test
+  void divReachesTheBoundsOfAWideDivisorAtOnce() {
+    // x div y = z with y over JaCoP's range: the bounds of y were searched from its ends 128
+    // divisors per call, so the fixpoint took millions of calls, about a second per propagation
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (int k = 0; k < 10; k++) {
+            Store store = new Store();
+            IntVar x = new IntVar(store, "x", -536870909, 300000000);
+            IntVar y = new IntVar(store, "y", -536870909, 536870909);
+            IntVar z = new IntVar(store, "z", 1, 1);
+            store.impose(new XdivYeqZ(x, y, z));
+            assertThat(store.consistency()).isTrue();
+            assertThat(y.min()).isEqualTo(-536870909);
+            assertThat(y.max()).isEqualTo(300000000);
+            store.impose(new XeqC(x, -536870909));
+            assertThat(store.consistency()).isTrue();
+            assertThat(y.max()).isEqualTo(-268435455);
+          }
+        });
+  }
 }
