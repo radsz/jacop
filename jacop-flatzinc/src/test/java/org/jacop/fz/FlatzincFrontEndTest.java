@@ -12303,4 +12303,27 @@ class FlatzincFrontEndTest {
     String[] out = run(model, "--lcg", "on", "-t", "3000");
     assertTrue(out[0].contains("----------"), out[0] + out[1]);
   }
+
+  /**
+   * LCG default search on wide domains whose every conflict learns a unit: the symmetry cut x4 <=
+   * x5 and the sum exclude x5 = min only together, so each conflict learned x5 > min and backjumped
+   * to the root, where the restart check was skipped. No restart came, the default branching never
+   * handed over to the others at a restart, and 2^28 such conflicts stood before the solution.
+   */
+  @Test
+  void unitConflictsAtTheRootStillRestart() throws IOException {
+    String model =
+        """
+        var {-6,-5,100000000}: x1 :: output_var;
+        var bool: b2 :: output_var;
+        var -536870909..536870909: y3 :: output_var;
+        var -536870909..536870909: x4 :: output_var;
+        var -536870909..536870909: x5 :: output_var;
+        constraint int_eq_reif(x1,536870909,b2);
+        constraint int_lin_eq([1,-1,-1],[y3,x4,x5],0);
+        solve satisfy;
+        """;
+    String[] out = run(model, "--lcg", "on", "--symmetry", "on", "-t", "5000");
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+  }
 }

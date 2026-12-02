@@ -4457,7 +4457,10 @@ public final class CdclSolver {
       forcedRestart = true;
       return true;
     }
-    if (!restartsOn || decisionLevel <= assumptionLevels) {
+    // a restart at the assumption level undoes nothing, but is still due: a search whose every
+    // conflict backjumps there (each learnt clause a unit) otherwise never restarts, and its
+    // mode switches and the turns of the branchings at restarts never come
+    if (!restartsOn || decisionLevel < assumptionLevels) {
       return false;
     }
     if (conflicts >= modeSwitchAt || conflicts >= nextRephase) {
