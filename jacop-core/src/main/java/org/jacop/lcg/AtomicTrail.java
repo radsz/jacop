@@ -1656,18 +1656,39 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
     IntVar x = entryVar[entry];
     int v = value[entry];
     EntryList scratch = new EntryList();
+    IntDomain rootDomain = rootOf(x);
     if (kind[entry] == GE) {
       int localPrevious = minBefore(x, entry);
       while (v - 1 > localPrevious && excludedBefore(x, v - 1, entry, scratch)) {
-        v--;
+        v = belowRootHole(rootDomain, v - 1, localPrevious);
       }
     } else {
       int localPrevious = maxBefore(x, entry);
       while (v + 1 < localPrevious && excludedBefore(x, v + 1, entry, scratch)) {
-        v++;
+        v = aboveRootHole(rootDomain, v + 1, localPrevious);
       }
     }
     return v;
+  }
+
+  // the least value u >= v, above floor, such that the values u..v are not in the root domain
+  // (v itself when it is in it): a step down onto v moves on over the hole of the root domain below
+  private static int belowRootHole(IntDomain rootDomain, int v, int floor) {
+    if (rootDomain.contains(v)) {
+      return v;
+    }
+    int previous = rootDomain.previousValue(v);
+    return previous < v ? Math.max(previous + 1, floor + 1) : floor + 1;
+  }
+
+  // the greatest value u <= v, below ceiling, such that the values v..u are not in the root
+  // domain (v itself when it is in it)
+  private static int aboveRootHole(IntDomain rootDomain, int v, int ceiling) {
+    if (rootDomain.contains(v)) {
+      return v;
+    }
+    int next = rootDomain.nextValue(v);
+    return next > v ? Math.min(next - 1, ceiling - 1) : ceiling - 1;
   }
 
   /**
@@ -1691,10 +1712,13 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
       // the holes are inside the bounds before the entry, so each is a != entry of its own
       int lo = minBefore(entryVar[entry], entry);
       int hi = maxBefore(entryVar[entry], entry);
-      for (int u = ge ? v - 1 : v + 1; u > lo && u < hi; u += ge ? -1 : 1) {
+      // the values the variable never had need no atom, so the steps jump over the root's holes
+      IntDomain rootDomain = rootOf(entryVar[entry]);
+      for (int u = ge ? v - 1 : v + 1; u > lo && u < hi; ) {
         if (!excludedBefore(entryVar[entry], u, entry, out)) {
           return;
         }
+        u = ge ? belowRootHole(rootDomain, u, lo) - 1 : aboveRootHole(rootDomain, u, hi) + 1;
       }
       return;
     }

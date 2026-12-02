@@ -12236,4 +12236,27 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].strip().endsWith("=========="), out[0] + out[1]);
     assertEquals(18, out[0].split("----------", -1).length - 1, out[0]);
   }
+
+  /**
+   * count_var_reif on variables whose domains span nearly all of JaCoP's range: the LCG reasons of
+   * the bounds that moved over the holes of a domain stepped through them one value at a time
+   * (AtomicTrail.skippedBound and addSkippedHoles), so the 96 solutions took about 20 s.
+   */
+  @Test
+  void skippedBoundsJumpOverTheHolesOfWideDomains() throws IOException {
+    String model =
+        """
+        var {-65,536870908}: x1 :: output_var;
+        var {-65,-39,65,90}: x2 :: output_var;
+        var {-176,-65,536870908}: y :: output_var;
+        var {-65,536870908}: x3 :: output_var;
+        var {3,5}: n :: output_var;
+        var bool: b :: output_var;
+        constraint jacop_count_var_reif([x1,536870908,x2,x3], y, n, b);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "--lcg", "on", "-t", "5000");
+    assertTrue(out[0].strip().endsWith("=========="), out[0] + out[1]);
+    assertEquals(96, out[0].split("----------", -1).length - 1, out[0]);
+  }
 }
