@@ -63,10 +63,10 @@ public class FloatVar extends Var {
   static final double STALL_RATIO = 1e-3;
 
   /** The call of {@link Store#consistency()} in which {@link #narrowings} counts. */
-  private transient long narrowingRun = -1;
+  private long narrowingRun = -1;
 
   /** The narrowings asked through {@link #stalledNarrowing(double, double)} in that call. */
-  private transient int narrowings;
+  private int narrowings;
 
   /**
    * It creates a variable in a given store, with a given name and a given domain.

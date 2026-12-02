@@ -957,8 +957,11 @@ public final class ClampedBounds {
         }
       }
       for (int[] p : declaredEqual) {
-        changed |= raise(lo, p[0], lo[p[1]]) | lower(hi, p[0], hi[p[1]]);
-        changed |= raise(lo, p[1], lo[p[0]]) | lower(hi, p[1], hi[p[0]]);
+        boolean raisedFirst = raise(lo, p[0], lo[p[1]]);
+        boolean loweredFirst = lower(hi, p[0], hi[p[1]]);
+        boolean raisedSecond = raise(lo, p[1], lo[p[0]]);
+        boolean loweredSecond = lower(hi, p[1], hi[p[0]]);
+        changed |= raisedFirst || loweredFirst || raisedSecond || loweredSecond;
         if (lo[p[0]] > hi[p[0]]) {
           return false;
         }

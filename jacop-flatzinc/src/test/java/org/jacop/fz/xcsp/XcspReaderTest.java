@@ -834,7 +834,7 @@ class XcspReaderTest {
         t -> {
           int moved = 0;
           for (int i = 0; i < 3; i++) {
-            moved += t[i] != i ? 1 : 0;
+            moved += t[i] == i ? 0 : 1;
           }
           return t[0] <= 2
               && t[1] <= 2
