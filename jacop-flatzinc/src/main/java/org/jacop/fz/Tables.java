@@ -91,6 +91,18 @@ public class Tables {
   /** Whether --proof wrote the proof that the root propagation fails. */
   boolean rootFailureProved;
 
+  // a constraint whose constant arguments alone admit no solution, whatever the domains
+  private boolean unsatisfiableByArguments;
+
+  /**
+   * Records that the constant arguments of a constraint admit no solution whatever the domains of
+   * its variables are, so that the failure it raises proves unsatisfiability even when a domain was
+   * narrowed to JaCoP's integer range.
+   */
+  public void unsatisfiableByArguments() {
+    unsatisfiableByArguments = true;
+  }
+
   /** The Boolean variables that integer variables are aliases of (the values of aliasTable). */
   private final Set<IntVar> aliasTargets = new HashSet<>();
 
@@ -737,6 +749,9 @@ public class Tables {
    *     within the range, as for a search that completes without a solution.
    */
   public boolean failureMayComeFromNarrowing() {
+    if (unsatisfiableByArguments) {
+      return false;
+    }
     if (floatDomainsNarrowed || constantBeyondRange) {
       return true;
     }

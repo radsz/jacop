@@ -12401,4 +12401,28 @@ class FlatzincFrontEndTest {
     String[] out = run(model, "-t", "10000");
     assertTrue(out[0].contains("=====UNSATISFIABLE====="), out[0] + out[1]);
   }
+
+  /**
+   * A count of three variables of at least 5 (or of -1) fails whatever the domains: the model is
+   * unsatisfiable even though the domains declared without bounds were narrowed to JaCoP's range,
+   * which made a failure while the model was built print UNKNOWN.
+   */
+  @Test
+  void countAboveTheArrayLengthIsUnsatisfiableOverUnboundedDomains() throws IOException {
+    String[] counts = {
+      "jacop_atleast([a,b,c],2,5)",
+      "jacop_atmost([a,b,c],2,-1)",
+      "jacop_count([a,b,c],2,4)",
+      "jacop_count_var([a,b,c],b,-1)",
+      "jacop_among([a,b,c],{1,2},5)"
+    };
+    for (String count : counts) {
+      String model =
+          "var int: a :: output_var;\nvar int: b;\nvar int: c;\nconstraint "
+              + count
+              + ";\nsolve satisfy;\n";
+      String[] out = run(model, "-t", "10000");
+      assertTrue(out[0].contains("=====UNSATISFIABLE====="), count + "\n" + out[0] + out[1]);
+    }
+  }
 }
