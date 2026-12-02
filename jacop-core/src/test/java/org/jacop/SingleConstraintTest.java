@@ -15167,4 +15167,24 @@ class SingleConstraintTest extends TestHelper {
           assertThat(a2.getSize()).isEqualTo(1073741818);
         });
   }
+
+  @Test
+  void valuesMatchesWideVariablesWithoutTheirValues() {
+    // nvalue over var int: the value graph of the matching had one edge per value of each domain
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar a = new IntVar(store, "a", -536870909, 536870909);
+          IntVar b = new IntVar(store, "b", 1, 1);
+          IntVar c = new IntVar(store, "c", 1, 1);
+          IntVar count = new IntVar(store, "count", 1, 3);
+          store.impose(new Values(new IntVar[] {a, b, c}, count));
+          assertThat(store.consistency()).isTrue();
+          assertThat(count.max()).isEqualTo(2);
+          store.impose(new XeqC(count, 1));
+          assertThat(store.consistency()).isTrue();
+          assertThat(a.singleton(1)).isTrue();
+        });
+  }
 }

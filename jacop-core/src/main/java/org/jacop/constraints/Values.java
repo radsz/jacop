@@ -1064,13 +1064,22 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
     state.numberSingleton = 0;
     state.singletonValues = new IntervalDomain();
 
+    // a variable with at least as many values as there are variables always finds a value the
+    // others left free, so it adds one to the matching of the others without its edges (a var int
+    // has 2^30 values)
+    int wide = 0;
     for (int i = 0; i < order.length; i++) {
       IntVar v = order[i];
       minimumMax = updateStateForVariable(state, v, minimumMax);
-      valueIndex = fillAdjRowFromVariable(adj, i + 1, v, valueMap, valueIndex);
+      if (v.getSize() >= order.length) {
+        adj[i + 1] = new int[0];
+        wide++;
+      } else {
+        valueIndex = fillAdjRowFromVariable(adj, i + 1, v, valueMap, valueIndex);
+      }
     }
     BipartiteGraphMatching matcher = new BipartiteGraphMatching(adj, order.length, valueMap.size());
-    state.maxNumberDifferent = matcher.hopcroftKarp();
+    state.maxNumberDifferent = matcher.hopcroftKarp() + wide;
     return state;
   }
 
