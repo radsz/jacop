@@ -299,6 +299,59 @@ class HybridTableTest {
   }
 
   @Test
+  void aColumnLeftQueuedByABacktrackIsCurrentWhenTheNextBranchChangesIt() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 1, 3);
+    IntVar y = new IntVar(store, "y", 1, 3);
+    IntVar z = new IntVar(store, "z", 1, 3);
+    IntVar w = new IntVar(store, "w", 1, 2);
+    HybridTable table =
+        new HybridTable(
+            new IntVar[] {x, y, z}, new int[][] {{1, 1, 2}, {2, 2, 3}, {3, 1, 1}, {3, 3, 3}});
+    store.impose(table);
+    assertThat(store.consistency()).isTrue();
+
+    for (int round = 0; round < 3; round++) {
+      // z is queued, then a failure comes before the table runs: z stays in its queue
+      store.setLevel(store.level + 1);
+      z.domain.in(store.level, z, 2, 2);
+      assertThatThrownBy(() -> w.domain.in(store.level, w, 3, 3)).isInstanceOf(FailException.class);
+      store.removeLevel(store.level);
+      store.setLevel(store.level - 1);
+
+      // another branch changes the same column: it must be processed, not skipped as left over
+      store.setLevel(store.level + 1);
+      z.domain.in(store.level, z, 3, 3);
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.dom().toString()).isEqualTo("{2..3}");
+      assertThat(y.dom().toString()).isEqualTo("{2..3}");
+      store.setLevel(store.level + 1);
+      y.domain.in(store.level, y, 3, 3);
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.dom().toString()).isEqualTo("3");
+      store.removeLevel(store.level);
+      store.setLevel(store.level - 1);
+      store.removeLevel(store.level);
+      store.setLevel(store.level - 1);
+
+      // z is left queued again, and the next branch changes only x
+      store.setLevel(store.level + 1);
+      z.domain.in(store.level, z, 1, 2);
+      assertThatThrownBy(() -> w.domain.in(store.level, w, 3, 3)).isInstanceOf(FailException.class);
+      store.removeLevel(store.level);
+      store.setLevel(store.level - 1);
+      store.setLevel(store.level + 1);
+      x.domain.in(store.level, x, 1, 1);
+      assertThat(store.consistency()).isTrue();
+      assertThat(y.dom().toString()).isEqualTo("1");
+      assertThat(z.dom().toString()).isEqualTo("2");
+      store.removeLevel(store.level);
+      store.setLevel(store.level - 1);
+      assertThat(z.dom().toString()).isEqualTo("{1..3}");
+    }
+  }
+
+  @Test
   void validTuplesComeBackFromTheStoreTrailOnly() {
     Store store = new Store();
     IntVar x = new IntVar(store, "x", 1, 3);
