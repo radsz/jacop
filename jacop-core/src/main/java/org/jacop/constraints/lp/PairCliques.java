@@ -123,46 +123,90 @@ final class PairCliques {
     // the conflict of each pair row, as two literals: 2 j for x_j = 1, 2 j + 1 for x_j = 0
     int[][] pair = new int[forms.size()][];
     LongSet edges = new LongSet();
+    LongSet all = new LongSet();
     for (int i = 0; i < forms.size(); i++) {
       int[] p = conflict(forms.get(i), column, vars);
       if (p != null) {
         edges.add(key(p[0], p[1]));
+        all.add(key(p[0], p[1]));
         pair[i] = p;
       }
     }
-    // the conflicts of the longer rows that no pair row states
+    // the conflicts of the longer rows (not of the further rows) that no pair row states
     List<int[]> read = new ArrayList<>();
     if (rowConflicts) {
-      for (int i = 0; i < forms.size() && read.size() < MAX_ROW_CONFLICTS; i++) {
+      for (int i = 0; i < given.size() && read.size() < MAX_ROW_CONFLICTS; i++) {
         if (pair[i] == null) {
-          rowConflicts(forms.get(i), column, vars, edges, read);
+          rowConflicts(forms.get(i), column, vars, all, read);
         }
       }
     }
-    if (edges.size() < 3) {
+    int literals = 2 * vars.size();
+    LongSet covered = new LongSet();
+    List<int[]> found = new ArrayList<>();
+    long[] entries = new long[1];
+    if (edges.size() >= 3) {
+      int[][] neighbours = neighbours(literals, Arrays.asList(pair), List.of());
+      cover(
+          Arrays.asList(pair),
+          neighbours,
+          new Conflicts(neighbours, edges),
+          covered,
+          null,
+          found,
+          entries);
+    }
+    // the cliques grown from the conflicts read join the rows, while the pair rows stay as the
+    // cliques of the pair rows alone leave them: on mqueens the conflicts read let the pair rows
+    // the LP had left out (1,546 further rows) merge into 1,429 clique rows that it solved at
+    // every node, 5 s to more than 120 s
+    LongSet readCovered = new LongSet();
+    if (!read.isEmpty()) {
+      int[][] neighbours = neighbours(literals, Arrays.asList(pair), read);
+      cover(read, neighbours, new Conflicts(neighbours, all), readCovered, covered, found, entries);
+    }
+    if (found.isEmpty() && read.isEmpty()) {
       return new PairCliques(given, others, 0);
     }
-    int literals = 2 * vars.size();
+    List<LinearForm> rows = new ArrayList<>();
+    List<LinearForm> further = new ArrayList<>();
+    for (int i = 0; i < forms.size(); i++) {
+      int[] p = pair[i];
+      if (p == null || !covered.contains(key(p[0], p[1]))) {
+        (i < given.size() ? rows : further).add(forms.get(i));
+      }
+    }
+    for (int[] clique : found) {
+      rows.add(row(clique, vars));
+    }
+    for (int[] p : read) {
+      if (!covered.contains(key(p[0], p[1])) && !readCovered.contains(key(p[0], p[1]))) {
+        rows.add(row(p, vars));
+      }
+    }
+    return new PairCliques(rows, further, found.size());
+  }
+
+  // the conflicting literals of each literal, without repeats, in the order grow tries them: more
+  // neighbours first, then by literal
+  private static int[][] neighbours(int literals, List<int[]> pairs, List<int[]> read) {
     List<List<Integer>> adjacent = new ArrayList<>(literals);
     for (int l = 0; l < literals; l++) {
       adjacent.add(new ArrayList<>());
     }
-    for (int[] p : pair) {
-      if (p != null) {
-        adjacent.get(p[0]).add(p[1]);
-        adjacent.get(p[1]).add(p[0]);
+    for (List<int[]> list : List.of(pairs, read)) {
+      for (int[] p : list) {
+        if (p != null) {
+          adjacent.get(p[0]).add(p[1]);
+          adjacent.get(p[1]).add(p[0]);
+        }
       }
-    }
-    for (int[] p : read) {
-      adjacent.get(p[0]).add(p[1]);
-      adjacent.get(p[1]).add(p[0]);
     }
     // pair rows that state the same conflict twice add the literal twice: once is enough
     int[][] neighbours = new int[literals][];
     for (int l = 0; l < literals; l++) {
       neighbours[l] = adjacent.get(l).stream().mapToInt(Integer::intValue).distinct().toArray();
     }
-    // every neighbour list in the order grow tries them: more neighbours first, then by literal
     Integer[] boxed = new Integer[0];
     for (int l = 0; l < literals; l++) {
       int[] list = neighbours[l];
@@ -184,13 +228,24 @@ final class PairCliques {
         list[k] = boxed[k];
       }
     }
-    Conflicts conflicts = new Conflicts(neighbours, edges);
-    LongSet covered = new LongSet();
-    List<int[]> found = new ArrayList<>();
-    long entries = 0;
-    for (int i = 0; i < pair.length + read.size() && entries < MAX_ENTRIES; i++) {
-      int[] p = i < pair.length ? pair[i] : read.get(i - pair.length);
-      if (p == null || covered.contains(key(p[0], p[1]))) {
+    return neighbours;
+  }
+
+  // grows a clique from each conflict of seeds in neither covered nor done (if any); the cliques of
+  // three or more literals join found and their pairs covered
+  private static void cover(
+      List<int[]> seeds,
+      int[][] neighbours,
+      Conflicts conflicts,
+      LongSet covered,
+      LongSet done,
+      List<int[]> found,
+      long[] entries) {
+    for (int i = 0; i < seeds.size() && entries[0] < MAX_ENTRIES; i++) {
+      int[] p = seeds.get(i);
+      if (p == null
+          || covered.contains(key(p[0], p[1]))
+          || done != null && done.contains(key(p[0], p[1]))) {
         continue;
       }
       int[] clique = grow(p[0], p[1], neighbours, conflicts);
@@ -203,28 +258,8 @@ final class PairCliques {
         }
       }
       found.add(clique);
-      entries += clique.length;
+      entries[0] += clique.length;
     }
-    if (found.isEmpty() && read.isEmpty()) {
-      return new PairCliques(given, others, 0);
-    }
-    List<LinearForm> rows = new ArrayList<>();
-    List<LinearForm> further = new ArrayList<>();
-    for (int i = 0; i < forms.size(); i++) {
-      int[] p = pair[i];
-      if (p == null || !covered.contains(key(p[0], p[1]))) {
-        (i < given.size() ? rows : further).add(forms.get(i));
-      }
-    }
-    for (int[] clique : found) {
-      rows.add(row(clique, vars));
-    }
-    for (int[] p : read) {
-      if (!covered.contains(key(p[0], p[1]))) {
-        rows.add(row(p, vars));
-      }
-    }
-    return new PairCliques(rows, further, found.size());
   }
 
   /**
@@ -431,7 +466,11 @@ final class PairCliques {
       weight[k] = Math.abs(a[k]);
     }
     Arrays.sort(order, (p, q) -> Long.compare(weight[q], weight[p]));
-    if (count < 2 || weight[order[0]] + weight[order[1]] <= slack) {
+    if (weight[order[0]] + weight[order[1]] <= slack) {
+      return;
+    }
+    // a row that is a clique row already, sum of its literals <= 1, gives no clique the LP lacks
+    if (weight[order[0]] == slack && weight[order[count - 1]] == slack) {
       return;
     }
     for (int p = 0; p < count && read.size() < MAX_ROW_CONFLICTS; p++) {
