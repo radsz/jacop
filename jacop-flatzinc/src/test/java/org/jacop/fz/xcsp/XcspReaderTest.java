@@ -303,7 +303,10 @@ class XcspReaderTest {
                 && (!(t[1] == t[2] && t[2] == t[3]) || t[1] != t[0]));
   }
 
-  /** A domain beyond JaCoP's integer range is cut, so no UNSATISFIABLE or OPTIMUM is claimed. */
+  /**
+   * A domain beyond JaCoP's integer range is cut, so no UNSATISFIABLE is claimed; an OPTIMUM only
+   * when the objective alone lost values worse than its solutions.
+   */
   @Test
   void clippedDomainsClaimNoProof() throws IOException {
     String csp =
@@ -314,7 +317,7 @@ class XcspReaderTest {
         "<instance format=\"XCSP3\" type=\"COP\"><variables><var id=\"x\"> 0..9999999999 </var></variables>"
             + "<constraints><intension> lt(x,5000000000) </intension></constraints><objectives><minimize> x </minimize></objectives></instance>";
     String out = competitionOutput(cop);
-    assertTrue(out.contains("s SATISFIABLE") && out.contains("o 0"), out);
+    assertTrue(out.contains("s OPTIMUM FOUND") && out.contains("o 0"), out);
   }
 
   private String competitionOutput(String xml) throws IOException {
@@ -882,5 +885,25 @@ class XcspReaderTest {
             return t[0] == first;
           });
     }
+  }
+
+  @Test
+  void clippedDomainsBoundedByTheRowsProveOptimality() throws IOException {
+    // the rows keep x and y within JaCoP's range: the optimum 48 is proved
+    String bounded =
+        "<instance format=\"XCSP3\" type=\"COP\"><variables><var id=\"x\"> 0..999999999 </var>"
+            + "<var id=\"y\"> 0..999999999 </var></variables><constraints>"
+            + "<intension> le(add(x,y),100) </intension><intension> ge(sub(x,y),3) </intension>"
+            + "</constraints><objectives><maximize> y </maximize></objectives></instance>";
+    String out = competitionOutput(bounded);
+    assertTrue(out.contains("s OPTIMUM FOUND") && out.contains("o 48"), out);
+    // the optimum 10^9 lies beyond the range: the best solution found is no proved optimum
+    String beyond =
+        "<instance format=\"XCSP3\" type=\"COP\"><variables><var id=\"x\"> 0..9999999999 </var>"
+            + "<var id=\"y\"> 0..10 </var></variables><constraints>"
+            + "<intension> le(x,mul(y,100000000)) </intension>"
+            + "</constraints><objectives><maximize> x </maximize></objectives></instance>";
+    out = competitionOutput(beyond);
+    assertTrue(out.contains("s SATISFIABLE") && !out.contains("OPTIMUM"), out);
   }
 }

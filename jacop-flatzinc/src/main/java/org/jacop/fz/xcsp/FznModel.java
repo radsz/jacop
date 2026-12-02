@@ -1082,7 +1082,10 @@ final class FznModel {
 
   private void declare(Writer w, FznVar x) throws IOException {
     Dom d = x.dom;
-    if (!d.isEmpty() && (d.min() < MIN || d.max() > MAX)) {
+    if (!d.isEmpty() && (d.min() < MIN || d.max() > MAX) && (x.bool || !d.isInterval())) {
+      // an interval is written as it is: the FlatZinc front end narrows it and decides from the
+      // rows of the model whether the narrowing may cut a solution, which a set literal beyond
+      // 32 bits cannot reach
       clipped = true;
       d = d.intersect(MIN, MAX);
     }
