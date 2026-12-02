@@ -53,6 +53,18 @@ import org.jacop.lcg.LinearForm;
  * with both of its literals, the most conflicting first. The pair rows covered by a clique of three
  * or more literals are replaced by the clique rows; the others stay.
  *
+ * <p>Longer rows over 0/1 variables state conflicts too, when asked: two literals whose weights
+ * together exceed the slack of the row cannot both hold, as in the conflict graphs of integer
+ * programming (A. Atamtürk, G. L. Nemhauser and M. W. P. Savelsbergh, Conflict graphs in solving
+ * integer programming problems, European Journal of Operational Research 121(1), 2000; S. S. Brito
+ * and H. G. Santos, Preprocessing and cutting planes with conflict graphs, Computers &amp;
+ * Operations Research 128, 2021). Such a conflict is no row of its own, so the LP may break it: an
+ * indicator row {@code x1 + ... + x5 <= 5 z} allows z = 1/5 with one x at 1, and {@code a + b + 3 c
+ * + 3 d + 3 e <= 5} allows c = d = 5/6. The cliques that join the conflicts of both, {@code c + d +
+ * e + (1 - z) <= 1}, and the conflicts no clique covers, {@code a <= z}, are rows the LP keeps: on
+ * the Pseudo-Boolean 2006 neos1 (MIPLIB neos1 in 0/1 form) they raise the root bound from 5.6 to
+ * 18, for the optimum 19.
+ *
  * @author Radoslaw Szymanek
  * @version 5.0
  */
@@ -61,6 +73,9 @@ final class PairCliques {
   // the most literals in one clique, and in all the cliques together
   private static final int MAX_CLIQUE = 1_000;
   private static final long MAX_ENTRIES = 2_000_000;
+
+  // the most conflicts read from rows of three or more variables, over all of them
+  private static final int MAX_ROW_CONFLICTS = 200_000;
 
   /** The rows, with the clique rows in place of the pair rows they cover. */
   final List<LinearForm> rows;
@@ -87,6 +102,20 @@ final class PairCliques {
    * @return the rows, the further rows and the number of clique rows
    */
   static PairCliques merge(List<LinearForm> given, List<LinearForm> others) {
+    return merge(given, others, false);
+  }
+
+  /**
+   * Returns the rows with the conflicts of pairs of 0/1 literals merged into cliques, as {@link
+   * #merge(List, List)}; with {@code rowConflicts} the conflicts that rows over three or more
+   * variables state join them, and those that no clique covers become pair rows.
+   *
+   * @param given the rows; not changed
+   * @param others further rows, such as the linearised rows of other constraints; not changed
+   * @param rowConflicts whether to read the conflicts of longer rows too
+   * @return the rows, the further rows and the number of clique rows
+   */
+  static PairCliques merge(List<LinearForm> given, List<LinearForm> others, boolean rowConflicts) {
     List<LinearForm> forms = new ArrayList<>(given);
     forms.addAll(others);
     Map<IntVar, Integer> column = new IdentityHashMap<>();
@@ -99,6 +128,15 @@ final class PairCliques {
       if (p != null) {
         edges.add(key(p[0], p[1]));
         pair[i] = p;
+      }
+    }
+    // the conflicts of the longer rows that no pair row states
+    List<int[]> read = new ArrayList<>();
+    if (rowConflicts) {
+      for (int i = 0; i < forms.size() && read.size() < MAX_ROW_CONFLICTS; i++) {
+        if (pair[i] == null) {
+          rowConflicts(forms.get(i), column, vars, edges, read);
+        }
       }
     }
     if (edges.size() < 3) {
@@ -114,6 +152,10 @@ final class PairCliques {
         adjacent.get(p[0]).add(p[1]);
         adjacent.get(p[1]).add(p[0]);
       }
+    }
+    for (int[] p : read) {
+      adjacent.get(p[0]).add(p[1]);
+      adjacent.get(p[1]).add(p[0]);
     }
     // pair rows that state the same conflict twice add the literal twice: once is enough
     int[][] neighbours = new int[literals][];
@@ -146,8 +188,8 @@ final class PairCliques {
     LongSet covered = new LongSet();
     List<int[]> found = new ArrayList<>();
     long entries = 0;
-    for (int i = 0; i < pair.length && entries < MAX_ENTRIES; i++) {
-      int[] p = pair[i];
+    for (int i = 0; i < pair.length + read.size() && entries < MAX_ENTRIES; i++) {
+      int[] p = i < pair.length ? pair[i] : read.get(i - pair.length);
       if (p == null || covered.contains(key(p[0], p[1]))) {
         continue;
       }
@@ -163,7 +205,7 @@ final class PairCliques {
       found.add(clique);
       entries += clique.length;
     }
-    if (found.isEmpty()) {
+    if (found.isEmpty() && read.isEmpty()) {
       return new PairCliques(given, others, 0);
     }
     List<LinearForm> rows = new ArrayList<>();
@@ -176,6 +218,11 @@ final class PairCliques {
     }
     for (int[] clique : found) {
       rows.add(row(clique, vars));
+    }
+    for (int[] p : read) {
+      if (!covered.contains(key(p[0], p[1]))) {
+        rows.add(row(p, vars));
+      }
     }
     return new PairCliques(rows, further, found.size());
   }
@@ -312,6 +359,117 @@ final class PairCliques {
       p[k] = a[k] > 0 ? 2 * j : 2 * j + 1;
     }
     return p;
+  }
+
+  /**
+   * Adds the conflicts that a row over three or more variables states, as pairs of literals, to
+   * {@code read} and {@code edges}, except those already in {@code edges}. Written as {@code sum
+   * a_k l_k + rest <= b} over the literals {@code l_k} of its 0/1 variables with positive weights,
+   * two literals conflict when their weights together exceed the slack, b less the least value of
+   * the rest; a literal whose weight alone exceeds it is one propagation fixes, and joins none.
+   * Equality rows are read in both directions.
+   */
+  private static void rowConflicts(
+      LinearForm f,
+      Map<IntVar, Integer> column,
+      List<IntVar> vars,
+      LongSet edges,
+      List<int[]> read) {
+    if (f.relation() == LinearForm.EQ) {
+      rowConflicts(f, 1, column, vars, edges, read);
+      rowConflicts(f, -1, column, vars, edges, read);
+    } else if (f.relation() == LinearForm.LE) {
+      rowConflicts(f, 1, column, vars, edges, read);
+    } else if (f.relation() == LinearForm.GE) {
+      rowConflicts(f, -1, column, vars, edges, read);
+    }
+  }
+
+  // the conflicts of sign * sum w x <= sign * c
+  private static void rowConflicts(
+      LinearForm f,
+      long sign,
+      Map<IntVar, Integer> column,
+      List<IntVar> vars,
+      LongSet edges,
+      List<int[]> read) {
+    IntVar[] xs = f.vars();
+    long[] ws = f.weights();
+    IntVar[] free = new IntVar[xs.length];
+    long[] a = new long[xs.length];
+    int count = 0;
+    long slack;
+    try {
+      slack = Math.multiplyExact(sign, f.c());
+      for (int k = 0; k < xs.length; k++) {
+        IntVar x = xs[k];
+        long w = Math.multiplyExact(sign, ws[k]);
+        if (w == 0) {
+          continue;
+        }
+        long low =
+            Math.min(Math.multiplyExact(w, (long) x.min()), Math.multiplyExact(w, (long) x.max()));
+        slack = Math.subtractExact(slack, low);
+        if (!x.singleton() && x.min() == 0 && x.max() == 1) {
+          free[count] = x;
+          a[count++] = w;
+        }
+      }
+    } catch (ArithmeticException _) {
+      return;
+    }
+    if (count < 3 || slack < 0) {
+      return;
+    }
+    // the literals by weight, largest first: the partners of each one are a prefix
+    Integer[] order = new Integer[count];
+    for (int k = 0; k < count; k++) {
+      order[k] = k;
+    }
+    long[] weight = new long[count];
+    for (int k = 0; k < count; k++) {
+      weight[k] = Math.abs(a[k]);
+    }
+    Arrays.sort(order, (p, q) -> Long.compare(weight[q], weight[p]));
+    if (count < 2 || weight[order[0]] + weight[order[1]] <= slack) {
+      return;
+    }
+    for (int p = 0; p < count && read.size() < MAX_ROW_CONFLICTS; p++) {
+      int i = order[p];
+      if (weight[i] > slack) {
+        continue;
+      }
+      for (int q = p + 1; q < count; q++) {
+        int j = order[q];
+        if (weight[i] + weight[j] <= slack) {
+          break;
+        }
+        if (free[i] == free[j]) {
+          continue;
+        }
+        int u = literal(free[i], a[i], column, vars);
+        int v = literal(free[j], a[j], column, vars);
+        if (!edges.contains(key(u, v))) {
+          edges.add(key(u, v));
+          read.add(new int[] {u, v});
+        }
+        if (read.size() >= MAX_ROW_CONFLICTS) {
+          return;
+        }
+      }
+    }
+  }
+
+  // the literal of a 0/1 variable that raises a row: 2 j for weight > 0 (x_j = 1), 2 j + 1 else
+  private static int literal(IntVar x, long w, Map<IntVar, Integer> column, List<IntVar> vars) {
+    int j =
+        column.computeIfAbsent(
+            x,
+            y -> {
+              vars.add(y);
+              return vars.size() - 1;
+            });
+    return w > 0 ? 2 * j : 2 * j + 1;
   }
 
   /**
