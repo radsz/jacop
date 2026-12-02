@@ -15187,4 +15187,32 @@ class SingleConstraintTest extends TestHelper {
           assertThat(a.singleton(1)).isTrue();
         });
   }
+
+  @Test
+  void sameAndUsedByOverWideDomainsPruneToTheOtherListUntilTheNetworkFits() {
+    // var int lists: the flow network had a node per value and an arc per value of each domain
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (boolean usedBy : new boolean[] {false, true}) {
+            Store store = new Store();
+            IntVar a = new IntVar(store, "a", -536870909, 536870909);
+            IntVar b = new IntVar(store, "b", -536870909, 536870909);
+            IntVar c = new IntVar(store, "c", -536870909, 536870909);
+            IntVar d = new IntVar(store, "d", -536870909, 536870909);
+            IntVar[] x = {a, b};
+            IntVar[] y = {c, d};
+            store.impose(usedBy ? new UsedBy(x, y) : new Same(x, y));
+            assertThat(store.consistency()).isTrue();
+            store.impose(new XeqC(a, 3));
+            store.impose(new XeqC(b, 5));
+            assertThat(store.consistency()).isTrue();
+            assertThat(c.getSize() == 2 && c.domain.contains(3) && c.domain.contains(5)).isTrue();
+            store.impose(new XneqC(c, 5));
+            assertThat(store.consistency()).isTrue();
+            assertThat(c.singleton(3)).isTrue();
+            assertThat(d.singleton(5)).isTrue();
+          }
+        });
+  }
 }
