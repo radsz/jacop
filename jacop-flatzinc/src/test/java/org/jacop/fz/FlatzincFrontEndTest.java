@@ -12107,4 +12107,22 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("y = -5;"), out[0]);
     assertTrue(out[0].endsWith("==========\n"), out[0]);
   }
+
+  /**
+   * --format of 10 or more asked String.format for a negative number of digits after the point, and
+   * --format 0 for infinitely many: both runs ended with an error instead of the solution.
+   */
+  @Test
+  void aFloatFormatOfTenOrZeroPrintsTheSolution() throws IOException {
+    String model =
+        """
+        var 0.0..100.0: y :: output_var;
+        constraint float_lin_eq([4.0],[y],50.0);
+        solve satisfy;
+        """;
+    String[] out = run(model, "--format", "10");
+    assertTrue(out[0].contains("y = 13;"), out[0] + out[1]);
+    out = run(model, "--format", "0");
+    assertTrue(out[0].contains("y = 12.5;"), out[0] + out[1]);
+  }
 }
