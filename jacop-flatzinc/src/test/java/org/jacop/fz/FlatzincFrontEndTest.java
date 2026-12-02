@@ -12259,4 +12259,27 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].strip().endsWith("=========="), out[0] + out[1]);
     assertEquals(96, out[0].split("----------", -1).length - 1, out[0]);
   }
+
+  /**
+   * Elements whose index variable spans JaCoP's range: TableVariableElimination counted and read
+   * the rows of each element over every value of the index's domain instead of the positions of the
+   * array, about a second per element.
+   */
+  @Test
+  void elementRowsReadThePositionsOfTheArrayNotTheIndexDomain() throws IOException {
+    StringBuilder model = new StringBuilder("var 0..9: v :: output_var;\n");
+    for (int k = 0; k < 6; k++) {
+      model.append("var int: i").append(k).append(" :: output_var;\n");
+    }
+    for (int k = 0; k < 6; k++) {
+      model.append("constraint array_int_element(i").append(k).append(", [");
+      model.append(k).append(",7,").append(9 - k).append("], v);\n");
+    }
+    model.append("solve satisfy;\n");
+    long start = System.nanoTime();
+    String[] out = run(model.toString());
+    long millis = (System.nanoTime() - start) / 1_000_000;
+    assertTrue(out[0].contains("v = 7;"), out[0] + out[1]);
+    assertTrue(millis < 3000, millis + " ms");
+  }
 }
