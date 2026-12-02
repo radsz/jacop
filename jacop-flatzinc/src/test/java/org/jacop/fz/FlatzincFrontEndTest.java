@@ -12065,4 +12065,24 @@ class FlatzincFrontEndTest {
     String[] out = run(model, "-t", "20000");
     assertTrue(out[0].contains("----------"), out[0] + out[1]);
   }
+
+  /**
+   * A comment after the solve item that mentions solve: the portfolio took the satisfaction model
+   * for an optimisation, so that -a -p 2 printed its first solution only, without the line that
+   * ends the search.
+   */
+  @Test
+  void aCommentAfterTheSolveItemKeepsAllSolutionsOfAPortfolio() throws IOException {
+    String model =
+        """
+        var 1..3: x :: output_var;
+        var 1..3: y :: output_var;
+        constraint int_lt(x, y);
+        solve satisfy;
+        % the solve item above
+        """;
+    String[] out = run(model, "-a", "-p", "2");
+    assertEquals(3, out[0].split("----------", -1).length - 1, out[0]);
+    assertTrue(out[0].endsWith("==========\n"), out[0]);
+  }
 }

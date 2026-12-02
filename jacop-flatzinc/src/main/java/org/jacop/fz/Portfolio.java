@@ -170,6 +170,8 @@ final class Portfolio {
   private static final Pattern FLOAT_VAR =
       Pattern.compile("\\bvar\\s+(float\\b|-?\\d+(\\.\\d|[eE]))");
 
+  private static final Pattern COMMENT = Pattern.compile("%[^\n]*");
+
   private static final ThreadLocal<OutputStream> CAPTURE = new ThreadLocal<>();
 
   private final Options options;
@@ -276,9 +278,20 @@ final class Portfolio {
     return !(CAPTURE.get() instanceof StatusCapture c) || c.errors == null || c.errors.add(line);
   }
 
+  // the solve item is the last item of the model; a comment after it is not, and a comment that
+  // mentions solve made a satisfaction model with -a look like an optimisation, of which the
+  // portfolio printed the first solution only
   private static boolean isSatisfaction(String model) {
     int solve = model.lastIndexOf("solve");
-    return solve >= 0 && model.indexOf("satisfy", solve) >= 0;
+    while (solve >= 0 && inComment(model, solve)) {
+      solve = solve == 0 ? -1 : model.lastIndexOf("solve", solve - 1);
+    }
+    return solve >= 0 && COMMENT.matcher(model.substring(solve)).replaceAll("").contains("satisfy");
+  }
+
+  private static boolean inComment(String model, int at) {
+    int comment = model.indexOf('%', model.lastIndexOf('\n', at) + 1);
+    return comment >= 0 && comment < at;
   }
 
   /**
