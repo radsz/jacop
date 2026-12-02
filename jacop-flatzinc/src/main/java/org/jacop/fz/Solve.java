@@ -3353,6 +3353,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // the integer variables whose values tell two solutions apart: the printed integer variables and
   // the members of the printed sets, by their mirrors
   private List<IntVar> enumeratedVariables() {
+    recordEnumeration();
     List<IntVar> vars = new ArrayList<>();
     for (Var v : printedVariables()) {
       if (v.singleton()) {
@@ -3830,19 +3831,6 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               printSolution();
             }
           });
-    } else if (enumerate
-        && ENUM_CP_AFTER > 0
-        && (options.freeSearch() || fixedLabel != null)
-        && printedVariables().stream().noneMatch(SetVar.class::isInstance)) {
-      enumRecordedVars = enumeratedVariables().toArray(new IntVar[0]);
-      enumRecorded = new int[ENUM_CP_AFTER][];
-      enumRecordedCount = 0;
-      LcgSolver solver = lcg;
-      lcg.onSolution(
-          () -> {
-            printSolution();
-            recordEnumerated(solver);
-          });
     } else {
       lcg.onSolution(this::printSolution);
     }
@@ -4222,10 +4210,6 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       // learning, which runs in this frame, would keep the solver and its clauses
       slowCheck = null;
     }
-    if (enumHandOverDue && lcgStatus == CdclSolver.UNKNOWN && !tooLateForFreeSearch(lcg)) {
-      return enumerateWithoutLcg();
-    }
-    enumRecorded = null;
     if (fixedTasteDue && lcgStatus == CdclSolver.UNKNOWN && !tooLateForFreeSearch(lcg)) {
       return tasteFixedWithoutLearning(costVar);
     }
@@ -6074,6 +6058,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * solution of LCG, with its values first, and must improve on it.
    */
   private boolean continueWithoutLcg(Var costVar) {
+    if (enumHandOverDue) {
+      return enumerateWithoutLcg();
+    }
     // in a method of its own: a local of this frame would keep the solver during free search
     releaseSlowLcg();
     // the clauses go to the store once the solver is gone: on rcpsp-wet-diverse j90_48_4 posting
@@ -6089,13 +6076,34 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private static final double ENUM_CP_CONFLICTS =
       Double.parseDouble(System.getProperty("org.jacop.fz.lcgEnumCpConflicts", "1"));
 
-  // the values of the enumerated variables in the solutions LCG printed, until it decides whether
-  // to
-  // give way (null: it keeps the search)
+  // the values of the enumerated variables in the solutions LCG printed, until it decides
+  // whether to give way (null: it keeps the search)
   private int[][] enumRecorded;
   private IntVar[] enumRecordedVars;
   private int enumRecordedCount;
   private boolean enumHandOverDue;
+
+  /**
+   * Makes the solutions LCG prints under -a and -n N of a satisfaction model be kept ({@link
+   * #recordEnumerated}), as LCG is set to enumerate them, when the search without learning can take
+   * the enumeration over: the annotation's search or free search, and no set variable printed.
+   */
+  private void recordEnumeration() {
+    if (lcg != null
+        && ENUM_CP_AFTER > 0
+        && (options.freeSearch() || fixedLabel != null)
+        && printedVariables().stream().noneMatch(SetVar.class::isInstance)) {
+      enumRecordedVars =
+          printedVariables().stream()
+              .filter(v -> !v.singleton())
+              .map(IntVar.class::cast)
+              .toArray(IntVar[]::new);
+      enumRecorded = new int[ENUM_CP_AFTER][];
+      enumRecordedCount = 0;
+      LcgSolver solver = lcg;
+      lcg.onBlocked(() -> recordEnumerated(solver));
+    }
+  }
 
   /**
    * Keeps the values of the enumerated variables of a solution LCG printed, and after {@link
@@ -6118,8 +6126,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (enumHandOverDue || enumRecordedCount < ENUM_CP_AFTER) {
       return;
     }
-    if (solver.sat().conflicts < ENUM_CP_CONFLICTS * enumRecordedCount) {
+    if (lcgSatSlices == 0 && solver.sat().conflicts < ENUM_CP_CONFLICTS * enumRecordedCount) {
+      // LCG gives way as slow LCG does (continueWithoutLcg, continueFixedWithoutLcg)
       enumHandOverDue = true;
+      lcgSlow = true;
       solver.sat().interrupt();
     } else {
       enumRecorded = null;
@@ -6145,10 +6155,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         new RestartNoGoods(store, enumRecordedCount + 1, Math.max(1, enumRecordedVars.length));
     if (options.getStatistics()) {
       // the solutions LCG printed before search without learning enumerated the rest
-      IO.println("%%%mzn-stat: lcgEnumHandedOver=" + enumRecordedCount);
+      FzConsole.println("%%%mzn-stat: lcgEnumHandedOver=" + enumRecordedCount);
     }
     if (options.debug()) {
-      IO.println(
+      FzConsole.println(
           "%% LCG printed "
               + enumRecordedCount
               + " solutions with "
@@ -6234,6 +6244,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * @return whether a solution was found
    */
   private boolean continueFixedWithoutLcg(Var costVar) {
+    if (enumHandOverDue) {
+      return enumerateWithoutLcg();
+    }
     if (fixedFirstOutcome == 3
         && numberSolutions > 0
         && costVar instanceof IntVar cost

@@ -255,6 +255,8 @@ public final class LcgSolver implements ExternalPropagator {
   private int[] propagated = new int[16]; // per DIMACS variable pushed as an atom: its entry
   private int[] solution;
   private Runnable onSolution;
+  // run after a solution of the enumeration is blocked (see onBlocked)
+  private Runnable onBlocked;
   // the variables whose values each solution of a satisfaction search excludes, so that the search
   // goes on to the next solution (see setEnumeration); null: the search stops at the first one
   private int[] enumerated;
@@ -7382,6 +7384,16 @@ public final class LcgSolver implements ExternalPropagator {
   }
 
   /**
+   * Sets an action run after each solution of an enumeration ({@link #setEnumeration}) is printed
+   * and blocked, while the store's domains are still fixed to it; it may stop the search.
+   *
+   * @param action the action, or null for none
+   */
+  public void onBlocked(Runnable action) {
+    onBlocked = action;
+  }
+
+  /**
    * Makes {@link #solve} enumerate the solutions that differ on the given variables, as the search
    * for all solutions of a satisfaction model does: after each solution, given to the action of
    * {@link #onSolution}, the solver adds the clause that one of the variables takes another value
@@ -10123,6 +10135,9 @@ public final class LcgSolver implements ExternalPropagator {
       // the literals first, so that the linking clauses of a new [x = v] come before the clause
       blockedSolutions++;
       structural.add(blockingClause());
+      if (onBlocked != null) {
+        onBlocked.run();
+      }
       return false;
     }
     if (objective < 0) {
