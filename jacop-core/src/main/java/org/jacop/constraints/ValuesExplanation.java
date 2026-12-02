@@ -32,6 +32,7 @@
 package org.jacop.constraints;
 
 import java.util.Arrays;
+import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.lcg.AtomicTrail;
@@ -108,12 +109,16 @@ final class ValuesExplanation {
       trail.addUpperBound(y, entry, out);
       hi = max;
     }
-    // the values of lo..hi at its ends already removed were skipped by a bound
+    // the values of lo..hi at its ends already removed were skipped by a bound; the values y never
+    // had need no reason, so the steps jump over the holes of its initial domain at once
+    IntDomain root = trail.rootDomain(y);
     while (lo < hi && trail.excludedBefore(y, lo, entry, out)) {
-      lo++;
+      int next = root.nextValue(lo);
+      lo = next > lo && next < hi ? next : hi;
     }
     while (hi > lo && trail.excludedBefore(y, hi, entry, out)) {
-      hi--;
+      int previous = root.previousValue(hi);
+      hi = previous < hi && previous > lo ? previous : lo;
     }
     int bounded = out.size();
     // y takes a value in lo..hi only as a value of its own, one more than count's upper bound
@@ -176,9 +181,14 @@ final class ValuesExplanation {
   // of the others are already in out
   private boolean removedInside(
       IntVar y, int lo, int hi, IntervalDomain union, int position, EntryList out) {
-    for (int v = lo; v <= hi; v++) {
+    // the values y never had are not in the way
+    IntDomain root = trail.rootDomain(y);
+    for (int v = root.contains(lo) ? lo : root.nextValue(lo); v <= hi; v = root.nextValue(v)) {
       if (!union.contains(v) && !trail.excludedBefore(y, v, position, out)) {
         return false;
+      }
+      if (v >= root.max()) {
+        break;
       }
     }
     return true;

@@ -12213,4 +12213,27 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("y = 2.5;"), out[0] + out[1]);
     assertTrue(out[0].contains("z = -1.25;"), out[0] + out[1]);
   }
+
+  /**
+   * nvalue_reif (jacop_nvalue with int_eq_reif) on domains that span nearly all of JaCoP's range:
+   * the LCG explanation of Values stepped over the holes of a removed range one value at a time, so
+   * each explanation took a second and the 18 solutions about 15 s.
+   */
+  @Test
+  void nvalueExplanationsSkipTheHolesOfWideDomains() throws IOException {
+    String model =
+        """
+        var {-536870909,0,536870909}: x1 :: output_var;
+        var {-536870909,0,536870909}: x2 :: output_var;
+        var 1..2: n :: output_var;
+        var bool: b :: output_var;
+        var 0..2: t;
+        constraint jacop_nvalue(t, [x1,x2]);
+        constraint int_eq_reif(n, t, b);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "--lcg", "on", "-t", "5000");
+    assertTrue(out[0].strip().endsWith("=========="), out[0] + out[1]);
+    assertEquals(18, out[0].split("----------", -1).length - 1, out[0]);
+  }
 }
