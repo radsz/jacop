@@ -15113,4 +15113,37 @@ class SingleConstraintTest extends TestHelper {
           }
         });
   }
+
+  @Test
+  void amongVarCountsWideDomainsPerSegment() {
+    // AmongVar over var int: the counts were kept per value of the union of the y domains, arrays
+    // of 2^30 entries, and every value was visited at each call
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar x1 = new IntVar(store, "x1", 7, 7);
+          IntVar x2 = new IntVar(store, "x2", -536870909, 536870909);
+          IntVar y = new IntVar(store, "y", -536870909, 536870909);
+          IntVar n = new IntVar(store, "n", 0, 0);
+          store.impose(new AmongVar(new IntVar[] {x1, x2}, new IntVar[] {y}, n));
+          assertThat(store.consistency()).isTrue();
+          assertThat(y.domain.contains(7)).isFalse();
+          assertThat(y.getSize()).isEqualTo(1073741818);
+
+          Store wide = new Store();
+          IntVar[] x = new IntVar[3];
+          for (int i = 0; i < x.length; i++) {
+            x[i] = new IntVar(wide, "x" + i, -536870909, 536870909);
+          }
+          IntVar z = new IntVar(wide, "z", -536870909, 536870909);
+          IntVar m = new IntVar(wide, "m", 1, 2);
+          wide.impose(new AmongVar(x, new IntVar[] {z}, m));
+          assertThat(wide.consistency()).isTrue();
+          wide.impose(new XeqC(x[0], 3));
+          wide.impose(new XeqC(z, 3));
+          assertThat(wide.consistency()).isTrue();
+          assertThat(m.domain.contains(1)).isTrue();
+        });
+  }
 }

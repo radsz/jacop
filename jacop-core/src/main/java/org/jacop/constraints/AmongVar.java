@@ -36,6 +36,7 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -105,18 +106,10 @@ public class AmongVar extends Constraint
   private TimeStampInt ub0Ts;
   private TimeStampInt yGrounded;
 
-  // Scratch space of consistency, kept between calls so that the counting allocates nothing.
-  // lbOfValue and ubOfValue hold lb[v] and ub[v] at the rank of v among the values reserved for
-  // the call, valid where valueStamp is the stamp of the current call. The reserved values are the
-  // intervals reservedMin[h]..reservedMax[h], whose first value has rank reservedRank[h].
-  private int[] lbOfValue = new int[0];
-  private int[] ubOfValue = new int[0];
-  private int[] valueStamp = new int[0];
-  private int[] reservedMin = new int[0];
-  private int[] reservedMax = new int[0];
-  private int[] reservedRank = new int[0];
-  private int reservedIntervals;
-  private int callStamp;
+  // Scratch space of consistency: lb[v] and ub[v] of the values of ub(S) \ lb(S) of this call,
+  // recorded per segment of values that share them, as first value -> {last value, lb, ub}, so
+  // that a wide domain takes as much room as its segments
+  private final TreeMap<Integer, int[]> computed = new TreeMap<>();
   // per position of listOfX: how many values the x shares with ub(S) and has outside lb(S),
   // 0, 1 or 2 for two or more, and the value when there is exactly one
   private int[] ubShared;
@@ -611,7 +604,6 @@ public class AmongVar extends Constraint
     // pureUbs ubs usually equals to ubs \ lbs and is used upon calculating
     // the lbV and ubV hashtables
     IntervalDomain pureUbs = new IntervalDomain();
-    callStamp++;
 
     // Take the lbs domain computed on the previous level
     // it contain the Y values that will be or must be present in S domain
@@ -836,17 +828,18 @@ public class AmongVar extends Constraint
         lbVubV = (IntervalDomain) lbVubV.union(ub0);
       }
 
-      int lbMin = Integer.MAX_VALUE;
-      int ubMax = Integer.MIN_VALUE;
       if (firstTimeWhileLoop) {
         pureUbs = (IntervalDomain) ubSdom.subtract(lbSdom);
         // later rounds of this call only look at values of this first set
-        reserveValues(pureUbs);
+        computed.clear();
       } else {
         pureUbs = (IntervalDomain) pureUbs.intersect(ubSdom.subtract(lbSdom));
       }
 
       countSharedAndOutside(pureUbs, ubSdom, lbSdom, lb0, ub0);
+      // lb[v], ub[v] and the weight of v are the same for every value of a segment between these
+      // cuts, so a wide domain is counted per segment, not per value
+      int[] cuts = segmentCuts(lb0, ub0, firstTimeWhileLoop);
 
       Interval inv;
 
@@ -854,8 +847,10 @@ public class AmongVar extends Constraint
         inv = pureUbs.getInterval(h);
         // for each interval of UBS
         if (inv != null) {
-          // For each value of the interval
-          for (int v = inv.min(); v <= inv.max(); v++) {
+          // For each segment of the interval
+          int v = inv.min();
+          while (true) {
+            int segmentEnd = segmentEnd(cuts, v, inv.max());
             lbTmp = lb0;
             weight = 0;
             ubTmp = 0;
@@ -882,50 +877,47 @@ public class AmongVar extends Constraint
               }
             }
             if (DEBUG_ALL) {
-              log.debug("--- lb[{}] = {}", v, lbTmp);
+              log.debug("--- lb[{}..{}] = {}", v, segmentEnd, lbTmp);
+              log.debug("--- ub[{}..{}] = {}", v, segmentEnd, ubTmp);
             }
-            if (DEBUG_ALL) {
-              log.debug("--- ub[{}] = {}", v, ubTmp);
-            }
-            int index = valueIndex(v);
-            lbOfValue[index] = lbTmp;
-            ubOfValue[index] = ubTmp;
-            valueStamp[index] = callStamp;
-            if (ubTmp > ubMax) {
-              ubMax = ubTmp;
-            }
-
-            if (lbTmp < lbMin) {
-              lbMin = lbTmp;
-            }
+            record(v, segmentEnd, lbTmp, ubTmp);
 
             if (DEBUG_ALL && firstTimeWhileLoop) {
-              log.debug("--- weight[{}] = {}", v, weight);
+              log.debug("--- weight[{}..{}] = {}", v, segmentEnd, weight);
             }
 
-            if (firstTimeWhileLoop && weight != 0 && !lbVubV.contains(n.domain)) {
+            // each value of the segment adds the same shifted copies; past ub0 - lb0 + 1 values
+            // they add nothing more within [lb0, ub0]
+            long times = Math.min((long) segmentEnd - v + 1, (long) ub0 - lb0 + 1);
+            for (long t = 0;
+                t < times && firstTimeWhileLoop && weight != 0 && !lbVubV.contains(n.domain);
+                t++) {
               int max;
               int min;
-              lbTmp = lbTmp - lb0;
+              int lbShift = lbTmp - lb0;
 
               if (lbVubV.getSize() > 0) {
                 IntervalDomain snapshot = lbVubV;
                 for (int k = 0; k < snapshot.size; k++) {
                   Interval a = snapshot.getInterval(k);
                   max = Math.min(weight + a.max(), ub0);
-                  min = Math.max(lbTmp + a.min(), lb0);
+                  min = Math.max(lbShift + a.min(), lb0);
 
                   if (min <= max) {
                     lbVubV = (IntervalDomain) lbVubV.union(min, max);
                     if (DEBUG_ALL) {
-                      log.debug(" >>>> {} + [{}, {}] = [{}, {} ]", a, lbTmp, weight, min, max);
+                      log.debug(" >>>> {} + [{}, {}] = [{}, {} ]", a, lbShift, weight, min, max);
                     }
                   } else if (DEBUG_ALL) {
-                    log.debug(" >>>> {} + [{}, {}] = NOTHING", a, lbTmp, weight);
+                    log.debug(" >>>> {} + [{}, {}] = NOTHING", a, lbShift, weight);
                   }
                 }
               }
             }
+            if (segmentEnd == inv.max()) {
+              break;
+            }
+            v = segmentEnd + 1;
           }
         }
       }
@@ -949,92 +941,145 @@ public class AmongVar extends Constraint
         inv = pureUbs.getInterval(h);
         if (inv != null) {
 
-          for (int v = inv.min(); v <= inv.max(); v++) {
-            if (DEBUG_ALL) {
-              log.debug(">>>>>>>>>>>>>>>>>>>{}", v);
-            }
-            if (ubOfValue(v) < n.min()) {
-              if (DEBUG_ALL) {
-                log.debug("{} must be be present in S", v);
+          int a = inv.min();
+          while (true) {
+            int[] segment = computedSegment(a);
+            int b = Math.min(inv.max(), segment[0]);
+            int lbOfSegment = segment[1];
+            int ubOfSegment = segment[2];
+            if ((long) b - a + 1 > listOfY.length) {
+              // a segment of more values than there are y: all of them in S fails, and out of S
+              // they leave every y at once
+              if (ubOfSegment < n.min()) {
+                throw Store.failException;
               }
-              lbSdom = lbSdom.union(v);
-              recalculateLb0 = true;
+              if (lbOfSegment > n.max()) {
+                ubSdom = ubSdom.subtract(a, b);
+                recalculateUb0 = true;
 
-              int cardinalityV = 0;
-              int last = -1;
-              IntVar yLast;
-              for (int i = this.yGrounded.value(); i < this.listOfY.length; i++) {
-                y = this.listOfY[i];
+                for (int i = yGrounded.value(); i < listOfY.length; i++) {
+                  y = listOfY[i];
 
-                if (y.domain.contains(v)) {
-                  cardinalityV++;
-                  last = i;
+                  if (y.singleton()) {
+                    if (y.value() >= a && y.value() <= b) {
+                      throw Store.failException;
+                    }
+                  } else {
+                    y.domain.inComplement(store.level, y, a, b);
+                    if (y.singleton()) {
+                      if (futureDom.getSize() > 0) {
+                        futureDom = futureDom.subtract(y.value(), y.value());
+                      }
+                      lbSdom = lbSdom.union(y.value());
+                      recalculateLb0 = true;
+
+                      if (i != lastIndex) {
+                        variableQueueY.remove(i);
+                        IntVar tmp = listOfY[lastIndex];
+                        listOfY[lastIndex] = y;
+                        listOfY[i] = tmp;
+                        yIndex.put(y, lastIndex);
+                        variableQueueY.add(lastIndex);
+                        yIndex.put(tmp, i);
+                      }
+                      lastIndex++;
+                    }
+                  }
                 }
               }
+            } else {
+              for (int v = a; v <= b; v++) {
+                if (DEBUG_ALL) {
+                  log.debug(">>>>>>>>>>>>>>>>>>>{}", v);
+                }
+                if (ubOfSegment < n.min()) {
+                  if (DEBUG_ALL) {
+                    log.debug("{} must be be present in S", v);
+                  }
+                  lbSdom = lbSdom.union(v);
+                  recalculateLb0 = true;
 
-              if (cardinalityV == 1) {
-                yLast = this.listOfY[last];
-                if (!yLast.singleton()) {
-                  yLast = this.listOfY[last];
+                  int cardinalityV = 0;
+                  int last = -1;
+                  IntVar yLast;
+                  for (int i = this.yGrounded.value(); i < this.listOfY.length; i++) {
+                    y = this.listOfY[i];
+
+                    if (y.domain.contains(v)) {
+                      cardinalityV++;
+                      last = i;
+                    }
+                  }
+
+                  if (cardinalityV == 1) {
+                    yLast = this.listOfY[last];
+                    if (!yLast.singleton()) {
+                      yLast = this.listOfY[last];
+
+                      if (DEBUG_ALL) {
+                        log.debug("Only {} can cover {} so I ground it", yLast.id, v);
+                      }
+
+                      mustBeCoveredNow =
+                          (IntervalDomain) mustBeCoveredNow.union(yLast.domain.subtract(v, v));
+
+                      swapYtoFront(last, lastIndex);
+                      lastIndex++;
+
+                      yLast.domain.in(store.level, yLast, v, v);
+                    }
+                  } else {
+                    if (cardinalityV == 0) {
+                      throw Store.failException;
+                    }
+                    futureDom = futureDom.union(v);
+                  }
+                }
+
+                if (lbOfSegment > n.max()) {
+                  ubSdom = ubSdom.subtract(v, v);
+                  recalculateUb0 = true;
 
                   if (DEBUG_ALL) {
-                    log.debug("Only {} can cover {} so I ground it", yLast.id, v);
+                    log.debug("{} must be pruned out of all y", v);
                   }
 
-                  mustBeCoveredNow =
-                      (IntervalDomain) mustBeCoveredNow.union(yLast.domain.subtract(v, v));
+                  for (int i = yGrounded.value(); i < listOfY.length; i++) {
+                    y = listOfY[i];
 
-                  swapYtoFront(last, lastIndex);
-                  lastIndex++;
+                    if (y.singleton()) {
+                      if (y.value() == v) {
+                        throw Store.failException;
+                      }
+                    } else {
+                      y.domain.inComplement(store.level, y, v);
+                      if (y.singleton()) {
+                        if (futureDom.getSize() > 0) {
+                          futureDom = futureDom.subtract(y.value(), y.value());
+                        }
+                        lbSdom = lbSdom.union(y.value());
+                        recalculateLb0 = true;
 
-                  yLast.domain.in(store.level, yLast, v, v);
-                }
-              } else {
-                if (cardinalityV == 0) {
-                  throw Store.failException;
-                }
-                futureDom = futureDom.union(v);
-              }
-            }
-
-            if (lbOfValue(v) > n.max()) {
-              ubSdom = ubSdom.subtract(v, v);
-              recalculateUb0 = true;
-
-              if (DEBUG_ALL) {
-                log.debug("{} must be pruned out of all y", v);
-              }
-
-              for (int i = yGrounded.value(); i < listOfY.length; i++) {
-                y = listOfY[i];
-
-                if (y.singleton()) {
-                  if (y.value() == v) {
-                    throw Store.failException;
-                  }
-                } else {
-                  y.domain.inComplement(store.level, y, v);
-                  if (y.singleton()) {
-                    if (futureDom.getSize() > 0) {
-                      futureDom = futureDom.subtract(y.value(), y.value());
+                        if (i != lastIndex) {
+                          variableQueueY.remove(i);
+                          IntVar tmp = listOfY[lastIndex];
+                          listOfY[lastIndex] = y;
+                          listOfY[i] = tmp;
+                          yIndex.put(y, lastIndex);
+                          variableQueueY.add(lastIndex);
+                          yIndex.put(tmp, i);
+                        }
+                        lastIndex++;
+                      }
                     }
-                    lbSdom = lbSdom.union(y.value());
-                    recalculateLb0 = true;
-
-                    if (i != lastIndex) {
-                      variableQueueY.remove(i);
-                      IntVar tmp = listOfY[lastIndex];
-                      listOfY[lastIndex] = y;
-                      listOfY[i] = tmp;
-                      yIndex.put(y, lastIndex);
-                      variableQueueY.add(lastIndex);
-                      yIndex.put(tmp, i);
-                    }
-                    lastIndex++;
                   }
                 }
               }
             }
+            if (b == inv.max()) {
+              break;
+            }
+            a = b + 1;
           }
         }
       }
@@ -1135,50 +1180,6 @@ public class AmongVar extends Constraint
     }
   }
 
-  /** Makes the value arrays cover the values of pureUbs for this call. */
-  private void reserveValues(IntervalDomain pureUbs) {
-    if (pureUbs.isEmpty()) {
-      return;
-    }
-    int intervals = pureUbs.size;
-    if (intervals > reservedMin.length) {
-      reservedMin = new int[intervals];
-      reservedMax = new int[intervals];
-      reservedRank = new int[intervals];
-    }
-    int size = 0;
-    for (int h = 0; h < intervals; h++) {
-      Interval inv = pureUbs.getInterval(h);
-      reservedMin[h] = inv.min();
-      reservedMax[h] = inv.max();
-      reservedRank[h] = size;
-      size += inv.max() - inv.min() + 1;
-    }
-    reservedIntervals = intervals;
-    if (size > valueStamp.length) {
-      lbOfValue = new int[size];
-      ubOfValue = new int[size];
-      valueStamp = new int[size];
-    }
-  }
-
-  /** The rank of v among the reserved values, or -1 when v is not one of them. */
-  private int valueIndex(int v) {
-    int low = 0;
-    int high = reservedIntervals - 1;
-    while (low <= high) {
-      int mid = (low + high) >>> 1;
-      if (v < reservedMin[mid]) {
-        high = mid - 1;
-      } else if (v > reservedMax[mid]) {
-        low = mid + 1;
-      } else {
-        return reservedRank[mid] + v - reservedMin[mid];
-      }
-    }
-    return -1;
-  }
-
   /** Counts, for each x of this round, its values shared with ub(S) and outside lb(S). */
   private void countSharedAndOutside(
       IntDomain pureUbs, IntDomain ubSdom, IntDomain lbSdom, int lb0, int ub0) {
@@ -1203,21 +1204,91 @@ public class AmongVar extends Constraint
     return lbOutside[i] == 0 || (lbOutside[i] == 1 && lbOutsideValue[i] == v);
   }
 
-  private int lbOfValue(int v) {
-    checkValueComputed(v);
-    return lbOfValue[valueIndex(v)];
+  /** Records lb[v] and ub[v] of the values from..to, replacing what was recorded for them. */
+  private void record(int from, int to, int lb, int ub) {
+    Map.Entry<Integer, int[]> e;
+    while ((e = computed.floorEntry(to)) != null && e.getValue()[0] >= from) {
+      int low = e.getKey();
+      int[] old = e.getValue();
+      computed.remove(low);
+      if (low < from) {
+        computed.put(low, new int[] {from - 1, old[1], old[2]});
+      }
+      if (old[0] > to) {
+        computed.put(to + 1, new int[] {old[0], old[1], old[2]});
+      }
+    }
+    computed.put(from, new int[] {to, lb, ub});
   }
 
-  private int ubOfValue(int v) {
-    checkValueComputed(v);
-    return ubOfValue[valueIndex(v)];
-  }
-
-  private void checkValueComputed(int v) {
-    int index = valueIndex(v);
-    if (index < 0 || index >= valueStamp.length || valueStamp[index] != callStamp) {
+  /** The recorded segment {last value, lb, ub} that holds v. */
+  private int[] computedSegment(int v) {
+    Map.Entry<Integer, int[]> e = computed.floorEntry(v);
+    if (e == null || e.getValue()[0] < v) {
       throw new IllegalStateException("lb[" + v + "] and ub[" + v + "] were not computed");
     }
+    return e.getValue();
+  }
+
+  /**
+   * The sorted first values of the segments over which lb[v], ub[v] and, in the first round, the
+   * weight of v do not change: each single value that some x shares alone with ub(S) or has alone
+   * outside lb(S), and the bounds of the intervals of the x counted for the weight.
+   */
+  private int[] segmentCuts(int lb0, int ub0, boolean withWeight) {
+    int count = 0;
+    int[] cuts = new int[4 * ub0 + 4];
+    for (int i = 0; i < ub0; i++) {
+      if (ubShared[i] == 1) {
+        cuts = addCut(cuts, count, ubSharedValue[i]);
+        count += 2;
+      }
+      if (i >= lb0 && lbOutside[i] == 1) {
+        cuts = addCut(cuts, count, lbOutsideValue[i]);
+        count += 2;
+      }
+      if (withWeight && i >= lb0) {
+        IntDomain d = listOfX[i].domain;
+        for (int k = 0; k < d.noIntervals(); k++) {
+          cuts = addCut(cuts, count, d.leftElement(k));
+          cuts[count + 1] = d.rightElement(k) + 1;
+          count += 2;
+        }
+      }
+    }
+    cuts = Arrays.copyOf(cuts, count);
+    Arrays.sort(cuts);
+    return cuts;
+  }
+
+  /** Adds the cuts v and v + 1 at position count, growing the array when needed. */
+  private static int[] addCut(int[] cuts, int count, int v) {
+    int[] c = count + 2 > cuts.length ? Arrays.copyOf(cuts, 2 * cuts.length + 2) : cuts;
+    c[count] = v;
+    c[count + 1] = v + 1;
+    return c;
+  }
+
+  /** The last value of the segment that starts at v, at most max. */
+  private static int segmentEnd(int[] cuts, int v, int max) {
+    int k = Arrays.binarySearch(cuts, v + 1);
+    if (k < 0) {
+      k = -k - 1;
+    }
+    // cuts[k] is the first cut above v
+    return k < cuts.length && cuts[k] - 1 < max ? cuts[k] - 1 : max;
+  }
+
+  // a domain of more values is counted by domain operations instead of value by value
+  private static final int WIDE = 64;
+
+  /** The size of d, 0, 1 or 2 for two or more; with exactly one value it is stored in value[i]. */
+  private static int atMostTwo(IntDomain d, int[] value, int i) {
+    int size = d.getSize();
+    if (size == 1) {
+      value[i] = d.min();
+    }
+    return Math.min(size, 2);
   }
 
   /**
@@ -1230,6 +1301,9 @@ public class AmongVar extends Constraint
     }
     IntDomain small = d.getSize() <= s.getSize() ? d : s;
     IntDomain large = small == d ? s : d;
+    if (small.getSize() > WIDE) {
+      return atMostTwo(d.intersect(s), value, i);
+    }
     int count = 0;
     for (int w = small.min(); ; w = small.nextValue(w)) {
       if (large.contains(w)) {
@@ -1251,6 +1325,9 @@ public class AmongVar extends Constraint
   private static int countOutside(IntDomain d, IntDomain s, int[] value, int i) {
     if (d.getSize() > s.getSize() + 1) {
       return 2;
+    }
+    if (d.getSize() > WIDE) {
+      return atMostTwo(d.subtract(s), value, i);
     }
     int count = 0;
     for (int w = d.min(); ; w = d.nextValue(w)) {
