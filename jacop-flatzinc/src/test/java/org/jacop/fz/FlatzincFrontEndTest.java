@@ -12125,4 +12125,25 @@ class FlatzincFrontEndTest {
     out = run(model, "--format", "0");
     assertTrue(out[0].contains("y = 12.5;"), out[0] + out[1]);
   }
+
+  /**
+   * An array of bool variables whose value names bool parameters (a scalar or an element of a
+   * parameter array): the parameters were read as the integers 0 and 1, and output_array printed
+   * them as numbers, which is no bool in the solution.
+   */
+  @Test
+  void boolParametersInAnOutputArrayArePrintedAsBools() throws IOException {
+    String model =
+        """
+        bool: p = true;
+        array [1..2] of bool: q = [false, true];
+        var bool: x :: output_var;
+        array [1..4] of var bool: b :: output_array([0..1,1..2]) = [p, q[1], x, q[2]];
+        constraint bool_eq(x, false);
+        solve satisfy;
+        """;
+    String[] out = run(model);
+    assertTrue(
+        out[0].contains("b = array2d(0..1, 1..2, [true, false, false, true]);"), out[0] + out[1]);
+  }
 }
