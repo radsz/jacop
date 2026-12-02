@@ -12282,4 +12282,25 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("v = 7;"), out[0] + out[1]);
     assertTrue(millis < 3000, millis + " ms");
   }
+
+  /**
+   * A fixed input_order search over var int variables under LCG with a time limit: the taste of the
+   * search without learning listed every root value of each annotated variable, 2^30 ints for a var
+   * int, and ran out of memory, so a satisfiable model ended UNKNOWN.
+   */
+  @Test
+  void fixedTreeOrderKeepsTheDomainsNotTheirValues() throws IOException {
+    String model =
+        """
+        var -536870909..536870909: y :: output_var;
+        var int: a :: output_var;
+        var int: b :: output_var;
+        var int: c :: output_var;
+        var bool: p :: output_var;
+        constraint int_lin_eq([1,-1,-1,-1],[y,a,b,c],0);
+        solve :: int_search([p,y,a,b,c], input_order, indomain_min, complete) satisfy;
+        """;
+    String[] out = run(model, "--lcg", "on", "-t", "3000");
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+  }
 }
