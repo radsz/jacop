@@ -12085,4 +12085,26 @@ class FlatzincFrontEndTest {
     assertEquals(3, out[0].split("----------", -1).length - 1, out[0]);
     assertTrue(out[0].endsWith("==========\n"), out[0]);
   }
+
+  /**
+   * A variable declared without bounds and equal to a bounded one (var int: y = x): the reasoning
+   * on domains narrowed to JaCoP's range did not read the equality of the declaration, took y for
+   * cut off, and -a ended without "==========" and the minimisation of y without it too.
+   */
+  @Test
+  void aVariableWithoutBoundsEqualToABoundedOneEndsTheSearch() throws IOException {
+    String model =
+        """
+        var -5..5: x;
+        var int: y :: output_var = x;
+        var 1..1: z :: output_var;
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "--lcg", "off");
+    assertEquals(11, out[0].split("----------", -1).length - 1, out[0]);
+    assertTrue(out[0].endsWith("==========\n"), out[0]);
+    out = run(model.replace("solve satisfy", "solve minimize y"));
+    assertTrue(out[0].contains("y = -5;"), out[0]);
+    assertTrue(out[0].endsWith("==========\n"), out[0]);
+  }
 }
