@@ -166,6 +166,7 @@ import org.jacop.search.free.IndomainBoundImpact;
 import org.jacop.search.free.IndomainLastSolution;
 import org.jacop.search.free.LastConflict;
 import org.jacop.search.free.PickDom;
+import org.jacop.search.free.RestartNoGoods;
 import org.jacop.search.free.RoundRobinSelect;
 import org.jacop.search.free.SearchMonitor;
 import org.jacop.search.lns.AdaptiveLns;
@@ -3829,6 +3830,19 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               printSolution();
             }
           });
+    } else if (enumerate
+        && ENUM_CP_AFTER > 0
+        && (options.freeSearch() || fixedLabel != null)
+        && printedVariables().stream().noneMatch(SetVar.class::isInstance)) {
+      enumRecordedVars = enumeratedVariables().toArray(new IntVar[0]);
+      enumRecorded = new int[ENUM_CP_AFTER][];
+      enumRecordedCount = 0;
+      LcgSolver solver = lcg;
+      lcg.onSolution(
+          () -> {
+            printSolution();
+            recordEnumerated(solver);
+          });
     } else {
       lcg.onSolution(this::printSolution);
     }
@@ -4208,6 +4222,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       // learning, which runs in this frame, would keep the solver and its clauses
       slowCheck = null;
     }
+    if (enumHandOverDue && lcgStatus == CdclSolver.UNKNOWN && !tooLateForFreeSearch(lcg)) {
+      return enumerateWithoutLcg();
+    }
+    enumRecorded = null;
     if (fixedTasteDue && lcgStatus == CdclSolver.UNKNOWN && !tooLateForFreeSearch(lcg)) {
       return tasteFixedWithoutLearning(costVar);
     }
@@ -6062,6 +6080,106 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // its 3.5 million clauses next to it filled 6 GB
     postCollectedClauses();
     return executeFreeSearch(costVar) || numberSolutions > 0;
+  }
+
+  // -a and -n N of a satisfaction model: LCG gives way to search without learning after this many
+  // solutions when it made fewer than ENUM_CP_CONFLICTS conflicts a solution (0: never)
+  private static final int ENUM_CP_AFTER = Integer.getInteger("org.jacop.fz.lcgEnumCp", 1000);
+
+  private static final double ENUM_CP_CONFLICTS =
+      Double.parseDouble(System.getProperty("org.jacop.fz.lcgEnumCpConflicts", "1"));
+
+  // the values of the enumerated variables in the solutions LCG printed, until it decides whether
+  // to
+  // give way (null: it keeps the search)
+  private int[][] enumRecorded;
+  private IntVar[] enumRecordedVars;
+  private int enumRecordedCount;
+  private boolean enumHandOverDue;
+
+  /**
+   * Keeps the values of the enumerated variables of a solution LCG printed, and after {@link
+   * #ENUM_CP_AFTER} of them stops LCG when it found them with fewer than {@link #ENUM_CP_CONFLICTS}
+   * conflicts each ({@link #enumerateWithoutLcg}).
+   */
+  private void recordEnumerated(LcgSolver solver) {
+    if (enumRecorded == null) {
+      return;
+    }
+    int[] values = new int[enumRecordedVars.length];
+    for (int i = 0; i < values.length; i++) {
+      values[i] = enumRecordedVars[i].value();
+    }
+    if (enumRecordedCount == enumRecorded.length) {
+      // LCG goes on until it sees the stop: the solutions it prints meanwhile are kept too
+      enumRecorded = Arrays.copyOf(enumRecorded, 2 * enumRecordedCount);
+    }
+    enumRecorded[enumRecordedCount++] = values;
+    if (enumHandOverDue || enumRecordedCount < ENUM_CP_AFTER) {
+      return;
+    }
+    if (solver.sat().conflicts < ENUM_CP_CONFLICTS * enumRecordedCount) {
+      enumHandOverDue = true;
+      solver.sat().interrupt();
+    } else {
+      enumRecorded = null;
+    }
+  }
+
+  /**
+   * Goes on with the enumeration of the solutions of a satisfaction model (-a, -n N) without
+   * learning once LCG found the first ones with almost no conflicts. Each solution costs LCG a
+   * blocking clause and a descent that pushes the literals of the earlier solutions again, so on
+   * models with many solutions and few conflicts the search without learning prints them several
+   * times faster: on the 53 satisfaction instances of the wide set at 240 s, slow_convergence,
+   * monomatch and gcc-benchmark printed 5 to 8 times more solutions without learning, and a model
+   * with n solutions without conflicts took LCG time quadratic in n. The solutions LCG printed are
+   * nogoods of the search without learning (reduced nld-nogoods, Lecoutre et al. 2007), so none is
+   * printed twice.
+   *
+   * @return whether a solution was found
+   */
+  private boolean enumerateWithoutLcg() {
+    enumHandOverDue = false;
+    RestartNoGoods printed =
+        new RestartNoGoods(store, enumRecordedCount + 1, Math.max(1, enumRecordedVars.length));
+    if (options.getStatistics()) {
+      // the solutions LCG printed before search without learning enumerated the rest
+      IO.println("%%%mzn-stat: lcgEnumHandedOver=" + enumRecordedCount);
+    }
+    if (options.debug()) {
+      IO.println(
+          "%% LCG printed "
+              + enumRecordedCount
+              + " solutions with "
+              + lcg.sat().conflicts
+              + " conflicts; search without learning enumerates the rest");
+    }
+    slowLcg = SlowLcg.of(lcg);
+    lcg.release();
+    lcg = null;
+    postCollectedClauses();
+    for (int k = 0; k < enumRecordedCount; k++) {
+      printed.add(enumRecordedVars, enumRecorded[k], enumRecordedVars.length);
+    }
+    enumRecorded = null;
+    store.impose(printed);
+    try {
+      printed.reattach();
+    } catch (FailException _) {
+      // every solution was printed
+      lcgStatus = CdclSolver.UNSAT;
+      return true;
+    }
+    if (options.freeSearch()) {
+      return executeFreeSearch(null) || numberSolutions > 0;
+    }
+    if (restartCalculator != null) {
+      return executeRestartSearch(fixedLabel, fixedSelect, null, fixedSolveType)
+          || numberSolutions > 0;
+    }
+    return executeNonRestartSearch(fixedLabel, fixedSelect, null, fixedSolveType)
+        || numberSolutions > 0;
   }
 
   /** Keeps the best solution of an LCG solver as the hint of free search without learning. */
