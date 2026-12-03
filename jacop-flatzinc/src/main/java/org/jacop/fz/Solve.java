@@ -3053,7 +3053,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         return executeProgressionSearch(label, costVar, solveType);
       }
       if (cliqueSearch(costVar)) {
-        return executeCliqueSearch(label, costVar, solveType);
+        return executeCliqueSearch(label, select, costVar, solveType);
       }
       if (useLcg(costVar)) {
         fixedLabel = label;
@@ -3165,24 +3165,45 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * MCQ and MCS do, under the bound of {@link org.jacop.constraints.MaxCliqueBound}.
    */
   @SuppressWarnings("unchecked")
-  private boolean executeCliqueSearch(DepthFirstSearch<T> label, Var costVar, String type) {
+  private boolean executeCliqueSearch(
+      DepthFirstSearch<T> label, SelectChoicePoint<T> labelSelect, Var costVar, String type) {
     if (options.debug()) {
       IO.println("%% maximum clique search over " + dictionary.maxClique.x.length + " vertices");
     }
-    org.jacop.search.MaxCliqueSelect select =
+    org.jacop.search.MaxCliqueSelect clique =
         new org.jacop.search.MaxCliqueSelect(dictionary.maxClique);
+    // then the variables of the search it replaces, such as an output variable that no
+    // constraint touches, or a solution would print them unassigned
+    SelectChoicePoint<? extends Var> select =
+        cliqueLeavesOut(labelSelect) ? new SequenceSelect(List.of(clique, labelSelect)) : clique;
     if (!"false".equalsIgnoreCase(System.getProperty("org.jacop.fz.maxClique.greedy"))) {
       // the greedy clique is the incumbent of a run from the root: as the top decisions of the
       // tree, its vertices of large degree keep the search away from the hidden clique of brock
-      int[] clique = dictionary.maxClique.greedyClique();
-      select.firstDive(clique);
+      int[] greedy = dictionary.maxClique.greedyClique();
+      clique.firstDive(greedy);
       if (options.debug()) {
-        IO.println("%% greedy clique of " + clique.length + " vertices for the first run");
+        IO.println("%% greedy clique of " + greedy.length + " vertices for the first run");
       }
       restartCalculator = new org.jacop.search.restart.FirstRunCalculator(0);
       return executeRestartSearch(label, (SelectChoicePoint<T>) select, costVar, type);
     }
     return executeNonRestartSearch(label, (SelectChoicePoint<T>) select, costVar, type);
+  }
+
+  // whether the given search has a variable other than the vertices and the size of the clique
+  private boolean cliqueLeavesOut(SelectChoicePoint<T> labelSelect) {
+    if (labelSelect == null) {
+      return false;
+    }
+    Set<Var> vertices = Collections.newSetFromMap(new IdentityHashMap<>());
+    vertices.addAll(Arrays.asList(dictionary.maxClique.x));
+    vertices.add(dictionary.maxClique.sum);
+    for (Var v : labelSelect.getVariablesMapping().keySet()) {
+      if (!v.singleton() && !vertices.contains(v)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

@@ -12926,4 +12926,33 @@ class FlatzincFrontEndTest {
       assertTrue(out.contains("y = 0;"), out);
     }
   }
+
+  /**
+   * The search of maximum clique models branched only on the vertices, in place of the default
+   * search of the model, so an output variable that no constraint touches was printed unassigned.
+   */
+  @Test
+  void maximumCliqueSearchAssignsTheOtherOutputVariables() throws IOException {
+    StringBuilder m = new StringBuilder();
+    m.append("var 1..3: y :: output_var;\n");
+    m.append("var set of 1..2: s :: output_var;\n");
+    StringBuilder sum = new StringBuilder();
+    for (int i = 0; i < 10; i++) {
+      m.append("var 0..1: x").append(i).append(" :: output_var;\n");
+      sum.append(i > 0 ? "," : "").append("x").append(i);
+    }
+    m.append("var 0..10: z :: output_var :: is_defined_var;\n");
+    for (int i = 0; i < 10; i++) {
+      m.append("constraint int_lin_le([1,1],[x%d,x%d],1);\n".formatted(i, (i + 1) % 10));
+    }
+    m.append(
+        "constraint int_lin_eq([1,1,1,1,1,1,1,1,1,1,-1],[%s,z],0) :: defines_var(z);\n"
+            .formatted(sum));
+    m.append("solve maximize z;\n");
+    String out = run(m.toString(), "-debug")[0];
+    assertTrue(out.contains("maximum clique search"), out);
+    assertTrue(out.contains("z = 5;"), out);
+    assertTrue(out.matches("(?s).*\\ny = [123];.*"), out);
+    assertTrue(out.matches("(?s).*\\ns = (\\{\\}|1|2|1\\.\\.2);.*"), out);
+  }
 }
