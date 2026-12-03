@@ -12729,4 +12729,39 @@ class FlatzincFrontEndTest {
     long extra = allocated[2] - allocated[1];
     assertTrue(extra < 20_000_000L, extra + " bytes more with common subexpressions");
   }
+
+  /**
+   * The memory kept back to print the answer after an out of memory error was a fixed 8 MB, taken
+   * at the start of every run: under -Xmx10m a one-variable model ended with an uncaught
+   * OutOfMemoryError and no answer, and under -Xmx12m it printed the out of memory message and
+   * UNKNOWN. The reserve is a share of the heap, and a run without room for it goes without.
+   */
+  @Test
+  void aSmallHeapStillSolvesASmallModel() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("small.fzn");
+    Files.writeString(fzn, "var 1..3: x :: output_var;\nsolve satisfy;\n");
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    for (String heap : new String[] {"-Xmx10m", "-Xmx12m"}) {
+      ProcessBuilder pb =
+          new ProcessBuilder(
+              java.toString(),
+              heap,
+              "-XX:+UseSerialGC",
+              "-cp",
+              System.getProperty("java.class.path"),
+              "org.jacop.fz.Fz2jacop",
+              fzn.toString());
+      pb.redirectErrorStream(true);
+      Process p = pb.start();
+      String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+      if (!ended) {
+        p.destroyForcibly();
+      }
+      assertTrue(ended, heap + " " + out);
+      assertTrue(out.contains("x = 1;\n----------\n"), heap + " " + out);
+      assertFalse(out.contains("Out of memory"), heap + " " + out);
+      assertEquals(0, p.exitValue(), heap + " " + out);
+    }
+  }
 }
