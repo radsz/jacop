@@ -145,7 +145,9 @@ public class XexpYeqZ extends AbstractXopYeqZ implements Copyable<XexpYeqZ>, Exp
       IntDomain yDom = new IntervalDomain();
       propagateSupportedValues(xDom, yDom, zDom);
 
-      z.domain.in(store.level, z, zDom);
+      // under lazy clause generation a large z takes only the bounds of the powers: every value
+      // removed between them would be an atom of its own (millions for z in -6^11..6^12)
+      AtomicTrail.in(store, z, zDom);
       x.domain.in(store.level, x, xDom);
       y.domain.in(store.level, y, yDom);
 
@@ -234,7 +236,7 @@ public class XexpYeqZ extends AbstractXopYeqZ implements Copyable<XexpYeqZ>, Exp
         int p = (int) DivModPowBounds.power(e.nextElement(), n);
         zDom.unionAdapt(p, p);
       }
-      z.domain.in(store.level, z, zDom);
+      AtomicTrail.in(store, z, zDom);
     }
   }
 
