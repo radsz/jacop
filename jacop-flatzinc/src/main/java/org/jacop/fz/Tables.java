@@ -682,27 +682,48 @@ public class Tables {
    * @return true if it is shown harmless
    */
   boolean clampsHarmless(IntVar objective, long low, long high) {
-    IntVar loadedObjective = objective;
-    if (objective != null && loadedVariables != null) {
-      loadedObjective = loadedVariables.get(objective);
-      if (loadedObjective == null) {
+    if (clampedBounds == null) {
+      return false;
+    }
+    if (objective == null || loadedVariables == null) {
+      return clampedBounds.harmless(objective, low, high);
+    }
+    // presolve may make one variable of the copy stand for several of the loaded model, equal
+    // only in the narrowed model (z = x + y with y fixed by the narrowing): each may be the
+    // objective, so the narrowing must be harmless for all of them
+    List<IntVar> loadedObjectives = loadedVariables.get(objective);
+    if (loadedObjectives == null) {
+      return false;
+    }
+    for (IntVar loadedObjective : loadedObjectives) {
+      if (!clampedBounds.harmless(loadedObjective, low, high)) {
         return false;
       }
     }
-    return clampedBounds != null && clampedBounds.harmless(loadedObjective, low, high);
+    return true;
   }
 
-  // the variable of the loaded model a variable of this copy (mapTo) stands for
-  private IntVar loaded(IntVar v) {
+  // the variables of the loaded model a variable of this copy (mapTo) stands for
+  private List<IntVar> loaded(IntVar v) {
     if (loadedVariables == null) {
-      return v;
+      return List.of(v);
     }
-    IntVar w = loadedVariables.get(v);
-    return w != null ? w : v;
+    List<IntVar> w = loadedVariables.get(v);
+    return w != null ? w : List.of(v);
   }
 
   // for a copy made by mapTo after presolve: the variables of the loaded model, by their copies
-  private IdentityHashMap<IntVar, IntVar> loadedVariables;
+  private IdentityHashMap<IntVar, List<IntVar>> loadedVariables;
+
+  // notes that the copy c of a variable stands for the variables of the loaded model in w
+  private void addLoaded(IntVar c, List<IntVar> w) {
+    List<IntVar> list = loadedVariables.computeIfAbsent(c, _ -> new ArrayList<>());
+    for (IntVar v : w) {
+      if (!list.contains(v)) {
+        list.add(v);
+      }
+    }
+  }
 
   /**
    * Tells whether the rows of the model keep every narrowed domain within JaCoP's range, so that an
@@ -1091,11 +1112,11 @@ public class Tables {
     t.clampedBounds = clampedBounds;
     if (clampedBounds != null) {
       t.loadedVariables = new IdentityHashMap<>();
-      variableTable.forEach((k, v) -> t.loadedVariables.put(map.get(v), loaded(v)));
+      variableTable.forEach((k, v) -> t.addLoaded(map.get(v), loaded(v)));
       aliasTable.forEach(
           (k, v) -> {
-            t.loadedVariables.put(map.get(k), loaded(k));
-            t.loadedVariables.put(map.get(v), loaded(v));
+            t.addLoaded(map.get(k), loaded(k));
+            t.addLoaded(map.get(v), loaded(v));
           });
     }
     t.numberBoolVariables = numberBoolVariables;

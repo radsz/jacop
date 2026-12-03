@@ -12425,4 +12425,27 @@ class FlatzincFrontEndTest {
       assertTrue(out[0].contains("=====UNSATISFIABLE====="), count + "\n" + out[0] + out[1]);
     }
   }
+
+  /**
+   * The narrowing of z1 to JaCoP's range fixes x0 to 0, so presolve makes the objective z0 = x0 +
+   * x1 and x1 one variable. The check that the narrowing cut no better solution was asked about x1,
+   * the last of the two, instead of the objective, and claimed the optimum 5 while x0 = 2 gives 7.
+   */
+  @Test
+  void presolveMergingTheObjectiveKeepsTheClampCheckOnTheObjective() throws IOException {
+    String model =
+        """
+        var {-1,0,2}: x0 :: output_var;
+        var 4..5: x1 :: output_var;
+        var 3..7: z0 :: output_var :: is_defined_var;
+        var -945474048..2122683392: z1 :: var_is_introduced :: is_defined_var;
+        constraint int_plus(x0,x1,z0) :: defines_var(z0);
+        constraint int_lin_eq([1048576,1000000000,16777216,-1],[x1,x0,z0,z1],0) :: defines_var(z1);
+        constraint int_ne(z0,6);
+        solve maximize z0;
+        """;
+    String[] out = run(model, "--presolve", "on", "-t", "10000");
+    assertTrue(out[0].contains("z0 = 5;"), out[0] + out[1]);
+    assertFalse(out[0].contains("=========="), out[0] + out[1]);
+  }
 }
