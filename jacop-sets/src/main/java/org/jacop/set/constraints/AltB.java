@@ -82,8 +82,9 @@ public class AltB extends AbstractAleqB implements Copyable<AltB> {
     if (a == b) {
       throw Store.failException;
     }
-    // b is larger than some set, so it is not empty
-    b.domain.inCardinality(store.level, b, 1, IntDomain.MAX_INT);
+    // b is larger than some set, so it is not empty (a constant set may hold more than MAX_INT
+    // elements)
+    b.domain.inCardinality(store.level, b, 1, Integer.MAX_VALUE);
     propagateOrder(store, true);
   }
 

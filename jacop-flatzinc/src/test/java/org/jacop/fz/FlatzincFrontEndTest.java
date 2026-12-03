@@ -12574,4 +12574,21 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("=========="), out[0] + out[1]);
     assertEquals(7, out[0].split("----------", -1).length - 1, out[0] + out[1]);
   }
+
+  /**
+   * set_lt required the second set to have between 1 and MAX_INT elements, so a constant set of
+   * more than 536870909 elements made the model unsatisfiable; s = {} is before it.
+   */
+  @Test
+  void setLtBeforeAConstantSetOfMoreThanMaxIntElements() throws IOException {
+    String model =
+        """
+        var set of 1..3: s :: output_var;
+        constraint set_lt(s, -500000000..500000000);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertTrue(out[0].contains("s = {};"), out[0] + out[1]);
+    assertEquals(1, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
 }
