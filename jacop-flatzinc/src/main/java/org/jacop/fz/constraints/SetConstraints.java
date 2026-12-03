@@ -37,6 +37,7 @@ import org.jacop.constraints.Reified;
 import org.jacop.constraints.XeqY;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.fz.ASTScalarFlatExpr;
 import org.jacop.fz.FzConsole;
@@ -58,7 +59,6 @@ import org.jacop.set.constraints.PartitionSet;
 import org.jacop.set.constraints.SumWeightedSet;
 import org.jacop.set.constraints.XinA;
 import org.jacop.set.core.BoundSetDomain;
-import org.jacop.set.core.SetDomain;
 import org.jacop.set.core.SetVar;
 
 /**
@@ -270,8 +270,9 @@ class SetConstraints implements ParserTreeConstants {
     SetVar v2 = support.getSetVariable(node, 1);
     SetVar v3 = support.getSetVariable(node, 2);
 
-    SetVar t1 = new SetVar(store, new BoundSetDomain(SetDomain.MIN_ELEMENT, SetDomain.MAX_ELEMENT));
-    SetVar t2 = new SetVar(store, new BoundSetDomain(SetDomain.MIN_ELEMENT, SetDomain.MAX_ELEMENT));
+    // v1 \ v2 and v2 \ v1 may hold elements of a constant set beyond JaCoP's range
+    SetVar t1 = new SetVar(store, new BoundSetDomain(new IntervalDomain(), v1.domain.lub()));
+    SetVar t2 = new SetVar(store, new BoundSetDomain(new IntervalDomain(), v2.domain.lub()));
 
     support.pose(new AdiffBeqC(v1, v2, t1));
 

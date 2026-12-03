@@ -12610,4 +12610,22 @@ class FlatzincFrontEndTest {
     assertEquals(1, out[0].split("r = true;", -1).length - 1, out[0] + out[1]);
     assertTrue(out[0].contains("r = true;\ns = {};"), out[0] + out[1]);
   }
+
+  /**
+   * set_symdiff went through two auxiliary sets over JaCoP's range, which could not hold the
+   * element -600000000 of a constant: {-600000000, 1} symdiff s = {-600000000, 2} was unsatisfiable
+   * although s = {1, 2} solves it.
+   */
+  @Test
+  void setSymdiffKeepsElementsOfConstantsBeyondJacopsRange() throws IOException {
+    String model =
+        """
+        var set of 1..3: s :: output_var;
+        constraint set_symdiff({-600000000, 1}, s, {-600000000, 2});
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertTrue(out[0].contains("s = 1..2;"), out[0] + out[1]);
+    assertEquals(1, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
 }
