@@ -12556,4 +12556,22 @@ class FlatzincFrontEndTest {
     assertFalse(out[0].contains("UNSATISFIABLE"), out[0] + out[1]);
     assertEquals(3, out[0].split("----------", -1).length - 1, out[0] + out[1]);
   }
+
+  /**
+   * set_le read every element of both sets: the constant set -1100000000..1100000000 asked for
+   * arrays of more than 2^31 elements and the run ran out of memory. A wide order now only compares
+   * the smallest first set with the largest second one, which still rejects t = {}.
+   */
+  @Test
+  void setLeOverAWideConstantSetDoesNotReadEveryElement() throws IOException {
+    String model =
+        """
+        var set of 1..3: t :: output_var;
+        constraint set_le(-1100000000..1100000000, t);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertTrue(out[0].contains("=========="), out[0] + out[1]);
+    assertEquals(7, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
 }

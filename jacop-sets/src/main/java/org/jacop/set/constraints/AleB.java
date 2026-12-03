@@ -35,7 +35,6 @@ import org.jacop.api.Copyable;
 import org.jacop.api.VarMap;
 import org.jacop.core.IntDomain;
 import org.jacop.core.Store;
-import org.jacop.core.ValueEnumeration;
 import org.jacop.set.core.SetVar;
 
 /**
@@ -87,31 +86,7 @@ public class AleB extends AbstractAleqB implements Copyable<AleB> {
 
   @Override
   boolean setLexCompare(IntDomain x, IntDomain y) {
-
-    if (x.getSize() == 0 && y.getSize() >= 0) {
-      return true;
-    }
-
-    ValueEnumeration xe = x.valueEnumeration();
-    ValueEnumeration ye = y.valueEnumeration();
-
-    boolean le = false;
-
-    while (xe.hasMoreElements() && ye.hasMoreElements()) {
-      int xv = xe.nextElement();
-      int yv = ye.nextElement();
-
-      if (xv < yv) {
-        return true;
-      } else if (xv > yv) {
-        return false;
-      }
-    }
-    if (!xe.hasMoreElements()) {
-      return true;
-    }
-
-    return le;
+    return compareLex(x, y) <= 0;
   }
 
   @Override
