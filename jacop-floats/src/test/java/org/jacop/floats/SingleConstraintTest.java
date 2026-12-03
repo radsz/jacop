@@ -1303,4 +1303,34 @@ class SingleConstraintTest {
     assertThat(store.consistency()).isTrue();
     assertThat(v[2].min()).isEqualTo(-max);
   }
+
+  /**
+   * ExpPeqR threw InternalException("Floating-point overflow") when p reached ln(MAX_VALUE), about
+   * 709.78: exp of the step above the bound overflows. exp(p) = q with p in 5..1e20 and q in
+   * 148.4..MAX_VALUE has the solution p = 5; so has ln(p) = q with p up to MAX_VALUE.
+   */
+  @Test
+  void expAndLnNearTheLargestDoubleDoNotThrow() {
+    Store store = new Store();
+    FloatVar p = new FloatVar(store, "p", 5, 1e20);
+    FloatVar q = new FloatVar(store, "q", 148.41315910257657, Double.MAX_VALUE);
+    store.impose(new ExpPeqR(p, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(p.min()).isLessThanOrEqualTo(5.0);
+    assertThat(p.max()).isGreaterThanOrEqualTo(709.78);
+    assertThat(q.max()).isEqualTo(Double.MAX_VALUE);
+
+    store = new Store();
+    p = new FloatVar(store, "p", 5.824225568757864, Double.MAX_VALUE);
+    q = new FloatVar(store, "q", -Double.MAX_VALUE, 5.84567353846094E270);
+    store.impose(new LnPeqR(p, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(p.max()).isEqualTo(Double.MAX_VALUE);
+
+    store = new Store();
+    p = new FloatVar(store, "p", 710, 720);
+    q = new FloatVar(store, "q", 0, Double.MAX_VALUE);
+    store.impose(new ExpPeqR(p, q));
+    assertThat(store.consistency()).isFalse();
+  }
 }
