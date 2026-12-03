@@ -12679,4 +12679,54 @@ class FlatzincFrontEndTest {
     String[] out = run(model, "-a", "-t", "10000");
     assertTrue(out[0].contains("t = 7;\n----------\n=========="), out[0] + out[1]);
   }
+
+  /**
+   * Common subexpression elimination keyed each element constraint by the tokens of its whole
+   * array, so n elements over one table of m entries made n * m tokens and kept them in the keys of
+   * a round: with n = m = 8000 and -p 2 the two threads filled a 2 GB heap and the run ended 14 s
+   * after its time-out. Each distinct array is now one token.
+   */
+  @Test
+  void commonSubexpressionsKeyAnElementTableOnce() throws IOException, ParseException {
+    int n = 2000;
+    StringBuilder model = new StringBuilder("array [1.." + n + "] of int: c = [");
+    for (int i = 0; i < n; i++) {
+      model.append(i == 0 ? "" : ",").append((i * 7919) % 2001 - 1000);
+    }
+    model.append("];\n");
+    for (int i = 0; i < n; i++) {
+      model.append("var 1..").append(n).append(": y").append(i).append(";\n");
+      model.append("var -1000..1000: z").append(i).append(";\n");
+    }
+    for (int i = 0; i < n; i++) {
+      model.append("constraint array_int_element(y").append(i).append(", c, z").append(i);
+      model.append(");\n");
+    }
+    model.append("solve satisfy;\n");
+    Path fzn = tmp.resolve("cseelements.fzn");
+    Files.writeString(fzn, model, StandardCharsets.UTF_8);
+    com.sun.management.ThreadMXBean bean =
+        (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+    // a first run loads and compiles the classes, then a run without and one with the elimination
+    long[] allocated = new long[3];
+    String old = System.getProperty("org.jacop.fz.cse");
+    try {
+      for (int cse = 0; cse < 3; cse++) {
+        System.setProperty("org.jacop.fz.cse", cse == 1 ? "false" : "true");
+        long before = bean.getCurrentThreadAllocatedBytes();
+        String out = runInThisJvm(new Options(new String[] {"-t", "60000", fzn.toString()}), fzn);
+        allocated[cse] = bean.getCurrentThreadAllocatedBytes() - before;
+        assertTrue(out.contains("----------"), out);
+      }
+    } finally {
+      if (old == null) {
+        System.clearProperty("org.jacop.fz.cse");
+      } else {
+        System.setProperty("org.jacop.fz.cse", old);
+      }
+    }
+    // the tokens of every array were 2000 * 2000 boxed values and references, about 70 MB
+    long extra = allocated[2] - allocated[1];
+    assertTrue(extra < 20_000_000L, extra + " bytes more with common subexpressions");
+  }
 }
