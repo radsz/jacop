@@ -76,7 +76,20 @@ public class RootBnode extends Bnode {
 
   @Override
   void propagateAndPrune(BinaryNode from) {
-    propagateAndPrune();
+    if (propagateForRoot()) {
+      prune();
+      propagateForRoot();
+    } else if (from != null
+        && (min() == Double.NEGATIVE_INFINITY || max() == Double.POSITIVE_INFINITY)) {
+      // a weighted sum beyond the largest double keeps the bounds of the root infinite, so they do
+      // not change when a child narrows; the other child is still narrowed by the relation
+      BinaryNode other = from == left ? right : left;
+      double[] pruned = computePrunedMinMax(min(), max());
+      if (pruneNode(pruned[0], pruned[1], other, from)) {
+        other.prune();
+        propagateAndPrune();
+      }
+    }
   }
 
   @Override
@@ -180,13 +193,13 @@ public class RootBnode extends Bnode {
       case Linear.EQ:
         return new double[] {val, val};
       case Linear.LT:
-        return new double[] {min, FloatDomain.previous(val)};
+        return new double[] {min, stepDown(val)};
       case Linear.LE:
         return new double[] {min, val};
       case Linear.NE:
         return computePrunedMinMaxNe(min, max);
       case Linear.GT:
-        return new double[] {FloatDomain.next(val), max};
+        return new double[] {stepUp(val), max};
       case Linear.GE:
         return new double[] {val, max};
       default:
@@ -198,19 +211,36 @@ public class RootBnode extends Bnode {
     if (val >= min && val <= max) {
       if (min == val) {
         if (FloatDomain.next(min) <= max) {
-          min = FloatDomain.next(min);
+          min = stepUp(min);
         } else {
           throw Store.failException;
         }
       } else if (max == val) {
         if (FloatDomain.previous(max) >= min) {
-          max = FloatDomain.previous(max);
+          max = stepDown(max);
         } else {
           throw Store.failException;
         }
       }
     }
     return new double[] {min, max};
+  }
+
+  /**
+   * The next double above a bound of the weighted sum, or the bound itself when that is infinite:
+   * the exact sum of finite terms may exceed the largest double, so sum {@literal >} MAX_VALUE does
+   * not make the sum infinite and an infinite lower bound would prune all children to their
+   * maximum.
+   */
+  private static double stepUp(double d) {
+    double next = FloatDomain.next(d);
+    return next == Double.POSITIVE_INFINITY ? d : next;
+  }
+
+  /** The previous double below a bound of the weighted sum, or the bound itself (see stepUp). */
+  private static double stepDown(double d) {
+    double previous = FloatDomain.previous(d);
+    return previous == Double.NEGATIVE_INFINITY ? d : previous;
   }
 
   /**

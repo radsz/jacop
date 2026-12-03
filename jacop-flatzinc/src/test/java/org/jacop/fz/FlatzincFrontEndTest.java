@@ -12815,4 +12815,22 @@ class FlatzincFrontEndTest {
     assertEquals(2, out.split("----------", -1).length - 1, out);
     assertTrue(out.contains("=========="), out);
   }
+
+  /**
+   * A float row whose weighted sum may pass the largest double threw an ArithmeticException when
+   * posted, and the run ended with an overflow note and no status although x = y = 0 is a solution.
+   */
+  @Test
+  void floatRowWhoseSumPassesTheLargestDoubleIsSolved() throws IOException {
+    String out =
+        run(
+            """
+            var -1e300..1e300: x :: output_var;
+            var -1e300..1e300: y :: output_var;
+            constraint float_lin_eq([1e200,1.0],[x,y],0.0);
+            solve satisfy;
+            """)[
+            0];
+    assertTrue(out.contains("----------"), out);
+  }
 }

@@ -1350,4 +1350,60 @@ class SingleConstraintTest {
     assertThat(store.consistency()).isTrue();
     assertThat(y.max()).isGreaterThanOrEqualTo(1e-30);
   }
+
+  /**
+   * A float row whose weighted sum may pass the largest double threw an ArithmeticException when
+   * posted, so float_lin_eq([1e200, 1.0], [x, y], 0.0) ended without a status although x = y = 0 is
+   * a solution. Posting it needs the row to stay sound beyond MAX_VALUE: a strict bound one step
+   * above MAX_VALUE is infinite, which pruned the other terms to their maximum, and a term beyond
+   * MAX_VALUE is only bounded by it, so the relation is checked on the exact sum as well.
+   */
+  @Test
+  void floatRowWhoseSumPassesTheLargestDouble() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -1e150, 1e150);
+    FloatVar y = new FloatVar(store, "y", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {1e200, 1}, "==", 0));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isLessThan(1.1e-50);
+    store.setLevel(1);
+    x.domain.in(1, x, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isLessThanOrEqualTo(0.0);
+    assertThat(y.max()).isGreaterThanOrEqualTo(0.0);
+
+    // a term beyond MAX_VALUE still lets the other terms be pruned by the relation
+    store = new Store();
+    x = new FloatVar(store, "x", -1e150, 1e150);
+    y = new FloatVar(store, "y", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {-1, -1e180}, "<=", -1e301));
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isGreaterThan(9e120);
+
+    // x - y > MAX_VALUE holds for x = 2.87e307 and y = -1.7976931348623155e308
+    store = new Store();
+    x = new FloatVar(store, "x", -14.662553287454251, Double.MAX_VALUE);
+    y = new FloatVar(store, "y", -Double.MAX_VALUE, -1.7976931348623155e308);
+    store.impose(
+        new Not(
+            new LinearFloat(new FloatVar[] {x, y}, new double[] {1, -1}, "<=", Double.MAX_VALUE)));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(2.8660579142722413e307);
+
+    // 1e301 x + 8.45e270 y is about -1e451 for x = -1e150 and y = 2.13e37, not -4.29e301
+    store = new Store();
+    x = new FloatVar(store, "x", -1e150, 10);
+    y = new FloatVar(store, "y", -1.2676506002282294e30, 1e100);
+    store.impose(
+        new LinearFloat(
+            new FloatVar[] {y, x},
+            new double[] {8.452712498170644e270, 1.0715086071862673e301},
+            "==",
+            -4.2860344287450693e301));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    x.domain.in(1, x, -1e150, -1e150);
+    y.domain.in(1, y, 2.1267642861956253e37, 2.1267642861956253e37);
+    assertThat(store.consistency()).isFalse();
+  }
 }

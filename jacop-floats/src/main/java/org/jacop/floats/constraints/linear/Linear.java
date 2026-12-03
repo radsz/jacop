@@ -141,6 +141,12 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
   Btree linearTree;
 
   /**
+   * Whether the weighted sum or its parts may reach the largest double over the domains at
+   * construction; the bounds of the tree are then checked exactly as well.
+   */
+  private boolean mayOverflow;
+
+  /**
    * Constructs a Linear constraint with a constant sum.
    *
    * @param store current store
@@ -282,7 +288,13 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
 
     setScope(this.list);
 
-    checkForOverflow();
+    double magnitude = Math.abs(this.sum);
+    for (int i = 0; i < this.list.length; i++) {
+      magnitude +=
+          Math.abs(this.weights[i])
+              * Math.max(Math.abs(this.list[i].min()), Math.abs(this.list[i].max()));
+    }
+    mayOverflow = !(magnitude < 0x1.0p1020);
   }
 
   private Map<FloatVar, Double> buildParametersMap(FloatVar[] list, double[] weights) {
@@ -410,6 +422,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
 
     resyncWhenReified();
     pruneRelation();
+    checkExactlyWhenOverflowing(relationType);
 
     checkStrictRelationWhenGround(relationType);
 
@@ -426,6 +439,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
 
     resyncWhenReified();
     pruneRelation();
+    checkExactlyWhenOverflowing(NEG_REL[relationType]);
 
     checkStrictRelationWhenGround(NEG_REL[relationType]);
 
@@ -467,6 +481,57 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     if (!holds) {
       throw Store.failException;
     }
+  }
+
+  /**
+   * Fails when the relation is violated on the exact bounds of the weighted sum, for a constraint
+   * whose sum may leave the range of doubles. A product or partial sum beyond the largest double is
+   * bounded by plus or minus MAX_VALUE or infinity on that side, so the tree cannot refute a box
+   * whose exact sum lies far beyond it: 1e301 x + 8e270 y == -4e301 accepted x = -1e150, y = 2e37
+   * although the sum is about -1e451.
+   *
+   * @param rel the relation that must hold.
+   */
+  private void checkExactlyWhenOverflowing(byte rel) {
+    if (mayOverflow && exactlyEntailed(NEG_REL[rel])) {
+      throw Store.failException;
+    }
+  }
+
+  /**
+   * Whether the relation holds on the exact bounds of the weighted sum over the domains.
+   *
+   * @param rel the relation.
+   * @return whether it holds for all values in the domains; false when a bound is not finite.
+   */
+  private boolean exactlyEntailed(byte rel) {
+
+    BigDecimal lb = BigDecimal.ZERO;
+    BigDecimal ub = BigDecimal.ZERO;
+    for (int i = 0; i < list.length; i++) {
+      double min = list[i].min();
+      double max = list[i].max();
+      if (!Double.isFinite(min) || !Double.isFinite(max)) {
+        return false;
+      }
+      BigDecimal w = exactValue(weights[i]);
+      BigDecimal a = exactValue(min).multiply(w);
+      BigDecimal b = exactValue(max).multiply(w);
+      boolean ordered = a.compareTo(b) <= 0;
+      lb = lb.add(ordered ? a : b);
+      ub = ub.add(ordered ? b : a);
+    }
+    BigDecimal value = exactValue(sum);
+    int lbCmp = lb.compareTo(value);
+    int ubCmp = ub.compareTo(value);
+    return switch (rel) {
+      case EQ -> lbCmp == 0 && ubCmp == 0;
+      case LT -> ubCmp < 0;
+      case LE -> ubCmp <= 0;
+      case GT -> lbCmp > 0;
+      case GE -> lbCmp >= 0;
+      default -> lbCmp > 0 || ubCmp < 0;
+    };
   }
 
   /**
@@ -642,6 +707,9 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
    */
   private boolean entailed(byte rel) {
 
+    if (mayOverflow) {
+      return exactlyEntailed(rel);
+    }
     double lb = 0;
     double ub = 0;
     for (int i = 0; i < list.length; i++) {
@@ -694,31 +762,6 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     }
 
     return false;
-  }
-
-  void checkForOverflow() {
-
-    double sumMin = 0;
-    double sumMax = 0;
-    for (int i = 0; i < list.length; i++) {
-      double n1 = list[i].min() * weights[i];
-      double n2 = list[i].max() * weights[i];
-      if (Double.isInfinite(n1) || Double.isInfinite(n2)) {
-        throw new ArithmeticException("Overflow occurred in floating point operations");
-      }
-
-      if (n1 <= n2) {
-        sumMin += n1;
-        sumMax += n2;
-      } else {
-        sumMin += n2;
-        sumMax += n1;
-      }
-
-      if (Double.isInfinite(sumMin) || Double.isInfinite(sumMax)) {
-        throw new ArithmeticException("Overflow occurred in floating point operations");
-      }
-    }
   }
 
   /**
