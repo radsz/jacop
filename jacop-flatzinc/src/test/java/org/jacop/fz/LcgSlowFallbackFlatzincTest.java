@@ -1055,6 +1055,43 @@ class LcgSlowFallbackFlatzincTest {
     assertEquals(counts.get(0), counts.get(1));
   }
 
+  /**
+   * Under the virtual clock the bound of the objective's blocks (ObjectiveBlockBound) gave its
+   * blocks a share of the time limit on the wall clock: under load the first block's solver took
+   * the whole budget and the second was left out, so that one run in five of a 60-variable MaxSAT
+   * model at -t 2000 started from the bound 0 instead of 6 and searched differently. A wall-clock
+   * budget of a millisecond, which the first block always overruns, must not change the bound.
+   */
+  @Test
+  void virtualClockBlockBoundIgnoresTheWallClock() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("blocks.fzn");
+    Files.writeString(fzn, randomMaxSat(60, 150, 5), StandardCharsets.UTF_8);
+    List<String> bounds = new ArrayList<>();
+    for (String ms : List.of("5000", "1")) {
+      String out =
+          runInJvm(
+              List.of(
+                  "-Djacop.virtualClock=true",
+                  "-Djacop.lcg.workPerMs=1000000000",
+                  "-Dorg.jacop.fz.blockBound.ms=" + ms),
+              List.of(
+                  "org.jacop.fz.Fz2jacop",
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      Matcher m = Pattern.compile("%%%mzn-stat: objectiveBound=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      bounds.add(m.group(1));
+    }
+    assertTrue(Integer.parseInt(bounds.get(0)) > 0, bounds.toString());
+    assertEquals(bounds.get(0), bounds.get(1));
+  }
+
   // clauses of three literals over n Boolean variables, minimising how many are true
   private static String randomMaxSat(int n, int clauses, long seed) {
     java.util.Random r = new java.util.Random(seed);

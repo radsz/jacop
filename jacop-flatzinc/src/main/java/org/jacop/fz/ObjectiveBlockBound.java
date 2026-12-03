@@ -38,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.LongSupplier;
 import org.jacop.api.Copyable;
 import org.jacop.api.VarMap;
 import org.jacop.constraints.BoolClause;
@@ -88,7 +89,9 @@ import org.jacop.lcg.LinearForm;
  * out. The bounds are posted only when they raise the objective's lower bound by at least {@code
  * org.jacop.fz.blockBound.gain} (0.05) of the distance to its upper bound and the blocks whose
  * least cost exceeds the sum of their terms' bounds hold at least half of the objective's terms,
- * since the extra variables and the second objective equation cost time at every node.
+ * since the extra variables and the second objective equation cost time at every node. Under the
+ * virtual clock ({@link CdclSolver#VIRTUAL_CLOCK}) the time is the virtual time of the solvers of
+ * the blocks, so that a run bounds the same blocks whatever the load of the machine.
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -156,7 +159,10 @@ final class ObjectiveBlockBound {
       return null;
     }
     long budget = timeLimitMillis > 0 ? Math.min(MILLIS, (long) (SHARE * timeLimitMillis)) : MILLIS;
-    long deadline = start + budget;
+    // the milliseconds of the virtual clocks of the blocks' solvers so far
+    long[] spent = {0};
+    LongSupplier clock = CdclSolver.VIRTUAL_CLOCK ? () -> spent[0] : System::currentTimeMillis;
+    long deadline = clock.getAsLong() + budget;
 
     List<Constraint> all = DecompositionBound.relaxable(store);
     // the equations: a variable that only its equation and one other constraint use, such as a
@@ -356,7 +362,7 @@ final class ObjectiveBlockBound {
     int tried = 0;
     for (Map.Entry<Var, List<IntVar>> e : blockVars.entrySet()) {
       List<IntVar> vars = e.getValue();
-      long now = System.currentTimeMillis();
+      long now = clock.getAsLong();
       if (pending.isEmpty() && tried >= PATIENCE) {
         // the first blocks gain nothing: the others, often alike, are not worth the time
         break;
@@ -390,7 +396,8 @@ final class ObjectiveBlockBound {
               vars,
               xs,
               ws,
-              slice);
+              slice,
+              spent);
       if (TRACE) {
         System.err.println(
             "% block bound: block of "
@@ -402,7 +409,7 @@ final class ObjectiveBlockBound {
                 + " vs "
                 + lo
                 + " in "
-                + (System.currentTimeMillis() - now)
+                + (clock.getAsLong() - now)
                 + " ms");
       }
       if (least == Long.MIN_VALUE) {
@@ -523,7 +530,8 @@ final class ObjectiveBlockBound {
       List<IntVar> vars,
       List<IntVar> xs,
       List<Long> ws,
-      long millis) {
+      long millis,
+      long[] spent) {
     Store copy = new Store();
     VarMap map = DecompositionBound.copyMap(copy);
     IntVar cost;
@@ -567,11 +575,13 @@ final class ObjectiveBlockBound {
       solver.addClause(map.get(clause[0]), map.get(clause[1]));
     }
     long left = Math.max(1, millis);
-    solver.sat().setDeadline(System.nanoTime() + left * 1_000_000L);
+    // on the solver's clock: System.nanoTime(), or its work under the virtual clock
+    solver.sat().setDeadline(solver.sat().now() + left * 1_000_000L);
     solver.setTimeLimit(left);
     long[] lower = {cost.min()};
     solver.onBound(v -> lower[0] = Math.max(lower[0], v));
     int status = solver.minimize(cost);
+    spent[0] += solver.sat().now() / 1_000_000L;
     if (TRACE) {
       System.err.println(
           "%   copy: status "
