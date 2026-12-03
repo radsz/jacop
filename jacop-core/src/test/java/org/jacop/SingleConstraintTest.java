@@ -117,6 +117,7 @@ import org.jacop.constraints.ElementVariableFast;
 import org.jacop.constraints.EqBool;
 import org.jacop.constraints.ExactCover;
 import org.jacop.constraints.ExtensionalConflictVa;
+import org.jacop.constraints.ExtensionalSupportMdd;
 import org.jacop.constraints.ExtensionalSupportStr;
 import org.jacop.constraints.ExtensionalSupportVa;
 import org.jacop.constraints.GCC;
@@ -15334,5 +15335,132 @@ class SingleConstraintTest extends TestHelper {
     y.domain.in(store.level, y, 324, 324);
     assertThat(store.consistency()).isTrue();
     assertThat(b.value()).isEqualTo(1);
+  }
+
+  @Test
+  void binpackingCardinalityRulesWithOnlyZeroWeightItems() {
+    // the group rules of the cardinality reasoning divided their work limit by the number of
+    // items of positive weight: with zero weights only (the surrogate dimension of two
+    // bin_packing constraints over the same bins) consistency threw ArithmeticException
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 1, 3);
+    IntVar[] load = {
+      new IntVar(store, "l1", 0, 4), new IntVar(store, "l2", 0, 4), new IntVar(store, "l3", 0, 4)
+    };
+    store.impose(
+        new Binpacking(new IntVar[] {x}, load, new int[] {0}, 1).cardinalityReasoning(true));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.getSize()).isEqualTo(3);
+    assertThat(load[0].max()).isEqualTo(0);
+  }
+
+  @Test
+  void searchAfterSearchWithFailedRootFailsToo() {
+    // a search whose root propagation failed removed only the level it set above the root, and
+    // that cleared the store's failure: a second search on the store found no failing
+    // propagation left and reported x = 1, y = 1 as a solution of x != y
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 1, 1);
+    IntVar y = new IntVar(store, "y", 1, 1);
+    IntVar z = new IntVar(store, "z", 0, 2);
+    store.impose(new XneqY(x, y));
+    IntVar[] vars = {x, y, z};
+    for (int run = 0; run < 2; run++) {
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      assertThat(search.labeling(store, new InputOrderSelect<>(store, vars, new IndomainMin<>())))
+          .isFalse();
+      assertThat(store.level).isZero();
+    }
+  }
+
+  @Test
+  void returnSolutionGivesTheValuesOfTheSolution() {
+    // returnSolution read solutions[variable][solution] instead of solutions[solution][variable]:
+    // it gave the values of other solutions or threw ArrayIndexOutOfBoundsException, and without
+    // recording it read a slot that was never written
+    for (boolean record : new boolean[] {true, false}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 1, 2);
+      IntVar y = new IntVar(store, "y", 5, 7);
+      IntVar[] vars = {x, y};
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      search.setAssignSolution(false);
+      search.getSolutionListener().searchAll(true);
+      search.getSolutionListener().recordSolutions(record);
+      assertThat(search.labeling(store, new InputOrderSelect<>(store, vars, new IndomainMin<>())))
+          .isTrue();
+      SimpleSolutionListener<IntVar> listener =
+          (SimpleSolutionListener<IntVar>) search.getSolutionListener();
+      assertThat(listener.solutionsNo()).isEqualTo(6);
+      if (record) {
+        assertThat(solutionValues(store, listener.returnSolution(1), vars)).containsExactly(1, 6);
+      }
+      // the last solution
+      assertThat(solutionValues(store, listener.returnSolution(), vars)).containsExactly(2, 7);
+    }
+  }
+
+  private static int[] solutionValues(Store store, PrimitiveConstraint[] solution, IntVar[] vars) {
+    store.setLevel(store.level + 1);
+    for (PrimitiveConstraint c : solution) {
+      store.impose(c);
+    }
+    assertThat(store.consistency()).isTrue();
+    int[] values = Arrays.stream(vars).mapToInt(IntVar::value).toArray();
+    store.removeLevel(store.level);
+    store.setLevel(store.level - 1);
+    return values;
+  }
+
+  /**
+   * ExtensionalConflictVa sought a support for every value of every variable at each execution,
+   * which took about 20 s on two variables of a billion values each; a value that no forbidden
+   * tuple holds is supported by any tuple of the other domains.
+   */
+  @Test
+  void extensionalConflictOnWideDomainsChecksOnlyForbiddenValues() {
+    int limit = 536870909;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -limit, limit);
+    IntVar y = new IntVar(store, "y", -limit, limit);
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          store.impose(
+              new ExtensionalConflictVa(new IntVar[] {x, y}, new int[][] {{0, 0}, {1, 2}}));
+          assertThat(store.consistency()).isTrue();
+          store.setLevel(1);
+          x.domain.in(1, x, 0, 0);
+          assertThat(store.consistency()).isTrue();
+          assertThat(y.domain.contains(0)).isFalse();
+          assertThat(y.getSize()).isEqualTo(2 * limit);
+          store.removeLevel(1);
+          store.setLevel(0);
+          store.setLevel(1);
+          y.domain.in(1, y, 2, 2);
+          assertThat(store.consistency()).isTrue();
+          assertThat(x.domain.contains(1)).isFalse();
+          assertThat(x.getSize()).isEqualTo(2 * limit);
+        });
+  }
+
+  /**
+   * The diagram of ExtensionalSupportMdd built from a table holds a slot for every value of the
+   * widest domain per tuple and variable, and that count wrapped past the int range into a
+   * NegativeArraySizeException. A diagram larger than an array is now an IllegalArgumentException.
+   */
+  @Test
+  void extensionalSupportMddOnTooWideDomainsIsAnArgumentError() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 10_000_000);
+    IntVar y = new IntVar(store, "y", 0, 10_000_000);
+    int[][] table = new int[200][];
+    for (int i = 0; i < table.length; i++) {
+      table[i] = new int[] {i, i + 1};
+    }
+    assertThatThrownBy(() -> new ExtensionalSupportMdd(new IntVar[] {x, y}, table))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 }

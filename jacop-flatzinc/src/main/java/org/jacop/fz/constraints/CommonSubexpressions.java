@@ -136,6 +136,15 @@ public class CommonSubexpressions implements ParserTreeConstants {
 
   private final Set<SimpleNode> replaced = new HashSet<>();
 
+  // one token per distinct array of an element constraint: n elements over one table of m entries
+  // would otherwise make and keep n * m tokens in a round, gigabytes for n = m = 8000
+  private final Map<List<Object>, ArrayToken> arrays = new HashMap<>();
+
+  // the token of each parameter array, whose entries are constants and never change
+  private final Map<int[], ArrayToken> parameterArrays = new IdentityHashMap<>();
+
+  private record ArrayToken(int id) {}
+
   // the constraints, by index, that are linear: they accept a variable twice
   private final Set<Integer> linear = new HashSet<>();
 
@@ -437,7 +446,7 @@ public class CommonSubexpressions implements ParserTreeConstants {
         return null;
       }
       key.add(index);
-      key.add(tokens(support.getVarArray(child(node, 1))));
+      key.add(arrayToken(child(node, 1)));
       return output(node, 2, key);
     }
     if (BINARY.contains(name)) {
@@ -496,6 +505,25 @@ public class CommonSubexpressions implements ParserTreeConstants {
       return v.value();
     }
     return (long) numbers.computeIfAbsent(v, x -> numbers.size());
+  }
+
+  private ArrayToken arrayToken(SimpleNode array) {
+    int[] parameter =
+        array instanceof ASTScalarFlatExpr e && e.getType() == 2
+            ? support.dictionary.getIntArray(e.getIdent())
+            : null;
+    if (parameter != null) {
+      ArrayToken t = parameterArrays.get(parameter);
+      if (t == null) {
+        t =
+            arrays.computeIfAbsent(
+                tokens(support.getVarArray(array)), a -> new ArrayToken(arrays.size()));
+        parameterArrays.put(parameter, t);
+      }
+      return t;
+    }
+    return arrays.computeIfAbsent(
+        tokens(support.getVarArray(array)), a -> new ArrayToken(arrays.size()));
   }
 
   private List<Object> tokens(IntVar[] vars) {

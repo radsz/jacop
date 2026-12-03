@@ -315,6 +315,27 @@ public class ExtensionalConflictVa extends AbstractExtensionalVa {
     variableQueue.clear();
   }
 
+  /**
+   * A value that no forbidden tuple holds is supported by any tuple of the other domains, so only
+   * the values of the forbidden tuples are checked: a domain of a billion values was walked value
+   * by value at every execution.
+   */
+  @Override
+  protected boolean pruneUnsupportedForVariable(Store store, int varPosition) {
+    IntVar v = list[varPosition];
+    if (values[varPosition].length >= v.getSize()) {
+      return super.pruneUnsupportedForVariable(store, varPosition);
+    }
+    boolean pruned = false;
+    for (int value : values[varPosition]) {
+      if (v.domain.contains(value) && seekSupportVa(varPosition, value) == null) {
+        v.domain.inComplement(store.level, v, value);
+        pruned = true;
+      }
+    }
+    return pruned;
+  }
+
   @Override
   public void consistency(Store store) {
 

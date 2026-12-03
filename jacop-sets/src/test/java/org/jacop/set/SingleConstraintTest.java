@@ -1483,4 +1483,22 @@ class SingleConstraintTest {
     assertThat(lubElement.lub().eq(dom(1, 2, 3, 5))).isTrue();
     assertThat(d.lub().eq(new IntervalDomain(1, 5))).isTrue();
   }
+
+  /**
+   * BoundSetDomain.inCardinality with min > max left the invalid cardinality 3..2 instead of
+   * failing.
+   */
+  @Test
+  void boundSetDomainFailsOnAnEmptyCardinalityRange() {
+    for (boolean sameLevel : new boolean[] {false, true}) {
+      Store store = new Store();
+      SetVar a = new SetVar(store, "a", 1, 5);
+      store.setLevel(1);
+      if (sameLevel) {
+        a.domain.inCardinality(1, a, 0, 4);
+      }
+      assertThatThrownBy(() -> a.domain.inCardinality(1, a, 3, 2))
+          .isInstanceOf(FailException.class);
+    }
+  }
 }

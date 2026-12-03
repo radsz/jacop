@@ -132,4 +132,31 @@ class PiecewiseLinearTest {
       }
     }
   }
+
+  /**
+   * The knot (269.9717601551765, 38.496569381945676) of a line from y = 878.29...: the bounds of y
+   * were computed from the rounded difference of the y knots, which moved the knot by several of
+   * its ulps, and propagation removed it.
+   */
+  @Test
+  void keepsAKnotReachedThroughARoundedDifference() {
+    double[] xs = {5.0, 269.9717601551765};
+    double[] ys = {878.2929746830001, 38.496569381945676};
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 223.6745443988758, 269.9717601554465);
+    FloatVar y = new FloatVar(store, "y", 35.48053225942108, 1000038.4965693819);
+    store.impose(new PiecewiseLinear(x, y, xs, ys));
+    assertTrue(store.consistency());
+    assertTrue(x.min() <= xs[1] && xs[1] <= x.max(), x.toString());
+    assertTrue(y.min() <= ys[1] && ys[1] <= y.max(), y.toString());
+    // the same line beyond the largest double: x = 0 lies on it, at s = 1/2
+    Store wide = new Store();
+    FloatVar u = new FloatVar(wide, "u", -1.0, 1.0);
+    FloatVar v = new FloatVar(wide, "v", -10.0, 10.0);
+    wide.impose(
+        new PiecewiseLinear(
+            u, v, new double[] {-Double.MAX_VALUE, Double.MAX_VALUE}, new double[] {-4.0, 4.0}));
+    assertTrue(wide.consistency());
+    assertTrue(v.min() <= 0 && 0 <= v.max(), v.toString());
+  }
 }

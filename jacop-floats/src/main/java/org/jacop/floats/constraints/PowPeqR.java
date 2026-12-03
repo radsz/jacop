@@ -172,13 +172,25 @@ public class PowPeqR extends Constraint
   /** Computes a lower bound of the exact x^n. */
   private double powDown(double x) {
     double v = pow(x);
-    return v == x && (x == 0.0 || x == 1.0) ? v : FloatDomain.down(v);
+    return exact(x, v) ? v : FloatDomain.down(v);
   }
 
   /** Computes an upper bound of the exact x^n. */
   private double powUp(double x) {
     double v = pow(x);
-    return v == x && (x == 0.0 || x == 1.0) ? v : FloatDomain.up(v);
+    return exact(x, v) ? v : FloatDomain.up(v);
+  }
+
+  /**
+   * Whether v = x^n holds exactly: {@link Math#pow} of an integer to an integer power is the exact
+   * result when that is a double, which an integer up to 2^52 is (moving such a bound one ulp made
+   * 2^2 an interval around 4 whose ceiling could be 5).
+   */
+  private boolean exact(double x, double v) {
+    if (x == 0.0 || x == 1.0) {
+      return v == x;
+    }
+    return integral && x == Math.rint(x) && Math.abs(v) <= 0x1.0p52;
   }
 
   /** Computes the rounded n-th root of t &gt;= 0. */

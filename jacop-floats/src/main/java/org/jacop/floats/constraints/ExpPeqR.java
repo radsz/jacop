@@ -183,16 +183,21 @@ public class ExpPeqR extends Constraint
       return new double[] {1.0, 1.0};
     }
     double qMin = Math.exp(FloatDomain.down(p.min()));
-    if (Double.isNaN(qMin) || Double.isInfinite(qMin)) {
+    if (Double.isNaN(qMin)) {
       throw new InternalException("Floating-point overflow in constraint " + this);
     }
-    qMin = FloatDomain.down(qMin);
+    // exp overflows at the smallest p too: q is at least about the largest double (exp is within an
+    // ulp, so the step below it is kept), and p is pruned from that q
+    qMin =
+        Double.isInfinite(qMin) ? FloatDomain.down(FloatDomain.MAX_FLOAT) : FloatDomain.down(qMin);
 
+    // exp of the step above p.max() overflows when p.max() is near ln(MAX_VALUE) (about 709.78),
+    // the largest q is then MAX_VALUE: the domain of q cannot exceed it anyway
     double qMax = Math.exp(outward(p.max(), FloatDomain.up(p.max())));
-    if (Double.isNaN(qMax) || Double.isInfinite(qMax)) {
+    if (Double.isNaN(qMax)) {
       throw new InternalException("Floating-point overflow in constraint " + this);
     }
-    qMax = FloatDomain.up(qMax);
+    qMax = Double.isInfinite(qMax) ? FloatDomain.MAX_FLOAT : FloatDomain.up(qMax);
     return new double[] {qMin, qMax};
   }
 

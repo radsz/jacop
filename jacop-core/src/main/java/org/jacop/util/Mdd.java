@@ -205,6 +205,22 @@ public class Mdd {
     // be transformed into Mdd representation. Trie is stored in
     // diagram array.
 
+    // the trie keeps a child slot for every value of the widest domain in each node
+    long cells = 0;
+    for (IntVar v : vars) {
+      cells = Math.max(cells, (long) Math.max(1, table.length) * vars.length * v.domain.getSize());
+    }
+    if (cells > Integer.MAX_VALUE - 8) {
+      throw new IllegalArgumentException(
+          "Mdd of "
+              + table.length
+              + " tuples over "
+              + vars.length
+              + " variables needs "
+              + cells
+              + " cells, more than an array holds; the domains are too large");
+    }
+
     this.vars = new IntVar[vars.length];
     System.arraycopy(vars, 0, this.vars, 0, vars.length);
 

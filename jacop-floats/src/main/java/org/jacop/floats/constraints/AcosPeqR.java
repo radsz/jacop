@@ -69,11 +69,12 @@ public class AcosPeqR extends CosPeqR {
         return;
       }
 
+      // acos is 0 only at 1, exactly: that bound is not moved outward
       p.domain.in(
           store.level,
           p,
-          FloatDomain.down(Math.acos(Math.min(q.max(), 1.0))),
-          FloatDomain.up(Math.acos(Math.max(q.min(), -1.0))));
+          downUnlessZero(Math.acos(Math.min(q.max(), 1.0))),
+          upUnlessZero(Math.acos(Math.max(q.min(), -1.0))));
       // the bounds of p are roundings of acos, so cos of a bound misses its preimage by an ulp
       // (cos(acos(0)) is 6.1e-17): cos is taken one step outside each bound
       q.domain.in(

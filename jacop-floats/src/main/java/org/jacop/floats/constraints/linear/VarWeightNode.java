@@ -59,8 +59,12 @@ public class VarWeightNode extends VariableNode {
     this.v = v;
     weight = w;
 
+    // unbounded at first, like the inner nodes: a product may exceed the largest double
     bound.value.setValue(
-        FloatDomain.MIN_FLOAT, FloatDomain.MAX_FLOAT, FloatDomain.MIN_FLOAT, FloatDomain.MAX_FLOAT);
+        Double.NEGATIVE_INFINITY,
+        Double.POSITIVE_INFINITY,
+        Double.NEGATIVE_INFINITY,
+        Double.POSITIVE_INFINITY);
   }
 
   @Override

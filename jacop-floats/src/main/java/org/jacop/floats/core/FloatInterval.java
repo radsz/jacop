@@ -82,7 +82,7 @@ public record FloatInterval(double min, double max) {
   public boolean eq(FloatInterval interval) {
 
     double v = Math.max(Math.abs(min - interval.min), Math.abs(max - interval.max));
-    return v <= FloatDomain.epsilon(v);
+    return v <= FloatDomain.epsilon(v) && !Double.isInfinite(v);
   }
 
   /**
@@ -114,7 +114,9 @@ public record FloatInterval(double min, double max) {
 
     double large = Math.abs(max) >= Math.abs(min) ? max : min;
 
-    return (max - min) <= FloatDomain.epsilon(large);
+    // an interval with an infinite bound (a sum or product of bounds that overflowed) is wider
+    // than any epsilon, which is infinite at an infinite bound
+    return (max - min) <= FloatDomain.epsilon(large) && !Double.isInfinite(large);
   }
 
   /**
@@ -125,7 +127,8 @@ public record FloatInterval(double min, double max) {
    */
   public boolean singleton(double c) {
 
-    return (max - min) <= FloatDomain.epsilon(max - min) && c <= max && c >= min;
+    double width = max - min;
+    return width <= FloatDomain.epsilon(width) && !Double.isInfinite(width) && c <= max && c >= min;
   }
 
   @Override

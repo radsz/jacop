@@ -125,8 +125,10 @@ public class TanPeqR extends Constraint implements SatisfiedPresent, Copyable<Ta
       }
 
       // tan is increasing between two poles
-      double qMin = FloatDomain.down(Math.tan(min));
-      double qMax = FloatDomain.up(Math.tan(max));
+      // tan(0) = 0 exactly: an interval around it has a ceiling of 1 and a floor of -1
+      boolean zero = min == 0.0 && max == 0.0;
+      double qMin = zero ? 0.0 : FloatDomain.down(Math.tan(min));
+      double qMax = zero ? 0.0 : FloatDomain.up(Math.tan(max));
       q.domain.in(store.level, q, qMin, qMax);
 
       updateFirstDomainFromSecond(store, qMin, qMax);

@@ -12679,4 +12679,280 @@ class FlatzincFrontEndTest {
     String[] out = run(model, "-a", "-t", "10000");
     assertTrue(out[0].contains("t = 7;\n----------\n=========="), out[0] + out[1]);
   }
+
+  /**
+   * Common subexpression elimination keyed each element constraint by the tokens of its whole
+   * array, so n elements over one table of m entries made n * m tokens and kept them in the keys of
+   * a round: with n = m = 8000 and -p 2 the two threads filled a 2 GB heap and the run ended 14 s
+   * after its time-out. Each distinct array is now one token.
+   */
+  @Test
+  void commonSubexpressionsKeyAnElementTableOnce() throws IOException, ParseException {
+    int n = 2000;
+    StringBuilder model = new StringBuilder("array [1.." + n + "] of int: c = [");
+    for (int i = 0; i < n; i++) {
+      model.append(i == 0 ? "" : ",").append((i * 7919) % 2001 - 1000);
+    }
+    model.append("];\n");
+    for (int i = 0; i < n; i++) {
+      model.append("var 1..").append(n).append(": y").append(i).append(";\n");
+      model.append("var -1000..1000: z").append(i).append(";\n");
+    }
+    for (int i = 0; i < n; i++) {
+      model.append("constraint array_int_element(y").append(i).append(", c, z").append(i);
+      model.append(");\n");
+    }
+    model.append("solve satisfy;\n");
+    Path fzn = tmp.resolve("cseelements.fzn");
+    Files.writeString(fzn, model, StandardCharsets.UTF_8);
+    com.sun.management.ThreadMXBean bean =
+        (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+    // a first run loads and compiles the classes, then a run without and one with the elimination
+    long[] allocated = new long[3];
+    String old = System.getProperty("org.jacop.fz.cse");
+    try {
+      for (int cse = 0; cse < 3; cse++) {
+        System.setProperty("org.jacop.fz.cse", cse == 1 ? "false" : "true");
+        long before = bean.getCurrentThreadAllocatedBytes();
+        String out = runInThisJvm(new Options(new String[] {"-t", "60000", fzn.toString()}), fzn);
+        allocated[cse] = bean.getCurrentThreadAllocatedBytes() - before;
+        assertTrue(out.contains("----------"), out);
+      }
+    } finally {
+      if (old == null) {
+        System.clearProperty("org.jacop.fz.cse");
+      } else {
+        System.setProperty("org.jacop.fz.cse", old);
+      }
+    }
+    // the tokens of every array were 2000 * 2000 boxed values and references, about 70 MB
+    long extra = allocated[2] - allocated[1];
+    assertTrue(extra < 20_000_000L, extra + " bytes more with common subexpressions");
+  }
+
+  /**
+   * The memory kept back to print the answer after an out of memory error was a fixed 8 MB, taken
+   * at the start of every run: under -Xmx10m a one-variable model ended with an uncaught
+   * OutOfMemoryError and no answer, and under -Xmx12m it printed the out of memory message and
+   * UNKNOWN. The reserve is a share of the heap, and a run without room for it goes without.
+   */
+  @Test
+  void aSmallHeapStillSolvesASmallModel() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("small.fzn");
+    Files.writeString(fzn, "var 1..3: x :: output_var;\nsolve satisfy;\n");
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    for (String heap : new String[] {"-Xmx10m", "-Xmx12m"}) {
+      ProcessBuilder pb =
+          new ProcessBuilder(
+              java.toString(),
+              heap,
+              "-XX:+UseSerialGC",
+              "-cp",
+              System.getProperty("java.class.path"),
+              "org.jacop.fz.Fz2jacop",
+              fzn.toString());
+      pb.redirectErrorStream(true);
+      Process p = pb.start();
+      String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+      if (!ended) {
+        p.destroyForcibly();
+      }
+      assertTrue(ended, heap + " " + out);
+      assertTrue(out.contains("x = 1;\n----------\n"), heap + " " + out);
+      assertFalse(out.contains("Out of memory"), heap + " " + out);
+      assertEquals(0, p.exitValue(), heap + " " + out);
+    }
+  }
+
+  /**
+   * The capacity of bin_packing_capa was the upper bound of the load variable, which JaCoP's
+   * integer range cut to 536870909: with a capacity of 2^31 - 1 two items of about 5e8 could no
+   * longer share the bin, and -a reported the model unsatisfiable. A capacity above what the items
+   * can weigh is no constraint; a load that can pass the range is noted, so that the search claims
+   * neither completeness nor unsatisfiability.
+   */
+  @Test
+  void binPackingCapacityBeyondTheIntegerRange() throws IOException {
+    String out =
+        run(
+            """
+            var 536870908..536870909: x1 :: output_var;
+            var 536870908..536870909: x2 :: output_var;
+            var 536870908..536870908: x3 :: output_var;
+            constraint jacop_bin_packing_capacity([x1,x2,x3], [2147483647,268435456],\
+             [536870908,2,536870909], 536870908);
+            solve satisfy;
+            """,
+            "-a")[0];
+    // the solutions put two items of about 5e8 into the first bin, a load beyond the range
+    assertFalse(out.contains("=====UNSATISFIABLE====="), out);
+    assertFalse(out.contains("=========="), out);
+
+    out =
+        run(
+            """
+            var 1..1: x1 :: output_var;
+            var 1..1: x2 :: output_var;
+            var 1..1: x3 :: output_var;
+            constraint jacop_bin_packing_capacity([x1,x2,x3], [2147483647],\
+             [400000000,400000000,400000000], 1);
+            solve satisfy;
+            """,
+            "-a")[0];
+    assertFalse(out.contains("=====UNSATISFIABLE====="), out);
+
+    // a capacity beyond the range that the items cannot reach is no constraint
+    out =
+        run(
+            """
+            var 1..2: x1 :: output_var;
+            var 1..2: x2 :: output_var;
+            constraint jacop_bin_packing_capacity([x1,x2], [2147483647,1], [300000000,1], 1);
+            solve satisfy;
+            """,
+            "-a")[0];
+    assertEquals(2, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  /**
+   * A float row whose weighted sum may pass the largest double threw an ArithmeticException when
+   * posted, and the run ended with an overflow note and no status although x = y = 0 is a solution.
+   */
+  @Test
+  void floatRowWhoseSumPassesTheLargestDoubleIsSolved() throws IOException {
+    String out =
+        run(
+            """
+            var -1e300..1e300: x :: output_var;
+            var -1e300..1e300: y :: output_var;
+            constraint float_lin_eq([1e200,1.0],[x,y],0.0);
+            solve satisfy;
+            """)[
+            0];
+    assertTrue(out.contains("----------"), out);
+  }
+
+  /**
+   * float_pow moved the exact power 2^2 = 4 one ulp outward on both sides, so its ceiling could be
+   * 4 or 5 and its floor 3 or 4: each of x = -2 and x = 2 printed two solutions, one of them wrong.
+   */
+  @Test
+  void floatPowOfAnIntegerIsExactUnderCeilAndFloor() throws IOException {
+    for (String rounding : new String[] {"float_ceil", "float_floor"}) {
+      String out =
+          run(
+              """
+              var -2..2: x :: output_var;
+              var -1000.0..1000.0: f;
+              var -100000.0..100000.0: t;
+              var -200000..200000: y :: output_var;
+              constraint int2float(x, f);
+              constraint float_pow(f, 2.0, t);
+              constraint %s(t, y);
+              solve :: int_search([x, y], input_order, indomain_min, complete) satisfy;
+              """
+                  .formatted(rounding),
+              "-a")[0];
+      assertEquals(5, out.split("----------", -1).length - 1, out);
+      assertFalse(out.contains("y = 5;") || out.contains("y = 3;"), out);
+    }
+  }
+
+  /**
+   * float_sin, float_cos, float_tan and float_atan moved the exact value at 0 one ulp outward, so
+   * the ceiling of sin(0) could be 1 and the floor of cos(0) 0: two solutions for x = 0.
+   */
+  @Test
+  void trigonometricFunctionsAtZeroAreExactUnderCeilAndFloor() throws IOException {
+    String[][] cases = {
+      {"float_sin", "float_ceil", "0"},
+      {"float_sin", "float_floor", "0"},
+      {"float_tan", "float_ceil", "0"},
+      {"float_atan", "float_floor", "0"},
+      {"float_cos", "float_floor", "1"}
+    };
+    for (String[] c : cases) {
+      String out =
+          run(
+              """
+              var 0..0: x :: output_var;
+              var -10.0..10.0: f;
+              var -10.0..10.0: t;
+              var -10..10: y :: output_var;
+              constraint int2float(x, f);
+              constraint %s(f, t);
+              constraint %s(t, y);
+              solve :: int_search([x, y], input_order, indomain_min, complete) satisfy;
+              """
+                  .formatted(c[0], c[1]),
+              "-a")[0];
+      assertEquals(1, out.split("----------", -1).length - 1, c[0] + " " + c[1] + "\n" + out);
+      assertTrue(out.contains("y = " + c[2] + ";"), out);
+    }
+  }
+
+  /**
+   * float_asin, float_acos, float_asinh and float_atanh moved the exact value asin(0) = acos(1) =
+   * asinh(0) = atanh(0) = 0 one ulp outward, so its ceiling could be 1 and its floor -1.
+   */
+  @Test
+  void inverseTrigonometricFunctionsAtTheirZeroAreExactUnderCeilAndFloor() throws IOException {
+    String[][] cases = {
+      {"float_asin", "float_ceil", "0"},
+      {"float_asin", "float_floor", "0"},
+      {"float_acos", "float_ceil", "1"},
+      {"float_acos", "float_floor", "1"},
+      {"float_asinh", "float_ceil", "0"},
+      {"float_atanh", "float_floor", "0"}
+    };
+    for (String[] c : cases) {
+      String out =
+          run(
+              """
+              var %s..%s: x :: output_var;
+              var -10.0..10.0: f;
+              var -10.0..10.0: t;
+              var -10..10: y :: output_var;
+              constraint int2float(x, f);
+              constraint %s(f, t);
+              constraint %s(t, y);
+              solve :: int_search([x, y], input_order, indomain_min, complete) satisfy;
+              """
+                  .formatted(c[2], c[2], c[0], c[1]),
+              "-a")[0];
+      assertEquals(1, out.split("----------", -1).length - 1, c[0] + " " + c[1] + "\n" + out);
+      assertTrue(out.contains("y = 0;"), out);
+    }
+  }
+
+  /**
+   * The search of maximum clique models branched only on the vertices, in place of the default
+   * search of the model, so an output variable that no constraint touches was printed unassigned.
+   */
+  @Test
+  void maximumCliqueSearchAssignsTheOtherOutputVariables() throws IOException {
+    StringBuilder m = new StringBuilder();
+    m.append("var 1..3: y :: output_var;\n");
+    m.append("var set of 1..2: s :: output_var;\n");
+    StringBuilder sum = new StringBuilder();
+    for (int i = 0; i < 10; i++) {
+      m.append("var 0..1: x").append(i).append(" :: output_var;\n");
+      sum.append(i > 0 ? "," : "").append("x").append(i);
+    }
+    m.append("var 0..10: z :: output_var :: is_defined_var;\n");
+    for (int i = 0; i < 10; i++) {
+      m.append("constraint int_lin_le([1,1],[x%d,x%d],1);\n".formatted(i, (i + 1) % 10));
+    }
+    m.append(
+        "constraint int_lin_eq([1,1,1,1,1,1,1,1,1,1,-1],[%s,z],0) :: defines_var(z);\n"
+            .formatted(sum));
+    m.append("solve maximize z;\n");
+    String out = run(m.toString(), "-debug")[0];
+    assertTrue(out.contains("maximum clique search"), out);
+    assertTrue(out.contains("z = 5;"), out);
+    assertTrue(out.matches("(?s).*\\ny = [123];.*"), out);
+    assertTrue(out.matches("(?s).*\\ns = (\\{\\}|1|2|1\\.\\.2);.*"), out);
+  }
 }

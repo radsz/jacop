@@ -4290,7 +4290,25 @@ class GlobalConstraints implements ParserTreeConstants {
         // even an empty bin exceeds a negative capacity
         throw Store.failException;
       }
-      load[i] = new IntVar(store, 0, capacity[i]);
+      // a capacity beyond JaCoP's range binds only when the items that may go into the bin can
+      // weigh more: up to their weight it is no constraint, and above the range it is noted
+      long reachable = 0;
+      for (int k = 0; k < bin.length; k++) {
+        long b = (long) minBin + i;
+        if (w[k] > 0 && b <= Integer.MAX_VALUE && bin[k].domain.contains((int) b)) {
+          reachable += w[k];
+        }
+      }
+      int cap = capacity[i];
+      if (cap > IntDomain.MAX_INT) {
+        if (reachable <= IntDomain.MAX_INT) {
+          cap = (int) reachable;
+        } else {
+          support.dictionary.getModelConstant(cap);
+          cap = IntDomain.MAX_INT;
+        }
+      }
+      load[i] = new IntVar(store, 0, cap);
     }
 
     support.delayedConstraints.add(support.binPackingCardinality.binPacking(bin, load, w, minBin));

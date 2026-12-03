@@ -1238,4 +1238,172 @@ class SingleConstraintTest {
           store.consistency();
         });
   }
+
+  /**
+   * A float row whose weighted sum overflows to infinity at one bound was taken for a single value:
+   * FloatInterval.singleton() compared the infinite width with the epsilon of the infinite bound.
+   * So -10 x + 2 y - z == 0 with z down to -MAX_VALUE was satisfied, and its reification set b to
+   * 1, although x = -4.72, y = -1.57, z = 104.7 gives -60.6.
+   */
+  @Test
+  void floatRowWithAnOverflowingSumIsNotEntailed() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -10.000000000000007, -4.7218087986801915);
+    FloatVar y = new FloatVar(store, "y", -9.2843687238204, -1.5707963267948966);
+    FloatVar z = new FloatVar(store, "z", -Double.MAX_VALUE, 104.70427976612922);
+    IntVar b = new IntVar(store, "b", 0, 1);
+    LinearFloat row = new LinearFloat(new FloatVar[] {x, y, z}, new double[] {-10, 2, -1}, "==", 0);
+    assertThat(row.satisfied()).isFalse();
+    store.impose(new Reified(row, b));
+    assertThat(store.consistency()).isTrue();
+    assertThat(b.min()).isZero();
+    assertThat(b.max()).isOne();
+  }
+
+  /**
+   * The nodes of a float row started at MIN_FLOAT..MAX_FLOAT, so a weighted sum beyond the largest
+   * double was clamped to it and the other variables were pruned from the clamped sum: with y fixed
+   * to -MAX_VALUE, -1e150 x - y != 0 fixed x to about 1e-308 although x = -2.4e106 is a solution,
+   * the negation of -1e9 x - y == 0 failed at x = -1e-100, and the negation of a row with large
+   * terms removed z = -MAX_VALUE.
+   */
+  @Test
+  void floatRowSumBeyondTheLargestDoubleKeepsSolutions() {
+    double max = Double.MAX_VALUE;
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -4.343901251200479E106, 2.2250738585072014E-308);
+    FloatVar y = new FloatVar(store, "y", -max, 9.640798620775038E124);
+    store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {-1e150, -1}, "!=", 0));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    y.domain.in(store.level, y, -max, -max);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(-4.343901251200479E106);
+
+    store = new Store();
+    x = new FloatVar(store, "x", -1e-100, -1e-100);
+    y = new FloatVar(store, "y", -max, 1e-91);
+    store.impose(new Not(new LinearFloat(new FloatVar[] {x, y}, new double[] {-1e9, -1}, "==", 0)));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    y.domain.in(store.level, y, -max, -max);
+    assertThat(store.consistency()).isTrue();
+
+    store = new Store();
+    FloatVar[] v = {
+      new FloatVar(store, "v0", -4.157737095510138, -4.157737095501539),
+      new FloatVar(store, "v1", -3.1373236058101006E297, -3.137323605785614E297),
+      new FloatVar(store, "v2", -max, 10.000000000000002)
+    };
+    FloatVar s = new FloatVar(store, "s", -6.274647211620201E297, -6.2746472116202E297);
+    store.impose(
+        new Not(
+            new LinearFloat(
+                v, new double[] {1.0000000000000002E150, 1.9999999999999998, -1}, "==", s)));
+    assertThat(store.consistency()).isTrue();
+    assertThat(v[2].min()).isEqualTo(-max);
+  }
+
+  /**
+   * ExpPeqR threw InternalException("Floating-point overflow") when p reached ln(MAX_VALUE), about
+   * 709.78: exp of the step above the bound overflows. exp(p) = q with p in 5..1e20 and q in
+   * 148.4..MAX_VALUE has the solution p = 5; so has ln(p) = q with p up to MAX_VALUE.
+   */
+  @Test
+  void expAndLnNearTheLargestDoubleDoNotThrow() {
+    Store store = new Store();
+    FloatVar p = new FloatVar(store, "p", 5, 1e20);
+    FloatVar q = new FloatVar(store, "q", 148.41315910257657, Double.MAX_VALUE);
+    store.impose(new ExpPeqR(p, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(p.min()).isLessThanOrEqualTo(5.0);
+    assertThat(p.max()).isGreaterThanOrEqualTo(709.78);
+    assertThat(q.max()).isEqualTo(Double.MAX_VALUE);
+
+    store = new Store();
+    p = new FloatVar(store, "p", 5.824225568757864, Double.MAX_VALUE);
+    q = new FloatVar(store, "q", -Double.MAX_VALUE, 5.84567353846094E270);
+    store.impose(new LnPeqR(p, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(p.max()).isEqualTo(Double.MAX_VALUE);
+
+    store = new Store();
+    p = new FloatVar(store, "p", 710, 720);
+    q = new FloatVar(store, "q", 0, Double.MAX_VALUE);
+    store.impose(new ExpPeqR(p, q));
+    assertThat(store.consistency()).isFalse();
+  }
+
+  /**
+   * A fixed variable of a float row moved into the constant when its product looked exact, but the
+   * fused multiply-add cannot see the error of a product in the subnormal range: 0.5 x + 1e-300 y
+   * <= 2 MIN_VALUE with x = 3 MIN_VALUE became 1e-300 y <= 0 and removed y = 1e-30, a solution.
+   */
+  @Test
+  void floatRowKeepsASubnormalProductOfAFixedVariable() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 3 * Double.MIN_VALUE, 3 * Double.MIN_VALUE);
+    FloatVar y = new FloatVar(store, "y", -1, 1);
+    store.impose(
+        new LinearFloat(
+            new FloatVar[] {x, y}, new double[] {0.5, 1e-300}, "<=", 2 * Double.MIN_VALUE));
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.max()).isGreaterThanOrEqualTo(1e-30);
+  }
+
+  /**
+   * A float row whose weighted sum may pass the largest double threw an ArithmeticException when
+   * posted, so float_lin_eq([1e200, 1.0], [x, y], 0.0) ended without a status although x = y = 0 is
+   * a solution. Posting it needs the row to stay sound beyond MAX_VALUE: a strict bound one step
+   * above MAX_VALUE is infinite, which pruned the other terms to their maximum, and a term beyond
+   * MAX_VALUE is only bounded by it, so the relation is checked on the exact sum as well.
+   */
+  @Test
+  void floatRowWhoseSumPassesTheLargestDouble() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -1e150, 1e150);
+    FloatVar y = new FloatVar(store, "y", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {1e200, 1}, "==", 0));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isLessThan(1.1e-50);
+    store.setLevel(1);
+    x.domain.in(1, x, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isLessThanOrEqualTo(0.0);
+    assertThat(y.max()).isGreaterThanOrEqualTo(0.0);
+
+    // a term beyond MAX_VALUE still lets the other terms be pruned by the relation
+    store = new Store();
+    x = new FloatVar(store, "x", -1e150, 1e150);
+    y = new FloatVar(store, "y", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {-1, -1e180}, "<=", -1e301));
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isGreaterThan(9e120);
+
+    // x - y > MAX_VALUE holds for x = 2.87e307 and y = -1.7976931348623155e308
+    store = new Store();
+    x = new FloatVar(store, "x", -14.662553287454251, Double.MAX_VALUE);
+    y = new FloatVar(store, "y", -Double.MAX_VALUE, -1.7976931348623155e308);
+    store.impose(
+        new Not(
+            new LinearFloat(new FloatVar[] {x, y}, new double[] {1, -1}, "<=", Double.MAX_VALUE)));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(2.8660579142722413e307);
+
+    // 1e301 x + 8.45e270 y is about -1e451 for x = -1e150 and y = 2.13e37, not -4.29e301
+    store = new Store();
+    x = new FloatVar(store, "x", -1e150, 10);
+    y = new FloatVar(store, "y", -1.2676506002282294e30, 1e100);
+    store.impose(
+        new LinearFloat(
+            new FloatVar[] {y, x},
+            new double[] {8.452712498170644e270, 1.0715086071862673e301},
+            "==",
+            -4.2860344287450693e301));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    x.domain.in(1, x, -1e150, -1e150);
+    y.domain.in(1, y, 2.1267642861956253e37, 2.1267642861956253e37);
+    assertThat(store.consistency()).isFalse();
+  }
 }

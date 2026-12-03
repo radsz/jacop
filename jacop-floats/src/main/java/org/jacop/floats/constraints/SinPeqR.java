@@ -100,6 +100,11 @@ public class SinPeqR extends AbstractTrigConstraint
               ? 1.0
               : FloatDomain.up(Math.max(atMin, atMax));
 
+      if (min == 0.0 && max == 0.0) {
+        // sin(0) = 0 exactly: an interval around it has a ceiling of 1 and a floor of -1
+        qMin = 0.0;
+        qMax = 0.0;
+      }
       q.domain.in(store.level, q, qMin, qMax);
 
       // p update using asin (range -PI/2..PI/2)

@@ -878,4 +878,65 @@ class LcgSlowFallbackFlatzincTest {
     }
     return out.toString(StandardCharsets.UTF_8);
   }
+
+  // weighted tardiness of 11 jobs on one machine, smallest 49: LCG's first solution costs far more
+  private static String tardiness() {
+    int[] durations = {1, 3, 2, 6, 6, 3, 3, 5, 2, 5, 1};
+    int[] lates = {19, 20, 5, 9, 16, 11, 22, 13, 11, 14, 15};
+    int[] weights = {5, 3, 1, 1, 3, 4, 3, 4, 4, 5, 2};
+    StringBuilder m = new StringBuilder();
+    StringBuilder starts = new StringBuilder();
+    StringBuilder ends = new StringBuilder();
+    StringBuilder ones = new StringBuilder();
+    StringBuilder coefficients = new StringBuilder();
+    for (int i = 0; i < durations.length; i++) {
+      m.append("var 0..80: s%d :: output_var;\nvar 0..86: t%d;\n".formatted(i, i));
+      String sep = i == 0 ? "" : ",";
+      starts.append(sep).append('s').append(i);
+      ends.append(sep).append('t').append(i);
+      ones.append(sep).append(durations[i]);
+      coefficients.append(weights[i]).append(',');
+    }
+    m.append("var 0..10000: cost :: output_var;\n");
+    m.append(
+        "constraint jacop_cumulative([%s],[%s],[%s],1);\n"
+            .formatted(starts, ones, "1,".repeat(durations.length - 1) + "1"));
+    for (int i = 0; i < durations.length; i++) {
+      m.append("constraint int_lin_le([1,-1],[s%d,t%d],%d);\n".formatted(i, i, lates[i]));
+    }
+    m.append("constraint int_lin_eq([%s-1],[%s,cost],0);\n".formatted(coefficients, ends));
+    m.append("solve minimize cost;\n");
+    return m.toString();
+  }
+
+  /**
+   * The speed check of LCG free search stops a slow search without a solution from its own thread,
+   * and the stop takes effect at LCG's next decision: LCG can print its first solution in between.
+   * The slices of search without learning that follow such a stop then took that solution for one
+   * of their own, and the first slice ended the whole search with it: a time-out with 271 after 0.5
+   * s of 10 s instead of the optimum 49. The test hook makes the check stop LCG right as it prints
+   * its first solution.
+   */
+  @Test
+  void lcgSolutionAtTheUnsolvedStopKeepsTheSearchGoing() throws IOException {
+    Solve.slowUnsolvedRaceForTest = true;
+    String out;
+    try {
+      // a slice of search without learning too short to find a better solution
+      out = run(tardiness(), "lcg-core=0,lcg-hopeless-rate=0,lcg-unsolved-cp-share=1e-6");
+    } finally {
+      Solve.slowUnsolvedRaceForTest = false;
+    }
+    List<Integer> costs = new ArrayList<>();
+    Matcher m = COST.matcher(out);
+    while (m.find()) {
+      costs.add(Integer.parseInt(m.group(1)));
+    }
+    assertFalse(costs.isEmpty(), out);
+    for (int k = 1; k < costs.size(); k++) {
+      assertTrue(costs.get(k) < costs.get(k - 1), out);
+    }
+    assertEquals(49, costs.get(costs.size() - 1), out);
+    assertTrue(out.contains("=========="), out);
+  }
 }

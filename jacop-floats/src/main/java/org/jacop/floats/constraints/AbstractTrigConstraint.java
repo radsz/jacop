@@ -140,6 +140,19 @@ public abstract class AbstractTrigConstraint extends Constraint {
   }
 
   /**
+   * A lower bound of the exact value whose rounding is v: v itself when v is 0, which the
+   * trigonometric functions and their inverses only give for an exact 0.
+   */
+  static double downUnlessZero(double v) {
+    return v == 0.0 ? v : FloatDomain.down(v);
+  }
+
+  /** An upper bound of the exact value whose rounding is v; see {@link #downUnlessZero}. */
+  static double upUnlessZero(double v) {
+    return v == 0.0 ? v : FloatDomain.up(v);
+  }
+
+  /**
    * Updates the p variable domain based on q bounds using the inverse trigonometric function.
    *
    * @param store the constraint store

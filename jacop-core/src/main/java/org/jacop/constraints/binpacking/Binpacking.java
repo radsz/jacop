@@ -1253,6 +1253,10 @@ public class Binpacking extends Constraint
       return;
     }
     int n = item.length;
+    if (n == 0) {
+      // only items of weight zero: no group gets a candidate
+      return;
+    }
     // longest group within the work limit; whole groups of m bins are the global count
     int longest = (int) Math.min(m - 1L, Math.max(1L, (long) GROUP_WORK_LIMIT / ((long) n * m)));
     if (longest < 2) {

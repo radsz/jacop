@@ -3053,7 +3053,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         return executeProgressionSearch(label, costVar, solveType);
       }
       if (cliqueSearch(costVar)) {
-        return executeCliqueSearch(label, costVar, solveType);
+        return executeCliqueSearch(label, select, costVar, solveType);
       }
       if (useLcg(costVar)) {
         fixedLabel = label;
@@ -3165,24 +3165,45 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * MCQ and MCS do, under the bound of {@link org.jacop.constraints.MaxCliqueBound}.
    */
   @SuppressWarnings("unchecked")
-  private boolean executeCliqueSearch(DepthFirstSearch<T> label, Var costVar, String type) {
+  private boolean executeCliqueSearch(
+      DepthFirstSearch<T> label, SelectChoicePoint<T> labelSelect, Var costVar, String type) {
     if (options.debug()) {
       IO.println("%% maximum clique search over " + dictionary.maxClique.x.length + " vertices");
     }
-    org.jacop.search.MaxCliqueSelect select =
+    org.jacop.search.MaxCliqueSelect clique =
         new org.jacop.search.MaxCliqueSelect(dictionary.maxClique);
+    // then the variables of the search it replaces, such as an output variable that no
+    // constraint touches, or a solution would print them unassigned
+    SelectChoicePoint<? extends Var> select =
+        cliqueLeavesOut(labelSelect) ? new SequenceSelect(List.of(clique, labelSelect)) : clique;
     if (!"false".equalsIgnoreCase(System.getProperty("org.jacop.fz.maxClique.greedy"))) {
       // the greedy clique is the incumbent of a run from the root: as the top decisions of the
       // tree, its vertices of large degree keep the search away from the hidden clique of brock
-      int[] clique = dictionary.maxClique.greedyClique();
-      select.firstDive(clique);
+      int[] greedy = dictionary.maxClique.greedyClique();
+      clique.firstDive(greedy);
       if (options.debug()) {
-        IO.println("%% greedy clique of " + clique.length + " vertices for the first run");
+        IO.println("%% greedy clique of " + greedy.length + " vertices for the first run");
       }
       restartCalculator = new org.jacop.search.restart.FirstRunCalculator(0);
       return executeRestartSearch(label, (SelectChoicePoint<T>) select, costVar, type);
     }
     return executeNonRestartSearch(label, (SelectChoicePoint<T>) select, costVar, type);
+  }
+
+  // whether the given search has a variable other than the vertices and the size of the clique
+  private boolean cliqueLeavesOut(SelectChoicePoint<T> labelSelect) {
+    if (labelSelect == null) {
+      return false;
+    }
+    Set<Var> vertices = Collections.newSetFromMap(new IdentityHashMap<>());
+    vertices.addAll(Arrays.asList(dictionary.maxClique.x));
+    vertices.add(dictionary.maxClique.sum);
+    for (Var v : labelSelect.getVariablesMapping().keySet()) {
+      if (!v.singleton() && !vertices.contains(v)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -3217,13 +3238,20 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       selects.add(new SimpleSelect<>(new IntVar[] {tiling.gaps()[i]}, null, gapValue));
     }
     List<IntVar> rest = new ArrayList<>();
+    List<SetVar> sets = new ArrayList<>();
     for (int i = 0; i < store.size(); i++) {
       if (store.vars[i] instanceof IntVar x && !x.singleton()) {
         rest.add(x);
+      } else if (store.vars[i] instanceof SetVar s && !s.singleton()) {
+        sets.add(s);
       }
     }
     if (!rest.isEmpty()) {
       selects.add(new SimpleSelect<>(rest.toArray(new IntVar[0]), null, new IndomainMin<>()));
+    }
+    // the set variables of the model too, or a solution would print them unassigned
+    if (!sets.isEmpty()) {
+      selects.add(new SimpleSelect<>(sets.toArray(new SetVar[0]), null, new IndomainSetMin<>()));
     }
     restartCalculator = new LubyCalculator(100);
     return executeRestartSearch(
@@ -3845,14 +3873,15 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       // incumbent may be the hint of local search or of the probe, worse than the best solution
       // free search without learning printed before them: it printed 10 again after 10
       lcg.onSolution(
-          () -> {
-            fixedFirstLcgBest = Math.min(fixedFirstLcgBest, cost.value());
-            if (cost.value() < Math.min(lcgLastCost, bestPrintedCost.get())) {
-              printSolution();
-            }
-          });
+          slowUnsolvedRace(
+              () -> {
+                fixedFirstLcgBest = Math.min(fixedFirstLcgBest, cost.value());
+                if (cost.value() < Math.min(lcgLastCost, bestPrintedCost.get())) {
+                  printSolution();
+                }
+              }));
     } else {
-      lcg.onSolution(this::printSolution);
+      lcg.onSolution(slowUnsolvedRace(this::printSolution));
     }
     if (costVar instanceof IntVar) {
       LcgSolver solver = lcg;
@@ -4264,6 +4293,25 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return numberSolutions > 0;
   }
 
+  // test hook: the speed check of LCG free search stops LCG as slow without a solution just as LCG
+  // prints its first one, a race between the check's thread and the search otherwise
+  static volatile boolean slowUnsolvedRaceForTest;
+
+  private Runnable slowUnsolvedRace(Runnable listener) {
+    if (!slowUnsolvedRaceForTest) {
+      return listener;
+    }
+    return () -> {
+      boolean first = !solutionFound;
+      listener.run();
+      if (first && solutionFound && !lcgSlow) {
+        lcgSlowUnsolved = true;
+        lcgSlow = true;
+        lcg.stop();
+      }
+    };
+  }
+
   // whether free search runs after slow LCG gave way without a solution, for good or in slices
   private boolean afterSlowLcg() {
     return slowLcg != null || unsolvedSlicing;
@@ -4294,6 +4342,18 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private boolean alternateUnsolved(Var costVar) {
     CdclSolver cdcl = lcg.sat();
     long end = cdcl.deadline();
+    if (numberSolutions > 0) {
+      // LCG printed its first solution between the speed check and its stop, which takes effect at
+      // its next decision: LCG found the first solution, so it keeps the rest of the time. The
+      // first slice of search without learning took that solution for its own and ended the
+      // search with it, at a fraction of the time limit
+      if (runUnsolvedLcgSlice((IntVar) costVar, Math.max(1, end - cdcl.now()), end)
+          && lcgStatus != CdclSolver.UNKNOWN) {
+        // no better solution than the best printed one: it is optimal
+        lcgStatus = CdclSolver.SAT;
+      }
+      return true;
+    }
     long lcgShare = Math.max(1, cdcl.now() - lcgStart);
     double cpShare = Double.parseDouble(options.freeConfig("lcg-unsolved-cp-share", "1"));
     long cpMillis = Math.max(1, (long) (cpShare * lcgShare / 1_000_000L));
