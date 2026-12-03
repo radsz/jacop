@@ -137,7 +137,8 @@ public record FloatInterval(double min, double max) {
     if (FloatDomain.format() == Double.MAX_VALUE) {
       form = "%s";
     } else {
-      p = (long) Math.ceil(Math.log10(1 / FloatDomain.format()));
+      // a format of 10 or more rounds to whole numbers: no digit after the point, not fewer
+      p = Math.max(0, (long) Math.ceil(Math.log10(1 / FloatDomain.format())));
       form = // "%s";
           Math.abs(min) >= 1.0E+7d
                   || Math.abs(max) >= 1.0E+7

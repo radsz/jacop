@@ -109,6 +109,10 @@ public final class ClampedBounds {
   private final List<long[]> functions = new ArrayList<>();
   // the narrowed products posted saturated
   private final Set<IntVar> saturated;
+  // the pairs of variables a declaration makes equal (var int: y = x), by id: the equality is no
+  // constraint item, and without it a variable declared without bounds equal to a bounded one
+  // looked cut off
+  private final List<int[]> declaredEqual = new ArrayList<>();
   private static final int TIMES = 0;
   private static final int MAX = 1;
   private static final int MIN = 2;
@@ -165,6 +169,9 @@ public final class ClampedBounds {
       }
     }
     support.forEachConstraint(astTree, node -> collect(support, node));
+    for (IntVar[] pair : support.dictionary.declaredEqualities()) {
+      declaredEqual.add(new int[] {id(pair[0]), id(pair[1])});
+    }
     for (Object[] row : floatRowsRead) {
       floatRow((double[]) row[0], (Object[]) row[1], (Double) row[2], (Boolean) row[3]);
     }
@@ -947,6 +954,16 @@ public final class ClampedBounds {
           if (lo[x[i]] > hi[x[i]]) {
             return false;
           }
+        }
+      }
+      for (int[] p : declaredEqual) {
+        boolean raisedFirst = raise(lo, p[0], lo[p[1]]);
+        boolean loweredFirst = lower(hi, p[0], hi[p[1]]);
+        boolean raisedSecond = raise(lo, p[1], lo[p[0]]);
+        boolean loweredSecond = lower(hi, p[1], hi[p[0]]);
+        changed |= raisedFirst || loweredFirst || raisedSecond || loweredSecond;
+        if (lo[p[0]] > hi[p[0]]) {
+          return false;
         }
       }
       boolean[] functionChanged = {false};

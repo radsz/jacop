@@ -8770,16 +8770,31 @@ class FlatzincFrontEndTest {
   void freeSearchStopsAPropagationAtTheTimeOut() {
     // FreeSearch read the clock at its nodes only: the propagation of a = 1 ran for minutes
     // in process (the command line watchdog ended it at -t + 1 s)
-    assertEndsAtTheTimeOut(FLOAT_CRAWL + "solve maximize a;\n");
+    withoutFloatStalls(() -> assertEndsAtTheTimeOut(FLOAT_CRAWL + "solve maximize a;\n"));
   }
 
   @Test
   void probingStopsAPropagationAtItsBudget() {
     // a probe of presolve propagated without a deadline: probing b = 1 ran for minutes in process
-    assertEndsAtTheTimeOut(
-        FLOAT_CRAWL + "solve :: int_search([a], input_order, indomain_max, complete) minimize a;\n",
-        "--presolve",
-        "on");
+    withoutFloatStalls(
+        () ->
+            assertEndsAtTheTimeOut(
+                FLOAT_CRAWL
+                    + "solve :: int_search([a], input_order, indomain_max, complete) minimize a;\n",
+                "--presolve",
+                "on"));
+  }
+
+  // the float crawl moves its bounds by an ulp per pass, which the stall of float narrowings
+  // (FloatDomain.stallLimit) ends after a thousand passes
+  private void withoutFloatStalls(Runnable test) {
+    int limit = FloatDomain.stallLimit();
+    FloatDomain.setStallLimit(Integer.MAX_VALUE);
+    try {
+      test.run();
+    } finally {
+      FloatDomain.setStallLimit(limit);
+    }
   }
 
   @Test
@@ -11905,5 +11920,297 @@ class FlatzincFrontEndTest {
         """;
     String[] out = run(model, "--lcg", "off", "-t", "3000");
     assertTrue(out[0].contains("x = 1;\nb = false;\n----------"), out[0] + out[1]);
+  }
+
+  /**
+   * A power with a negative exponent is defined except at 0 ((-2)^-1 = 0, 1^-n = 1, (-1)^-n = +-1):
+   * the load functions took every negative exponent as undefined, so the bin packing cost bound
+   * left out the loads 0 here and the optimum -2 of loads 2 and 0 was cut to 2.
+   */
+  @Test
+  void aLoadCostWithANegativeExponentKeepsTheLoadsWhereItIsDefined() throws IOException {
+    String model =
+        """
+        var 1..2: b0 :: output_var;
+        var 1..2: b1 :: output_var;
+        var 0..2: l0;
+        var 0..2: l1;
+        var -1..1: e0;
+        var -1..1: e1;
+        var -2..1: t0;
+        var -2..1: t1;
+        var -4..2: obj :: output_var;
+        constraint jacop_bin_packing([b0,b1],[l0,l1],[1,1],1);
+        constraint int_lin_eq([1,-1],[l0,e0],1) :: defines_var(e0);
+        constraint int_lin_eq([1,-1],[l1,e1],1) :: defines_var(e1);
+        constraint int_pow(-2,e0,t0) :: defines_var(t0);
+        constraint int_pow(-2,e1,t1) :: defines_var(t1);
+        constraint int_lin_eq([1,1,-1],[t0,t1,obj],0) :: defines_var(obj);
+        solve minimize obj;
+        """;
+    for (String[] options : new String[][] {{"--lcg", "on"}, {"--lcg", "off"}, {"-f"}}) {
+      String out = run(model, options)[0];
+      assertTrue(
+          out.contains("obj = -2;\n----------\n=========="),
+          String.join(" ", options) + ": " + out);
+    }
+  }
+
+  /**
+   * The intension table detector drops the element and the reification below, whose variables are
+   * internal and leave every pair v0, v1 a solution, and frees x8, x9 and b. The difference cycles
+   * detector still read them and posted its redundant constraint over the freed variables, where it
+   * was the only constraint: presolve, which treats it as redundant, eliminated x9 and b with it,
+   * and --presolve check rejected the solution it wrote back.
+   */
+  @Test
+  void differenceCyclesReadNoConstraintAnIntensionTableDropped() throws IOException {
+    String model =
+        """
+        var {1,3}: v0 :: output_var;
+        var {-3,-2,-1}: v1 :: output_var;
+        var -3..3: x8 :: var_is_introduced :: is_defined_var;
+        var 1..3: x9 :: var_is_introduced :: is_defined_var;
+        var bool: b :: var_is_introduced;
+        constraint array_var_int_element(x9,[v0,v0,v1],x8) :: defines_var(x8);
+        constraint int_le_reif(x8,v0,b);
+        solve satisfy;
+        """;
+    for (String lcg : new String[] {"off", "on"}) {
+      String out = run(model, "--presolve", "check", "--lcg", lcg)[0];
+      assertTrue(out.contains("v0 = 1;\nv1 = -3;\n----------"), lcg + "\n" + out);
+    }
+  }
+
+  /**
+   * The successors of the symmetric tour below reach their costs through t = s + 1, and int_le(t1,
+   * t3) constrains them through t. The TSP edge elimination checked that each s occurs only in the
+   * circuit and in one more constraint (here the equation), but not that t occurs only there and in
+   * its element, so it took the tour as pure and removed the arcs of the optimum 3 under the side
+   * constraint: the solver proved 5 optimal.
+   */
+  @Test
+  void tspEdgeEliminationSeesASideConstraintOnAnAliasOfASuccessor() throws IOException {
+    String model =
+        """
+        var {1,2,3,4,5}: s0;
+        var {0,2,3,4}: s1;
+        var {0,1,3,4,5}: s2;
+        var {0,1,2,4,5}: s3;
+        var {0,1,2,3,5}: s4;
+        var {0,2,3,4}: s5;
+        array [1..6] of var int: succ:: output_array([0..5]) = [s0,s1,s2,s3,s4,s5];
+        var 0..3: d0;
+        var 1..6: t0:: is_defined_var;
+        var 0..3: d1;
+        var 1..6: t1:: is_defined_var;
+        var 0..3: d2;
+        var 1..6: t2:: is_defined_var;
+        var 0..3: d3;
+        var 1..6: t3:: is_defined_var;
+        var 0..3: d4;
+        var 1..6: t4:: is_defined_var;
+        var 0..3: d5;
+        var 1..6: t5:: is_defined_var;
+        var -5..23: len:: output_var;
+        constraint int_lin_eq([1,-1],[t0,s0],1):: defines_var(t0);
+        constraint array_int_element(t0,[0,0,3,0,2,1],d0);
+        constraint int_lin_eq([1,-1],[t1,s1],1):: defines_var(t1);
+        constraint array_int_element(t1,[0,0,1,0,0,3],d1);
+        constraint int_lin_eq([1,-1],[t2,s2],1):: defines_var(t2);
+        constraint array_int_element(t2,[3,1,0,2,0,0],d2);
+        constraint int_lin_eq([1,-1],[t3,s3],1):: defines_var(t3);
+        constraint array_int_element(t3,[0,0,2,0,3,3],d3);
+        constraint int_lin_eq([1,-1],[t4,s4],1):: defines_var(t4);
+        constraint array_int_element(t4,[2,0,0,3,0,3],d4);
+        constraint int_lin_eq([1,-1],[t5,s5],1):: defines_var(t5);
+        constraint array_int_element(t5,[1,3,0,3,3,0],d5);
+        constraint jacop_circuit_offset(succ,0);
+        constraint int_lin_eq([1,1,1,1,1,1,-1],[d0,d1,d2,d3,d4,d5,len],0);
+        constraint int_le(t1,t3);
+        solve minimize len;
+        """;
+    for (String kOpt : new String[] {"false", "true"}) {
+      System.setProperty("org.jacop.fz.tspKOpt", kOpt);
+      try {
+        String out = run(model, "--lcg", "off")[0];
+        assertTrue(out.contains("=========="), kOpt + "\n" + out);
+        assertTrue(out.startsWith("len = 3;", out.lastIndexOf("len = ")), kOpt + "\n" + out);
+      } finally {
+        System.clearProperty("org.jacop.fz.tspKOpt");
+      }
+    }
+  }
+
+  /**
+   * A float variable within the precision is a singleton, but propagation still narrows it. The
+   * negated row that rb = false rewrote the reification to was imposed on such variables and not
+   * attached to them, so it never ran again: the search accepted a box on which the row held
+   * everywhere with rb = false, and --presolve check found that the parent rejects it.
+   */
+  @Test
+  void aReificationRewrittenOnFloatsWithinPrecisionKeepsChecking() throws IOException {
+    String model =
+        """
+        var float: y0 :: output_var;
+        var -10.0..14.0: y1 :: output_var;
+        var 1.0..4.5: y2 :: output_var;
+        var float: o :: output_var;
+        var bool: rb :: output_var;
+        constraint float_lin_le([-3.0,-1.0,-2.0], [y0,y1,y2], -3.5);
+        constraint float_lin_eq([2.0,-2.0,1.0], [y0,y1,y2], -15.0);
+        constraint float_lin_eq([1.0,0.0,-1.0,0.0], [o,y0,y1,y2], 0.0);
+        constraint float_lin_le_reif([-3.0,-1.0,-2.0], [y0,y1,y2], -3.5, rb);
+        solve :: seq_search([float_search([o,y0,y1,y2], 1e-06, anti_first_fail, indomain_split, \
+        complete)]) maximize o;
+        """;
+    String[] out = run(model, "--presolve", "check", "-t", "10000");
+    assertTrue(out[0].contains("rb = true;\n----------\n=========="), out[0] + out[1]);
+    assertFalse(out[1].contains("violates"), out[1]);
+  }
+
+  /**
+   * float_lin_eq with its own reification forces rb = true. With rb = false tried first, the
+   * negated row removed only exact points, and the search accepted a box within the precision of
+   * the equality with rb = false (and --presolve check rejected it in the parent). The narrow
+   * domain of y0 keeps the subtree of rb = false, which has no solution, small.
+   */
+  @Test
+  void aFloatEqualityWithItsReificationIsTrue() throws IOException {
+    String model =
+        """
+        var -5.0..-4.9999999999: y0 :: output_var;
+        var float: y1 :: output_var;
+        var -0.5..16.5: y2 :: output_var;
+        var bool: rb :: output_var;
+        constraint float_lin_eq([0.5,-1.0,0.0], [y0,y1,y2], 2.2);
+        constraint float_lin_eq_reif([0.5,-1.0,0.0], [y0,y1,y2], 2.2, rb);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-t", "10000");
+    assertTrue(out[0].contains("rb = true;"), out[0] + out[1]);
+    out = run(model, "--presolve", "check", "-t", "10000");
+    assertTrue(out[0].contains("rb = true;"), out[0] + out[1]);
+  }
+
+  /**
+   * A float row with its own reification: under rb = false the row and its strict negation lie on
+   * one line, and propagation moved the bounds by a few ulps per pass for about 10^15 passes, so
+   * the search never got past the third node and printed UNKNOWN at the time-out.
+   */
+  @Test
+  void aFloatRowWithItsReificationIsSolvedQuickly() throws IOException {
+    String model =
+        """
+        var -2.5..1.75: y0 :: output_var;
+        var float: y1 :: output_var;
+        var bool: rb :: output_var;
+        constraint float_lin_le([-1.0,-0.5], [y0,y1], -6.5);
+        constraint float_lin_le_reif([-1.0,-0.5], [y0,y1], -6.5, rb);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-t", "20000");
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+  }
+
+  /**
+   * A comment after the solve item that mentions solve: the portfolio took the satisfaction model
+   * for an optimisation, so that -a -p 2 printed its first solution only, without the line that
+   * ends the search.
+   */
+  @Test
+  void aCommentAfterTheSolveItemKeepsAllSolutionsOfAPortfolio() throws IOException {
+    String model =
+        """
+        var 1..3: x :: output_var;
+        var 1..3: y :: output_var;
+        constraint int_lt(x, y);
+        solve satisfy;
+        % the solve item above
+        """;
+    String[] out = run(model, "-a", "-p", "2");
+    assertEquals(3, out[0].split("----------", -1).length - 1, out[0]);
+    assertTrue(out[0].endsWith("==========\n"), out[0]);
+  }
+
+  /**
+   * A variable declared without bounds and equal to a bounded one (var int: y = x): the reasoning
+   * on domains narrowed to JaCoP's range did not read the equality of the declaration, took y for
+   * cut off, and -a ended without "==========" and the minimisation of y without it too.
+   */
+  @Test
+  void aVariableWithoutBoundsEqualToABoundedOneEndsTheSearch() throws IOException {
+    String model =
+        """
+        var -5..5: x;
+        var int: y :: output_var = x;
+        var 1..1: z :: output_var;
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "--lcg", "off");
+    assertEquals(11, out[0].split("----------", -1).length - 1, out[0]);
+    assertTrue(out[0].endsWith("==========\n"), out[0]);
+    out = run(model.replace("solve satisfy", "solve minimize y"));
+    assertTrue(out[0].contains("y = -5;"), out[0]);
+    assertTrue(out[0].endsWith("==========\n"), out[0]);
+  }
+
+  /**
+   * --format of 10 or more asked String.format for a negative number of digits after the point, and
+   * --format 0 for infinitely many: both runs ended with an error instead of the solution.
+   */
+  @Test
+  void aFloatFormatOfTenOrZeroPrintsTheSolution() throws IOException {
+    String model =
+        """
+        var 0.0..100.0: y :: output_var;
+        constraint float_lin_eq([4.0],[y],50.0);
+        solve satisfy;
+        """;
+    String[] out = run(model, "--format", "10");
+    assertTrue(out[0].contains("y = 13;"), out[0] + out[1]);
+    out = run(model, "--format", "0");
+    assertTrue(out[0].contains("y = 12.5;"), out[0] + out[1]);
+  }
+
+  /**
+   * An array of bool variables whose value names bool parameters (a scalar or an element of a
+   * parameter array): the parameters were read as the integers 0 and 1, and output_array printed
+   * them as numbers, which is no bool in the solution.
+   */
+  @Test
+  void boolParametersInAnOutputArrayArePrintedAsBools() throws IOException {
+    String model =
+        """
+        bool: p = true;
+        array [1..2] of bool: q = [false, true];
+        var bool: x :: output_var;
+        array [1..4] of var bool: b :: output_array([0..1,1..2]) = [p, q[1], x, q[2]];
+        constraint bool_eq(x, false);
+        solve satisfy;
+        """;
+    String[] out = run(model);
+    assertTrue(
+        out[0].contains("b = array2d(0..1, 1..2, [true, false, false, true]);"), out[0] + out[1]);
+  }
+
+  /**
+   * A float variable declared equal to a float parameter or to an element of a float parameter
+   * array: the declaration was taken for a constant, whose value was then read only from a float
+   * literal, so the run ended with "Not supported scalar in parameter".
+   */
+  @Test
+  void aFloatVariableDeclaredEqualToAFloatParameterIsPrinted() throws IOException {
+    String model =
+        """
+        float: p = 2.5;
+        array [1..2] of float: q = [0.5, -1.25];
+        var float: y :: output_var = p;
+        var -3.0..3.0: z :: output_var = q[2];
+        solve satisfy;
+        """;
+    String[] out = run(model);
+    assertTrue(out[0].contains("y = 2.5;"), out[0] + out[1]);
+    assertTrue(out[0].contains("z = -1.25;"), out[0] + out[1]);
   }
 }

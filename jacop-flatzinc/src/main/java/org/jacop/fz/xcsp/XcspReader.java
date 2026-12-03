@@ -2106,14 +2106,13 @@ public final class XcspReader {
       shifted.add(m.intAtom(s));
     }
     m.constraint("jacop_subcircuit(" + FznModel.list(shifted) + ")");
-    // the number of non-loops: at least 2 (XCSP3 circuit has at least one cycle), or the size
+    // the number of non-loops: at least 2 (XCSP3 circuit has at least one cycle), and the size
     Lin loops = new Lin();
     for (int i = 0; i < n; i++) {
       loops.add(m.lin(m.valueLit(vs.get(i), (long) i + start).not()), 1);
     }
-    if (size == null) {
-      m.post("ge", ExprCompiler.diff(loops, Lin.constant(2)));
-    } else {
+    m.post("ge", ExprCompiler.diff(loops, Lin.constant(2)));
+    if (size != null) {
       m.post("eq", ExprCompiler.diff(loops, ec.lin(size.get(0))));
     }
   }
@@ -2573,7 +2572,8 @@ public final class XcspReader {
       offsets[i] = Integer.parseInt(lists.get(i).attrs.getOrDefault("offset", "1"));
       collects[i] = Integer.parseInt(lists.get(i).attrs.getOrDefault("collect", "1"));
     }
-    if (lists.size() == 1) {
+    if (lists.size() == 1 && lists.get(0).attr("collect") == null) {
+      // without a collect, a window holds the parameters of the template
       collects[0] = maxParameter(template) + 1;
     }
     int[] idx = new int[lists.size()];

@@ -9873,7 +9873,7 @@ Version 5.0 (unreleased)
    exit code stays 143, -s prints as before, and runs started in process
    (Fz2jacop.callMain) register no hook.
 
-544. Pseudo-Boolean models of clauses and cardinality rows go to JaSAT
+545. Pseudo-Boolean models of clauses and cardinality rows go to JaSAT
    whole. A linear constraint over 0/1 variables with weights 1 and -1
    (at most, at least or exactly k of its literals) now counts as clauses
    too: the sequential counter of C. Sinz, "Towards an optimal CNF
@@ -9890,7 +9890,25 @@ Version 5.0 (unreleased)
    1,667 -> 321 s, 12 -> 14 decided in both (army13, 5_6_26 UNSAT in 75 s,
    compression64_9 UNSAT 342-411 -> 111-115 s).
 
-545. Lazy clause generation: an improving solution counts as a conflict
+546. Float propagation that converges slowly now stops. Rows on one line
+   with opposite directions, one of them strict (for example
+   y0 + 0.5 y1 >= 6.5 with y0 + 0.5 y1 < 6.5, or x < y with y <= x),
+   moved their bounds by a few ulps per pass and needed about one pass
+   per float of the width, so a run without -t never ended. After
+   -Dorg.jacop.floats.stallLimit narrowings of one variable within one
+   consistency call (default 1000), float linear rows and the strict
+   orders skip narrowings that remove less than 1e-3 of the width. Such
+   an exactly infeasible model now ends at once with a box within about
+   1e-15 of both rows, as other boxes within the precision already did
+   (26.6 million propagations and UNKNOWN at 10 s before, 79,000
+   propagations and 0.11 s now). Also float equalities and their
+   negations now agree within the precision: a disequality fails on
+   floats within the precision of each other, so a float_lin_eq with its
+   own reification no longer prints the reification false while the
+   equality holds; some models that got such a wrong answer quickly now
+   end UNKNOWN at their time limit instead.
+
+547. Lazy clause generation: an improving solution counts as a conflict
    of a run of branch and bound and of a neighbourhood run when
    minimising, which ended only on their conflicts. An objective that
    improves by 1 per solution without a conflict never ended without a
@@ -9899,7 +9917,7 @@ Version 5.0 (unreleased)
    -t. wide-quick, 240 s, virtual clock: the same results on all 62
    instances, -f and default.
 
-546. -a and -n N of a satisfaction model: lazy clause generation gives the
+548. -a and -n N of a satisfaction model: lazy clause generation gives the
    enumeration to search without learning once it printed 1,000
    solutions with fewer conflicts than solutions
    (org.jacop.fz.lcgEnumCp, 0 turns it off; lcgEnumCpConflicts). Each
