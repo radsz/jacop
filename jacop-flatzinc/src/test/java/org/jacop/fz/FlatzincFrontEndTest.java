@@ -12476,4 +12476,24 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("z0 = 5;"), out[0] + out[1]);
     assertFalse(out[0].contains("=========="), out[0] + out[1]);
   }
+
+  /**
+   * z = x1 * x0 is declared beyond JaCoP's range and posted saturated, so the narrowing cuts no
+   * solution; the clausal compilation of the satisfaction model encoded the product over the
+   * narrowed domain of z, where no pair of factors fits, and JaSAT proved it unsatisfiable.
+   */
+  @Test
+  void saturatedProductIsNotCompiledIntoClausesOverItsNarrowedDomain() throws IOException {
+    String model =
+        """
+        var {-536870909,-536870906}: x0 :: output_var;
+        var {-2,3}: x1 :: output_var;
+        var -1610612727..1073741818: z :: var_is_introduced :: is_defined_var;
+        constraint int_times(x1,x0,z) :: defines_var(z);
+        solve satisfy;
+        """;
+    String[] out = run(model, "--lcg", "on", "-t", "10000");
+    assertFalse(out[0].contains("UNSATISFIABLE"), out[0] + out[1]);
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+  }
 }

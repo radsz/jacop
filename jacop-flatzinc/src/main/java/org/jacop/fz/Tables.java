@@ -655,6 +655,15 @@ public class Tables {
   }
 
   /**
+   * Tells whether some narrowed product may be posted saturated at the ends of JaCoP's range.
+   *
+   * @return true if {@link SaturatedProducts} found such a product
+   */
+  public boolean hasSaturationCandidates() {
+    return !saturationCandidates.isEmpty();
+  }
+
+  /**
    * The products posted saturated at the ends of JaCoP's range.
    *
    * @return the products
