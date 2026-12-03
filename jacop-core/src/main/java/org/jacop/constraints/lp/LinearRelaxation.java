@@ -631,6 +631,17 @@ public class LinearRelaxation extends Constraint
   private static final double PROBATION_PRUNINGS =
       Double.parseDouble(System.getProperty("org.jacop.lp.probationPrunings", "0.2"));
 
+  // the share of the gap between the root bound without the extra rows and the best solution at
+  // the end of the optimisation probation that the rows must close to stay
+  // (org.jacop.lp.probationGap, 0 for none)
+  private static final double PROBATION_GAP =
+      Double.parseDouble(System.getProperty("org.jacop.lp.probationGap", "0.25"));
+
+  // the objective's other bound when the extra rows were kept
+  private int extraTop;
+  // whether the extra rows were judged by the gap they close at the end of the probation
+  private boolean gapJudged;
+
   // the prunings before the extra rows were added
   private long extraPrunings;
   private long probationSolveNanos;
@@ -3994,6 +4005,21 @@ public class LinearRelaxation extends Constraint
       probation = false;
       dropExtraRows();
     }
+    judgeGap();
+  }
+
+  // the extra rows of an optimisation are judged by the gap they close once, at the first solve
+  // after the end of their probation (probationShare is set then)
+  private void judgeGap() {
+    if (beforeExtra == null || objective == null) {
+      return;
+    }
+    if (!gapJudged && !Double.isNaN(probationShare)) {
+      gapJudged = true;
+      if (closesLittleOfTheGap()) {
+        dropExtraRows();
+      }
+    }
   }
 
   private void sendBounds() {
@@ -7055,6 +7081,10 @@ public class LinearRelaxation extends Constraint
 
   // whether the extra rows kept carry the bound: they give it or raise it at least twofold
   private boolean carriesBound(int status, double before, int given, int keptStatus) {
+    // called as the rows are kept: the gap they close is judged against the solutions found since
+    if (objective != null) {
+      extraTop = maximize ? objective.min() : objective.max();
+    }
     extraBinds = bindsBound(status, before, given, keptStatus);
     return extraBinds || raisesBound(status, before, keptStatus);
   }
@@ -7498,6 +7528,27 @@ public class LinearRelaxation extends Constraint
     return PROBATION_PRUNINGS > 0
         && solves > 0
         && prunings - extraPrunings >= PROBATION_PRUNINGS * solves;
+  }
+
+  // whether the root bound the extra rows raised closes less than PROBATION_GAP of the gap between
+  // the bound without them and the best solution found since they were kept. Kept for any raise,
+  // before a solution gives the gap a size, such rows can slow the search more than their pruning
+  // saves (mapping mesh_star_mpeg, MiniZinc Challenge 2021, with -f: 1,754 rows raise the root
+  // bound 0 -> 87.6, the best solution at the end of the probation is 672 and the optimum 515;
+  // the rows stay for their prunings, and the run takes 100-130 s instead of 20-50 s)
+  private boolean closesLittleOfTheGap() {
+    // rootBound is the bound of the first optimal solve, with the extra rows (before any cuts)
+    if (PROBATION_GAP <= 0 || Double.isNaN(baseBound) || Double.isNaN(rootBound)) {
+      return false;
+    }
+    int best = maximize ? objective.min() : objective.max();
+    if (best == extraTop) {
+      // no solution since: the gap has no size yet
+      return false;
+    }
+    double gap = maximize ? baseBound - best : best - baseBound;
+    double raise = maximize ? baseBound - rootBound : rootBound - baseBound;
+    return gap > 0 && raise < PROBATION_GAP * gap;
   }
 
   // whether at least FAIL_RATE of the solves since the extra rows were added failed the node
