@@ -1092,6 +1092,41 @@ class LcgSlowFallbackFlatzincTest {
     assertEquals(bounds.get(0), bounds.get(1));
   }
 
+  /**
+   * Under the virtual clock MaxSAT local search before LCG free search ran for a share of the wall
+   * time left and stopped on the wall clock: this model at -t 2000 made 758,368 flips in one run
+   * and 186,016 in a run that started a second later (on another 60-variable model the search after
+   * it differed too, 139 against 3,014 nodes). It must make the same flips whenever it starts.
+   */
+  @Test
+  void virtualClockMaxSatLocalSearchCountsFlips() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("maxsat.fzn");
+    Files.writeString(fzn, randomMaxSat(60, 150, 5), StandardCharsets.UTF_8);
+    List<List<String>> counts = new ArrayList<>();
+    for (String earlier : List.of("0", "1000")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true", "-Dorg.jacop.fz.blockBound=false"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      List<String> c = searchCounts(out);
+      Matcher m = Pattern.compile("%%%mzn-stat: maxsatFlips=\\d+").matcher(out);
+      assertTrue(m.find(), out);
+      c.add(m.group());
+      counts.add(c);
+    }
+    assertEquals(counts.get(0), counts.get(1));
+  }
+
   // clauses of three literals over n Boolean variables, minimising how many are true
   private static String randomMaxSat(int n, int clauses, long seed) {
     java.util.Random r = new java.util.Random(seed);

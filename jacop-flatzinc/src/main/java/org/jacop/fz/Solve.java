@@ -8515,6 +8515,23 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // (--free-config maxsat-sat=0 turns it off)
   private long maxSatSatMillis;
   private long maxSatProposals;
+
+  /**
+   * The flips of MaxSAT local search that count as one millisecond of the virtual clock (system
+   * property {@code jacop.virtualClock.flipsPerMs}).
+   */
+  static final long VIRTUAL_FLIPS_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.flipsPerMs", 1000));
+
+  // the clock of the MaxSAT local search phase, in milliseconds: the wall clock, or under the
+  // virtual clock its flips, so that the phase stops at the same flip whatever the load
+  private static LongSupplier maxSatClock(MaxSatLocalSearch ls) {
+    if (!CdclSolver.VIRTUAL_CLOCK) {
+      return System::currentTimeMillis;
+    }
+    return () -> ls.steps() / VIRTUAL_FLIPS_PER_MS;
+  }
+
   private SymmetryCanonicalizer maxSatCanonical;
 
   // the values of the 0/1 variables of the MaxSAT model, moved onto a symmetric assignment that
@@ -8565,12 +8582,16 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     maxSatSearch = ls;
     long budget = Long.parseLong(options.freeConfig("maxsat-max", "60000"));
     if (options.getTimeOut() > 0) {
+      // under the virtual clock a share of the whole time-out, as for LCG: the time left on the
+      // wall clock depends on how long reading the model took
       budget =
           Math.min(
               budget,
               (long)
                   (Double.parseDouble(options.freeConfig("maxsat-share", "0.05"))
-                      * options.getRemainingTimeOut()));
+                      * (CdclSolver.VIRTUAL_CLOCK
+                          ? options.getTimeOut()
+                          : options.getRemainingTimeOut())));
     }
     // without an assignment of the hard clauses after this time and no fewer falsified ones in the
     // last half of it, the solver's solutions start the slices
@@ -8589,7 +8610,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // 1.3 to 2.8 s on security-witness, RBAC role_university and haplotyping-pedigrees (MaxSAT
     // Evaluation 2021, 0.8 to 3.9 million clauses), which used up the patience of 1 s before the
     // first flip, so the search never ran
-    long started = System.currentTimeMillis();
+    LongSupplier clock = maxSatClock(ls);
+    long started = clock.getAsLong();
     long deadline = started + budget;
     long best = Long.MAX_VALUE;
     long improvedAt = started;
@@ -8599,7 +8621,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     long hardAt = hardSince(jasat, started);
     int[] hintValues = null;
     while (!stopped[0]) {
-      long now = System.currentTimeMillis();
+      long now = clock.getAsLong();
       if (now > deadline
           || (best == Long.MAX_VALUE
               && now - started > feasiblePatience
@@ -8609,20 +8631,20 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               && now - improvedAt > (now - started) / 2)) {
         break;
       }
-      long found = ls.run(100_000, () -> stopped[0] || System.currentTimeMillis() > deadline);
+      long found = ls.run(100_000, () -> stopped[0] || clock.getAsLong() > deadline);
       if (found < best) {
         best = found;
-        improvedAt = System.currentTimeMillis();
+        improvedAt = clock.getAsLong();
       }
       if (ls.lowestFalsifiedHard() < fewestHard) {
         fewestHard = ls.lowestFalsifiedHard();
-        hardAt = hardSince(jasat, System.currentTimeMillis());
+        hardAt = hardSince(jasat, clock.getAsLong());
       }
       if (ls.falsifiedHard() == 0 && ls.cost() == 0) {
         break;
       }
     }
-    best = jasatStart(model, ls, stopped, started, deadline, best, jasat);
+    best = jasatStart(model, ls, clock, stopped, started, deadline, best, jasat);
     if (best < Long.MAX_VALUE && model.cost(best) < bestPrintedCost.get()) {
       int[] values = canonical(model.values(ls.bestAssignment()));
       long expected = model.cost(best);
@@ -8660,6 +8682,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private long jasatStart(
       MaxSatModel model,
       MaxSatLocalSearch ls,
+      LongSupplier clock,
       boolean[] stopped,
       long started,
       long deadline,
@@ -8675,10 +8698,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // clauses in 7 to 15 s, JaSAT finds one of the optimal cost in 0.7 s; on mqc-10tree of the
     // MaxSAT Evaluation 2024 the search went on for 4 s from the JaSAT start of cost 123 and
     // ended far from the optimum 2, which the solver then found in 1 s)
-    long asked = System.currentTimeMillis();
+    long askedWall = System.currentTimeMillis();
+    // the clock of the local search: JaSAT's own deadline is on the virtual clock of its solver
+    long asked = clock.getAsLong();
     boolean[] start = deadline <= asked ? null : model.hardModel(deadline - asked);
-    long from = System.currentTimeMillis();
-    maxSatSatMillis = from - asked;
+    long from = clock.getAsLong();
+    maxSatSatMillis = System.currentTimeMillis() - askedWall;
     if (start == null) {
       return bestSoFar;
     }
@@ -8691,12 +8716,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         && now <= deadline
         && now - from <= (from - started) / 2
         && (now - from <= 200 || now - improvedAt <= (now - from) / 2)) {
-      long found = ls.run(100_000, () -> stopped[0] || System.currentTimeMillis() > deadline);
+      long found = ls.run(100_000, () -> stopped[0] || clock.getAsLong() > deadline);
       if (found < best) {
         best = found;
-        improvedAt = System.currentTimeMillis();
+        improvedAt = clock.getAsLong();
       }
-      now = System.currentTimeMillis();
+      now = clock.getAsLong();
     }
     return best;
   }
