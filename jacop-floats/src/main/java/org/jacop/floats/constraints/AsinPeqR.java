@@ -76,13 +76,14 @@ public class AsinPeqR extends SinPeqR {
         return;
       }
 
+      // asin and sin are 0 only at 0, exactly: that bound is not moved outward
       p.domain.in(
           store.level,
           p,
-          FloatDomain.down(Math.asin(Math.max(q.min(), -1.0))),
-          FloatDomain.up(Math.asin(Math.min(q.max(), 1.0))));
+          downUnlessZero(Math.asin(Math.max(q.min(), -1.0))),
+          upUnlessZero(Math.asin(Math.min(q.max(), 1.0))));
       q.domain.in(
-          store.level, q, FloatDomain.down(Math.sin(p.min())), FloatDomain.up(Math.sin(p.max())));
+          store.level, q, downUnlessZero(Math.sin(p.min())), upUnlessZero(Math.sin(p.max())));
       // with p and q the same variable, asin(x) = x shrinks the bounds towards 0 by about x^3 per
       // pass, so the loop would not reach a fixpoint in any reasonable time; search splits instead
     } while (store.propagationHasOccurred && p != q);

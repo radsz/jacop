@@ -12892,4 +12892,38 @@ class FlatzincFrontEndTest {
       assertTrue(out.contains("y = " + c[2] + ";"), out);
     }
   }
+
+  /**
+   * float_asin, float_acos, float_asinh and float_atanh moved the exact value asin(0) = acos(1) =
+   * asinh(0) = atanh(0) = 0 one ulp outward, so its ceiling could be 1 and its floor -1.
+   */
+  @Test
+  void inverseTrigonometricFunctionsAtTheirZeroAreExactUnderCeilAndFloor() throws IOException {
+    String[][] cases = {
+      {"float_asin", "float_ceil", "0"},
+      {"float_asin", "float_floor", "0"},
+      {"float_acos", "float_ceil", "1"},
+      {"float_acos", "float_floor", "1"},
+      {"float_asinh", "float_ceil", "0"},
+      {"float_atanh", "float_floor", "0"}
+    };
+    for (String[] c : cases) {
+      String out =
+          run(
+              """
+              var %s..%s: x :: output_var;
+              var -10.0..10.0: f;
+              var -10.0..10.0: t;
+              var -10..10: y :: output_var;
+              constraint int2float(x, f);
+              constraint %s(f, t);
+              constraint %s(t, y);
+              solve :: int_search([x, y], input_order, indomain_min, complete) satisfy;
+              """
+                  .formatted(c[2], c[2], c[0], c[1]),
+              "-a")[0];
+      assertEquals(1, out.split("----------", -1).length - 1, c[0] + " " + c[1] + "\n" + out);
+      assertTrue(out.contains("y = 0;"), out);
+    }
+  }
 }

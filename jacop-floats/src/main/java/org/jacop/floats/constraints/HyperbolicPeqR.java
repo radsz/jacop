@@ -227,7 +227,8 @@ public class HyperbolicPeqR extends Constraint
     if (aboveRange(t)) {
       return Double.POSITIVE_INFINITY;
     }
-    if (function == Function.COSH && t <= 1.0) {
+    if (function == Function.COSH && t <= 1.0 || t == 0.0) {
+      // the inverse of sinh and tanh at 0 is 0 exactly
       return 0.0;
     }
     double l = Math.nextDown(inverse(t));
@@ -250,7 +251,8 @@ public class HyperbolicPeqR extends Constraint
     if (aboveRange(t)) {
       return Double.POSITIVE_INFINITY;
     }
-    if (function == Function.COSH && t <= 1.0) {
+    if (function == Function.COSH && t <= 1.0 || t == 0.0) {
+      // the inverse of sinh and tanh at 0 is 0 exactly
       return 0.0;
     }
     double u = Math.nextUp(inverse(t));
