@@ -117,6 +117,7 @@ import org.jacop.constraints.ElementVariableFast;
 import org.jacop.constraints.EqBool;
 import org.jacop.constraints.ExactCover;
 import org.jacop.constraints.ExtensionalConflictVa;
+import org.jacop.constraints.ExtensionalSupportMdd;
 import org.jacop.constraints.ExtensionalSupportStr;
 import org.jacop.constraints.ExtensionalSupportVa;
 import org.jacop.constraints.GCC;
@@ -15443,5 +15444,23 @@ class SingleConstraintTest extends TestHelper {
           assertThat(x.domain.contains(1)).isFalse();
           assertThat(x.getSize()).isEqualTo(2 * limit);
         });
+  }
+
+  /**
+   * The diagram of ExtensionalSupportMdd built from a table holds a slot for every value of the
+   * widest domain per tuple and variable, and that count wrapped past the int range into a
+   * NegativeArraySizeException. A diagram larger than an array is now an IllegalArgumentException.
+   */
+  @Test
+  void extensionalSupportMddOnTooWideDomainsIsAnArgumentError() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 10_000_000);
+    IntVar y = new IntVar(store, "y", 0, 10_000_000);
+    int[][] table = new int[200][];
+    for (int i = 0; i < table.length; i++) {
+      table[i] = new int[] {i, i + 1};
+    }
+    assertThatThrownBy(() -> new ExtensionalSupportMdd(new IntVar[] {x, y}, table))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 }
