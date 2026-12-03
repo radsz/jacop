@@ -223,6 +223,14 @@ public class VariablesParameters implements ParserTreeConstants {
     }
   }
 
+  // a set variable declared over an interval beyond JaCoP's range has lost those elements
+  private void noteNarrowedSetDomain(int type) {
+    boolean set = type == 4 || type == 5 || type == 6 || type == 7 || type == 10;
+    if (set && (clampedList != null || clampedInterval != null)) {
+      dictionary.noteNarrowedSetDomain();
+    }
+  }
+
   private void noteClampedDomain(String ident) {
     if (clampedList != null) {
       dictionary.noteClampedDomain(
@@ -311,6 +319,7 @@ public class VariablesParameters implements ParserTreeConstants {
     int type = getType(node);
     int initChild = getAnnotations(node, 1);
     noteClampedDomain(((ASTVarDeclItem) node).getIdent());
+    noteNarrowedSetDomain(type);
 
     if (annotations.contains("output_var")) {
       outputVar = true;
@@ -345,6 +354,11 @@ public class VariablesParameters implements ParserTreeConstants {
         break;
       case 4: // set int
         ident = ((ASTVarDeclItem) node).getIdent();
+        if (initChild >= node.jjtGetNumChildren()) {
+          // the elements beyond JaCoP's range are cut off, as for var int
+          dictionary.noteUnboundedDomain(ident);
+          dictionary.noteNarrowedSetDomain();
+        }
         varSet = new SetVar(store, ident, new BoundSetDomain(MIN_INT, MAX_INT));
         initAndRegisterSetVar(store, ident, varSet, node, initChild, table, outputVar);
         break;
@@ -618,6 +632,7 @@ public class VariablesParameters implements ParserTreeConstants {
     int initChild = getArrayAnnotations(node, 1);
     String ident = ((ASTVarDeclItem) node).getIdent();
     noteClampedDomain(ident);
+    noteNarrowedSetDomain(type);
     boolean outputArray = annotations.contains(OUTPUT_ARRAY);
     OutputArrayAnnotation outArrayAnn =
         outputArray ? new OutputArrayAnnotation(ident, indexBounds) : null;
@@ -840,6 +855,9 @@ public class VariablesParameters implements ParserTreeConstants {
         varArraySet[i] =
             new SetVar(store, ident + "[" + i + "]", new BoundSetDomain(MIN_INT, MAX_INT));
       }
+      // the elements beyond JaCoP's range are cut off, as for var int
+      dictionary.noteUnboundedDomain(ident);
+      dictionary.noteNarrowedSetDomain();
       table.addSearchSetArray(varArraySet);
       numberSetVariables += size;
     }

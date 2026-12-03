@@ -427,7 +427,13 @@ public class IndexDisjunctionDetector implements ParserTreeConstants {
     }
     // the values of k, which must select a position of every array; the element there must lie in
     // the domain of its result, which the disjunction does not state: a position with a constant
-    // outside it is no position, and a variable that can leave it keeps the elements
+    // outside it is no position, and a variable that can leave it keeps the elements. A k with a
+    // value outside an array is left at once, before its values are listed: a var int has 2^30
+    for (Element el : es) {
+      if (k.min() < el.first() || k.max() - (long) el.first() >= el.a().length) {
+        return -1;
+      }
+    }
     int[] p = new int[k.getSize()];
     int n = 0;
     values:

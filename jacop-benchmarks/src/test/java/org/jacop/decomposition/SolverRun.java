@@ -105,6 +105,11 @@ final class SolverRun {
     return hashes;
   }
 
+  /** Whether every solution the other run printed was printed by this run. */
+  boolean containsAll(SolverRun other) {
+    return hashes.containsAll(other.hashes);
+  }
+
   /** Order-independent digest of the set of distinct solutions. */
   String digest() {
     return Long.toHexString(distinctDigest);

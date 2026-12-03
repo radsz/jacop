@@ -35,7 +35,6 @@ import org.jacop.api.Copyable;
 import org.jacop.api.VarMap;
 import org.jacop.core.IntDomain;
 import org.jacop.core.Store;
-import org.jacop.core.ValueEnumeration;
 import org.jacop.set.core.SetVar;
 
 /**
@@ -83,38 +82,15 @@ public class AltB extends AbstractAleqB implements Copyable<AltB> {
     if (a == b) {
       throw Store.failException;
     }
-    // b is larger than some set, so it is not empty
-    b.domain.inCardinality(store.level, b, 1, IntDomain.MAX_INT);
+    // b is larger than some set, so it is not empty (a constant set may hold more than MAX_INT
+    // elements)
+    b.domain.inCardinality(store.level, b, 1, Integer.MAX_VALUE);
     propagateOrder(store, true);
   }
 
   @Override
   boolean setLexCompare(IntDomain x, IntDomain y) {
-
-    if (x.getSize() == 0 && y.getSize() > 0) {
-      return true;
-    }
-
-    ValueEnumeration xe = x.valueEnumeration();
-    ValueEnumeration ye = y.valueEnumeration();
-
-    boolean lt = false;
-
-    while (xe.hasMoreElements() && ye.hasMoreElements()) {
-      int xv = xe.nextElement();
-      int yv = ye.nextElement();
-
-      if (xv < yv) {
-        return true;
-      } else if (xv > yv) {
-        return false;
-      }
-    }
-    if (ye.hasMoreElements()) {
-      return true;
-    }
-
-    return lt;
+    return compareLex(x, y) < 0;
   }
 
   @Override

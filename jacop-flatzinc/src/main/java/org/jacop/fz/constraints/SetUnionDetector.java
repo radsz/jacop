@@ -86,7 +86,7 @@ public class SetUnionDetector implements ParserTreeConstants {
    */
   static final int MIN_SINGLETONS = 8;
 
-  /** At most this many elements in the upper bound of a replaced union. */
+  /** At most this many values from the smallest to the largest element of a replaced union. */
   static final int MAX_ELEMENTS = 1 << 12;
 
   private final Support support;
@@ -280,7 +280,10 @@ public class SetUnionDetector implements ParserTreeConstants {
   }
 
   private void replace(SetVar root, ASTConstElem node) {
-    if (root.domain.lub().getSize() > MAX_ELEMENTS) {
+    IntDomain rootLub = root.domain.lub();
+    // the channel has one 0/1 variable per value from the smallest to the largest element: a sparse
+    // upper bound such as {1, 100000000} is left as it is
+    if (!rootLub.isEmpty() && (long) rootLub.max() - rootLub.min() + 1 > MAX_ELEMENTS) {
       return;
     }
     List<Leaf> leaves = new ArrayList<>();

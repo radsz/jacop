@@ -1223,13 +1223,14 @@ public class IntervalDomain extends IntDomain {
       throw new IllegalStateException(String.valueOf(checkInvariants()));
     }
 
-    int n = 0;
+    // a domain beyond JaCoP's range (a constant set of FlatZinc) may hold more values than an int
+    long n = 0;
 
     for (int i = 0; i < size; i++) {
-      n = n + bounds[2 * i + 1] - bounds[2 * i] + 1;
+      n += (long) bounds[2 * i + 1] - bounds[2 * i] + 1;
     }
 
-    return n;
+    return (int) Math.min(n, Integer.MAX_VALUE);
   }
 
   @Override

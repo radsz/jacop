@@ -418,6 +418,12 @@ public abstract class AbstractAleqB extends PrimitiveConstraint implements Expla
     return result;
   }
 
+  /**
+   * The most elements of lub(a) and lub(b) the order automaton reads; beyond, the propagation only
+   * compares the lexicographically smallest a with the largest b.
+   */
+  static final int ORDER_LIMIT = 1 << 20;
+
   protected void propagateOrder(Store store, boolean strict) {
 
     boolean again;
@@ -431,6 +437,14 @@ public abstract class AbstractAleqB extends PrimitiveConstraint implements Expla
 
       IntDomain all = aLub.union(bLub);
       int n = all.getSize();
+      if (n > ORDER_LIMIT) {
+        // too many elements to read one by one (a constant set may span JaCoP's whole range and
+        // beyond): only the lexicographically smallest a and the largest b are compared
+        if (!setLexCompare(smallest(a), largest(b))) {
+          throw Store.failException;
+        }
+        return;
+      }
       int[] element = new int[n];
       // values each set can take on an element: bit 0 = absent, bit 1 = present
       int[] canA = new int[n];
@@ -656,7 +670,7 @@ public abstract class AbstractAleqB extends PrimitiveConstraint implements Expla
   @Override
   public boolean explain(AtomicTrail trail, int entry, EntryList out) {
     Boolean strict = explainedOrder();
-    if (strict == null || a == b) {
+    if (strict == null || a == b || lub(a).union(lub(b)).getSize() > ORDER_LIMIT) {
       return false;
     }
     IntVar x = trail.variable(entry);
@@ -683,7 +697,7 @@ public abstract class AbstractAleqB extends PrimitiveConstraint implements Expla
   @Override
   public boolean explainFailure(AtomicTrail trail, EntryList out) {
     Boolean strict = explainedOrder();
-    if (strict == null || a == b) {
+    if (strict == null || a == b || lub(a).union(lub(b)).getSize() > ORDER_LIMIT) {
       return false;
     }
     int now = trail.size();
@@ -701,6 +715,42 @@ public abstract class AbstractAleqB extends PrimitiveConstraint implements Expla
     return m == null ? null : m.member(e);
   }
 
+  /**
+   * Compares the sorted lists of elements of x and y lexicographically, an interval at a time.
+   *
+   * @return a negative number, zero or a positive number when x is before, equal to or after y
+   */
+  static int compareLex(IntDomain x, IntDomain y) {
+    int nx = x.noIntervals();
+    int ny = y.noIntervals();
+    int i = 0;
+    int j = 0;
+    // the next elements of x and y: the first of an interval, or one after a common run
+    long xv = nx > 0 ? x.leftElement(0) : 0;
+    long yv = ny > 0 ? y.leftElement(0) : 0;
+    while (i < nx && j < ny) {
+      if (xv != yv) {
+        return xv < yv ? -1 : 1;
+      }
+      // the lists agree up to the end of the shorter of the two intervals
+      long end = Math.min(x.rightElement(i), y.rightElement(j));
+      xv = end + 1;
+      yv = end + 1;
+      if (xv > x.rightElement(i)) {
+        i++;
+        xv = i < nx ? x.leftElement(i) : 0;
+      }
+      if (yv > y.rightElement(j)) {
+        j++;
+        yv = j < ny ? y.leftElement(j) : 0;
+      }
+    }
+    if (i < nx) {
+      return 1;
+    }
+    return j < ny ? -1 : 0;
+  }
+
   static IntDomain smallest(SetVar s) {
     IntDomain glb = s.domain.glb();
     IntDomain lub = s.domain.lub();
@@ -710,7 +760,7 @@ public abstract class AbstractAleqB extends PrimitiveConstraint implements Expla
       }
       return new IntervalDomain();
     }
-    return lub.intersect(IntDomain.MIN_INT, glb.max());
+    return lub.intersect(lub.min(), glb.max());
   }
 
   /**

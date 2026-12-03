@@ -57,6 +57,11 @@ import org.jacop.lcg.Explainable;
  * constraint is domain consistent. In UsedBy a variable of x that may stay out of the flow keeps
  * all its values.
  *
+ * <p>The network has a node per value and an arc per value of each variable, so it is built only
+ * while it has at most {@value #ARC_LIMIT} value arcs. Over wider domains (a {@code var int} has
+ * 2^30 values) the constraint only keeps the values of y within the union of the domains of x, and
+ * for Same the values of x within the union of the domains of y, until the network fits.
+ *
  * <p>For lazy clause generation an atom is explained by a cut of the same network built over the
  * domains before it, with the atom negated (G. Downing, T. Feydy and P. J. Stuckey, "Explaining
  * flow-based propagation", CPAIOR 2012; see {@link FlowReason}): the values that the variables of x
@@ -70,6 +75,9 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
 
   // the most values (over the ranges of all variables) an explanation reads
   private static final long VALUE_LIMIT = 1 << 16;
+
+  // the most value arcs of the network consistency builds
+  static final long ARC_LIMIT = 1 << 20;
 
   /** The first list. */
   final IntVar[] x;
@@ -113,6 +121,10 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
     int firstX = 2;
     int firstY = firstX + n;
     int next = firstY + p;
+    IntDomain[] xDomains = fitDomains(store);
+    if (xDomains == null) {
+      return;
+    }
     // values that some y can take; a value of x outside them cannot be matched
     for (IntVar v : y) {
       for (ValueEnumeration e = v.domain.valueEnumeration(); e.hasMoreElements(); ) {
@@ -128,10 +140,10 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
     int[][] xValues = new int[n][];
     for (int i = 0; i < n; i++) {
       sourceArc[i] = flow.addArc(source, firstX + i, subset ? 0 : 1, 1);
-      int[] arcs = new int[x[i].domain.getSize()];
+      int[] arcs = new int[xDomains[i].getSize()];
       int[] vals = new int[arcs.length];
       int count = 0;
-      for (ValueEnumeration e = x[i].domain.valueEnumeration(); e.hasMoreElements(); ) {
+      for (ValueEnumeration e = xDomains[i].valueEnumeration(); e.hasMoreElements(); ) {
         int value = e.nextElement();
         Integer node = valueNode.get(value);
         if (node != null) {
@@ -172,6 +184,58 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
     }
   }
 
+  /*
+   * The domains of x within the union of the domains of y, once the network over them has at most
+   * ARC_LIMIT value arcs; null while it has more, after pruning each list to the union of the
+   * domains of the other (x only for Same) up to a fixpoint.
+   */
+  private IntDomain[] fitDomains(Store store) {
+    while (true) {
+      IntDomain unionY = new IntervalDomain();
+      long arcs = 0;
+      for (IntVar v : y) {
+        unionY.unionAdapt(v.domain);
+        arcs += v.domain.getSize();
+      }
+      if (arcs <= ARC_LIMIT) {
+        IntDomain[] xDomains = new IntDomain[x.length];
+        for (int i = 0; i < x.length && arcs <= ARC_LIMIT; i++) {
+          xDomains[i] = x[i].domain.intersect(unionY);
+          arcs += xDomains[i].getSize();
+        }
+        if (arcs <= ARC_LIMIT) {
+          return xDomains;
+        }
+      }
+      IntDomain unionX = new IntervalDomain();
+      for (IntVar v : x) {
+        unionX.unionAdapt(v.domain);
+      }
+      boolean changed = false;
+      for (IntVar v : y) {
+        if (!unionX.contains(v.domain)) {
+          v.domain.in(store.level, v, unionX);
+          changed = true;
+        }
+      }
+      if (!subset) {
+        for (IntVar v : x) {
+          if (!unionY.contains(v.domain)) {
+            v.domain.in(store.level, v, unionY);
+            changed = true;
+          }
+        }
+      }
+      if (!changed) {
+        // over that many variables even the fixed lists are only checked
+        if (allFixed() && !satisfied()) {
+          throw Store.failException;
+        }
+        return null;
+      }
+    }
+  }
+
   // keeps the values of v whose arcs can carry flow; with all, also removes values without an arc
   private void prune(Store store, IntVar v, int[] arcs, int[] vals, boolean all) {
     if (all && arcs.length < v.domain.getSize()) {
@@ -191,8 +255,7 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
     }
   }
 
-  @Override
-  public boolean satisfied() {
+  private boolean allFixed() {
     for (IntVar v : x) {
       if (!v.singleton()) {
         return false;
@@ -202,6 +265,14 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
       if (!v.singleton()) {
         return false;
       }
+    }
+    return true;
+  }
+
+  @Override
+  public boolean satisfied() {
+    if (!allFixed()) {
+      return false;
     }
     Map<Integer, Integer> counts = new HashMap<>();
     for (IntVar v : x) {

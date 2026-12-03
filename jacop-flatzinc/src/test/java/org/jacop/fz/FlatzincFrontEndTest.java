@@ -12213,4 +12213,470 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("y = 2.5;"), out[0] + out[1]);
     assertTrue(out[0].contains("z = -1.25;"), out[0] + out[1]);
   }
+
+  /**
+   * nvalue_reif (jacop_nvalue with int_eq_reif) on domains that span nearly all of JaCoP's range:
+   * the LCG explanation of Values stepped over the holes of a removed range one value at a time, so
+   * each explanation took a second and the 18 solutions about 15 s.
+   */
+  @Test
+  void nvalueExplanationsSkipTheHolesOfWideDomains() throws IOException {
+    String model =
+        """
+        var {-536870909,0,536870909}: x1 :: output_var;
+        var {-536870909,0,536870909}: x2 :: output_var;
+        var 1..2: n :: output_var;
+        var bool: b :: output_var;
+        var 0..2: t;
+        constraint jacop_nvalue(t, [x1,x2]);
+        constraint int_eq_reif(n, t, b);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "--lcg", "on", "-t", "5000");
+    assertTrue(out[0].strip().endsWith("=========="), out[0] + out[1]);
+    assertEquals(18, out[0].split("----------", -1).length - 1, out[0]);
+  }
+
+  /**
+   * count_var_reif on variables whose domains span nearly all of JaCoP's range: the LCG reasons of
+   * the bounds that moved over the holes of a domain stepped through them one value at a time
+   * (AtomicTrail.skippedBound and addSkippedHoles), so the 96 solutions took about 20 s.
+   */
+  @Test
+  void skippedBoundsJumpOverTheHolesOfWideDomains() throws IOException {
+    String model =
+        """
+        var {-65,536870908}: x1 :: output_var;
+        var {-65,-39,65,90}: x2 :: output_var;
+        var {-176,-65,536870908}: y :: output_var;
+        var {-65,536870908}: x3 :: output_var;
+        var {3,5}: n :: output_var;
+        var bool: b :: output_var;
+        constraint jacop_count_var_reif([x1,536870908,x2,x3], y, n, b);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "--lcg", "on", "-t", "5000");
+    assertTrue(out[0].strip().endsWith("=========="), out[0] + out[1]);
+    assertEquals(96, out[0].split("----------", -1).length - 1, out[0]);
+  }
+
+  /**
+   * Elements whose index variable spans JaCoP's range: TableVariableElimination counted and read
+   * the rows of each element over every value of the index's domain instead of the positions of the
+   * array, about a second per element.
+   */
+  @Test
+  void elementRowsReadThePositionsOfTheArrayNotTheIndexDomain() throws IOException {
+    StringBuilder model = new StringBuilder("var 0..9: v :: output_var;\n");
+    for (int k = 0; k < 6; k++) {
+      model.append("var int: i").append(k).append(" :: output_var;\n");
+    }
+    for (int k = 0; k < 6; k++) {
+      model.append("constraint array_int_element(i").append(k).append(", [");
+      model.append(k).append(",7,").append(9 - k).append("], v);\n");
+    }
+    model.append("solve satisfy;\n");
+    long start = System.nanoTime();
+    String[] out = run(model.toString());
+    long millis = (System.nanoTime() - start) / 1_000_000;
+    assertTrue(out[0].contains("v = 7;"), out[0] + out[1]);
+    assertTrue(millis < 3000, millis + " ms");
+  }
+
+  /**
+   * A fixed input_order search over var int variables under LCG with a time limit: the taste of the
+   * search without learning listed every root value of each annotated variable, 2^30 ints for a var
+   * int, and ran out of memory, so a satisfiable model ended UNKNOWN.
+   */
+  @Test
+  void fixedTreeOrderKeepsTheDomainsNotTheirValues() throws IOException {
+    String model =
+        """
+        var -536870909..536870909: y :: output_var;
+        var int: a :: output_var;
+        var int: b :: output_var;
+        var int: c :: output_var;
+        var bool: p :: output_var;
+        constraint int_lin_eq([1,-1,-1,-1],[y,a,b,c],0);
+        solve :: int_search([p,y,a,b,c], input_order, indomain_min, complete) satisfy;
+        """;
+    String[] out = run(model, "--lcg", "on", "-t", "3000");
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+  }
+
+  /**
+   * LCG default search on wide domains whose every conflict learns a unit: the symmetry cut x4 <=
+   * x5 and the sum exclude x5 = min only together, so each conflict learned x5 > min and backjumped
+   * to the root, where the restart check was skipped. No restart came, the default branching never
+   * handed over to the others at a restart, and 2^28 such conflicts stood before the solution.
+   */
+  @Test
+  void unitConflictsAtTheRootStillRestart() throws IOException {
+    String model =
+        """
+        var {-6,-5,100000000}: x1 :: output_var;
+        var bool: b2 :: output_var;
+        var -536870909..536870909: y3 :: output_var;
+        var -536870909..536870909: x4 :: output_var;
+        var -536870909..536870909: x5 :: output_var;
+        constraint int_eq_reif(x1,536870909,b2);
+        constraint int_lin_eq([1,-1,-1],[y3,x4,x5],0);
+        solve satisfy;
+        """;
+    String[] out = run(model, "--lcg", "on", "--symmetry", "on", "-t", "5000");
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+  }
+
+  /**
+   * Elements whose index is a var int: IndexDisjunctionDetector listed the 2^30 values of the index
+   * in an array before it found that one of them lies outside the arrays, and ran out of memory.
+   */
+  @Test
+  void indexDisjunctionLeavesAWideIndexBeforeListingItsValues() throws IOException {
+    String model =
+        """
+        var 0..5: a1; var 0..5: a2; var 0..5: a3;
+        var 0..5: b1; var 0..5: b2; var 0..5: b3;
+        var int: k;
+        var 0..5: r1;
+        var 0..5: r2;
+        var 0..9: z :: output_var;
+        constraint array_var_int_element(k, [a1,a2,a3], r1);
+        constraint array_var_int_element(k, [b1,b2,b3], r2);
+        constraint int_lin_le([1,-1],[r1,r2],-1);
+        constraint int_le(z, 3);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-t", "10000");
+    assertTrue(out[0].contains("z = 0;"), out[0] + out[1]);
+  }
+
+  /**
+   * A chain of set unions of singletons over a sparse upper bound of two values at the ends of
+   * JaCoP's range: the channel of SetUnionDetector had one variable per value between them, 2^30,
+   * and ran out of memory.
+   */
+  @Test
+  void setUnionLeavesASparseWideUpperBound() throws IOException {
+    StringBuilder model = new StringBuilder();
+    StringBuilder constraints = new StringBuilder();
+    String lub = "{-536870909,536870909}";
+    int n = 10;
+    for (int i = 0; i < n; i++) {
+      model.append("var ").append(lub).append(": e").append(i).append(";\n");
+      model.append("var set of ").append(lub).append(": s").append(i);
+      model.append(" :: var_is_introduced;\n");
+      constraints.append("constraint set_card(s").append(i).append(",1);\n");
+      constraints.append("constraint set_in(e").append(i).append(",s").append(i).append(");\n");
+    }
+    String previous = "s0";
+    for (int i = 1; i < n; i++) {
+      String u = i == n - 1 ? "u" : "t" + i;
+      model.append("var set of ").append(lub).append(": ").append(u);
+      model.append(i == n - 1 ? " :: output_var;\n" : " :: var_is_introduced;\n");
+      constraints.append("constraint set_union(").append(previous).append(",s").append(i);
+      constraints.append(",").append(u).append(");\n");
+      previous = u;
+    }
+    constraints.append("constraint set_card(u,2);\nsolve satisfy;\n");
+    String[] out = run(model.toString() + constraints, "-t", "10000");
+    assertTrue(out[0].contains("u = {-536870909, 536870909};"), out[0] + out[1]);
+  }
+
+  /**
+   * jacop_alldistinct over a variable of JaCoP's whole range: Alldistinct listed the union of the
+   * domains, 2^30 values, and ran out of memory; Alldiff takes its place over such wide domains.
+   */
+  @Test
+  void alldistinctOverWideDomainsIsPostedAsAlldiff() throws IOException {
+    String model =
+        """
+        var 1..2: a :: output_var;
+        var 1..2: b :: output_var;
+        var -536870909..536870909: c :: output_var;
+        var 1..2: d :: output_var;
+        constraint jacop_alldistinct([a,b,c,d]);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-t", "10000");
+    assertTrue(out[0].contains("=====UNSATISFIABLE====="), out[0] + out[1]);
+  }
+
+  /**
+   * A count of three variables of at least 5 (or of -1) fails whatever the domains: the model is
+   * unsatisfiable even though the domains declared without bounds were narrowed to JaCoP's range,
+   * which made a failure while the model was built print UNKNOWN.
+   */
+  @Test
+  void countAboveTheArrayLengthIsUnsatisfiableOverUnboundedDomains() throws IOException {
+    String[] counts = {
+      "jacop_atleast([a,b,c],2,5)",
+      "jacop_atmost([a,b,c],2,-1)",
+      "jacop_count([a,b,c],2,4)",
+      "jacop_count_var([a,b,c],b,-1)",
+      "jacop_among([a,b,c],{1,2},5)"
+    };
+    for (String count : counts) {
+      String model =
+          "var int: a :: output_var;\nvar int: b;\nvar int: c;\nconstraint "
+              + count
+              + ";\nsolve satisfy;\n";
+      String[] out = run(model, "-t", "10000");
+      assertTrue(out[0].contains("=====UNSATISFIABLE====="), count + "\n" + out[0] + out[1]);
+    }
+  }
+
+  /**
+   * The narrowing of z1 to JaCoP's range fixes x0 to 0, so presolve makes the objective z0 = x0 +
+   * x1 and x1 one variable. The check that the narrowing cut no better solution was asked about x1,
+   * the last of the two, instead of the objective, and claimed the optimum 5 while x0 = 2 gives 7.
+   */
+  @Test
+  void presolveMergingTheObjectiveKeepsTheClampCheckOnTheObjective() throws IOException {
+    String model =
+        """
+        var {-1,0,2}: x0 :: output_var;
+        var 4..5: x1 :: output_var;
+        var 3..7: z0 :: output_var :: is_defined_var;
+        var -945474048..2122683392: z1 :: var_is_introduced :: is_defined_var;
+        constraint int_plus(x0,x1,z0) :: defines_var(z0);
+        constraint int_lin_eq([1048576,1000000000,16777216,-1],[x1,x0,z0,z1],0) :: defines_var(z1);
+        constraint int_ne(z0,6);
+        solve maximize z0;
+        """;
+    String[] out = run(model, "--presolve", "on", "-t", "10000");
+    assertTrue(out[0].contains("z0 = 5;"), out[0] + out[1]);
+    assertFalse(out[0].contains("=========="), out[0] + out[1]);
+  }
+
+  /**
+   * The narrowing of w = z0 + 10^9 x0 to JaCoP's range fixes x0 to 0, so presolve makes w and the
+   * objective z0 one variable, and w, narrowed on the worse side of the objective, counted as the
+   * objective itself: the optimum 5 was claimed while x0 = 1 gives 2.
+   */
+  @Test
+  void presolveMergingANarrowedVariableWithTheObjectiveClaimsNoOptimum() throws IOException {
+    String model =
+        """
+        var 0..1: x0 :: output_var;
+        var 0..5: x1 :: output_var;
+        var 0..5: x2 :: output_var;
+        var 0..25: p :: output_var;
+        var 0..10: z0 :: output_var;
+        var 0..2000000000: w :: output_var;
+        constraint int_lin_eq([1,1000000000,-1],[z0,x0,w],0);
+        constraint int_lin_le([-1,-5],[z0,x0],-5);
+        constraint int_lin_eq([1,1,-1],[x1,x2,z0],0);
+        constraint int_times(x1,x2,p);
+        constraint int_ne(p,6);
+        constraint int_ne(p,0);
+        solve minimize z0;
+        """;
+    String[] out = run(model, "--presolve", "on", "-t", "10000");
+    assertTrue(out[0].contains("z0 = 5;"), out[0] + out[1]);
+    assertFalse(out[0].contains("=========="), out[0] + out[1]);
+  }
+
+  /**
+   * z = x1 * x0 is declared beyond JaCoP's range and posted saturated, so the narrowing cuts no
+   * solution; the clausal compilation of the satisfaction model encoded the product over the
+   * narrowed domain of z, where no pair of factors fits, and JaSAT proved it unsatisfiable.
+   */
+  @Test
+  void saturatedProductIsNotCompiledIntoClausesOverItsNarrowedDomain() throws IOException {
+    String model =
+        """
+        var {-536870909,-536870906}: x0 :: output_var;
+        var {-2,3}: x1 :: output_var;
+        var -1610612727..1073741818: z :: var_is_introduced :: is_defined_var;
+        constraint int_times(x1,x0,z) :: defines_var(z);
+        solve satisfy;
+        """;
+    String[] out = run(model, "--lcg", "on", "-t", "10000");
+    assertFalse(out[0].contains("UNSATISFIABLE"), out[0] + out[1]);
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+  }
+
+  /**
+   * A set variable declared over elements beyond JaCoP's range (or as var set of int) is created
+   * over the elements within it; the rows of the model, which show the narrowing of integer
+   * variables harmless, say nothing about sets, so a failure caused by a cut element was printed as
+   * UNSATISFIABLE and an enumeration that lost solutions as complete.
+   */
+  @Test
+  void narrowedSetVariableProvesNoUnsatisfiabilityNorCompleteness() throws IOException {
+    String[] interval = {
+      """
+      var set of -1200000000..1200000000: s :: output_var;
+      constraint set_card(s, 2);
+      constraint set_in(1200000000, s);
+      solve satisfy;
+      """,
+      """
+      var set of int: s :: output_var;
+      constraint set_in(1200000000, s);
+      solve satisfy;
+      """,
+      """
+      array [1..2] of var set of int: a :: output_array([1..2]);
+      constraint set_in(1200000000, a[2]);
+      solve satisfy;
+      """
+    };
+    for (String model : interval) {
+      String[] out = run(model, "-t", "10000");
+      assertFalse(out[0].contains("UNSATISFIABLE"), model + out[0] + out[1]);
+    }
+    String all =
+        """
+        var set of -1200000000..1200000000: s :: output_var;
+        constraint set_in(5, s);
+        constraint set_subset(s, {-1200000000, 5, 1200000000});
+        solve satisfy;
+        """;
+    String[] out = run(all, "-a", "-t", "10000");
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+    assertFalse(out[0].contains("=========="), out[0] + out[1]);
+  }
+
+  /**
+   * The constant set -1100000000..1100000000 has more elements than an int holds: its size wrapped
+   * to a negative cardinality, and s, a subset of it with two elements, was found unsatisfiable.
+   */
+  @Test
+  void constantSetWithMoreElementsThanAnIntHoldsKeepsItsSubsets() throws IOException {
+    String model =
+        """
+        var set of 1..3: s :: output_var;
+        constraint set_subset(s, -1100000000..1100000000);
+        constraint set_card(s, 2);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertFalse(out[0].contains("UNSATISFIABLE"), out[0] + out[1]);
+    assertEquals(3, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
+
+  /**
+   * set_le read every element of both sets: the constant set -1100000000..1100000000 asked for
+   * arrays of more than 2^31 elements and the run ran out of memory. A wide order now only compares
+   * the smallest first set with the largest second one, which still rejects t = {}.
+   */
+  @Test
+  void setLeOverAWideConstantSetDoesNotReadEveryElement() throws IOException {
+    String model =
+        """
+        var set of 1..3: t :: output_var;
+        constraint set_le(-1100000000..1100000000, t);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertTrue(out[0].contains("=========="), out[0] + out[1]);
+    assertEquals(7, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
+
+  /**
+   * set_lt required the second set to have between 1 and MAX_INT elements, so a constant set of
+   * more than 536870909 elements made the model unsatisfiable; s = {} is before it.
+   */
+  @Test
+  void setLtBeforeAConstantSetOfMoreThanMaxIntElements() throws IOException {
+    String model =
+        """
+        var set of 1..3: s :: output_var;
+        constraint set_lt(s, -500000000..500000000);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertTrue(out[0].contains("s = {};"), out[0] + out[1]);
+    assertEquals(1, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
+
+  /**
+   * The lexicographically smallest value of a set was cut at JaCoP's smallest integer, so the
+   * constant {-600000000, 5} looked like {5}, and set_le_reif claimed {0} before it.
+   */
+  @Test
+  void setLeReifComparesElementsBelowJacopsRange() throws IOException {
+    String model =
+        """
+        var bool: r :: output_var;
+        var set of 0..1: s :: output_var;
+        constraint set_le_reif(s, {-600000000, 5}, r);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertEquals(4, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+    assertEquals(1, out[0].split("r = true;", -1).length - 1, out[0] + out[1]);
+    assertTrue(out[0].contains("r = true;\ns = {};"), out[0] + out[1]);
+  }
+
+  /**
+   * set_symdiff went through two auxiliary sets over JaCoP's range, which could not hold the
+   * element -600000000 of a constant: {-600000000, 1} symdiff s = {-600000000, 2} was unsatisfiable
+   * although s = {1, 2} solves it.
+   */
+  @Test
+  void setSymdiffKeepsElementsOfConstantsBeyondJacopsRange() throws IOException {
+    String model =
+        """
+        var set of 1..3: s :: output_var;
+        constraint set_symdiff({-600000000, 1}, s, {-600000000, 2});
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertTrue(out[0].contains("s = 1..2;"), out[0] + out[1]);
+    assertEquals(1, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
+
+  /**
+   * all_disjoint gave every element of the upper bounds a dual variable, so the constant set
+   * -1100000000..3 ran out of memory; wide sets are now kept apart pairwise.
+   */
+  @Test
+  void allDisjointWithAWideConstantSetKeepsTheSetsApartPairwise() throws IOException {
+    String model =
+        """
+        var set of {2, 5}: s :: output_var;
+        constraint jacop_all_disjoint([-1100000000..3, s]);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertTrue(out[0].contains("s = {};") && out[0].contains("s = 5..5;"), out[0] + out[1]);
+    assertEquals(2, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
+
+  /**
+   * Under LCG, the explanation of the reified set_superset read every element of the constant
+   * -1100000000..-268435455 at each conflict, and listing the eight solutions took half a minute.
+   */
+  @Test
+  void lcgExplainsAReifiedRelationOnAWideConstantSetQuickly() throws IOException {
+    String model =
+        """
+        var set of {-536870909, 268435455, 536870908}: s0 :: output_var;
+        var set of {536870908}: s1 :: output_var;
+        constraint set_superset_reif(-1100000000..-268435455, s1, false);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "--lcg", "on", "-t", "5000");
+    assertTrue(out[0].contains("=========="), out[0] + out[1]);
+    assertEquals(8, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
+
+  /**
+   * jacop_sum_set gave every element of the upper bound of the set a weight, so the constant set
+   * -1100000000..5 ran out of memory; the sum is now taken over the weighted elements only.
+   */
+  @Test
+  void sumSetOverAWideConstantSetSumsTheWeightedElements() throws IOException {
+    String model =
+        """
+        var 0..10: t :: output_var;
+        constraint jacop_sum_set([2, 5, 7], [3, 4, 1], -1100000000..5, t);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertTrue(out[0].contains("t = 7;\n----------\n=========="), out[0] + out[1]);
+  }
 }

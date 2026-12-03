@@ -95,6 +95,8 @@ import org.jacop.core.BooleanVar;
 import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.Interval;
+import org.jacop.core.IntervalEnumeration;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
@@ -108,6 +110,7 @@ import org.jacop.floats.search.FloatDive;
 import org.jacop.floats.search.LargestDomainFloat;
 import org.jacop.floats.search.SplitSelectFloat;
 import org.jacop.fz.constraints.ClampedBounds;
+import org.jacop.fz.constraints.ClausalCompiler;
 import org.jacop.fz.constraints.ClausalModel;
 import org.jacop.fz.constraints.CostNetworkDetector;
 import org.jacop.fz.constraints.ObjectiveDetector;
@@ -605,8 +608,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (satisfy && (opt.getAll() || opt.getNumberSolutions() > 1)) {
       return;
     }
-    if (dictionary.clausalModel != null) {
-      // JaSAT solves the compiled CNF, which lex-leader constraints of the store would not break
+    // JaSAT solves the compiled CNF, which gets the clauses of the value precedences posted in the
+    // store (XCSP 2026 ColoredGrid-09: UNSAT in 3 s with its value precedence, no answer in 600 s
+    // without it); a model with a constraint the CNF does not take, by default those of variable
+    // symmetries (Hadamard-27 26 s with lazy clause generation, no answer in 240 s from the CNF
+    // with or without their clauses), goes to lazy clause generation with the constraints
+    boolean clausal = dictionary.clausalModel != null;
+    String clausalSymmetry = ClausalCompiler.symmetry();
+    if (clausal && "off".equals(clausalSymmetry)) {
       return;
     }
     if (dictionary.onRestart != null) {
@@ -673,6 +682,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     symmetry = new SymmetryBreaking(store, dictionary);
     SymmetryBreaking.Outcome o =
         symmetry
+            .clausal(
+                "lcg".equals(clausalSymmetry) ? null : dictionary.clausalModel,
+                "all".equals(clausalSymmetry))
             .keepLargest(largestFirst(item))
             .branchesOnSets(branchesOnSets(item))
             .freeSearch(opt.freeSearch())
@@ -683,6 +695,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
                 order,
                 budget * 1_000_000L);
     long time = timer.getCpuTime() - start;
+    if (clausal
+        && (!symmetry.clausalComplete()
+            || "lcg".equals(clausalSymmetry) && o.constraints() + o.precedences() > 0)) {
+      dictionary.clausalModel = null;
+      if (opt.debug()) {
+        FzConsole.println("% clausal model left out: symmetry breaking it does not encode");
+      }
+    }
     if (!store.consistency()) {
       throw Store.failException;
     }
@@ -4851,9 +4871,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   // set when LCG stopped under fixed satisfaction search for a taste of the search without learning
   private volatile boolean fixedTasteDue;
-  // the input order variables of the annotation and their root values, in the order of the values
+  // the input order variables of the annotation and their root domains, whose values are taken in
+  // decreasing order when fixedTasteMax
   private IntVar[] fixedTasteVars;
-  private int[][] fixedTasteValues;
+  private IntDomain[] fixedTasteDomains;
+  private boolean fixedTasteMax;
   // LCG's position in the annotation's tree when it stopped for the taste
   private double fixedTasteLcgProgress;
   // the outcome of the taste, for the statistics: 0 none, 1 LCG kept, 2 without learning kept
@@ -4951,28 +4973,18 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     Var[] vars = item.vars();
     IntVar[] x = new IntVar[vars.length];
-    int[][] values = new int[vars.length][];
+    // the domains, not their values: a var int has 2^30 of them
+    IntDomain[] domains = new IntDomain[vars.length];
     for (int i = 0; i < vars.length; i++) {
       if (!(vars[i] instanceof IntVar v)) {
         return false;
       }
       x[i] = v;
-      int[] d = new int[v.getSize()];
-      int k = 0;
-      for (ValueEnumeration e = v.domain.valueEnumeration(); e.hasMoreElements(); ) {
-        d[k++] = e.nextElement();
-      }
-      if (max) {
-        for (int a = 0, b = k - 1; a < b; a++, b--) {
-          int t = d[a];
-          d[a] = d[b];
-          d[b] = t;
-        }
-      }
-      values[i] = d;
+      domains[i] = v.dom().cloneLight();
     }
     fixedTasteVars = x;
-    fixedTasteValues = values;
+    fixedTasteDomains = domains;
+    fixedTasteMax = max;
     return true;
   }
 
@@ -4994,19 +5006,28 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       if (!x.singleton()) {
         break;
       }
-      int[] d = fixedTasteValues[i];
-      if (d.length <= 1) {
+      IntDomain d = fixedTasteDomains[i];
+      int size = d.getSize();
+      if (size <= 1) {
         continue;
       }
       int v = x.value();
-      int rank = 0;
-      while (rank < d.length && d[rank] != v) {
-        rank++;
-      }
-      if (rank == d.length) {
+      if (!d.contains(v)) {
         break;
       }
-      width /= d.length;
+      // the rank of v among the root values, counted by intervals
+      long below = 0;
+      for (IntervalEnumeration e = d.intervalEnumeration(); e.hasMoreElements(); ) {
+        Interval interval = e.nextElement();
+        if (interval.max() < v) {
+          below += (long) interval.max() - interval.min() + 1;
+        } else {
+          below += (long) v - interval.min();
+          break;
+        }
+      }
+      long rank = fixedTasteMax ? size - 1 - below : below;
+      width /= size;
       position += rank * width;
     }
     return position;

@@ -1252,6 +1252,7 @@ class GlobalConstraints implements ParserTreeConstants {
     IntDomain s = support.getSetLiteral(node, 1);
     IntVar v = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
 
+    countOutOfRange((ASTScalarFlatExpr) node.jjtGetChild(2), x.length);
     // Among must not have the same variable twice; repeated variables or constants (that
     // share one variable) are replaced by copies
     Set<IntVar> seen = new HashSet<>();
@@ -1779,6 +1780,7 @@ class GlobalConstraints implements ParserTreeConstants {
     int y = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(1));
     IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
 
+    countOutOfRange((ASTScalarFlatExpr) node.jjtGetChild(2), x.length);
     if (c.singleton(0)) {
       for (IntVar v : x) {
         v.domain.inComplement(store.level, v, y);
@@ -1978,6 +1980,7 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar y = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
     IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
 
+    countOutOfRange((ASTScalarFlatExpr) node.jjtGetChild(2), x.length);
     if (c.singleton(0)) {
       for (IntVar v : x) {
         support.pose(new XneqY(v, y));
@@ -2054,11 +2057,26 @@ class GlobalConstraints implements ParserTreeConstants {
     return counter;
   }
 
+  // a count of n variables is in 0..n whatever their domains, so the failure the constraint
+  // raises proves unsatisfiability even when a domain was narrowed to JaCoP's range
+  private void unsatisfiableByArguments() {
+    support.dictionary.unsatisfiableByArguments();
+  }
+
+  private void countOutOfRange(ASTScalarFlatExpr count, int n) {
+    if (count.getType() == 0 && (count.getInt() < 0 || count.getInt() > n)) {
+      unsatisfiableByArguments();
+    }
+  }
+
   void gen_jacop_atleast(SimpleNode node) {
     IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
     int y = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(1));
     int c = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
 
+    if (c > x.length) {
+      unsatisfiableByArguments();
+    }
     support.pose(new AtLeast(x, c, y));
   }
 
@@ -2076,6 +2094,9 @@ class GlobalConstraints implements ParserTreeConstants {
     int y = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(1));
     int c = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
 
+    if (c < 0) {
+      unsatisfiableByArguments();
+    }
     support.pose(new AtMost(x, c, y));
   }
 

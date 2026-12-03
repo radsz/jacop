@@ -77,10 +77,15 @@ import org.jacop.fz.SimpleNode;
  * clause generation is faster on RotatingWorkforce2 and NurseRostering), the terms of differences x
  * - y = d (linear equalities of three terms with coefficients of both signs) at most {@code
  * org.jacop.fz.clausal.sumDomain} values (default 3: Costas arrays are faster with lazy clause
+ * generation), the terms of sums of three or more terms at most {@code
+ * org.jacop.fz.clausal.longSumDomain} values (default 16: MagicHexagon is faster with lazy clause
  * generation), and the CNF has at most {@code org.jacop.fz.clausal.maxClauses} clauses (default
  * 2,000,000: CarSequencing, Primes and the large Crosswords are faster with lazy clause
  * generation). {@code org.jacop.fz.clausal.direct=false} gives every variable order literals. The
- * system property {@code org.jacop.fz.clausal=false} turns the compilation off.
+ * system property {@code org.jacop.fz.clausal=false} turns the compilation off. The value
+ * precedences the front end posts add their clauses to the CNF, and a model whose variable
+ * symmetries it breaks is left to lazy clause generation (property {@code
+ * org.jacop.fz.clausal.symmetry}).
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -192,6 +197,37 @@ public final class ClausalCompiler {
   }
 
   /**
+   * Returns the largest domain a variable of a sum of three or more terms of a compiled model may
+   * have, the property {@code org.jacop.fz.clausal.longSumDomain}: the diagrams of the 21 sums of
+   * 37 values of XCSP 2026 MagicHexagon-04-0003 give JaSAT no answer in 600 s, where lazy clause
+   * generation finds the solution in 3 s; KillerSudoku-16 (16 values) is faster in the CNF.
+   *
+   * @return the number of values, 16 by default
+   */
+  static int longSumDomain() {
+    return Integer.getInteger("org.jacop.fz.clausal.longSumDomain", 16);
+  }
+
+  /**
+   * Returns how the symmetries of a compiled model are broken, the property {@code
+   * org.jacop.fz.clausal.symmetry}: {@code values} (default) adds the clauses of the value
+   * precedences the front end posts to the CNF and leaves a model with lex-leader constraints,
+   * orbitopes or Schreier-Sims cuts of variable symmetries to lazy clause generation; {@code all}
+   * adds the clauses of those too; {@code lcg} leaves every model with symmetry breaking
+   * constraints to lazy clause generation; {@code off} solves the CNF without symmetry breaking, as
+   * before. On the 75 compiled XCSP models whose path these choices change, at 240 s: values
+   * decides 58 (4,988 s), lcg 59 (4,837 s), all 58 (5,138 s) and off 54 (5,881 s); only values
+   * decides ColoredGrid-11, which needs the precedence in the CNF, Hadamard and CalvinPuzzle are
+   * faster with lazy clause generation, HyperSudoku and FastMatrixMultiplication-table with JaSAT
+   * on the CNF without symmetry breaking.
+   *
+   * @return values, all, lcg or off
+   */
+  public static String symmetry() {
+    return System.getProperty("org.jacop.fz.clausal.symmetry", "values");
+  }
+
+  /**
    * Returns whether variables that only appear in value constraints (tables, alldifferent, the
    * counted lists of count and among) get direct literals without order literals, the property
    * {@code org.jacop.fz.clausal.direct}.
@@ -234,6 +270,7 @@ public final class ClausalCompiler {
   private final int maxDomain;
   private final int regularDomain;
   private final int sumDomain;
+  private final int longSumDomain;
   private final boolean direct;
   // variables that need order literals; the others are encoded with direct literals only
   private final Set<IntVar> ordered = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
@@ -267,6 +304,7 @@ public final class ClausalCompiler {
     this.maxDomain = maxDomain();
     this.regularDomain = regularDomain();
     this.sumDomain = sumDomain();
+    this.longSumDomain = longSumDomain();
     this.direct = direct();
     this.maxLits = maxLiterals();
     this.maxClauses = maxClauses();
@@ -708,6 +746,7 @@ public final class ClausalCompiler {
         if (name.startsWith(INT_LIN_EQ)) {
           checkSumDomains(item);
         }
+        checkLongSumDomains(item);
         // a sum of three or more terms is a diagram or adders over direct literals
         continue;
       }
@@ -730,6 +769,17 @@ public final class ClausalCompiler {
       terms += a[i] != 0 && !xs[i].singleton() ? 1 : 0;
     }
     return terms >= 3;
+  }
+
+  // a sum of three or more terms over a variable of more than longSumDomain values: MagicHexagon
+  private void checkLongSumDomains(ASTConstElem item) {
+    int[] a = ints(item, 0);
+    IntVar[] xs = vars(item, 1);
+    for (int i = 0; i < xs.length; i++) {
+      if (a[i] != 0 && !xs[i].singleton() && xs[i].getSize() > longSumDomain) {
+        throw new NotCompiled("sum over " + xs[i].getSize() + " values");
+      }
+    }
   }
 
   // a difference x - y = d of three terms with more than sumDomain values: Costas arrays

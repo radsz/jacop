@@ -37,12 +37,14 @@ import org.jacop.constraints.Reified;
 import org.jacop.constraints.XeqY;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.fz.ASTScalarFlatExpr;
 import org.jacop.fz.FzConsole;
 import org.jacop.fz.ParserTreeConstants;
 import org.jacop.fz.SimpleNode;
 import org.jacop.set.constraints.AdiffBeqC;
+import org.jacop.set.constraints.AdisjointB;
 import org.jacop.set.constraints.AeqB;
 import org.jacop.set.constraints.AinB;
 import org.jacop.set.constraints.AintersectBeqC;
@@ -58,7 +60,6 @@ import org.jacop.set.constraints.PartitionSet;
 import org.jacop.set.constraints.SumWeightedSet;
 import org.jacop.set.constraints.XinA;
 import org.jacop.set.core.BoundSetDomain;
-import org.jacop.set.core.SetDomain;
 import org.jacop.set.core.SetVar;
 
 /**
@@ -92,6 +93,9 @@ class SetConstraints implements ParserTreeConstants {
     }
   }
 
+  /** The most elements of the lub for which jacop_sum_set gives every element a weight. */
+  static final int SUM_SET_ELEMENTS = 1 << 20;
+
   /**
    * Posts sum_set: total is the sum of weights[j] over the j with values[j] in selected. The
    * weights are non-negative. SumWeightedSet takes one weight per element of the upper bound of
@@ -106,6 +110,24 @@ class SetConstraints implements ParserTreeConstants {
     Map<Integer, Integer> weightOf = new HashMap<>();
     for (int j = 0; j < values.length; j++) {
       weightOf.merge(values[j], weights[j], Math::addExact);
+    }
+    if (selected.domain.lub().getSize() > SUM_SET_ELEMENTS) {
+      // the elements without a weight add nothing, and a constant set may hold a billion of them:
+      // the sum is taken over the elements of selected that have a weight
+      IntDomain weighted = new IntervalDomain();
+      for (int v : values) {
+        weighted.unionAdapt(v, v);
+      }
+      SetVar part =
+          new SetVar(
+              store,
+              new BoundSetDomain(
+                  selected.domain.glb().intersect(weighted),
+                  selected.domain.lub().intersect(weighted)));
+      support.pose(
+          new AintersectBeqC(
+              selected, new SetVar(store, new BoundSetDomain(weighted, weighted)), part));
+      selected = part;
     }
     int[] lub = selected.domain.lub().toIntArray();
     int[] lubWeights = new int[lub.length];
@@ -270,8 +292,9 @@ class SetConstraints implements ParserTreeConstants {
     SetVar v2 = support.getSetVariable(node, 1);
     SetVar v3 = support.getSetVariable(node, 2);
 
-    SetVar t1 = new SetVar(store, new BoundSetDomain(SetDomain.MIN_ELEMENT, SetDomain.MAX_ELEMENT));
-    SetVar t2 = new SetVar(store, new BoundSetDomain(SetDomain.MIN_ELEMENT, SetDomain.MAX_ELEMENT));
+    // v1 \ v2 and v2 \ v1 may hold elements of a constant set beyond JaCoP's range
+    SetVar t1 = new SetVar(store, new BoundSetDomain(new IntervalDomain(), v1.domain.lub()));
+    SetVar t2 = new SetVar(store, new BoundSetDomain(new IntervalDomain(), v2.domain.lub()));
 
     support.pose(new AdiffBeqC(v1, v2, t1));
 
@@ -315,9 +338,26 @@ class SetConstraints implements ParserTreeConstants {
     support.pose(new ChannelBoolSet(bs, s, offset));
   }
 
+  /** The most elements of the upper bounds for which all_disjoint is posed as AllDisjoint. */
+  static final int ALL_DISJOINT_ELEMENTS = 1 << 20;
+
   void gen_all_disjoint(SimpleNode node) {
     SetVar[] s = support.getSetVarArray((SimpleNode) node.jjtGetChild(0));
 
+    // AllDisjoint gives every element of the upper bounds a dual variable; a constant set may hold
+    // a billion elements, so wide sets are kept apart pairwise instead
+    IntDomain all = new IntervalDomain();
+    for (SetVar v : s) {
+      all = all.union(v.domain.lub());
+    }
+    if (all.getSize() > ALL_DISJOINT_ELEMENTS) {
+      for (int i = 0; i < s.length; i++) {
+        for (int j = i + 1; j < s.length; j++) {
+          support.pose(new AdisjointB(s[i], s[j]));
+        }
+      }
+      return;
+    }
     support.pose(new AllDisjoint(s));
   }
 

@@ -550,11 +550,10 @@ public class TableVariableElimination implements ParserTreeConstants {
   private static int[][] elementRows(IntVar index, IntVar value, int[] array, int first) {
     int[][] rows = new int[elementRowCount(index, value, array, first)][];
     int n = 0;
-    for (ValueEnumeration e = index.domain.valueEnumeration(); e.hasMoreElements(); ) {
-      int i = e.nextElement();
-      int k = i - first;
-      if (k >= 0 && k < array.length && value.domain.contains(array[k])) {
-        rows[n++] = new int[] {i, array[k]};
+    // the positions of the array, not the index's domain, which may span JaCoP's whole range
+    for (int k = 0; k < array.length && (long) first + k <= Integer.MAX_VALUE; k++) {
+      if (index.domain.contains(first + k) && value.domain.contains(array[k])) {
+        rows[n++] = new int[] {first + k, array[k]};
       }
     }
     return n == rows.length ? rows : Arrays.copyOf(rows, n);
@@ -562,9 +561,8 @@ public class TableVariableElimination implements ParserTreeConstants {
 
   private static int elementRowCount(IntVar index, IntVar value, int[] array, int first) {
     int n = 0;
-    for (ValueEnumeration e = index.domain.valueEnumeration(); e.hasMoreElements(); ) {
-      int k = e.nextElement() - first;
-      if (k >= 0 && k < array.length && value.domain.contains(array[k])) {
+    for (int k = 0; k < array.length && (long) first + k <= Integer.MAX_VALUE; k++) {
+      if (index.domain.contains(first + k) && value.domain.contains(array[k])) {
         n++;
       }
     }

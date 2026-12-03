@@ -782,12 +782,8 @@ public class BoundSetDomain extends SetDomain {
    */
   public SetDomain subtract(int value) {
 
-    SetDomain domain = this.cloneLight();
-
-    domain.lub().subtract(value);
-    domain.glb().subtract(value);
-
-    return domain;
+    // IntDomain.subtract returns a new domain and leaves its receiver unchanged
+    return new BoundSetDomain(glbDomain.subtract(value), lubDomain.subtract(value));
   }
 
   /** It returns string description of the domain. */

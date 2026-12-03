@@ -91,6 +91,18 @@ public class Tables {
   /** Whether --proof wrote the proof that the root propagation fails. */
   boolean rootFailureProved;
 
+  // a constraint whose constant arguments alone admit no solution, whatever the domains
+  private boolean unsatisfiableByArguments;
+
+  /**
+   * Records that the constant arguments of a constraint admit no solution whatever the domains of
+   * its variables are, so that the failure it raises proves unsatisfiability even when a domain was
+   * narrowed to JaCoP's integer range.
+   */
+  public void unsatisfiableByArguments() {
+    unsatisfiableByArguments = true;
+  }
+
   /** The Boolean variables that integer variables are aliases of (the values of aliasTable). */
   private final Set<IntVar> aliasTargets = new HashSet<>();
 
@@ -314,6 +326,18 @@ public class Tables {
   }
 
   private boolean floatDomainsNarrowed;
+
+  /**
+   * Notes that a set variable was declared over elements beyond JaCoP's integer range and created
+   * over the elements within it: the rows of the model, which show the narrowing of integer
+   * variables harmless, say nothing about the elements of sets cut off.
+   */
+  void noteNarrowedSetDomain() {
+    setDomainsNarrowed = true;
+  }
+
+  // a set variable lost the elements of its declared domain beyond JaCoP's integer range
+  private boolean setDomainsNarrowed;
 
   // a constant beyond JaCoP's integer range was given to a constraint where a variable is expected
   private boolean constantBeyondRange;
@@ -643,6 +667,15 @@ public class Tables {
   }
 
   /**
+   * Tells whether some narrowed product may be posted saturated at the ends of JaCoP's range.
+   *
+   * @return true if {@link SaturatedProducts} found such a product
+   */
+  public boolean hasSaturationCandidates() {
+    return !saturationCandidates.isEmpty();
+  }
+
+  /**
    * The products posted saturated at the ends of JaCoP's range.
    *
    * @return the products
@@ -670,27 +703,48 @@ public class Tables {
    * @return true if it is shown harmless
    */
   boolean clampsHarmless(IntVar objective, long low, long high) {
-    IntVar loadedObjective = objective;
-    if (objective != null && loadedVariables != null) {
-      loadedObjective = loadedVariables.get(objective);
-      if (loadedObjective == null) {
+    if (clampedBounds == null || setDomainsNarrowed) {
+      return false;
+    }
+    if (objective == null || loadedVariables == null) {
+      return clampedBounds.harmless(objective, low, high);
+    }
+    // presolve may make one variable of the copy stand for several of the loaded model, equal
+    // only in the narrowed model (z = x + y with y fixed by the narrowing): each may be the
+    // objective, so the narrowing must be harmless for all of them
+    List<IntVar> loadedObjectives = loadedVariables.get(objective);
+    if (loadedObjectives == null) {
+      return false;
+    }
+    for (IntVar loadedObjective : loadedObjectives) {
+      if (!clampedBounds.harmless(loadedObjective, low, high)) {
         return false;
       }
     }
-    return clampedBounds != null && clampedBounds.harmless(loadedObjective, low, high);
+    return true;
   }
 
-  // the variable of the loaded model a variable of this copy (mapTo) stands for
-  private IntVar loaded(IntVar v) {
+  // the variables of the loaded model a variable of this copy (mapTo) stands for
+  private List<IntVar> loaded(IntVar v) {
     if (loadedVariables == null) {
-      return v;
+      return List.of(v);
     }
-    IntVar w = loadedVariables.get(v);
-    return w != null ? w : v;
+    List<IntVar> w = loadedVariables.get(v);
+    return w != null ? w : List.of(v);
   }
 
   // for a copy made by mapTo after presolve: the variables of the loaded model, by their copies
-  private IdentityHashMap<IntVar, IntVar> loadedVariables;
+  private IdentityHashMap<IntVar, List<IntVar>> loadedVariables;
+
+  // notes that the copy c of a variable stands for the variables of the loaded model in w
+  private void addLoaded(IntVar c, List<IntVar> w) {
+    List<IntVar> list = loadedVariables.computeIfAbsent(c, _ -> new ArrayList<>());
+    for (IntVar v : w) {
+      if (!list.contains(v)) {
+        list.add(v);
+      }
+    }
+  }
 
   /**
    * Tells whether the rows of the model keep every narrowed domain within JaCoP's range, so that an
@@ -699,7 +753,7 @@ public class Tables {
    * @return true if the narrowing cut off no solution.
    */
   boolean clampsCutNoSolution() {
-    return clampedBounds != null && clampedBounds.noSolutionCut();
+    return clampedBounds != null && !setDomainsNarrowed && clampedBounds.noSolutionCut();
   }
 
   /**
@@ -737,6 +791,9 @@ public class Tables {
    *     within the range, as for a search that completes without a solution.
    */
   public boolean failureMayComeFromNarrowing() {
+    if (unsatisfiableByArguments) {
+      return false;
+    }
     if (floatDomainsNarrowed || constantBeyondRange) {
       return true;
     }
@@ -753,6 +810,14 @@ public class Tables {
    * @return true if every narrowed domain is the objective's, cut on its worse side.
    */
   boolean onlyObjectiveWorseSideClamped(Var objective, boolean minimize) {
+    if (loadedVariables != null
+        && objective instanceof IntVar v
+        && loaded(v).size() > 1
+        && !clampedDomains.isEmpty()) {
+      // the objective of this copy stands for several variables of the loaded model, equal only
+      // in the narrowed model: a narrowed one of them need not be the objective
+      return false;
+    }
     for (ClampedDomain d : clampedDomains) {
       if (getVariable(d.ident()) != objective || (minimize ? d.low() : d.high())) {
         return false;
@@ -1071,16 +1136,17 @@ public class Tables {
     // completed search of the copy proves neither unsatisfiability nor optimality either
     t.clampedDomains.addAll(clampedDomains);
     t.floatDomainsNarrowed = floatDomainsNarrowed;
+    t.setDomainsNarrowed = setDomainsNarrowed;
     t.constantBeyondRange = constantBeyondRange;
     // the reasoning over the rows of the loaded model, asked about the loaded objective
     t.clampedBounds = clampedBounds;
     if (clampedBounds != null) {
       t.loadedVariables = new IdentityHashMap<>();
-      variableTable.forEach((k, v) -> t.loadedVariables.put(map.get(v), loaded(v)));
+      variableTable.forEach((k, v) -> t.addLoaded(map.get(v), loaded(v)));
       aliasTable.forEach(
           (k, v) -> {
-            t.loadedVariables.put(map.get(k), loaded(k));
-            t.loadedVariables.put(map.get(v), loaded(v));
+            t.addLoaded(map.get(k), loaded(k));
+            t.addLoaded(map.get(v), loaded(v));
           });
     }
     t.numberBoolVariables = numberBoolVariables;

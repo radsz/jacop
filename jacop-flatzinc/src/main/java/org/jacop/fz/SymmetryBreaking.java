@@ -56,6 +56,7 @@ import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
+import org.jacop.fz.constraints.ClausalModel;
 import org.jacop.presolve.GraphAutomorphisms;
 import org.jacop.set.constraints.ChannelBoolSet;
 import org.jacop.set.core.SetDomain;
@@ -514,6 +515,13 @@ final class SymmetryBreaking implements ParserTreeConstants {
 
   // the exchanges of values broken by ConditionalValueSwaps
   private int swaps;
+  // the CNF of the model (ClausalCompiler), which gets the clauses of each constraint posted, or
+  // null; incomplete once a constraint was posted that it does not take
+  private ClausalModel clausal;
+  private boolean clausalIncomplete;
+  // whether the CNF takes the lex-leader constraints, orbitopes and Schreier-Sims cuts of variable
+  // symmetries too, or only value precedences
+  private boolean clausalVariables;
   // whether the search is free search (-f), which does not follow the search annotation
   private boolean free;
   // whether set variables are vertices of the variable graph that symmetries may move
@@ -616,6 +624,35 @@ final class SymmetryBreaking implements ParserTreeConstants {
   SymmetryBreaking branchesOnSets(boolean sets) {
     this.setsMove = SETS && sets;
     return this;
+  }
+
+  /**
+   * Sets the CNF of the model, which then gets the clauses of the symmetry breaking constraints
+   * posted, so that JaSAT solving it breaks the same symmetries.
+   *
+   * @param cnf the compiled model, or null
+   * @param variables whether the CNF takes the constraints of variable symmetries too; when false,
+   *     such a constraint leaves the CNF incomplete
+   * @return this
+   */
+  SymmetryBreaking clausal(ClausalModel cnf, boolean variables) {
+    this.clausal = cnf;
+    this.clausalVariables = variables;
+    return this;
+  }
+
+  /**
+   * Returns whether the CNF given by {@link #clausal(ClausalModel, boolean)} got the clauses of
+   * every constraint posted.
+   *
+   * @return false when a constraint posted has no clauses in it
+   */
+  boolean clausalComplete() {
+    return !clausalIncomplete && swaps == 0;
+  }
+
+  private void toClausal(boolean encoded) {
+    clausalIncomplete |= !encoded;
   }
 
   /**
@@ -949,6 +986,9 @@ final class SymmetryBreaking implements ParserTreeConstants {
       store.impose(chain);
       recordChain(chain, columns);
       canonicalizer.chain(chain, columns);
+      if (clausal != null) {
+        toClausal(clausalVariables && clausal.lexChain(columns));
+      }
       note("chain", columns);
       orbitopes++;
       posted++;
@@ -965,6 +1005,9 @@ final class SymmetryBreaking implements ParserTreeConstants {
       store.impose(chain);
       recordChain(chain, columns);
       canonicalizer.chain(chain, columns);
+      if (clausal != null) {
+        toClausal(clausalVariables && clausal.lexChain(columns));
+      }
       note("chain", columns);
       orbitopes++;
       posted++;
@@ -1013,6 +1056,9 @@ final class SymmetryBreaking implements ParserTreeConstants {
       lex.setDegreeWeight(0);
       store.impose(lex);
       recordLex(lex, descending, x, y);
+      if (clausal != null) {
+        toClausal(clausalVariables && (descending ? clausal.lexLe(y, x) : clausal.lexLe(x, y)));
+      }
       canonicalizer.lex(
           lex,
           x,
@@ -1137,6 +1183,9 @@ final class SymmetryBreaking implements ParserTreeConstants {
           IntVar hi = descending ? varAt[b] : varAt[j];
           XlteqY cut = new XlteqY(lo, hi);
           store.impose(cut);
+          if (clausal != null) {
+            toClausal(clausalVariables && clausal.le(lo, hi));
+          }
           if (tree == null) {
             tree = schreierTree(b, below, varAt, orbit.size());
           }
@@ -1375,6 +1424,7 @@ final class SymmetryBreaking implements ParserTreeConstants {
       }
     }
     store.impose(new ChannelBoolSet(b, s, min));
+    toClausal(false);
   }
 
   /**
@@ -2775,6 +2825,9 @@ final class SymmetryBreaking implements ParserTreeConstants {
       precede.setDegreeWeight(0);
       store.impose(precede);
       canonicalizer.precedence(precede, xs, chain);
+      if (clausal != null) {
+        toClausal(clausal.precede(xs, chain));
+      }
       note("precede" + Arrays.toString(chain), xs);
       posted++;
     }
