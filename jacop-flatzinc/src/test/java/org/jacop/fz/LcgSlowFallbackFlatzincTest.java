@@ -1196,6 +1196,44 @@ class LcgSlowFallbackFlatzincTest {
     assertEquals(counts.get(0), counts.get(1));
   }
 
+  /**
+   * Under the virtual clock local search before free search took its share of the wall time left
+   * and stopped and lost patience on the wall clock: a random RCPSP of 60 tasks at -t 2000 made 42
+   * evaluations in one run and none in a run that started 1.5 s later, whose search then differed.
+   * Here local search of a 60-variable MaxSAT model (ls=0.2) must make the same steps whenever it
+   * starts.
+   */
+  @Test
+  void virtualClockLocalSearchCountsWork() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("ls.fzn");
+    Files.writeString(fzn, randomMaxSat(60, 150, 5), StandardCharsets.UTF_8);
+    List<List<String>> counts = new ArrayList<>();
+    for (String earlier : List.of("0", "1500")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true", "-Dorg.jacop.fz.blockBound=false"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  "--free-config",
+                  "ls=0.2,maxsat=0",
+                  fzn.toString()));
+      List<String> c = searchCounts(out);
+      Matcher m = Pattern.compile("%%%mzn-stat: lsSteps=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      c.add(m.group());
+      counts.add(c);
+    }
+    assertEquals(counts.get(0), counts.get(1));
+  }
+
   // clauses of three literals over n Boolean variables, minimising how many are true
   private static String randomMaxSat(int n, int clauses, long seed) {
     java.util.Random r = new java.util.Random(seed);

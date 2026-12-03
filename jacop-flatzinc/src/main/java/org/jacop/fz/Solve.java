@@ -8075,6 +8075,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private LocalSearch localSearch;
 
   /**
+   * The work of local search (evaluations of constraints and steps) that counts as one millisecond
+   * of the virtual clock (system property {@code jacop.virtualClock.lsWorkPerMs}).
+   */
+  static final long VIRTUAL_LS_WORK_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.lsWorkPerMs", 2000));
+
+  /**
    * Runs local search before free search when --free-config ls gives it a share of the time (ls-max
    * caps it in milliseconds). Its solutions are checked in the store; for optimisation each better
    * one is printed as it is found. The best becomes the hint of free search's phase saving, and the
@@ -8153,8 +8160,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     long budget = Long.parseLong(options.freeConfig("ls-max", "0"));
     if (options.getTimeOut() > 0) {
       // at least a millisecond: a time limit of 0 is none, and the time left is a millisecond once
-      // the time-out has passed, so the local search ran until its patience ran out
-      long part = Math.max(1, (long) (share * options.getRemainingTimeOut()));
+      // the time-out has passed, so the local search ran until its patience ran out; under the
+      // virtual clock a share of the whole time-out, as for LCG: the time left on the wall clock
+      // depends on how long reading the model took
+      long part =
+          Math.max(
+              1,
+              (long)
+                  (share
+                      * (CdclSolver.VIRTUAL_CLOCK
+                          ? options.getTimeOut()
+                          : options.getRemainingTimeOut())));
       budget = budget > 0 ? Math.min(budget, part) : part;
     } else if (budget <= 0) {
       budget = 10_000;
@@ -8168,6 +8184,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
             // the block sums of sums split under LCG: a move changes the whole sum at once
             .substituted(splitSums())
             .timeLimit(Duration.ofMillis(budget))
+            // under the virtual clock the time limit and the patience count work, so that the
+            // search stops at the same step whatever the load
+            .virtualClock(CdclSolver.VIRTUAL_CLOCK ? VIRTUAL_LS_WORK_PER_MS : 0)
             .patience(
                 Duration.ofMillis(
                     Long.parseLong(options.freeConfig("ls-patience", auto ? "5000" : "1000"))))
