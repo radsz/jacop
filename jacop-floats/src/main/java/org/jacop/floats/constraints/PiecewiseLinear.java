@@ -114,54 +114,116 @@ public class PiecewiseLinear extends Constraint
       double[] range = new double[2];
       for (int i = 0; i < segments; i++) {
         int j = Math.min(i + 1, xKnot.length - 1);
-        double a = xKnot[i];
-        double dx = xKnot[j] - a;
-        double c = yKnot[i];
-        double dy = yKnot[j] - c;
         range[0] = 0.0;
         range[1] = 1.0;
-        if (!cut(range, a, dx, x.min(), x.max()) || !cut(range, c, dy, y.min(), y.max())) {
+        if (!cut(range, xKnot[i], xKnot[j], x.min(), x.max())
+            || !cut(range, yKnot[i], yKnot[j], y.min(), y.max())) {
           continue;
         }
-        xLo = Math.min(xLo, low(a, dx, range));
-        xHi = Math.max(xHi, high(a, dx, range));
-        yLo = Math.min(yLo, low(c, dy, range));
-        yHi = Math.max(yHi, high(c, dy, range));
+        // a segment that cut lets pass by its precision step but whose enclosure misses the box
+        // keeps the nearest bound of the box
+        double sxLo = within(low(xKnot[i], xKnot[j], range), x.min(), x.max());
+        double sxHi = within(high(xKnot[i], xKnot[j], range), x.min(), x.max());
+        double syLo = within(low(yKnot[i], yKnot[j], range), y.min(), y.max());
+        double syHi = within(high(yKnot[i], yKnot[j], range), y.min(), y.max());
+        xLo = Math.min(xLo, sxLo);
+        xHi = Math.max(xHi, sxHi);
+        yLo = Math.min(yLo, syLo);
+        yHi = Math.max(yHi, syHi);
       }
       if (xLo > xHi) {
         throw Store.failException;
       }
-      x.domain.in(store.level, x, Math.max(xLo, x.min()), Math.min(xHi, x.max()));
-      y.domain.in(store.level, y, Math.max(yLo, y.min()), Math.min(yHi, y.max()));
+      x.domain.in(store.level, x, xLo, xHi);
+      y.domain.in(store.level, y, yLo, yHi);
     } while (store.propagationHasOccurred);
   }
 
   /**
-   * Narrows the parameter range so that v + s d stays in [lo, hi]; false when nothing stays. The
-   * bounds are widened by a precision step, so that rounding never cuts a solution.
+   * Narrows the parameter range so that v + s (w - v) stays in [lo, hi]; false when nothing stays.
+   * The bounds are widened by a precision step, and the difference w - v, rounded when it is not a
+   * double or beyond the largest double, is taken as an interval, so that rounding never cuts a
+   * solution: with v = 878.3 and w = 38.5 the rounded difference alone moved the knot w by several
+   * of its ulps.
    */
-  private static boolean cut(double[] range, double v, double d, double lo, double hi) {
+  private static boolean cut(double[] range, double v, double w, double lo, double hi) {
     double eps = Math.max(FloatDomain.epsilon(lo), FloatDomain.epsilon(hi));
-    if (d == 0.0) {
+    if (v == w) {
       return v >= lo - eps && v <= hi + eps;
     }
-    double s1 = (lo - eps - v) / d;
-    double s2 = (hi + eps - v) / d;
-    double sLo = FloatDomain.down(Math.min(s1, s2));
-    double sHi = FloatDomain.up(Math.max(s1, s2));
-    range[0] = Math.max(range[0], sLo);
-    range[1] = Math.min(range[1], sHi);
+    double[] d = difference(v, w);
+    double nLo = FloatDomain.down(FloatDomain.down(lo - eps) - v);
+    double nHi = FloatDomain.up(FloatDomain.up(hi + eps) - v);
+    double sLo = Double.POSITIVE_INFINITY;
+    double sHi = Double.NEGATIVE_INFINITY;
+    for (double n : new double[] {nLo, nHi}) {
+      for (double e : d) {
+        double q = n / e;
+        if (Double.isNaN(q)) {
+          // an unbounded side over an unbounded difference: no limit on s
+          sLo = Double.NEGATIVE_INFINITY;
+          sHi = Double.POSITIVE_INFINITY;
+        } else {
+          sLo = Math.min(sLo, q);
+          sHi = Math.max(sHi, q);
+        }
+      }
+    }
+    range[0] = Math.max(range[0], FloatDomain.down(sLo));
+    range[1] = Math.min(range[1], FloatDomain.up(sHi));
     return range[0] <= range[1];
   }
 
-  private static double low(double v, double d, double[] range) {
-    double e = d >= 0 ? v + d * range[0] : v + d * range[1];
-    return FloatDomain.down(FloatDomain.down(e));
+  private static double within(double v, double lo, double hi) {
+    return Math.min(Math.max(v, lo), hi);
   }
 
-  private static double high(double v, double d, double[] range) {
-    double e = d >= 0 ? v + d * range[1] : v + d * range[0];
-    return FloatDomain.up(FloatDomain.up(e));
+  /** Encloses the exact difference w - v, v != w, in the doubles of the same sign around it. */
+  private static double[] difference(double v, double w) {
+    double d = w - v;
+    if (Double.isInfinite(d)) {
+      return new double[] {Math.copySign(Double.MAX_VALUE, d), d};
+    }
+    // TwoSum: the rounding error of w + (-v), zero exactly when d is the exact difference
+    double bv = d - w;
+    double av = d - bv;
+    if ((w - av) + (-v - bv) == 0) {
+      return new double[] {d, d};
+    }
+    // the exact difference is nonzero and of the sign of d; a neighbour of d may be 0 only when d
+    // is the smallest double, which is exact
+    return new double[] {Math.nextDown(d), Math.nextUp(d)};
+  }
+
+  /** The smallest value of v + s (w - v) over the parameter range, rounded down. */
+  private static double low(double v, double w, double[] range) {
+    if (v == w) {
+      return v;
+    }
+    double p = Double.POSITIVE_INFINITY;
+    for (double s : range) {
+      for (double e : difference(v, w)) {
+        p = Math.min(p, s == 0 ? 0 : s * e);
+      }
+    }
+    double e = FloatDomain.down(FloatDomain.down(v + FloatDomain.down(p)));
+    // the segment lies between its knots
+    return Math.max(e, Math.min(v, w));
+  }
+
+  /** The largest value of v + s (w - v) over the parameter range, rounded up. */
+  private static double high(double v, double w, double[] range) {
+    if (v == w) {
+      return v;
+    }
+    double p = Double.NEGATIVE_INFINITY;
+    for (double s : range) {
+      for (double e : difference(v, w)) {
+        p = Math.max(p, s == 0 ? 0 : s * e);
+      }
+    }
+    double e = FloatDomain.up(FloatDomain.up(v + FloatDomain.up(p)));
+    return Math.min(e, Math.max(v, w));
   }
 
   @Override
@@ -180,8 +242,8 @@ public class PiecewiseLinear extends Constraint
       int j = Math.min(i + 1, xKnot.length - 1);
       range[0] = 0.0;
       range[1] = 1.0;
-      if (cut(range, xKnot[i], xKnot[j] - xKnot[i], x.min(), x.max())
-          && cut(range, yKnot[i], yKnot[j] - yKnot[i], y.min(), y.max())) {
+      if (cut(range, xKnot[i], xKnot[j], x.min(), x.max())
+          && cut(range, yKnot[i], yKnot[j], y.min(), y.max())) {
         return true;
       }
     }
