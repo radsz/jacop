@@ -214,11 +214,12 @@ public final class ClausalCompiler {
    * precedences the front end posts to the CNF and leaves a model with lex-leader constraints,
    * orbitopes or Schreier-Sims cuts of variable symmetries to lazy clause generation; {@code all}
    * adds the clauses of those too; {@code lcg} leaves every model with symmetry breaking
-   * constraints to lazy clause generation; {@code off} solves the CNF without symmetry breaking. On
-   * the 75 compiled XCSP models whose path these choices change, at 240 s: values decides 60, all
-   * 58, lcg 59 and off 54 (ColoredGrid needs the precedence in the CNF, Hadamard and CalvinPuzzle
-   * are faster with lazy clause generation, HyperSudoku and FastMatrixMultiplication-table with
-   * JaSAT on the CNF without symmetry breaking).
+   * constraints to lazy clause generation; {@code off} solves the CNF without symmetry breaking, as
+   * before. On the 75 compiled XCSP models whose path these choices change, at 240 s: values
+   * decides 58 (4,988 s), lcg 59 (4,837 s), all 58 (5,138 s) and off 54 (5,881 s); only values
+   * decides ColoredGrid-11, which needs the precedence in the CNF, Hadamard and CalvinPuzzle are
+   * faster with lazy clause generation, HyperSudoku and FastMatrixMultiplication-table with JaSAT
+   * on the CNF without symmetry breaking.
    *
    * @return values, all, lcg or off
    */
