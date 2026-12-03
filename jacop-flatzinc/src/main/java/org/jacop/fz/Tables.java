@@ -789,6 +789,14 @@ public class Tables {
    * @return true if every narrowed domain is the objective's, cut on its worse side.
    */
   boolean onlyObjectiveWorseSideClamped(Var objective, boolean minimize) {
+    if (loadedVariables != null
+        && objective instanceof IntVar v
+        && loaded(v).size() > 1
+        && !clampedDomains.isEmpty()) {
+      // the objective of this copy stands for several variables of the loaded model, equal only
+      // in the narrowed model: a narrowed one of them need not be the objective
+      return false;
+    }
     for (ClampedDomain d : clampedDomains) {
       if (getVariable(d.ident()) != objective || (minimize ? d.low() : d.high())) {
         return false;

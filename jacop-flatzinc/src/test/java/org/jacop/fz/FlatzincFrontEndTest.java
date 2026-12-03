@@ -12448,4 +12448,32 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("z0 = 5;"), out[0] + out[1]);
     assertFalse(out[0].contains("=========="), out[0] + out[1]);
   }
+
+  /**
+   * The narrowing of w = z0 + 10^9 x0 to JaCoP's range fixes x0 to 0, so presolve makes w and the
+   * objective z0 one variable, and w, narrowed on the worse side of the objective, counted as the
+   * objective itself: the optimum 5 was claimed while x0 = 1 gives 2.
+   */
+  @Test
+  void presolveMergingANarrowedVariableWithTheObjectiveClaimsNoOptimum() throws IOException {
+    String model =
+        """
+        var 0..1: x0 :: output_var;
+        var 0..5: x1 :: output_var;
+        var 0..5: x2 :: output_var;
+        var 0..25: p :: output_var;
+        var 0..10: z0 :: output_var;
+        var 0..2000000000: w :: output_var;
+        constraint int_lin_eq([1,1000000000,-1],[z0,x0,w],0);
+        constraint int_lin_le([-1,-5],[z0,x0],-5);
+        constraint int_lin_eq([1,1,-1],[x1,x2,z0],0);
+        constraint int_times(x1,x2,p);
+        constraint int_ne(p,6);
+        constraint int_ne(p,0);
+        solve minimize z0;
+        """;
+    String[] out = run(model, "--presolve", "on", "-t", "10000");
+    assertTrue(out[0].contains("z0 = 5;"), out[0] + out[1]);
+    assertFalse(out[0].contains("=========="), out[0] + out[1]);
+  }
 }
