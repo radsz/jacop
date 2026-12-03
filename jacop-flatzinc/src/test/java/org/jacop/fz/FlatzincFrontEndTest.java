@@ -12538,4 +12538,22 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("----------"), out[0] + out[1]);
     assertFalse(out[0].contains("=========="), out[0] + out[1]);
   }
+
+  /**
+   * The constant set -1100000000..1100000000 has more elements than an int holds: its size wrapped
+   * to a negative cardinality, and s, a subset of it with two elements, was found unsatisfiable.
+   */
+  @Test
+  void constantSetWithMoreElementsThanAnIntHoldsKeepsItsSubsets() throws IOException {
+    String model =
+        """
+        var set of 1..3: s :: output_var;
+        constraint set_subset(s, -1100000000..1100000000);
+        constraint set_card(s, 2);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertFalse(out[0].contains("UNSATISFIABLE"), out[0] + out[1]);
+    assertEquals(3, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
 }
