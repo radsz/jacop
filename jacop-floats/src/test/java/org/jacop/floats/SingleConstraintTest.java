@@ -1238,4 +1238,25 @@ class SingleConstraintTest {
           store.consistency();
         });
   }
+
+  /**
+   * A float row whose weighted sum overflows to infinity at one bound was taken for a single value:
+   * FloatInterval.singleton() compared the infinite width with the epsilon of the infinite bound.
+   * So -10 x + 2 y - z == 0 with z down to -MAX_VALUE was satisfied, and its reification set b to
+   * 1, although x = -4.72, y = -1.57, z = 104.7 gives -60.6.
+   */
+  @Test
+  void floatRowWithAnOverflowingSumIsNotEntailed() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -10.000000000000007, -4.7218087986801915);
+    FloatVar y = new FloatVar(store, "y", -9.2843687238204, -1.5707963267948966);
+    FloatVar z = new FloatVar(store, "z", -Double.MAX_VALUE, 104.70427976612922);
+    IntVar b = new IntVar(store, "b", 0, 1);
+    LinearFloat row = new LinearFloat(new FloatVar[] {x, y, z}, new double[] {-10, 2, -1}, "==", 0);
+    assertThat(row.satisfied()).isFalse();
+    store.impose(new Reified(row, b));
+    assertThat(store.consistency()).isTrue();
+    assertThat(b.min()).isZero();
+    assertThat(b.max()).isOne();
+  }
 }
