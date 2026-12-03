@@ -9972,6 +9972,18 @@ Version 5.0 (unreleased)
    clock, which is the wall clock without the virtual clock, so runs
    without it are unchanged.
 
+552. Free search that follows the linear relaxation (the annotation's runs
+   under -f) scanned every column of the relaxation's last solution at
+   each decision; under lazy clause generation the relaxation is solved
+   far less often than it is asked. The decisions after the first of a
+   solution now come from its columns sorted once (fractional ones nearest
+   to 0.5, then those at 1), as for large relaxations, which gives the
+   same decisions. On code-generator mips_pgp.crypto.encryptfile (MiniZinc
+   Challenge 2020, 49,976 columns) the scan took 6.5 % of the run, and
+   LCG makes 31 % more conflicts in 180 s. The system property
+   org.jacop.search.lpGuidedScanAlways=true scans at every decision as
+   before.
+
 Version 4.11
 =============
 
