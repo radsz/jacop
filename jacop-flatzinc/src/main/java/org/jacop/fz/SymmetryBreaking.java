@@ -516,9 +516,12 @@ final class SymmetryBreaking implements ParserTreeConstants {
   // the exchanges of values broken by ConditionalValueSwaps
   private int swaps;
   // the CNF of the model (ClausalCompiler), which gets the clauses of each constraint posted, or
-  // null; incomplete once a constraint was posted that it does not encode
+  // null; incomplete once a constraint was posted that it does not take
   private ClausalModel clausal;
   private boolean clausalIncomplete;
+  // whether the CNF takes the lex-leader constraints, orbitopes and Schreier-Sims cuts of variable
+  // symmetries too, or only value precedences
+  private boolean clausalVariables;
   // whether the search is free search (-f), which does not follow the search annotation
   private boolean free;
   // whether set variables are vertices of the variable graph that symmetries may move
@@ -638,10 +641,13 @@ final class SymmetryBreaking implements ParserTreeConstants {
    * posted, so that JaSAT solving it breaks the same symmetries.
    *
    * @param cnf the compiled model, or null
+   * @param variables whether the CNF takes the constraints of variable symmetries too; when false,
+   *     such a constraint leaves the CNF incomplete
    * @return this
    */
-  SymmetryBreaking clausal(ClausalModel cnf) {
+  SymmetryBreaking clausal(ClausalModel cnf, boolean variables) {
     this.clausal = cnf;
+    this.clausalVariables = variables;
     return this;
   }
 
@@ -981,7 +987,7 @@ final class SymmetryBreaking implements ParserTreeConstants {
       recordChain(chain, columns);
       canonicalizer.chain(chain, columns);
       if (clausal != null) {
-        toClausal(clausal.lexChain(columns));
+        toClausal(clausalVariables && clausal.lexChain(columns));
       }
       note("chain", columns);
       orbitopes++;
@@ -1000,7 +1006,7 @@ final class SymmetryBreaking implements ParserTreeConstants {
       recordChain(chain, columns);
       canonicalizer.chain(chain, columns);
       if (clausal != null) {
-        toClausal(clausal.lexChain(columns));
+        toClausal(clausalVariables && clausal.lexChain(columns));
       }
       note("chain", columns);
       orbitopes++;
@@ -1051,7 +1057,7 @@ final class SymmetryBreaking implements ParserTreeConstants {
       store.impose(lex);
       recordLex(lex, descending, x, y);
       if (clausal != null) {
-        toClausal(descending ? clausal.lexLe(y, x) : clausal.lexLe(x, y));
+        toClausal(clausalVariables && (descending ? clausal.lexLe(y, x) : clausal.lexLe(x, y)));
       }
       canonicalizer.lex(
           lex,
@@ -1178,7 +1184,7 @@ final class SymmetryBreaking implements ParserTreeConstants {
           XlteqY cut = new XlteqY(lo, hi);
           store.impose(cut);
           if (clausal != null) {
-            toClausal(clausal.le(lo, hi));
+            toClausal(clausalVariables && clausal.le(lo, hi));
           }
           if (tree == null) {
             tree = schreierTree(b, below, varAt, orbit.size());

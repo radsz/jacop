@@ -384,6 +384,22 @@ class ClausalFlatzincTest {
 
   @Test
   void symmetricModelsAgreeWithSearch() throws IOException {
+    symmetricModelsAgree("values");
+    // the clauses of lex-leader constraints, orbitopes and Schreier-Sims cuts too
+    symmetricModelsAgree("all");
+  }
+
+  private void symmetricModelsAgree(String symmetry) throws IOException {
+    String old = System.getProperty("org.jacop.fz.clausal.symmetry");
+    System.setProperty("org.jacop.fz.clausal.symmetry", symmetry);
+    try {
+      symmetricModelsAgree();
+    } finally {
+      restore("org.jacop.fz.clausal.symmetry", old);
+    }
+  }
+
+  private void symmetricModelsAgree() throws IOException {
     int compiled = 0;
     int unsat = 0;
     for (long seed = SEED; seed < SEED + RUNS; seed++) {
@@ -400,18 +416,31 @@ class ClausalFlatzincTest {
       compiled += with.contains("clausalModel=true") ? 1 : 0;
       unsat += u ? 1 : 0;
     }
-    assertTrue(compiled >= RUNS / 3, compiled + " of " + RUNS + " compiled");
+    assertTrue(compiled >= RUNS / 10, compiled + " of " + RUNS + " compiled");
     assertTrue(unsat > 0 && unsat < RUNS, unsat + " unsatisfiable");
   }
 
   /**
    * A wheel of a hub and a rim of five over four interchangeable colors: the store breaks the
    * rotations and reflections of the wheel (lex-leader constraints) and the color permutations
-   * (value precedence), and the CNF gets their clauses, so that its solution is one of the store
-   * (XCSP 2026 ColoredGrid-09 had no answer in 600 s from the CNF without them).
+   * (value precedence). By default the model then goes to lazy clause generation; with {@code
+   * org.jacop.fz.clausal.symmetry=all} the CNF gets the clauses of all of them, so that its
+   * solution is one of the store.
    */
   @Test
   void symmetryBreakingGoesIntoTheClauses() throws IOException {
+    String old = System.getProperty("org.jacop.fz.clausal.symmetry");
+    try {
+      wheel();
+      System.setProperty("org.jacop.fz.clausal.symmetry", "all");
+      wheel();
+    } finally {
+      restore("org.jacop.fz.clausal.symmetry", old);
+    }
+  }
+
+  private void wheel() throws IOException {
+    boolean all = "all".equals(System.getProperty("org.jacop.fz.clausal.symmetry"));
     StringBuilder model = new StringBuilder();
     for (int i = 0; i < 6; i++) {
       model.append("var 0..3: x").append(i).append(" :: output_var;\n");
@@ -424,12 +453,36 @@ class ClausalFlatzincTest {
     String out = run(model.toString(), true, "--symmetry", "on", "--search-statistics");
     assertTrue(out.contains("symmetryValuePrecedences=1"), out);
     assertFalse(out.contains("symmetryConstraints=0"), out);
-    assertTrue(out.contains("clausalModel=true") && !out.contains("rejected"), out);
+    assertEquals(all, out.contains("clausalModel=true"), out);
+    assertFalse(out.contains("rejected"), out);
     assertTrue(out.contains("----------"), out);
     // with three colors the odd rim needs a third color besides the hub's
     String three = model.toString().replace("0..3", "0..2");
     out = run(three, true, "--symmetry", "on");
     assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+  }
+
+  /**
+   * A grid coloring whose colors are interchangeable and whose cells are not (ColoredGrid of XCSP
+   * 2026): the value precedence alone goes into the CNF, which JaSAT solves.
+   */
+  @Test
+  void valuePrecedenceGoesIntoTheClauses() throws IOException {
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i < 6; i++) {
+      model.append("var 0..2: x").append(i).append(" :: output_var;\n");
+    }
+    // a graph of six vertices without automorphisms: no symmetry moves the cells
+    int[][] edges = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {2, 4}, {1, 5}};
+    for (int[] e : edges) {
+      model.append("constraint int_ne(x").append(e[0]).append(",x").append(e[1]).append(");\n");
+    }
+    model.append("solve satisfy;\n");
+    String out = run(model.toString(), true, "--symmetry", "on", "--search-statistics");
+    assertTrue(out.contains("symmetryValuePrecedences=1"), out);
+    assertTrue(out.contains("symmetryGenerators=0"), out);
+    assertTrue(out.contains("clausalModel=true") && !out.contains("rejected"), out);
+    assertTrue(out.contains("----------"), out);
   }
 
   // a sum of three or more terms over more than 16 values: lazy clause generation (MagicHexagon)

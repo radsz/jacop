@@ -82,9 +82,10 @@ import org.jacop.fz.SimpleNode;
  * generation), and the CNF has at most {@code org.jacop.fz.clausal.maxClauses} clauses (default
  * 2,000,000: CarSequencing, Primes and the large Crosswords are faster with lazy clause
  * generation). {@code org.jacop.fz.clausal.direct=false} gives every variable order literals. The
- * system property {@code org.jacop.fz.clausal=false} turns the compilation off. The symmetry
- * breaking constraints the front end posts add their clauses to the CNF ({@link ClausalModel},
- * property {@code org.jacop.fz.clausal.symmetry}).
+ * system property {@code org.jacop.fz.clausal=false} turns the compilation off. The value
+ * precedences the front end posts add their clauses to the CNF, and a model whose variable
+ * symmetries it breaks is left to lazy clause generation (property {@code
+ * org.jacop.fz.clausal.symmetry}).
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -208,16 +209,21 @@ public final class ClausalCompiler {
   }
 
   /**
-   * Returns whether the symmetries of a compiled model are broken as in the store, with the clauses
-   * of the lex-leader constraints, value precedences and Schreier-Sims cuts added to the CNF (a
-   * model with a symmetry breaking constraint the CNF does not encode is then left to lazy clause
-   * generation), the property {@code org.jacop.fz.clausal.symmetry}; false solves the CNF without
-   * symmetry breaking, as before.
+   * Returns how the symmetries of a compiled model are broken, the property {@code
+   * org.jacop.fz.clausal.symmetry}: {@code values} (default) adds the clauses of the value
+   * precedences the front end posts to the CNF and leaves a model with lex-leader constraints,
+   * orbitopes or Schreier-Sims cuts of variable symmetries to lazy clause generation; {@code all}
+   * adds the clauses of those too; {@code lcg} leaves every model with symmetry breaking
+   * constraints to lazy clause generation; {@code off} solves the CNF without symmetry breaking. On
+   * the 75 compiled XCSP models whose path these choices change, at 240 s: values decides 60, all
+   * 58, lcg 59 and off 54 (ColoredGrid needs the precedence in the CNF, Hadamard and CalvinPuzzle
+   * are faster with lazy clause generation, HyperSudoku and FastMatrixMultiplication-table with
+   * JaSAT on the CNF without symmetry breaking).
    *
-   * @return true unless the property is false
+   * @return values, all, lcg or off
    */
-  public static boolean symmetryClauses() {
-    return Boolean.parseBoolean(System.getProperty("org.jacop.fz.clausal.symmetry", "true"));
+  public static String symmetry() {
+    return System.getProperty("org.jacop.fz.clausal.symmetry", "values");
   }
 
   /**

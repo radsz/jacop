@@ -606,12 +606,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (satisfy && (opt.getAll() || opt.getNumberSolutions() > 1)) {
       return;
     }
-    // JaSAT solves the compiled CNF, which gets the clauses of the symmetry breaking constraints
-    // posted in the store (XCSP 2026 ColoredGrid-09: UNSAT in 6 s with its value precedence, no
-    // answer in 600 s without it); a model with a constraint the CNF cannot take goes to lazy
-    // clause generation with the constraints
+    // JaSAT solves the compiled CNF, which gets the clauses of the value precedences posted in the
+    // store (XCSP 2026 ColoredGrid-09: UNSAT in 3 s with its value precedence, no answer in 600 s
+    // without it); a model with a constraint the CNF does not take, by default those of variable
+    // symmetries (Hadamard-27 26 s with lazy clause generation, no answer in 240 s from the CNF
+    // with or without their clauses), goes to lazy clause generation with the constraints
     boolean clausal = dictionary.clausalModel != null;
-    if (clausal && !ClausalCompiler.symmetryClauses()) {
+    String clausalSymmetry = ClausalCompiler.symmetry();
+    if (clausal && "off".equals(clausalSymmetry)) {
       return;
     }
     if (dictionary.onRestart != null) {
@@ -678,7 +680,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     symmetry = new SymmetryBreaking(store, dictionary);
     SymmetryBreaking.Outcome o =
         symmetry
-            .clausal(dictionary.clausalModel)
+            .clausal(
+                "lcg".equals(clausalSymmetry) ? null : dictionary.clausalModel,
+                "all".equals(clausalSymmetry))
             .keepLargest(largestFirst(item))
             .branchesOnSets(branchesOnSets(item))
             .freeSearch(opt.freeSearch())
@@ -689,7 +693,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
                 order,
                 budget * 1_000_000L);
     long time = timer.getCpuTime() - start;
-    if (clausal && !symmetry.clausalComplete()) {
+    if (clausal
+        && (!symmetry.clausalComplete()
+            || "lcg".equals(clausalSymmetry) && o.constraints() + o.precedences() > 0)) {
       dictionary.clausalModel = null;
       if (opt.debug()) {
         FzConsole.println("% clausal model left out: symmetry breaking it does not encode");
