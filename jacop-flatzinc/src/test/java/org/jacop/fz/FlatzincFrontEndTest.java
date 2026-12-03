@@ -12833,4 +12833,30 @@ class FlatzincFrontEndTest {
             0];
     assertTrue(out.contains("----------"), out);
   }
+
+  /**
+   * float_pow moved the exact power 2^2 = 4 one ulp outward on both sides, so its ceiling could be
+   * 4 or 5 and its floor 3 or 4: each of x = -2 and x = 2 printed two solutions, one of them wrong.
+   */
+  @Test
+  void floatPowOfAnIntegerIsExactUnderCeilAndFloor() throws IOException {
+    for (String rounding : new String[] {"float_ceil", "float_floor"}) {
+      String out =
+          run(
+              """
+              var -2..2: x :: output_var;
+              var -1000.0..1000.0: f;
+              var -100000.0..100000.0: t;
+              var -200000..200000: y :: output_var;
+              constraint int2float(x, f);
+              constraint float_pow(f, 2.0, t);
+              constraint %s(t, y);
+              solve :: int_search([x, y], input_order, indomain_min, complete) satisfy;
+              """
+                  .formatted(rounding),
+              "-a")[0];
+      assertEquals(5, out.split("----------", -1).length - 1, out);
+      assertFalse(out.contains("y = 5;") || out.contains("y = 3;"), out);
+    }
+  }
 }
