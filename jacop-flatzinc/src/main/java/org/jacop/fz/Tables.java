@@ -327,6 +327,18 @@ public class Tables {
 
   private boolean floatDomainsNarrowed;
 
+  /**
+   * Notes that a set variable was declared over elements beyond JaCoP's integer range and created
+   * over the elements within it: the rows of the model, which show the narrowing of integer
+   * variables harmless, say nothing about the elements of sets cut off.
+   */
+  void noteNarrowedSetDomain() {
+    setDomainsNarrowed = true;
+  }
+
+  // a set variable lost the elements of its declared domain beyond JaCoP's integer range
+  private boolean setDomainsNarrowed;
+
   // a constant beyond JaCoP's integer range was given to a constraint where a variable is expected
   private boolean constantBeyondRange;
 
@@ -691,7 +703,7 @@ public class Tables {
    * @return true if it is shown harmless
    */
   boolean clampsHarmless(IntVar objective, long low, long high) {
-    if (clampedBounds == null) {
+    if (clampedBounds == null || setDomainsNarrowed) {
       return false;
     }
     if (objective == null || loadedVariables == null) {
@@ -741,7 +753,7 @@ public class Tables {
    * @return true if the narrowing cut off no solution.
    */
   boolean clampsCutNoSolution() {
-    return clampedBounds != null && clampedBounds.noSolutionCut();
+    return clampedBounds != null && !setDomainsNarrowed && clampedBounds.noSolutionCut();
   }
 
   /**
@@ -1124,6 +1136,7 @@ public class Tables {
     // completed search of the copy proves neither unsatisfiability nor optimality either
     t.clampedDomains.addAll(clampedDomains);
     t.floatDomainsNarrowed = floatDomainsNarrowed;
+    t.setDomainsNarrowed = setDomainsNarrowed;
     t.constantBeyondRange = constantBeyondRange;
     // the reasoning over the rows of the loaded model, asked about the loaded objective
     t.clampedBounds = clampedBounds;

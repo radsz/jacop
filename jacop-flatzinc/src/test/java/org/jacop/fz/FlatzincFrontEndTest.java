@@ -12496,4 +12496,46 @@ class FlatzincFrontEndTest {
     assertFalse(out[0].contains("UNSATISFIABLE"), out[0] + out[1]);
     assertTrue(out[0].contains("----------"), out[0] + out[1]);
   }
+
+  /**
+   * A set variable declared over elements beyond JaCoP's range (or as var set of int) is created
+   * over the elements within it; the rows of the model, which show the narrowing of integer
+   * variables harmless, say nothing about sets, so a failure caused by a cut element was printed as
+   * UNSATISFIABLE and an enumeration that lost solutions as complete.
+   */
+  @Test
+  void narrowedSetVariableProvesNoUnsatisfiabilityNorCompleteness() throws IOException {
+    String[] interval = {
+      """
+      var set of -1200000000..1200000000: s :: output_var;
+      constraint set_card(s, 2);
+      constraint set_in(1200000000, s);
+      solve satisfy;
+      """,
+      """
+      var set of int: s :: output_var;
+      constraint set_in(1200000000, s);
+      solve satisfy;
+      """,
+      """
+      array [1..2] of var set of int: a :: output_array([1..2]);
+      constraint set_in(1200000000, a[2]);
+      solve satisfy;
+      """
+    };
+    for (String model : interval) {
+      String[] out = run(model, "-t", "10000");
+      assertFalse(out[0].contains("UNSATISFIABLE"), model + out[0] + out[1]);
+    }
+    String all =
+        """
+        var set of -1200000000..1200000000: s :: output_var;
+        constraint set_in(5, s);
+        constraint set_subset(s, {-1200000000, 5, 1200000000});
+        solve satisfy;
+        """;
+    String[] out = run(all, "-a", "-t", "10000");
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+    assertFalse(out[0].contains("=========="), out[0] + out[1]);
+  }
 }
