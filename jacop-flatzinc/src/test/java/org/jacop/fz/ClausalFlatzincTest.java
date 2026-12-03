@@ -325,11 +325,12 @@ class ClausalFlatzincTest {
     assertTrue(unsat > 0 && unsat < RUNS, unsat + " unsatisfiable");
   }
 
-  private String run(String model, boolean clausal) throws IOException {
+  private String run(String model, boolean clausal, String... extra) throws IOException {
     Path fzn = tmp.resolve("run.fzn");
     Files.writeString(fzn, model, StandardCharsets.UTF_8);
-    List<String> args =
-        new ArrayList<>(List.of("--lcg", "-s", "-f", "-t", "10000", fzn.toString()));
+    List<String> args = new ArrayList<>(List.of("--lcg", "-s", "-f", "-t", "10000"));
+    args.addAll(List.of(extra));
+    args.add(fzn.toString());
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     PrintStream originalOut = System.out;
     PrintStream originalErr = System.err;
@@ -349,6 +350,105 @@ class ClausalFlatzincTest {
       }
     }
     return out.toString(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * A random coloring model: n variables over the same k colors, some pairs different and some
+   * triples all different. The colors are interchangeable (value precedence) and the graph often
+   * has automorphisms (lex-leader constraints, Schreier-Sims cuts), so the symmetry breaking
+   * constraints of the store go into the CNF.
+   */
+  static String coloring(long seed) {
+    Random r = new Random(seed);
+    int n = 4 + r.nextInt(5);
+    int k = 2 + r.nextInt(3);
+    StringBuilder s = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      s.append("var 0..").append(k - 1).append(": x").append(i).append(" :: output_var;\n");
+    }
+    int m = n + r.nextInt(2 * n);
+    for (int c = 0; c < m; c++) {
+      int a = r.nextInt(n);
+      int b = r.nextInt(n);
+      int d = r.nextInt(n);
+      if (r.nextInt(4) == 0 && a != b && b != d && a != d) {
+        s.append("constraint jacop_alldiff([x").append(a).append(",x").append(b);
+        s.append(",x").append(d).append("]);\n");
+      } else if (a != b) {
+        s.append("constraint int_ne(x").append(a).append(",x").append(b).append(");\n");
+      }
+    }
+    s.append("solve satisfy;\n");
+    return s.toString();
+  }
+
+  @Test
+  void symmetricModelsAgreeWithSearch() throws IOException {
+    int compiled = 0;
+    int unsat = 0;
+    for (long seed = SEED; seed < SEED + RUNS; seed++) {
+      String fzn = coloring(seed);
+      // the tests break no symmetries unless asked (jacop.symmetry=presolve)
+      String with = run(fzn, true, "--symmetry", "on");
+      String without = run(fzn, false, "--symmetry", "on");
+      // a solution of the CNF breaks no symmetry breaking constraint of the store
+      assertFalse(with.contains("rejected"), seed + "\n" + fzn + with);
+      boolean u = with.contains("=====UNSATISFIABLE=====");
+      assertEquals(
+          without.contains("=====UNSATISFIABLE====="), u, "seed " + seed + "\n" + fzn + with);
+      assertEquals(!u, with.contains("----------"), "seed " + seed + "\n" + fzn + with);
+      compiled += with.contains("clausalModel=true") ? 1 : 0;
+      unsat += u ? 1 : 0;
+    }
+    assertTrue(compiled >= RUNS / 3, compiled + " of " + RUNS + " compiled");
+    assertTrue(unsat > 0 && unsat < RUNS, unsat + " unsatisfiable");
+  }
+
+  /**
+   * A wheel of a hub and a rim of five over four interchangeable colors: the store breaks the
+   * rotations and reflections of the wheel (lex-leader constraints) and the color permutations
+   * (value precedence), and the CNF gets their clauses, so that its solution is one of the store
+   * (XCSP 2026 ColoredGrid-09 had no answer in 600 s from the CNF without them).
+   */
+  @Test
+  void symmetryBreakingGoesIntoTheClauses() throws IOException {
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i < 6; i++) {
+      model.append("var 0..3: x").append(i).append(" :: output_var;\n");
+    }
+    for (int i = 0; i < 5; i++) {
+      model.append("constraint int_ne(x").append(i).append(",x").append((i + 1) % 5).append(");\n");
+      model.append("constraint int_ne(x").append(i).append(",x5);\n");
+    }
+    model.append("solve satisfy;\n");
+    String out = run(model.toString(), true, "--symmetry", "on", "--search-statistics");
+    assertTrue(out.contains("symmetryValuePrecedences=1"), out);
+    assertFalse(out.contains("symmetryConstraints=0"), out);
+    assertTrue(out.contains("clausalModel=true") && !out.contains("rejected"), out);
+    assertTrue(out.contains("----------"), out);
+    // with three colors the odd rim needs a third color besides the hub's
+    String three = model.toString().replace("0..3", "0..2");
+    out = run(three, true, "--symmetry", "on");
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+  }
+
+  // a sum of three or more terms over more than 16 values: lazy clause generation (MagicHexagon)
+  @Test
+  void longSumOverMoreThanSixteenValuesIsNotCompiled() throws IOException {
+    String small =
+        """
+        var 1..16: x0 :: output_var;
+        var 1..16: x1 :: output_var;
+        var 1..16: x2 :: output_var;
+        constraint int_lin_eq([1,1,1],[x0,x1,x2],20);
+        constraint jacop_alldiff([x0,x1,x2]);
+        solve satisfy;
+        """;
+    assertTrue(run(small, true).contains("clausalModel=true"), small);
+    String wide = small.replace("1..16", "1..17");
+    String out = run(wide, true);
+    assertFalse(out.contains("clausalModel=true"), wide + out);
+    assertTrue(out.contains("----------"), wide + out);
   }
 
   /**
