@@ -34,6 +34,7 @@ import static org.jacop.core.Store.ASSERTS_ENABLED;
 
 import java.util.ArrayList;
 import org.jacop.constraints.Constraint;
+import org.jacop.core.Domain;
 import org.jacop.core.IntDomain;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
@@ -57,6 +58,15 @@ public class FloatVar extends Var {
 
   /** It stores pointer to a current domain, which has stamp equal to store stamp. */
   public FloatDomain domain;
+
+  /** The part of the width that a narrowing must remove once the variable is stalled. */
+  static final double STALL_RATIO = 1e-3;
+
+  /** The call of {@link Store#consistency()} in which {@link #narrowings} counts. */
+  private long narrowingRun = -1;
+
+  /** The narrowings asked through {@link #stalledNarrowing(double, double)} in that call. */
+  private int narrowings;
 
   /**
    * It creates a variable in a given store, with a given name and a given domain.
@@ -226,6 +236,40 @@ public class FloatVar extends Var {
   }
 
   /**
+   * Tells whether a propagator should skip narrowing this variable to [min, max] as a step of a
+   * slow convergence. Interval propagation can move bounds by a few ulps per pass for a very long
+   * time: y0 + 0.5 y1 {@literal >=} 6.5 with y0 + 0.5 y1 {@literal <} 6.5, or x {@literal <} y with
+   * y {@literal <=} x, fail only after about one pass per float of the width. After {@link
+   * FloatDomain#stallLimit()} narrowings of this variable in one call of {@link
+   * Store#consistency()}, a narrowing that removes less than {@link #STALL_RATIO} of the width is
+   * skipped (a weak fixpoint, O. Lhomme, IJCAI 1993). Skipping is sound, the domain stays a
+   * superset; a narrowing that empties the domain is never skipped.
+   *
+   * @param min the new minimum.
+   * @param max the new maximum.
+   * @return true if the narrowing should be skipped.
+   */
+  public boolean stalledNarrowing(double min, double max) {
+    double oldMin = min();
+    double oldMax = max();
+    if (min <= oldMin && max >= oldMax || min > max || min > oldMax || max < oldMin) {
+      return false;
+    }
+    long run = store.consistencyRuns();
+    if (run != narrowingRun) {
+      narrowingRun = run;
+      narrowings = 0;
+    }
+    if (narrowings < FloatDomain.stallLimit()) {
+      narrowings++;
+      return false;
+    }
+    double width = oldMax - oldMin;
+    double removed = Math.max(min, oldMin) - oldMin + (oldMax - Math.min(max, oldMax));
+    return Double.isFinite(width) && removed < STALL_RATIO * width;
+  }
+
+  /**
    * This function returns current maximal value in the domain of the variable.
    *
    * @return the maximum value belonging to the domain.
@@ -241,6 +285,37 @@ public class FloatVar extends Var {
    */
   public double min() {
     return domain.min();
+  }
+
+  /**
+   * Attaches a constraint unless the bounds of the variable are equal. A float variable whose width
+   * is within the precision is a {@link #singleton()} for search and printing, but propagation can
+   * still narrow it; a constraint imposed on it during search (the negation of a linear row that a
+   * fixed reification is rewritten to) was not attached and so never ran again, and a box that the
+   * row holds on all of was accepted with the reification false.
+   */
+  @Override
+  public void putModelConstraint(Constraint c, int pruningEvent) {
+    if (min() == max() || pruningEvent == Domain.NONE) {
+      return;
+    }
+    int before = originalDegreeBefore(c);
+    domain.putModelConstraint(store.level, this, c, pruningEvent);
+    weighDegree(c, before);
+    store.recordChange(this);
+  }
+
+  /**
+   * Attaches a search constraint unless the bounds of the variable are equal, see {@link
+   * #putModelConstraint(Constraint, int)}.
+   */
+  @Override
+  public void putSearchConstraint(Constraint c) {
+    if (min() == max()) {
+      return;
+    }
+    domain.putSearchConstraint(store.level, this, c);
+    store.recordChange(this);
   }
 
   /**

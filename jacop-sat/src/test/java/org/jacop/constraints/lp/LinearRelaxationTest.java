@@ -2932,6 +2932,52 @@ class LinearRelaxationTest {
   }
 
   /**
+   * Extra rows that raise the root bound by a small share of the gap to the best solution found
+   * since are dropped at the end of their probation. mapping mesh_star_mpeg (-f) kept 1,754 rows
+   * that raised the bound from 0 to 87.6 with 672 found (optimum 515); with them lazy clause
+   * generation needed 6 times the conflicts and the proof took 100-130 s instead of 20-50 s. The
+   * rows stay while no solution is found and when they close a real share of the gap.
+   */
+  @Test
+  void extraRowsThatCloseLittleOfTheGapAreDroppedAfterTheirProbation() {
+    // the best solution after the rows were kept: none, a far one (gap 40, raise 1) and a near one
+    // (gap 3, raise 1)
+    for (int best : new int[] {-1, 40, 3}) {
+      Store store = new Store();
+      IntVar o = new IntVar(store, "o", 0, 100);
+      IntVar x = new IntVar(store, "x", 0, 50);
+      IntVar z = new IntVar(store, "z", 0, 50);
+      List<LinearForm> forms = new ArrayList<>();
+      // o >= x + z: bound 0
+      forms.add(new LinearForm(new IntVar[] {o, x, z}, new long[] {1, -1, -1}, 0, LinearForm.GE));
+      // x + z >= 1: bound 1
+      List<LinearForm> extra = new ArrayList<>();
+      extra.add(new LinearForm(new IntVar[] {x, z}, new long[] {1, 1}, 1, LinearForm.GE));
+      LinearRelaxation r =
+          new LinearRelaxation(forms, extra, o, false, LinearRelaxation.Simplex.DENSE);
+      store.impose(r);
+      assertThat(store.consistency()).isTrue();
+      assertThat(r.extraRows).isEqualTo(1);
+      store.setLevel(store.level + 1);
+      if (best >= 0) {
+        o.domain.in(store.level, o, 0, best);
+      }
+      int top = store.level;
+      Random random = new Random(best + 7);
+      for (int node = 0; node < 300; node++) {
+        store.setLevel(top + 1);
+        int v = random.nextInt(3);
+        x.domain.in(store.level, x, v, v);
+        store.addChanged(r);
+        assertThat(store.consistency()).isTrue();
+        store.removeLevel(top + 1);
+        store.setLevel(top);
+      }
+      assertThat(r.extraDropped).as("best " + best).isEqualTo(best == 40);
+    }
+  }
+
+  /**
    * A golfers count that only the root refutation sees: each of the weeks puts two of four players
    * into group 0 (a GCC), and no player is in group 0 twice. Three weeks need six such places, the
    * four players give four; root propagation sees nothing, the value encodings and the cliques of
@@ -3413,5 +3459,104 @@ class LinearRelaxationTest {
       assertThat(r.cuts).isPositive();
       assertThat((long) solver.value(obj)).isEqualTo(expected);
     }
+  }
+
+  /**
+   * An indicator row {@code x1 + ... + x5 <= 5 z} and a row {@code a + b + 3 c + 3 d + 3 e <= 5}
+   * over the same x, as in MIPLIB neos1: the conflicts of c, d, e and not z join in the clique
+   * {@code c + d + e <= z}, and {@code c + d >= 1} then needs z = 1 in the LP, where the rows alone
+   * allow z = 1/5.
+   */
+  @Test
+  void conflictsOfLongerRowsJoinCliques() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[5];
+    for (int k = 0; k < x.length; k++) {
+      x[k] = new IntVar(store, "x" + k, 0, 1);
+    }
+    IntVar z = new IntVar(store, "z", 0, 1);
+    store.impose(
+        new LinearInt(
+            new IntVar[] {x[0], x[1], x[2], x[3], x[4], z},
+            new int[] {1, 1, 1, 1, 1, -5},
+            "<=",
+            0));
+    store.impose(new LinearInt(x, new int[] {1, 1, 3, 3, 3}, "<=", 5));
+    store.impose(new LinearInt(new IntVar[] {x[2], x[3]}, new int[] {1, 1}, ">=", 1));
+    LinearRelaxation r = LinearRelaxation.of(store, z, false);
+    assertThat(r).isNotNull();
+    assertThat(r.pairCliques).isEqualTo(1);
+    store.impose(r);
+    assertThat(store.consistency()).isTrue();
+    assertThat(r.rootBound).isCloseTo(1.0, offset(1e-6));
+    assertThat(z.min()).isEqualTo(1);
+  }
+
+  /**
+   * Every clique and pair row read from the conflicts of longer rows holds in every integer point
+   * of those rows: random rows over 0/1 variables, some with an integer variable in 0..3, checked
+   * on all points of the box.
+   */
+  @Test
+  void conflictsOfLongerRowsHoldInEveryPointOfTheRows() {
+    int read = 0;
+    for (long seed = 0; seed < 3000; seed++) {
+      Random random = new Random(seed);
+      Store store = new Store();
+      int n = 3 + random.nextInt(4);
+      IntVar[] x = new IntVar[n];
+      for (int k = 0; k < n; k++) {
+        x[k] = new IntVar(store, "x" + k, 0, k == 0 && random.nextInt(3) == 0 ? 3 : 1);
+      }
+      List<LinearForm> rows = new ArrayList<>();
+      int count = 1 + random.nextInt(3);
+      for (int q = 0; q < count; q++) {
+        int size = 2 + random.nextInt(n - 1);
+        IntVar[] vs = new IntVar[size];
+        long[] ws = new long[size];
+        for (int k = 0; k < size; k++) {
+          // a variable may repeat
+          vs[k] = x[random.nextInt(n)];
+          ws[k] = random.nextInt(11) - 5;
+        }
+        int relation = new int[] {LinearForm.LE, LinearForm.GE, LinearForm.EQ}[random.nextInt(3)];
+        rows.add(new LinearForm(vs, ws, random.nextInt(9) - 3, relation));
+      }
+      PairCliques merged = PairCliques.merge(rows, List.of(), true);
+      read += merged.rows.size() - rows.size() + merged.cliques;
+      int[] point = new int[n];
+      int points = 1;
+      for (IntVar v : x) {
+        points *= v.max() + 1;
+      }
+      for (int p = 0; p < points; p++) {
+        int rest = p;
+        for (int k = 0; k < n; k++) {
+          point[k] = rest % (x[k].max() + 1);
+          rest /= x[k].max() + 1;
+        }
+        if (rows.stream().allMatch(f -> holds(f, x, point))) {
+          for (LinearForm f : merged.rows) {
+            assertThat(holds(f, x, point))
+                .as("seed %d, row %s, point %s", seed, f, Arrays.toString(point))
+                .isTrue();
+          }
+        }
+      }
+    }
+    assertThat(read).isGreaterThan(100);
+  }
+
+  private static boolean holds(LinearForm f, IntVar[] x, int[] point) {
+    long sum = 0;
+    for (int k = 0; k < f.vars().length; k++) {
+      sum += f.weights()[k] * point[Arrays.asList(x).indexOf(f.vars()[k])];
+    }
+    return switch (f.relation()) {
+      case LinearForm.LE -> sum <= f.c();
+      case LinearForm.GE -> sum >= f.c();
+      case LinearForm.EQ -> sum == f.c();
+      default -> sum != f.c();
+    };
   }
 }

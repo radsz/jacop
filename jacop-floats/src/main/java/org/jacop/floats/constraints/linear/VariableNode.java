@@ -54,6 +54,9 @@ public abstract class VariableNode extends BinaryNode {
    * @param max the new maximum.
    */
   final void narrow(double min, double max) {
+    if (v.stalledNarrowing(min, max)) {
+      return;
+    }
     if (owner != null) {
       owner.narrowing = position;
     }

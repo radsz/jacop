@@ -75,6 +75,10 @@ public class PeqC extends AbstractPcompC implements Copyable<PeqC> {
 
   @Override
   public void notConsistency(Store store) {
+    // a singleton within the precision of c equals c (satisfied), so the negation fails
+    if (p.singleton(c)) {
+      throw Store.failException;
+    }
     p.domain.inComplement(store.level, p, c);
   }
 

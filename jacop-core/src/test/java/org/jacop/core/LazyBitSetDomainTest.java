@@ -722,4 +722,50 @@ class LazyBitSetDomainTest {
     d.setDomain(new IntervalDomain(0, 9));
     assertThat(d.intersectAdapt(new IntervalDomain(0, 3).union(6, 9))).isEqualTo(IntDomain.ANY);
   }
+
+  @Test
+  void intervalHolesMoveToBitsWhenEveryLevelRemovesAValue() {
+    // an alldifferent over 65,536 values (debruijn_binary 04_08) removes one value of every
+    // variable at each level: kept as intervals, each level saved a new copy of all intervals and
+    // the trail grew quadratically in the depth, to 10 GB at depth 290
+    Random random = new Random(5);
+    Store store = new Store();
+    LazyBitSetDomain domain = new LazyBitSetDomain(0, LazyBitSetDomain.MAX_SPAN - 1);
+    IntVar x = new IntVar(store, "x", domain);
+    IntVar plain = new IntVar(store, "p", new IntervalDomain(0, LazyBitSetDomain.MAX_SPAN - 1));
+    assertThat(domain.rangeHoles).isTrue();
+    List<String> before = new ArrayList<>();
+    int depth = 300;
+    for (int level = 1; level <= depth; level++) {
+      before.add(x.domain.toString());
+      store.setLevel(level);
+      int value = 1 + random.nextInt(LazyBitSetDomain.MAX_SPAN - 2);
+      while (!x.domain.contains(value)) {
+        value = 1 + random.nextInt(LazyBitSetDomain.MAX_SPAN - 2);
+      }
+      IntDomain old = plain.dom().cloneLight();
+      x.domain.inComplement(level, x, value);
+      plain.domain.inComplement(level, plain, value);
+      String at = "level " + level;
+      assertThat(x.domain.toString()).as(at).isEqualTo(plain.domain.toString());
+      assertThat(x.domain.getSize()).as(at).isEqualTo(plain.domain.getSize());
+      assertThat(x.domain.getPreviousDomain().toString()).as(at).isEqualTo(old.toString());
+      assertThat(x.domain.recentDomainPruning(level).toString())
+          .as(at)
+          .isEqualTo(old.subtract(plain.dom()).toString());
+      if (level == 1) {
+        assertThat(domain.holesAsIntervals()).isTrue();
+      }
+    }
+    assertThat(domain.holesAsIntervals()).as("bit set after %d holes", depth).isFalse();
+    for (int level = depth; level >= 1; level--) {
+      store.removeLevel(level);
+      store.setLevel(level - 1);
+      assertThat(x.domain.toString()).as("undo level %d", level).isEqualTo(before.get(level - 1));
+      assertThat(x.domain.toString()).as("undo level %d", level).isEqualTo(plain.domain.toString());
+    }
+    // back at the root the domain has no holes and keeps the next ones as intervals again
+    assertThat(domain.holesAsIntervals()).isTrue();
+    assertThat(x.domain.getSize()).isEqualTo(LazyBitSetDomain.MAX_SPAN);
+  }
 }

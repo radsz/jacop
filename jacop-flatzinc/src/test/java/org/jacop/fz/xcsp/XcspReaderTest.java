@@ -798,4 +798,65 @@ class XcspReaderTest {
     out = competitionOutput(values);
     assertTrue(out.contains("o 1\ns OPTIMUM FOUND"), out);
   }
+
+  /**
+   * Both branches of an integer if are evaluated, as the XCSP3 solution checker evaluates an
+   * intension (a division by zero in either branch rejects the tuple): a condition known when the
+   * intension was read dropped the other branch, so x[0] = 0 was accepted after eq(x[1],1) and
+   * rejected without it.
+   */
+  @Test
+  void anIfWithAKnownConditionKeepsTheOtherBranchDefined() throws IOException {
+    String ite = "<intension> eq(if(ge(x[1],1),1,div(x[0],x[0])),1) </intension>";
+    check(vars(2, 0, 1), ite, 2, 0, 1, t -> t[0] != 0);
+    check(
+        vars(2, 0, 1),
+        "<intension> eq(x[1],1) </intension>" + ite,
+        2,
+        0,
+        1,
+        t -> t[0] != 0 && t[1] == 1);
+  }
+
+  /**
+   * An XCSP3 circuit has at least one cycle, also with a size: the size branch posted only that the
+   * number of nodes that are not loops equals the size, so a size that may be 0 accepted the tuple
+   * of loops only.
+   */
+  @Test
+  void aCircuitWithASizeHasACycle() throws IOException {
+    check(
+        vars(4, 0, 3),
+        "<circuit><list> x[0..2] </list><size> x[3] </size></circuit>",
+        4,
+        0,
+        3,
+        t -> {
+          int moved = 0;
+          for (int i = 0; i < 3; i++) {
+            moved += t[i] == i ? 0 : 1;
+          }
+          return t[0] <= 2
+              && t[1] <= 2
+              && t[2] <= 2
+              && subcircuit(Arrays.copyOf(t, 3))
+              && moved == t[3];
+        });
+  }
+
+  /**
+   * The collect of the single list of a slide gives the size of each window: it was replaced by the
+   * highest parameter of the template, so a template of %... collected no variable and the slide
+   * posted nothing.
+   */
+  @Test
+  void aSlideOfOneListCollectsAsManyVariablesAsItsCollect() throws IOException {
+    check(
+        vars(4, 0, 2),
+        "<slide><list collect=\"2\"> x[0..3] </list><allDifferent> %... </allDifferent></slide>",
+        4,
+        0,
+        2,
+        t -> t[0] != t[1] && t[1] != t[2] && t[2] != t[3]);
+  }
 }
