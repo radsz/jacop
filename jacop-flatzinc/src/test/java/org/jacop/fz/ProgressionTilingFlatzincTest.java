@@ -246,4 +246,19 @@ class ProgressionTilingFlatzincTest {
     }
     return buffer.toString(StandardCharsets.UTF_8);
   }
+
+  @Test
+  void tilingSearchAssignsTheSetVariables() throws IOException {
+    // the tiling branching labelled only the integer variables: a set variable of the model was
+    // printed unassigned, as {{}..{1..5}}[card=2]
+    String fzn =
+        model(Form.CHAIN, 3, 8, true)
+            .replaceFirst(
+                "constraint ",
+                "var set of 1..5: S :: output_var;\nconstraint set_card(S,2);\nconstraint ");
+    String out = run(fzn, null);
+    assertTrue(out.contains("%% progression tiling search"), out);
+    assertTrue(out.contains("S = 1..2;"), out);
+    assertTiling(out, 3, 8);
+  }
 }

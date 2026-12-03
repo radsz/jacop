@@ -3217,13 +3217,20 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       selects.add(new SimpleSelect<>(new IntVar[] {tiling.gaps()[i]}, null, gapValue));
     }
     List<IntVar> rest = new ArrayList<>();
+    List<SetVar> sets = new ArrayList<>();
     for (int i = 0; i < store.size(); i++) {
       if (store.vars[i] instanceof IntVar x && !x.singleton()) {
         rest.add(x);
+      } else if (store.vars[i] instanceof SetVar s && !s.singleton()) {
+        sets.add(s);
       }
     }
     if (!rest.isEmpty()) {
       selects.add(new SimpleSelect<>(rest.toArray(new IntVar[0]), null, new IndomainMin<>()));
+    }
+    // the set variables of the model too, or a solution would print them unassigned
+    if (!sets.isEmpty()) {
+      selects.add(new SimpleSelect<>(sets.toArray(new SetVar[0]), null, new IndomainSetMin<>()));
     }
     restartCalculator = new LubyCalculator(100);
     return executeRestartSearch(
