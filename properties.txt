@@ -190,6 +190,10 @@ Constraints (core):
 - org.jacop.floats.minReduction: the smallest relative reduction of a
   float domain that is applied; smaller narrowings are skipped, 0
   applies every one; default 0.
+- org.jacop.floats.stallLimit: the narrowings of a float variable within
+  one propagation after which the linear rows and strict orders of floats
+  skip those removing less than a thousandth of its width (against slow
+  convergence); default 1000.
 - org.jacop.search.free.domWdegScan: free search dom/wdeg scans all
   variables at each decision instead of selecting incrementally (both
   give the same variable); default false.
@@ -778,6 +782,9 @@ unless stated otherwise):
   ones: "first" (default, any value but always and false) until the
   first solution under LCG and always without learning, "always" also
   after it, false all in one order.
+- org.jacop.fz.valueLiteralsFirst: free search branches on the defined
+  value literals b <-> x = c and b <-> x != c with the variables no
+  defines_var names, not after them; default true.
 - org.jacop.fz.firstFailTie: how first_fail breaks ties between the
   smallest domains: "none" (default) the annotation order, "span" the
   smallest max - min + 1.

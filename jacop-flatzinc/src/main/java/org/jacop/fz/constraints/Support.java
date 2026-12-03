@@ -93,6 +93,7 @@ import org.jacop.fz.ASTScalarFlatExpr;
 import org.jacop.fz.ASTSetLiteral;
 import org.jacop.fz.FzConsole;
 import org.jacop.fz.ModelTimeOut;
+import org.jacop.fz.Node;
 import org.jacop.fz.Options;
 import org.jacop.fz.ParserTreeConstants;
 import org.jacop.fz.SimpleNode;
@@ -793,6 +794,9 @@ public class Support implements ParserTreeConstants {
             dictionary.addHalfDefinedVar(v);
           } else {
             dictionary.addDefinedVar(v);
+            if (valueLiteral(constraintWithAnnotations)) {
+              dictionary.addValueLiteral(v);
+            }
             if (options != null && options.getAll()) {
               dictionary.addDefinition(v, argumentVariables(constraintWithAnnotations, v));
             }
@@ -833,6 +837,21 @@ public class Support implements ParserTreeConstants {
     return constraintWithAnnotations.jjtGetChild(0) instanceof ASTConstElem c
         && c.getName() != null
         && c.getName().endsWith("_imp");
+  }
+
+  // whether the constraint is int_eq_reif or int_ne_reif of a variable and an integer: its
+  // Boolean is a value literal of the variable
+  private static boolean valueLiteral(SimpleNode constraintWithAnnotations) {
+    if (!(constraintWithAnnotations.jjtGetChild(0) instanceof ASTConstElem c)
+        || !("int_eq_reif".equals(c.getName()) || "int_ne_reif".equals(c.getName()))
+        || c.jjtGetNumChildren() != 3) {
+      return false;
+    }
+    return integer(c.jjtGetChild(0)) != integer(c.jjtGetChild(1));
+  }
+
+  private static boolean integer(Node n) {
+    return n instanceof ASTScalarFlatExpr e && e.getType() == 0;
   }
 
   Var getAnnVar(ASTAnnExpr node) {

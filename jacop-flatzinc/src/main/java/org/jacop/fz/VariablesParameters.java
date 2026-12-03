@@ -804,6 +804,13 @@ public class VariablesParameters implements ParserTreeConstants {
     IntVar[] varArrayInt;
     if (initChild < node.jjtGetNumChildren()) {
       varArrayInt = getScalarFlatExpr_ArrayVar(store, node, initChild);
+      for (int i = 0; i < varArrayInt.length; i++) {
+        // a bool parameter (an identifier or an element of a parameter array) is read as the
+        // integer constant 0 or 1, which output_array printed as a number
+        if (!(varArrayInt[i] instanceof BooleanVar) && varArrayInt[i].singleton()) {
+          varArrayInt[i] = dictionary.getConstantBoolean(varArrayInt[i].value());
+        }
+      }
     } else {
       varArrayInt = new IntVar[size];
       for (int i = 0; i < size; i++) {
@@ -1386,6 +1393,13 @@ public class VariablesParameters implements ParserTreeConstants {
       return switch (((ASTScalarFlatExpr) child).getType()) {
         case 5 -> // float
             ((ASTScalarFlatExpr) child).getFloat();
+        // a float parameter, which constant_float accepts too
+        case 2 -> // ident
+            dictionary.getFloat(((ASTScalarFlatExpr) child).getIdent());
+        case 3 -> // array acces
+            dictionary
+                .getFloatArray(((ASTScalarFlatExpr) child).getIdent())[
+                ((ASTScalarFlatExpr) child).getInt()];
         default ->
             throw new IllegalArgumentException(
                 "Not supported scalar in parameter; compilation aborted.");

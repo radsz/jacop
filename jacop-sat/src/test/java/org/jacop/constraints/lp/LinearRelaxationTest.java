@@ -2932,6 +2932,52 @@ class LinearRelaxationTest {
   }
 
   /**
+   * Extra rows that raise the root bound by a small share of the gap to the best solution found
+   * since are dropped at the end of their probation. mapping mesh_star_mpeg (-f) kept 1,754 rows
+   * that raised the bound from 0 to 87.6 with 672 found (optimum 515); with them lazy clause
+   * generation needed 6 times the conflicts and the proof took 100-130 s instead of 20-50 s. The
+   * rows stay while no solution is found and when they close a real share of the gap.
+   */
+  @Test
+  void extraRowsThatCloseLittleOfTheGapAreDroppedAfterTheirProbation() {
+    // the best solution after the rows were kept: none, a far one (gap 40, raise 1) and a near one
+    // (gap 3, raise 1)
+    for (int best : new int[] {-1, 40, 3}) {
+      Store store = new Store();
+      IntVar o = new IntVar(store, "o", 0, 100);
+      IntVar x = new IntVar(store, "x", 0, 50);
+      IntVar z = new IntVar(store, "z", 0, 50);
+      List<LinearForm> forms = new ArrayList<>();
+      // o >= x + z: bound 0
+      forms.add(new LinearForm(new IntVar[] {o, x, z}, new long[] {1, -1, -1}, 0, LinearForm.GE));
+      // x + z >= 1: bound 1
+      List<LinearForm> extra = new ArrayList<>();
+      extra.add(new LinearForm(new IntVar[] {x, z}, new long[] {1, 1}, 1, LinearForm.GE));
+      LinearRelaxation r =
+          new LinearRelaxation(forms, extra, o, false, LinearRelaxation.Simplex.DENSE);
+      store.impose(r);
+      assertThat(store.consistency()).isTrue();
+      assertThat(r.extraRows).isEqualTo(1);
+      store.setLevel(store.level + 1);
+      if (best >= 0) {
+        o.domain.in(store.level, o, 0, best);
+      }
+      int top = store.level;
+      Random random = new Random(best + 7);
+      for (int node = 0; node < 300; node++) {
+        store.setLevel(top + 1);
+        int v = random.nextInt(3);
+        x.domain.in(store.level, x, v, v);
+        store.addChanged(r);
+        assertThat(store.consistency()).isTrue();
+        store.removeLevel(top + 1);
+        store.setLevel(top);
+      }
+      assertThat(r.extraDropped).as("best " + best).isEqualTo(best == 40);
+    }
+  }
+
+  /**
    * A golfers count that only the root refutation sees: each of the weeks puts two of four players
    * into group 0 (a GCC), and no player is in group 0 twice. Three weeks need six such places, the
    * four players give four; root propagation sees nothing, the value encodings and the cliques of
