@@ -15335,4 +15335,21 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isTrue();
     assertThat(b.value()).isEqualTo(1);
   }
+
+  @Test
+  void binpackingCardinalityRulesWithOnlyZeroWeightItems() {
+    // the group rules of the cardinality reasoning divided their work limit by the number of
+    // items of positive weight: with zero weights only (the surrogate dimension of two
+    // bin_packing constraints over the same bins) consistency threw ArithmeticException
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 1, 3);
+    IntVar[] load = {
+      new IntVar(store, "l1", 0, 4), new IntVar(store, "l2", 0, 4), new IntVar(store, "l3", 0, 4)
+    };
+    store.impose(
+        new Binpacking(new IntVar[] {x}, load, new int[] {0}, 1).cardinalityReasoning(true));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.getSize()).isEqualTo(3);
+    assertThat(load[0].max()).isEqualTo(0);
+  }
 }
