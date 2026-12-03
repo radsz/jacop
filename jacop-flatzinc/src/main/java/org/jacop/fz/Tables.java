@@ -134,6 +134,12 @@ public class Tables {
   // the variables of definedVariables named by a half-reified constraint (b -> c, MiniZinc *_imp),
   // which bounds b but does not fix it from the other variables
   final ArrayList<Var> halfDefinedVariables = new ArrayList<>();
+  // the variables of definedVariables that are value literals b <-> x = c or b <-> x != c, which
+  // free search branches on with the variables of the first part (see definedLastVariables)
+  final ArrayList<Var> valueLiterals = new ArrayList<>();
+  // org.jacop.fz.valueLiteralsFirst=false puts the value literals with the other defined variables
+  static final boolean VALUE_LITERALS_FIRST =
+      !"false".equals(System.getProperty("org.jacop.fz.valueLiteralsFirst"));
   // whether the solve item carries a search annotation; set before the constraints are posted
   boolean searchAnnotated;
 
@@ -1038,6 +1044,7 @@ public class Tables {
     defaultSearchSetArrays.forEach(a -> t.defaultSearchSetArrays.add(map.get(a)));
     t.definedVariables.addAll(map.get(definedVariables));
     t.halfDefinedVariables.addAll(map.get(halfDefinedVariables));
+    t.valueLiterals.addAll(map.get(valueLiterals));
     t.introducedFloatVariables.addAll(map.get(introducedFloatVariables));
     t.unusedVariables.addAll(map.get(unusedVariables));
     t.auxiliaryVariables.addAll(map.get(auxiliaryVariables));
@@ -1710,6 +1717,16 @@ public class Tables {
   }
 
   /**
+   * Records a defined Boolean that is a value literal of an integer variable, the b of b &lt;-&gt;
+   * x = c or b &lt;-&gt; x != c (int_eq_reif, int_ne_reif): branching on it is branching on x.
+   *
+   * @param v the defined Boolean, recorded as defined too
+   */
+  public void addValueLiteral(Var v) {
+    valueLiterals.add(v);
+  }
+
+  /**
    * The defined variables that the default search of free search branches on last. The b of a
    * half-reified b -&gt; c (int_lin_ne_imp and the other *_imp) is named defined, but c does not
    * fix it: on XCSP 2023 WordDesign1 (words 0..3, Hamming distance at least 4 by the sum of b -&gt;
@@ -1720,14 +1737,27 @@ public class Tables {
    * and branched with them instance9-stage2 ended at 284 and 311 million at 240 s (two seeds)
    * instead of 264 and 268 million.
    *
+   * <p>A value literal b &lt;-&gt; x = c or b &lt;-&gt; x != c is not left last either, with or
+   * without a search annotation: branching on it splits the domain of x, a decision on the
+   * variables of the first part rather than on a consequence of them. MiniZinc Challenge 2012 amaze
+   * defines all 920 of its Booleans so (the cells of the path, b &lt;-&gt; x = 1 and b &lt;-&gt; x
+   * != 0), and free search without learning on the 80 cell numbers alone took 250,000 nodes and 4.5
+   * s on 2012-03-29 where it took 4,000 nodes and 0.9 s with the literals.
+   *
    * @return the variables
    */
   public List<Var> definedLastVariables() {
-    if (searchAnnotated || halfDefinedVariables.isEmpty()) {
+    boolean values = VALUE_LITERALS_FIRST && !valueLiterals.isEmpty();
+    if ((searchAnnotated || halfDefinedVariables.isEmpty()) && !values) {
       return definedVariables;
     }
     Set<Var> half = Collections.newSetFromMap(new IdentityHashMap<>());
-    half.addAll(halfDefinedVariables);
+    if (!searchAnnotated) {
+      half.addAll(halfDefinedVariables);
+    }
+    if (values) {
+      half.addAll(valueLiterals);
+    }
     List<Var> vars = new ArrayList<>();
     for (Var v : definedVariables) {
       if (!half.contains(v)) {

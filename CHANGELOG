@@ -9890,7 +9890,22 @@ Version 5.0 (unreleased)
    1,667 -> 321 s, 12 -> 14 decided in both (army13, 5_6_26 UNSAT in 75 s,
    compression64_9 UNSAT 342-411 -> 111-115 s).
 
-546. Float propagation that converges slowly now stops. Rows on one line
+546. Free search keeps the value literals b <-> x = c and b <-> x != c
+   (int_eq_reif, int_ne_reif with a constant) with the variables it
+   branches on first, though defines_var names them: branching on b
+   splits the domain of x. Since entry 366 they came after the other
+   variables, and MiniZinc Challenge 2012 amaze, whose 920 defined
+   Booleans are all such literals of the path cells, took 250,000 nodes
+   and 4.5 s on 2012-03-29 in free search without learning instead of
+   4,000 nodes and 0.9 s. On the free-search test of jacop-benchmarks
+   (2,559 models, two rounds each) 10 models are clearly faster (amaze,
+   fillomino, enigma_843, opt_fjsp, letter_square, twin_letters) and 3
+   slower (fair_xmas_duty_2014, Bl2016, lichtenstein_coloring). It fires
+   on 94 of the 240 wide-set instances; -f at 240 s solves the same 79
+   with total time 5,129 -> 5,108 s. -Dorg.jacop.fz.valueLiteralsFirst=false
+   leaves them last.
+
+547. Float propagation that converges slowly now stops. Rows on one line
    with opposite directions, one of them strict (for example
    y0 + 0.5 y1 >= 6.5 with y0 + 0.5 y1 < 6.5, or x < y with y <= x),
    moved their bounds by a few ulps per pass and needed about one pass
@@ -9908,7 +9923,7 @@ Version 5.0 (unreleased)
    equality holds; some models that got such a wrong answer quickly now
    end UNKNOWN at their time limit instead.
 
-547. Lazy clause generation: an improving solution counts as a conflict
+548. Lazy clause generation: an improving solution counts as a conflict
    of a run of branch and bound and of a neighbourhood run when
    minimising, which ended only on their conflicts. An objective that
    improves by 1 per solution without a conflict never ended without a
@@ -9917,7 +9932,7 @@ Version 5.0 (unreleased)
    -t. wide-quick, 240 s, virtual clock: the same results on all 62
    instances, -f and default.
 
-548. -a and -n N of a satisfaction model: lazy clause generation gives the
+549. -a and -n N of a satisfaction model: lazy clause generation gives the
    enumeration to search without learning once it printed 1,000
    solutions with fewer conflicts than solutions
    (org.jacop.fz.lcgEnumCp, 0 turns it off; lcgEnumCpConflicts). Each
