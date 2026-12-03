@@ -32,6 +32,7 @@ package org.jacop.floats.constraints;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jacop.constraints.PrimitiveConstraint;
+import org.jacop.core.Store;
 import org.jacop.floats.core.FloatDomain;
 import org.jacop.floats.core.FloatVar;
 
@@ -87,5 +88,34 @@ public abstract class AbstractPcompQ extends PrimitiveConstraint {
   @Override
   public int getDefaultConsistencyPruningEvent() {
     return FloatDomain.BOUND;
+  }
+
+  /**
+   * Narrows the maximum of a variable for a strict order, unless the step is one of a slow
+   * convergence ({@link FloatVar#stalledNarrowing(double, double)}): x {@literal <} y with y
+   * {@literal <=} x moves both maxima by one ulp per pass.
+   *
+   * @param store the constraint store.
+   * @param v the variable.
+   * @param max the new maximum.
+   */
+  protected static void strictInMax(Store store, FloatVar v, double max) {
+    if (!v.stalledNarrowing(v.min(), max)) {
+      v.domain.inMax(store.level, v, max);
+    }
+  }
+
+  /**
+   * Narrows the minimum of a variable for a strict order, unless the step is one of a slow
+   * convergence ({@link FloatVar#stalledNarrowing(double, double)}).
+   *
+   * @param store the constraint store.
+   * @param v the variable.
+   * @param min the new minimum.
+   */
+  protected static void strictInMin(Store store, FloatVar v, double min) {
+    if (!v.stalledNarrowing(min, v.max())) {
+      v.domain.inMin(store.level, v, min);
+    }
   }
 }

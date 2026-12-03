@@ -323,12 +323,12 @@ class HybridTableTest {
       store.setLevel(store.level + 1);
       z.domain.in(store.level, z, 3, 3);
       assertThat(store.consistency()).isTrue();
-      assertThat(x.dom().toString()).isEqualTo("{2..3}");
-      assertThat(y.dom().toString()).isEqualTo("{2..3}");
+      assertThat(x.dom()).hasToString("{2..3}");
+      assertThat(y.dom()).hasToString("{2..3}");
       store.setLevel(store.level + 1);
       y.domain.in(store.level, y, 3, 3);
       assertThat(store.consistency()).isTrue();
-      assertThat(x.dom().toString()).isEqualTo("3");
+      assertThat(x.dom()).hasToString("3");
       store.removeLevel(store.level);
       store.setLevel(store.level - 1);
       store.removeLevel(store.level);
@@ -343,11 +343,11 @@ class HybridTableTest {
       store.setLevel(store.level + 1);
       x.domain.in(store.level, x, 1, 1);
       assertThat(store.consistency()).isTrue();
-      assertThat(y.dom().toString()).isEqualTo("1");
-      assertThat(z.dom().toString()).isEqualTo("2");
+      assertThat(y.dom()).hasToString("1");
+      assertThat(z.dom()).hasToString("2");
       store.removeLevel(store.level);
       store.setLevel(store.level - 1);
-      assertThat(z.dom().toString()).isEqualTo("{1..3}");
+      assertThat(z.dom()).hasToString("{1..3}");
     }
   }
 

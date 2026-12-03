@@ -287,7 +287,17 @@ final class ExprCompiler {
           arity(e, 3);
           Lit c = lit(a[0]);
           if (c.isConstant()) {
-            return result(lin(c.isTrue() ? a[1] : a[2]), target);
+            Expr takenBranch = a[2];
+            Expr otherBranch = a[1];
+            if (c.isTrue()) {
+              takenBranch = a[1];
+              otherBranch = a[2];
+            }
+            Lin taken = lin(takenBranch);
+            // both branches are evaluated (as when the condition is open): a partial operation
+            // of the other branch still rejects the values where it is undefined
+            lin(otherBranch);
+            return result(taken, target);
           }
           Lin x = lin(a[1]);
           Lin y = lin(a[2]);

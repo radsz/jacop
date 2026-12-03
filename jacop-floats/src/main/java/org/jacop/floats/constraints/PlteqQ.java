@@ -71,8 +71,8 @@ public class PlteqQ extends AbstractPcompQ implements Copyable<PlteqQ> {
     if (p == q) {
       throw Store.failException;
     }
-    p.domain.inMin(store.level, p, FloatDomain.next(q.min()));
-    q.domain.inMax(store.level, q, FloatDomain.previous(p.max()));
+    strictInMin(store, p, FloatDomain.next(q.min()));
+    strictInMax(store, q, FloatDomain.previous(p.max()));
   }
 
   @Override

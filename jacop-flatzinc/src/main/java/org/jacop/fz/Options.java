@@ -889,7 +889,8 @@ public class Options {
 
   private int handleFormat(String[] args, int i) {
     format = Double.parseDouble(args[++i]);
-    if (format >= 0) {
+    // 0 asks for infinitely many digits, which String.format cannot print
+    if (format > 0) {
       FloatDomain.setFormat(format);
     } else {
       format = Double.MAX_VALUE;
