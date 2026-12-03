@@ -15300,4 +15300,39 @@ class SingleConstraintTest extends TestHelper {
           }
         });
   }
+
+  @Test
+  void smallDenseDomainTakesSaturatedBoundsBelowItsWindow() {
+    // x * 10 over x down to -536870909 has the lower bound Integer.MIN_VALUE (saturated), and
+    // in(MIN_VALUE, 4040) on the small dense domain of z overflowed the offset from its minimum:
+    // z lost 4000..4031 and with them x = 400..403
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -536870909, 404);
+    IntVar z = new IntVar(store, "z", 4000, 4060);
+    assertThat(z.domain).isInstanceOf(SmallDenseDomain.class);
+    store.impose(new XmulCeqZ(x, 10, z));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(400);
+    assertThat(z.min()).isEqualTo(4000);
+    assertThat(z.domain.isIntersecting(Integer.MIN_VALUE, 4000)).isTrue();
+    assertThat(z.domain.nextValue(Integer.MAX_VALUE - 1)).isEqualTo(Integer.MAX_VALUE - 1);
+    assertThat(z.domain.previousValue(Integer.MIN_VALUE)).isEqualTo(Integer.MIN_VALUE);
+
+    // isIntersecting(MIN_VALUE, ...) said false, so a reified x * 1000 = 324000 was taken false
+    // although x = 324 satisfies it
+    store = new Store();
+    IntVar y = new IntVar(store, "y");
+    y.addDom(-536870909, -536870909);
+    y.addDom(324, 324);
+    y.addDom(405, 405);
+    IntVar c = new IntVar(store, "c", 324000, 324000);
+    BooleanVar b = new BooleanVar(store, "b");
+    store.impose(new Reified(new XmulCeqZ(y, 1000, c), b));
+    assertThat(store.consistency()).isTrue();
+    assertThat(b.singleton()).isFalse();
+    store.setLevel(store.level + 1);
+    y.domain.in(store.level, y, 324, 324);
+    assertThat(store.consistency()).isTrue();
+    assertThat(b.value()).isEqualTo(1);
+  }
 }
