@@ -242,6 +242,12 @@ public class Store {
   /** The number of domain changes reported so far, to tell whether a constraint pruned. */
   private long domainChanges;
 
+  /** The number of calls to removeLevel so far; it never goes back. */
+  private long removedLevels;
+
+  /** For each level, the value of removedLevels when the level was last removed, 0 if never. */
+  private long[] levelEpochs = new long[64];
+
   /** The number of calls of consistency() so far, see {@link #consistencyRuns()}. */
   private long consistencyRuns;
 
@@ -906,6 +912,19 @@ public class Store {
    */
   public long domainChanges() {
     return domainChanges;
+  }
+
+  /**
+   * It returns the epoch of a level. The epoch changes each time the level is removed, so a change
+   * recorded at a level together with its epoch was undone by a backtrack when the epoch of that
+   * level is no longer the same. A constraint that does not listen to every backtrack can tell this
+   * way whether something it noted at a level is still current.
+   *
+   * @param level the level.
+   * @return the epoch of the level.
+   */
+  public long levelEpoch(int level) {
+    return level >= 0 && level < levelEpochs.length ? levelEpochs[level] : 0L;
   }
 
   /**
@@ -1687,6 +1706,13 @@ public class Store {
     // level above it does not: a search that set a level above a failed root fails again.
     if (level <= lastFailureLevel) {
       isLastConsistencyFailure = false;
+    }
+    removedLevels++;
+    if (level >= 0) {
+      if (level >= levelEpochs.length) {
+        levelEpochs = Arrays.copyOf(levelEpochs, Math.max(2 * levelEpochs.length, level + 1));
+      }
+      levelEpochs[level] = removedLevels;
     }
 
     // the constraints imposed at this level go with it

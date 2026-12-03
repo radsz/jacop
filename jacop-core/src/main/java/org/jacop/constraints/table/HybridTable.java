@@ -92,6 +92,14 @@ import org.jacop.lcg.PbModel;
  * each tuple form a forest, which includes all tables without such restrictions. Otherwise it
  * enforces arc consistency on each tuple and is weaker, but still correct.
  *
+ * <p>The table does not listen to every backtrack ({@link #isStateful()} is false): the valid
+ * tuples restore themselves from the store's trail at the levels where they changed. So a column
+ * queued by {@link #queueVariable(int, Var)} stays in the queue when a failure comes before the
+ * table runs and the store backtracks. Each column keeps the level it was queued at and the epoch
+ * of that level ({@link Store#levelEpoch(int)}), and consistency() skips a column whose level was
+ * removed since: its domain and its live classes are restored together, so it has nothing to lose.
+ * Counts of consistency() calls therefore include calls made for such columns alone.
+ *
  * @author Radoslaw Szymanek
  * @version 5.0
  */
@@ -232,6 +240,15 @@ public class HybridTable extends Constraint
   private int queueSize;
   private boolean[] queued;
   private boolean pruning;
+
+  /** The level at which each column was last queued. */
+  private int[] queuedLevel;
+
+  /**
+   * The epoch of that level when the column was last queued; it tells a column left by a backtrack.
+   */
+  private long[] queuedEpoch;
+
   private InitOnce init = new InitOnce();
 
   /** The explanations for lazy clause generation, made on first use. */
@@ -566,6 +583,8 @@ public class HybridTable extends Constraint
     words = valid.words;
     queue = new int[arity];
     queued = new boolean[arity];
+    queuedLevel = new int[arity];
+    queuedEpoch = new long[arity];
     // an imposition again (LcgSolver.release hands a held table back to the store) starts with an
     // empty queue: the columns queued by the first one were never taken off it
     queueSize = 0;
@@ -1119,8 +1138,7 @@ public class HybridTable extends Constraint
   @Override
   public boolean isStateful() {
     // The valid tuples restore themselves from the store's trail, at the levels where they changed.
-    // A column left in the queue by a backtrack only costs a check of its live classes, which are
-    // restored.
+    // A column left in the queue by a backtrack is skipped by consistency(), see the class comment.
     return false;
   }
 
@@ -1130,9 +1148,15 @@ public class HybridTable extends Constraint
       return;
     }
     int p = TrailedTupleSet.column(v, x, positionByIndex, indexOffset, varMap);
-    if (p >= 0 && !queued[p]) {
-      queued[p] = true;
-      queue[queueSize++] = p;
+    if (p >= 0) {
+      // the level of the change, which may be below the store's; a column queued again is current
+      // even if a backtrack has undone the change that queued it first
+      queuedLevel[p] = level;
+      queuedEpoch[p] = store.levelEpoch(level);
+      if (!queued[p]) {
+        queued[p] = true;
+        queue[queueSize++] = p;
+      }
     }
   }
 
@@ -1214,12 +1238,17 @@ public class HybridTable extends Constraint
     }
 
     // The queue stays consistent when an update fails, since no backtrack empties it. A column
-    // left in it by a backtrack has no live class to lose, so only the columns that lost one count.
+    // left in it by a backtrack has no live class to lose and is skipped, so only the columns that
+    // lost one count.
     int changed = 0;
     int onlyChanged = -1;
     while (queueSize > 0) {
       int i = queue[--queueSize];
       queued[i] = false;
+      // the change that queued it was undone by a backtrack before this call
+      if (queuedEpoch[i] != store.levelEpoch(queuedLevel[i])) {
+        continue;
+      }
       if (updateTable(i)) {
         changed++;
         onlyChanged = changed == 1 ? i : -1;
