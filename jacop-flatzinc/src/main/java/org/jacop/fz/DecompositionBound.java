@@ -1238,7 +1238,7 @@ final class DecompositionBound {
       }
       solver.setPhase(z, phase);
       long left = PRIMAL_MS;
-      solver.sat().setDeadline(System.nanoTime() + left * 1_000_000L);
+      solver.sat().setDeadline(solver.sat().now() + left * 1_000_000L);
       solver.setTimeLimit(left);
       int[] found = new int[nb];
       boolean[] any = {false};
@@ -1677,7 +1677,7 @@ final class DecompositionBound {
         block.copyable = false;
         return;
       }
-      solver.sat().setDeadline(System.nanoTime() + left * 1_000_000L);
+      solver.sat().setDeadline(solver.sat().now() + left * 1_000_000L);
       solver.setTimeLimit(left);
       int status = solver.minimize(target);
       if (status == CdclSolver.UNSAT) {
@@ -1774,7 +1774,7 @@ final class DecompositionBound {
     if (left <= 0) {
       return result;
     }
-    solver.sat().setDeadline(System.nanoTime() + left * 1_000_000L);
+    solver.sat().setDeadline(solver.sat().now() + left * 1_000_000L);
     solver.setTimeLimit(left);
     List<Column> found = new ArrayList<>();
     solver.onSolution(() -> found.add(column(b, block, x -> map.get(x).value())));

@@ -9962,6 +9962,16 @@ Version 5.0 (unreleased)
    5 to 14 times more solutions (gcc-benchmark l42_6 3,381,706 instead of
    521,840), the others unchanged; 24 decided in both.
 
+547. Under the virtual clock (jacop.virtualClock, used by the benchmarks),
+   the LCG copies of the objective block bound, of the decomposition
+   bound and of the early root probe set their deadline in nanoseconds of
+   the wall clock, which the solver's virtual clock never reaches, so they
+   ran to the end of their own search: tppv circ20fnonbal (MiniZinc
+   Challenge 2022) ran past 300 s with -t 240000 and was killed, and now
+   proves UNSAT in 6 s (16 s with -f). The deadlines now read the solver's
+   clock, which is the wall clock without the virtual clock, so runs
+   without it are unchanged.
+
 Version 4.11
 =============
 

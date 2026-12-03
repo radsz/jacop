@@ -567,7 +567,7 @@ final class ObjectiveBlockBound {
       solver.addClause(map.get(clause[0]), map.get(clause[1]));
     }
     long left = Math.max(1, millis);
-    solver.sat().setDeadline(System.nanoTime() + left * 1_000_000L);
+    solver.sat().setDeadline(solver.sat().now() + left * 1_000_000L);
     solver.setTimeLimit(left);
     long[] lower = {cost.min()};
     solver.onBound(v -> lower[0] = Math.max(lower[0], v));
