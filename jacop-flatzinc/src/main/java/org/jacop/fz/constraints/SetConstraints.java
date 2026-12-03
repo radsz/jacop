@@ -44,6 +44,7 @@ import org.jacop.fz.FzConsole;
 import org.jacop.fz.ParserTreeConstants;
 import org.jacop.fz.SimpleNode;
 import org.jacop.set.constraints.AdiffBeqC;
+import org.jacop.set.constraints.AdisjointB;
 import org.jacop.set.constraints.AeqB;
 import org.jacop.set.constraints.AinB;
 import org.jacop.set.constraints.AintersectBeqC;
@@ -316,9 +317,26 @@ class SetConstraints implements ParserTreeConstants {
     support.pose(new ChannelBoolSet(bs, s, offset));
   }
 
+  /** The most elements of the upper bounds for which all_disjoint is posed as AllDisjoint. */
+  static final int ALL_DISJOINT_ELEMENTS = 1 << 20;
+
   void gen_all_disjoint(SimpleNode node) {
     SetVar[] s = support.getSetVarArray((SimpleNode) node.jjtGetChild(0));
 
+    // AllDisjoint gives every element of the upper bounds a dual variable; a constant set may hold
+    // a billion elements, so wide sets are kept apart pairwise instead
+    IntDomain all = new IntervalDomain();
+    for (SetVar v : s) {
+      all = all.union(v.domain.lub());
+    }
+    if (all.getSize() > ALL_DISJOINT_ELEMENTS) {
+      for (int i = 0; i < s.length; i++) {
+        for (int j = i + 1; j < s.length; j++) {
+          support.pose(new AdisjointB(s[i], s[j]));
+        }
+      }
+      return;
+    }
     support.pose(new AllDisjoint(s));
   }
 

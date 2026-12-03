@@ -12628,4 +12628,21 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("s = 1..2;"), out[0] + out[1]);
     assertEquals(1, out[0].split("----------", -1).length - 1, out[0] + out[1]);
   }
+
+  /**
+   * all_disjoint gave every element of the upper bounds a dual variable, so the constant set
+   * -1100000000..3 ran out of memory; wide sets are now kept apart pairwise.
+   */
+  @Test
+  void allDisjointWithAWideConstantSetKeepsTheSetsApartPairwise() throws IOException {
+    String model =
+        """
+        var set of {2, 5}: s :: output_var;
+        constraint jacop_all_disjoint([-1100000000..3, s]);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertTrue(out[0].contains("s = {};") && out[0].contains("s = 5..5;"), out[0] + out[1]);
+    assertEquals(2, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
 }
