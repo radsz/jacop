@@ -37,6 +37,7 @@ import org.jacop.api.SatisfiedPresent;
 import org.jacop.constraints.Constraint;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
@@ -138,14 +139,13 @@ public class Match extends Constraint implements SatisfiedPresent {
     propagateOrder(store);
     giveLoneGlbElements(store);
 
-    IntDomain lubFromList = list[0].domain.cloneLight();
+    // an interval domain: a copy of the first domain, a SmallDenseDomain, cannot hold far values
+    IntDomain lubFromList = new IntervalDomain();
     for (int i = 0; i < list.length; i++) {
       if (list[i].singleton()) {
         a.domain.inGlb(store.level, a, list[i].value());
       }
-      if (i > 0) {
-        lubFromList.unionAdapt(list[i].domain);
-      }
+      lubFromList.unionAdapt(list[i].domain);
     }
     a.domain.inLub(store.level, a, lubFromList);
   }

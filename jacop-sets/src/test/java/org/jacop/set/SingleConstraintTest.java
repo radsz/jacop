@@ -1453,4 +1453,21 @@ class SingleConstraintTest {
     assertThat(value.domain.singleton(dom(3))).isTrue();
     assertThat(index.singleton(2)).isTrue();
   }
+
+  /**
+   * Match collected the values of its list in a copy of the first list domain, a SmallDenseDomain
+   * for 1..5, which cannot hold 100..200: the propagation threw IllegalArgumentException.
+   */
+  @Test
+  void matchCollectsListValuesFarFromTheFirstDomain() {
+    Store store = new Store();
+    SetVar a =
+        new SetVar(
+            store, "a", new BoundSetDomain(new IntervalDomain(), new IntervalDomain(1, 200)));
+    IntVar x = new IntVar(store, "x", 1, 5);
+    IntVar y = new IntVar(store, "y", 100, 200);
+    store.impose(new Match(a, new IntVar[] {x, y}));
+    assertThat(store.consistency()).isTrue();
+    assertThat(a.domain.lub().eq(new IntervalDomain(1, 5).union(100, 200))).isTrue();
+  }
 }
