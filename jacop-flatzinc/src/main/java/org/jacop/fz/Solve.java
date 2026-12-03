@@ -108,6 +108,7 @@ import org.jacop.floats.search.FloatDive;
 import org.jacop.floats.search.LargestDomainFloat;
 import org.jacop.floats.search.SplitSelectFloat;
 import org.jacop.fz.constraints.ClampedBounds;
+import org.jacop.fz.constraints.ClausalCompiler;
 import org.jacop.fz.constraints.ClausalModel;
 import org.jacop.fz.constraints.CostNetworkDetector;
 import org.jacop.fz.constraints.ObjectiveDetector;
@@ -605,8 +606,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (satisfy && (opt.getAll() || opt.getNumberSolutions() > 1)) {
       return;
     }
-    if (dictionary.clausalModel != null) {
-      // JaSAT solves the compiled CNF, which lex-leader constraints of the store would not break
+    // JaSAT solves the compiled CNF, which the symmetry breaking constraints of the store would not
+    // break: the symmetries are searched for all the same, and a model with symmetries to break
+    // goes to lazy clause generation with them instead (XCSP 2026 ColoredGrid-09: UNSAT in 6 s with
+    // its value precedence, no answer in 600 s from JaSAT on the CNF)
+    boolean clausal = dictionary.clausalModel != null;
+    if (clausal && !ClausalCompiler.symmetryToLcg()) {
       return;
     }
     if (dictionary.onRestart != null) {
@@ -683,6 +688,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
                 order,
                 budget * 1_000_000L);
     long time = timer.getCpuTime() - start;
+    if (clausal
+        && (o.constraints() > 0
+            || o.precedences() > 0
+            || o.orbitopes() > 0
+            || o.cuts() > 0
+            || symmetry.swaps() > 0)) {
+      dictionary.clausalModel = null;
+      if (opt.debug()) {
+        FzConsole.println("% clausal model left out: symmetry breaking constraints posted");
+      }
+    }
     if (!store.consistency()) {
       throw Store.failException;
     }
