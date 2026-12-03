@@ -12764,4 +12764,55 @@ class FlatzincFrontEndTest {
       assertEquals(0, p.exitValue(), heap + " " + out);
     }
   }
+
+  /**
+   * The capacity of bin_packing_capa was the upper bound of the load variable, which JaCoP's
+   * integer range cut to 536870909: with a capacity of 2^31 - 1 two items of about 5e8 could no
+   * longer share the bin, and -a reported the model unsatisfiable. A capacity above what the items
+   * can weigh is no constraint; a load that can pass the range is noted, so that the search claims
+   * neither completeness nor unsatisfiability.
+   */
+  @Test
+  void binPackingCapacityBeyondTheIntegerRange() throws IOException {
+    String out =
+        run(
+            """
+            var 536870908..536870909: x1 :: output_var;
+            var 536870908..536870909: x2 :: output_var;
+            var 536870908..536870908: x3 :: output_var;
+            constraint jacop_bin_packing_capacity([x1,x2,x3], [2147483647,268435456],\
+             [536870908,2,536870909], 536870908);
+            solve satisfy;
+            """,
+            "-a")[0];
+    // the solutions put two items of about 5e8 into the first bin, a load beyond the range
+    assertFalse(out.contains("=====UNSATISFIABLE====="), out);
+    assertFalse(out.contains("=========="), out);
+
+    out =
+        run(
+            """
+            var 1..1: x1 :: output_var;
+            var 1..1: x2 :: output_var;
+            var 1..1: x3 :: output_var;
+            constraint jacop_bin_packing_capacity([x1,x2,x3], [2147483647],\
+             [400000000,400000000,400000000], 1);
+            solve satisfy;
+            """,
+            "-a")[0];
+    assertFalse(out.contains("=====UNSATISFIABLE====="), out);
+
+    // a capacity beyond the range that the items cannot reach is no constraint
+    out =
+        run(
+            """
+            var 1..2: x1 :: output_var;
+            var 1..2: x2 :: output_var;
+            constraint jacop_bin_packing_capacity([x1,x2], [2147483647,1], [300000000,1], 1);
+            solve satisfy;
+            """,
+            "-a")[0];
+    assertEquals(2, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+  }
 }
