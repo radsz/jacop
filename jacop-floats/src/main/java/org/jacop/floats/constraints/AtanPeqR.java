@@ -76,8 +76,16 @@ public class AtanPeqR extends TanPeqR {
         return;
       }
 
-      p.domain.in(
-          store.level, p, FloatDomain.down(Math.atan(q.min())), FloatDomain.up(Math.atan(q.max())));
+      if (q.min() == 0.0 && q.max() == 0.0) {
+        // atan(0) = 0 exactly: an interval around it has a ceiling of 1 and a floor of -1
+        p.domain.in(store.level, p, 0.0, 0.0);
+      } else {
+        p.domain.in(
+            store.level,
+            p,
+            FloatDomain.down(Math.atan(q.min())),
+            FloatDomain.up(Math.atan(q.max())));
+      }
       // tan multiplies the rounding of a bound by 1 + q^2 (tan(atan(2)) is 1.9999999999999996),
       // so it is taken one step outside the bound, at which the preimage covers every q whose
       // rounded atan is the bound

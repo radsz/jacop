@@ -93,6 +93,11 @@ public class CosPeqR extends AbstractTrigConstraint
               ? 1.0
               : FloatDomain.up(Math.max(atMin, atMax));
 
+      if (min == 0.0 && max == 0.0) {
+        // cos(0) = 1 exactly: an interval around it has a floor of 0
+        qMin = 1.0;
+        qMax = 1.0;
+      }
       q.domain.in(store.level, q, qMin, qMax);
 
       // p update using acos (range 0..PI)

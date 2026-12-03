@@ -12859,4 +12859,37 @@ class FlatzincFrontEndTest {
       assertFalse(out.contains("y = 5;") || out.contains("y = 3;"), out);
     }
   }
+
+  /**
+   * float_sin, float_cos, float_tan and float_atan moved the exact value at 0 one ulp outward, so
+   * the ceiling of sin(0) could be 1 and the floor of cos(0) 0: two solutions for x = 0.
+   */
+  @Test
+  void trigonometricFunctionsAtZeroAreExactUnderCeilAndFloor() throws IOException {
+    String[][] cases = {
+      {"float_sin", "float_ceil", "0"},
+      {"float_sin", "float_floor", "0"},
+      {"float_tan", "float_ceil", "0"},
+      {"float_atan", "float_floor", "0"},
+      {"float_cos", "float_floor", "1"}
+    };
+    for (String[] c : cases) {
+      String out =
+          run(
+              """
+              var 0..0: x :: output_var;
+              var -10.0..10.0: f;
+              var -10.0..10.0: t;
+              var -10..10: y :: output_var;
+              constraint int2float(x, f);
+              constraint %s(f, t);
+              constraint %s(t, y);
+              solve :: int_search([x, y], input_order, indomain_min, complete) satisfy;
+              """
+                  .formatted(c[0], c[1]),
+              "-a")[0];
+      assertEquals(1, out.split("----------", -1).length - 1, c[0] + " " + c[1] + "\n" + out);
+      assertTrue(out.contains("y = " + c[2] + ";"), out);
+    }
+  }
 }
