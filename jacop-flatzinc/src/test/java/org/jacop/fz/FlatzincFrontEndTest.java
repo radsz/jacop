@@ -6730,6 +6730,53 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void minimisationImprovingByOneWithoutConflictsEndsWithoutTimeLimit() {
+    // p = f * c with c unbounded has no finite optimum; the clamp of c gives -536870909. Branch and
+    // bound improves p by 1 per solution without a conflict, and its runs, budgeted by conflicts
+    // only, never ended without -t (5e8 solutions); a solution now counts as a conflict of a run
+    String model =
+        """
+        var -1..1: f :: output_var;
+        var int: c :: output_var;
+        var int: p :: output_var;
+        constraint int_le(0, c);
+        constraint int_times(f, c, p);
+        solve minimize p;
+        """;
+    String out =
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> run(model, "--lcg", "on")[0]);
+    assertTrue(out.contains("p = -536870909;"), out);
+  }
+
+  @Test
+  void enumerationWithoutConflictsGoesOnWithoutLearning() throws IOException {
+    // 3,998 solutions without a conflict: every one cost LCG a blocking clause and a descent that
+    // pushed the literals of the earlier ones again (32,000 solutions took 30 s, then 1 s). After
+    // 1,000 solutions LCG gives way to the annotation's search, which has the printed solutions as
+    // nogoods: each solution is printed once and the enumeration ends
+    String model =
+        """
+        var -1000..999: x :: output_var;
+        var 0..1000: y :: output_var;
+        var -1..0: d :: output_var;
+        constraint int_abs(x, y) :: domain;
+        constraint int_ne(x, d);
+        solve :: seq_search([int_search([d], input_order, indomain_min, complete), \
+        int_search([x, y], input_order, indomain_median, complete)]) satisfy;
+        """;
+    String out = run(model, "--lcg", "on", "-a", "-s")[0];
+    assertTrue(out.contains("%%%mzn-stat: lcgEnumHandedOver="), out);
+    assertTrue(out.contains("=========="), out);
+    List<String> solutions =
+        Arrays.stream(out.split("----------\n"))
+            .map(s -> s.lines().filter(l -> !l.startsWith("%")).collect(Collectors.joining("\n")))
+            .filter(s -> s.startsWith("x = "))
+            .toList();
+    assertEquals(3998, solutions.size());
+    assertEquals(3998, new HashSet<>(solutions).size());
+  }
+
+  @Test
   void medianSearchSeesTheFirstHoleOfALargeDomain() throws IOException {
     // x has 100000 values, so its holes are kept as intervals; the first hole, x != -1, was not
     // seen
