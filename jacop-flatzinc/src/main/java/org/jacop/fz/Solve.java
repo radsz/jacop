@@ -3873,14 +3873,15 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       // incumbent may be the hint of local search or of the probe, worse than the best solution
       // free search without learning printed before them: it printed 10 again after 10
       lcg.onSolution(
-          () -> {
-            fixedFirstLcgBest = Math.min(fixedFirstLcgBest, cost.value());
-            if (cost.value() < Math.min(lcgLastCost, bestPrintedCost.get())) {
-              printSolution();
-            }
-          });
+          slowUnsolvedRace(
+              () -> {
+                fixedFirstLcgBest = Math.min(fixedFirstLcgBest, cost.value());
+                if (cost.value() < Math.min(lcgLastCost, bestPrintedCost.get())) {
+                  printSolution();
+                }
+              }));
     } else {
-      lcg.onSolution(this::printSolution);
+      lcg.onSolution(slowUnsolvedRace(this::printSolution));
     }
     if (costVar instanceof IntVar) {
       LcgSolver solver = lcg;
@@ -4292,6 +4293,25 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return numberSolutions > 0;
   }
 
+  // test hook: the speed check of LCG free search stops LCG as slow without a solution just as LCG
+  // prints its first one, a race between the check's thread and the search otherwise
+  static volatile boolean slowUnsolvedRaceForTest;
+
+  private Runnable slowUnsolvedRace(Runnable listener) {
+    if (!slowUnsolvedRaceForTest) {
+      return listener;
+    }
+    return () -> {
+      boolean first = !solutionFound;
+      listener.run();
+      if (first && solutionFound && !lcgSlow) {
+        lcgSlowUnsolved = true;
+        lcgSlow = true;
+        lcg.stop();
+      }
+    };
+  }
+
   // whether free search runs after slow LCG gave way without a solution, for good or in slices
   private boolean afterSlowLcg() {
     return slowLcg != null || unsolvedSlicing;
@@ -4322,6 +4342,18 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private boolean alternateUnsolved(Var costVar) {
     CdclSolver cdcl = lcg.sat();
     long end = cdcl.deadline();
+    if (numberSolutions > 0) {
+      // LCG printed its first solution between the speed check and its stop, which takes effect at
+      // its next decision: LCG found the first solution, so it keeps the rest of the time. The
+      // first slice of search without learning took that solution for its own and ended the
+      // search with it, at a fraction of the time limit
+      if (runUnsolvedLcgSlice((IntVar) costVar, Math.max(1, end - cdcl.now()), end)
+          && lcgStatus != CdclSolver.UNKNOWN) {
+        // no better solution than the best printed one: it is optimal
+        lcgStatus = CdclSolver.SAT;
+      }
+      return true;
+    }
     long lcgShare = Math.max(1, cdcl.now() - lcgStart);
     double cpShare = Double.parseDouble(options.freeConfig("lcg-unsolved-cp-share", "1"));
     long cpMillis = Math.max(1, (long) (cpShare * lcgShare / 1_000_000L));
