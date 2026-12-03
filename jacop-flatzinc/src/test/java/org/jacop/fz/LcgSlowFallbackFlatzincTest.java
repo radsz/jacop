@@ -45,6 +45,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -938,5 +939,70 @@ class LcgSlowFallbackFlatzincTest {
     }
     assertEquals(49, costs.get(costs.size() - 1), out);
     assertTrue(out.contains("=========="), out);
+  }
+
+  /**
+   * Under the virtual clock (-Djacop.virtualClock=true) a run repeats whatever the load: the slices
+   * of free search without learning that alternate with a slow LCG search (lcg-cop-slices) ended on
+   * a wall-clock deadline of their own length as well, which fired before their budget of
+   * propagations when propagation ran slower than the virtual rate. Runs with the same flags then
+   * took 3 or 4 slices and 204k to 295k propagations. With a rate no slice reaches, the first slice
+   * must run until it proves the optimum, and two runs must make the same search.
+   */
+  @Test
+  void virtualClockSlicesRepeat() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("tardiness.fzn");
+    Files.writeString(fzn, tardiness(), StandardCharsets.UTF_8);
+    String first = runVirtualClock(fzn);
+    String second = runVirtualClock(fzn);
+    assertTrue(first.contains("=========="), first);
+    assertEquals(49, lastCost(first), first);
+    assertTrue(first.contains("%%%mzn-stat: lcgCopSlices=1\n"), first);
+    assertEquals(searchCounts(first), searchCounts(second), first + second);
+  }
+
+  private String runVirtualClock(Path fzn) throws IOException, InterruptedException {
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+            java.toString(),
+            "-Djacop.virtualClock=true",
+            "-Djacop.virtualClock.propagationsPerMs=1000000000",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.Fz2jacop",
+            "--lcg",
+            "on",
+            "-f",
+            "-s",
+            "--search-statistics",
+            "-t",
+            "1000",
+            "--free-config",
+            "lcg-slow-at=0.01,lcg-hopeless-rate=0,lcg-slow-rate=1e9,lcg-slow-unsolved=0,"
+                + "lcg-slow-gain=1e9,lcg-slow-bound-gain=1e9,lcg-slow-stall=0.00001,"
+                + "lcg-slow-depth=1e12,lcg-core=0,lcg-cop-slices=1",
+            fzn.toString());
+    pb.redirectErrorStream(true);
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
+    return out;
+  }
+
+  // the counts of the search, which do not depend on the time it took
+  private static List<String> searchCounts(String out) {
+    List<String> counts = new ArrayList<>();
+    Matcher m =
+        Pattern.compile("%%%mzn-stat: (nodes|propagations|failures|lcgCopSlices)=\\d+")
+            .matcher(out);
+    while (m.find()) {
+      counts.add(m.group());
+    }
+    return counts;
   }
 }

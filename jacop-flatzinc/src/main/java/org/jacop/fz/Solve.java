@@ -4405,6 +4405,23 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   /**
+   * The wall-clock deadline of a slice of free search without learning that runs for the given
+   * time. Under the virtual clock the slice ends on its time limit alone, counted in propagations,
+   * as the main free search does: a wall-clock deadline of the slice's own length fired first when
+   * propagation ran slower than the virtual rate, or the machine was loaded, so that runs with the
+   * same flags took different slices. The watchdog still stops a run that hangs.
+   *
+   * @param millis the time of the slice, in milliseconds
+   * @return the deadline as given by {@link System#currentTimeMillis()}, or 0 for none
+   */
+  private long sliceDeadline(long millis) {
+    if (FreeSearch.VIRTUAL_CLOCK) {
+      return 0;
+    }
+    return System.currentTimeMillis() + Math.min(millis, options.getRemainingTimeOut());
+  }
+
+  /**
    * Runs one slice of free search without learning for alternateUnsolved, in a store level of its
    * own lent by the LCG solver; when it finds the first solution it keeps the rest of the time.
    *
@@ -4421,16 +4438,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         store.impose(new BoolClause(clause[0], clause[1]));
       }
       freeSearchStatus =
-          sliceSearch.resume(
-              System.currentTimeMillis() + Math.min(cpMillis, options.getRemainingTimeOut()),
-              FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
+          sliceSearch.resume(sliceDeadline(cpMillis), FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
       long left = options.getRemainingTimeOut();
       if (numberSolutions > 0 && freeSearchStatus == FreeSearch.Status.SATISFIED && left > 0) {
         // search without learning found the first solution: it keeps the rest of the time, as
         // when LCG gave way for good
         freeSearchStatus =
-            sliceSearch.resume(
-                System.currentTimeMillis() + left, FreeSearch.VIRTUAL_CLOCK ? virtualLeft : 0);
+            sliceSearch.resume(sliceDeadline(left), FreeSearch.VIRTUAL_CLOCK ? virtualLeft : 0);
       }
     } finally {
       store.removeLevel(root + 1);
@@ -4532,9 +4546,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         }
         // every slice goes on with the same search: its restarts, dom/wdeg weights and saved phases
         freeSearchStatus =
-            sliceSearch.resume(
-                System.currentTimeMillis() + Math.min(cpMillis, options.getRemainingTimeOut()),
-                FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
+            sliceSearch.resume(sliceDeadline(cpMillis), FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
       } finally {
         store.removeLevel(root + 1);
         store.setLevel(root);
@@ -5744,9 +5756,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         store.impose(new BoolClause(clause[0], clause[1]));
       }
       long left = options.getRemainingTimeOut();
+      // under the virtual clock the rest of LCG's time, which counts work, not the wall clock
+      long virtualLeft = Math.max(1, (solver.sat().deadline() - solver.sat().now()) / 1_000_000L);
       freeSearchStatus =
-          sliceSearch.resume(
-              System.currentTimeMillis() + left, FreeSearch.VIRTUAL_CLOCK ? left : 0);
+          sliceSearch.resume(sliceDeadline(left), FreeSearch.VIRTUAL_CLOCK ? virtualLeft : 0);
     } finally {
       store.removeLevel(root + 1);
       store.setLevel(root);
@@ -5824,9 +5837,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           store.impose(new BoolClause(clause[0], clause[1]));
         }
         freeSearchStatus =
-            sliceSearch.resume(
-                System.currentTimeMillis() + Math.min(cpMillis, options.getRemainingTimeOut()),
-                FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
+            sliceSearch.resume(sliceDeadline(cpMillis), FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
       } finally {
         store.removeLevel(root + 1);
         store.setLevel(root);
