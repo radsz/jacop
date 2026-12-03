@@ -1107,6 +1107,8 @@ class LcgFuzzTest {
         }
       }
       IntVar[] succ = chain("tk", n, 0, n - 1);
+      // a successor ground after the imposition would constrain the tour (lcg.fuzz.ground)
+      groundLater.removeAll(Arrays.asList(succ));
       // an arc a hole removes is missing both ways, longer than any tour, as GiantTourDetector
       // makes it: the rule holds only when nothing but the lengths constrains the tour
       for (int v = 0; v < n; v++) {
