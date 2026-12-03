@@ -538,6 +538,9 @@ final class SetExplanation {
     return true;
   }
 
+  /** The most elements of the lubs that the explanation of an entailment reads one by one. */
+  static final int ENTAILMENT_ELEMENTS = 1 << 16;
+
   /**
    * Adds to {@code out} the reason why a constraint whose relation holds element by element was
    * entailed, or disentailed, just before a trail position, for its reification. Entailed: on every
@@ -592,7 +595,17 @@ final class SetExplanation {
     if (!entailed) {
       return false;
     }
-    // the elements fixed in every set when the mirrors were made must satisfy the relation too
+    // the elements fixed in every set when the mirrors were made must satisfy the relation too;
+    // a constant set may hold a billion of them, which are not read one by one
+    long elements = 0;
+    for (SetVar s : sets) {
+      SetMirror m = mirrorOf(s);
+      elements += (m == null ? s.domain.lub() : m.rootLub()).getSize();
+    }
+    if (elements > ENTAILMENT_ELEMENTS) {
+      out.truncate(mark);
+      return false;
+    }
     for (SetVar s : sets) {
       SetMirror m = mirrorOf(s);
       IntDomain lub = m == null ? s.domain.lub() : m.rootLub();

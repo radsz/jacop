@@ -838,6 +838,13 @@ public class SmallDenseDomain extends IntDomain {
       throw new IllegalStateException(
           String.valueOf("Min value greater than max value " + min + " > " + max));
     }
+    if (max < this.minBound || min > this.max) {
+      throw failException;
+    }
+    // bounds far outside the window (a saturated product passes Integer.MIN_VALUE) would overflow
+    // the offsets from minBound: within the domain's bounds they prune the same values
+    min = Math.max(min, this.minBound);
+    max = Math.min(max, this.max);
 
     long bitsResult = computeInBitsResult(min, max);
     if (bitsResult == -1) {
@@ -1542,6 +1549,9 @@ public class SmallDenseDomain extends IntDomain {
     if (this.max < min || this.minBound > max) {
       return false;
     }
+    // offsets from minBound of bounds far outside the window would overflow
+    min = Math.max(min, this.minBound);
+    max = Math.min(max, this.max);
 
     long result = bits;
 
@@ -1625,6 +1635,10 @@ public class SmallDenseDomain extends IntDomain {
     if (value < minBound) {
       return minBound;
     }
+    if (value >= max) {
+      // no greater value; value - minBound may overflow for a value far above the window
+      return value;
+    }
 
     int shift = value - this.minBound + 1;
 
@@ -1655,6 +1669,10 @@ public class SmallDenseDomain extends IntDomain {
       throw new IllegalStateException(String.valueOf(checkInvariants()));
     }
 
+    if (value <= minBound) {
+      // no smaller value; value - 1 may overflow for a value far below the window
+      return value;
+    }
     long temp = bits;
     int shift = this.minBound + 63 - Math.min(max, value - 1);
 

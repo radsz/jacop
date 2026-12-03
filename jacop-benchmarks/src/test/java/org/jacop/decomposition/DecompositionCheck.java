@@ -430,6 +430,27 @@ class DecompositionCheck {
     } else {
       note = compare(referenceRun(problem, model, options, baseline), r);
     }
+    String orderNote = "";
+    if (note.startsWith(ORDER_DIFFERS)) {
+      // LCG enumerates the solutions of -a in the order its learnt clauses give, not in the order
+      // of the static search: two runs stopped at a limit are compared without LCG again
+      List<String> plain = new ArrayList<>(options);
+      plain.addAll(List.of("--lcg", "off"));
+      SolverRun reference =
+          runCount(problem, model, Set.of(), null, baseline.objective, plain, "ref");
+      SolverRun decomposed =
+          runCount(problem, model, Set.copyOf(indices), builder, baseline.objective, plain, name);
+      String again = compare(reference, decomposed);
+      if (again.isEmpty() && decomposed.status != SolverRun.Status.ERROR) {
+        note = "";
+        orderNote =
+            "first "
+                + Math.min(reference.solutions, decomposed.solutions)
+                + " solutions agree without LCG, which enumerates them in another order";
+      } else {
+        note = again.isEmpty() ? note : again + " without LCG";
+      }
+    }
     String verdict;
     if (r.status == SolverRun.Status.ERROR) {
       verdict = "ERROR";
@@ -441,8 +462,11 @@ class DecompositionCheck {
     } else {
       verdict = "PARTIAL";
       SolverRun reference = referenceRun(problem, model, options, baseline);
-      note = "first " + Math.min(reference.solutions, r.solutions) + " solutions agree";
-      if (r.solutions < CROSS_CHECKS && reference.solutions > r.solutions) {
+      note =
+          orderNote.isEmpty()
+              ? "first " + Math.min(reference.solutions, r.solutions) + " solutions agree"
+              : orderNote;
+      if (orderNote.isEmpty() && r.solutions < CROSS_CHECKS && reference.solutions > r.solutions) {
         // the decomposed search is too slow to compare enough solutions: fix the first reference
         // solutions in the decomposed model instead, which must accept each of them
         String rejected =
@@ -481,6 +505,9 @@ class DecompositionCheck {
   }
 
   private static final int CROSS_CHECKS = 3;
+
+  /** The start of the note of two unfinished runs whose solutions come in another order. */
+  static final String ORDER_DIFFERS = "solution ";
 
   /**
    * Fixes the output variables of the first solutions of a run in a model; returns the first
@@ -560,8 +587,10 @@ class DecompositionCheck {
   /**
    * Compares two runs of the same search. The counting models use a static search order, so the
    * solutions come in the same order whatever the propagation: the shorter list must be a prefix of
-   * the longer one, and a finished search must not have fewer solutions than the other run. Returns
-   * an empty string when the runs agree.
+   * the longer one, and a finished search must not have fewer solutions than the other run. LCG (on
+   * by default under -a) enumerates in the order of its learnt clauses instead: when the order
+   * differs, a finished run must contain every solution of the other one, and two unfinished runs
+   * are reported with {@link #ORDER_DIFFERS}. Returns an empty string when the runs agree.
    */
   static String compare(SolverRun reference, SolverRun decomposed) {
     if (reference.status == SolverRun.Status.ERROR || decomposed.status == SolverRun.Status.ERROR) {
@@ -570,7 +599,20 @@ class DecompositionCheck {
     int m = Math.min(reference.order.size(), decomposed.order.size());
     for (int i = 0; i < m; i++) {
       if (!reference.order.get(i).equals(decomposed.order.get(i))) {
-        return "solution " + (i + 1) + " differs";
+        // LCG enumerates in the order of its learnt clauses: a finished run must still hold every
+        // solution of the other one, and two unfinished runs are compared again without LCG
+        if (reference.status == SolverRun.Status.COMPLETE) {
+          if (!reference.containsAll(decomposed)) {
+            return "decomposed has a solution the reference has not";
+          }
+        } else if (decomposed.status == SolverRun.Status.COMPLETE) {
+          if (!decomposed.containsAll(reference)) {
+            return "reference has a solution the decomposed model has not";
+          }
+        } else {
+          return ORDER_DIFFERS + (i + 1) + " differs";
+        }
+        break;
       }
     }
     if (reference.status == SolverRun.Status.COMPLETE

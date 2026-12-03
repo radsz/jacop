@@ -63,6 +63,10 @@ Line format (tab-separated):
   `indomain_median`, ...) with `input_order` and `indomain_min`. With a static search the
   solutions come in the same order whatever the propagation, so two runs are compared solution by
   solution, even when a run stops at the time or solution limit.
+- LCG, which enumerates the solutions of `-a` with blocking clauses, prints them in the order its
+  learnt clauses give instead. When the order differs, a finished run must contain every solution
+  of the other run; when both runs stopped at a limit, both are run again with `--lcg off` and
+  compared solution by solution (the note then says "without LCG").
 - The digest is an order-independent hash of the set of printed solutions; `solutions` counts
   printed solutions and `distinct` the different ones.
 

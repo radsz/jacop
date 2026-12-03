@@ -360,12 +360,29 @@ public class AllDifferentLists extends Constraint
     undoLevels.add(store.level);
     undoRows.add(i);
     IntVar v = x[i][c];
-    int[] candidates = new int[v.getSize()];
-    int k = 0;
-    for (ValueEnumeration e = v.dom().valueEnumeration(); e.hasMoreElements(); ) {
-      candidates[k++] = e.nextElement();
-    }
     int[] t = values(i, c, 0);
+    int[] candidates;
+    if (v.getSize() <= fixedRows.size()) {
+      candidates = new int[v.getSize()];
+      int k = 0;
+      for (ValueEnumeration e = v.dom().valueEnumeration(); e.hasMoreElements(); ) {
+        candidates[k++] = e.nextElement();
+      }
+    } else {
+      // a wide domain (a var int has 2^30 values): the values of the fixed rows equal to row i but
+      // in column c, in increasing order as the domain would give them
+      candidates = new int[fixedRows.size()];
+      int k = 0;
+      for (Key fixed : fixedRows.keySet()) {
+        int a = fixed.values[c];
+        t[c] = a;
+        if (v.domain.contains(a) && Arrays.equals(fixed.values, t)) {
+          candidates[k++] = a;
+        }
+      }
+      candidates = Arrays.copyOf(candidates, k);
+      Arrays.sort(candidates);
+    }
     for (int a : candidates) {
       t[c] = a;
       Integer other = fixedRows.get(new Key(t.clone()));

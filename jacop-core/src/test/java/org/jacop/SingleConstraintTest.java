@@ -68,6 +68,7 @@ import org.jacop.constraints.AbsXeqY;
 import org.jacop.constraints.AllDifferentLists;
 import org.jacop.constraints.AllEqual;
 import org.jacop.constraints.Alldiff;
+import org.jacop.constraints.Alldifferent;
 import org.jacop.constraints.AlldifferentExcept;
 import org.jacop.constraints.AlldifferentExceptZero;
 import org.jacop.constraints.Alldistinct;
@@ -15072,5 +15073,266 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new Regular(fsm, x).shareGraph());
     assertThat(store.consistency()).isTrue();
     return new java.lang.ref.WeakReference<>(fsm);
+  }
+
+  @Test
+  void spreadWithANegativeCostBoundFailsAtOnce() {
+    // narrow() lowered the root of the cost bound while root * root > cost.max(), which a negative
+    // cost.max() keeps true until the square overflows: about 3e9 steps, a second per propagation
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (int k = 0; k < 20; k++) {
+            Store store = new Store();
+            IntVar[] x = {new IntVar(store, "x0", 0, 3), new IntVar(store, "x1", 0, 3)};
+            IntVar cost = new IntVar(store, "cost", -50, -1);
+            store.impose(new Spread(x, 2, 3, 3, cost));
+            assertThat(store.consistency()).isFalse();
+          }
+        });
+  }
+
+  @Test
+  void divReachesTheBoundsOfAWideDivisorAtOnce() {
+    // x div y = z with y over JaCoP's range: the bounds of y were searched from its ends 128
+    // divisors per call, so the fixpoint took millions of calls, about a second per propagation
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (int k = 0; k < 10; k++) {
+            Store store = new Store();
+            IntVar x = new IntVar(store, "x", -536870909, 300000000);
+            IntVar y = new IntVar(store, "y", -536870909, 536870909);
+            IntVar z = new IntVar(store, "z", 1, 1);
+            store.impose(new XdivYeqZ(x, y, z));
+            assertThat(store.consistency()).isTrue();
+            assertThat(y.min()).isEqualTo(-536870909);
+            assertThat(y.max()).isEqualTo(300000000);
+            store.impose(new XeqC(x, -536870909));
+            assertThat(store.consistency()).isTrue();
+            assertThat(y.max()).isEqualTo(-268435455);
+          }
+        });
+  }
+
+  @Test
+  void amongVarCountsWideDomainsPerSegment() {
+    // AmongVar over var int: the counts were kept per value of the union of the y domains, arrays
+    // of 2^30 entries, and every value was visited at each call
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar x1 = new IntVar(store, "x1", 7, 7);
+          IntVar x2 = new IntVar(store, "x2", -536870909, 536870909);
+          IntVar y = new IntVar(store, "y", -536870909, 536870909);
+          IntVar n = new IntVar(store, "n", 0, 0);
+          store.impose(new AmongVar(new IntVar[] {x1, x2}, new IntVar[] {y}, n));
+          assertThat(store.consistency()).isTrue();
+          assertThat(y.domain.contains(7)).isFalse();
+          assertThat(y.getSize()).isEqualTo(1073741818);
+
+          Store wide = new Store();
+          IntVar[] x = new IntVar[3];
+          for (int i = 0; i < x.length; i++) {
+            x[i] = new IntVar(wide, "x" + i, -536870909, 536870909);
+          }
+          IntVar z = new IntVar(wide, "z", -536870909, 536870909);
+          IntVar m = new IntVar(wide, "m", 1, 2);
+          wide.impose(new AmongVar(x, new IntVar[] {z}, m));
+          assertThat(wide.consistency()).isTrue();
+          wide.impose(new XeqC(x[0], 3));
+          wide.impose(new XeqC(z, 3));
+          assertThat(wide.consistency()).isTrue();
+          assertThat(m.domain.contains(1)).isTrue();
+        });
+  }
+
+  @Test
+  void allDifferentListsOpensAWideRowByTheFixedRows() {
+    // a row left with one var int: its candidate values were listed from the domain, 2^30 of them
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar a1 = new IntVar(store, "a1", 5, 5);
+          IntVar a2 = new IntVar(store, "a2", -536870909, 536870909);
+          IntVar b1 = new IntVar(store, "b1", 5, 5);
+          IntVar b2 = new IntVar(store, "b2", 7, 7);
+          IntVar c1 = new IntVar(store, "c1", 6, 6);
+          IntVar c2 = new IntVar(store, "c2", 8, 8);
+          store.impose(new AllDifferentLists(new IntVar[][] {{a1, a2}, {b1, b2}, {c1, c2}}));
+          assertThat(store.consistency()).isTrue();
+          assertThat(a2.domain.contains(7)).isFalse();
+          assertThat(a2.domain.contains(8)).isTrue();
+          assertThat(a2.getSize()).isEqualTo(1073741818);
+        });
+  }
+
+  @Test
+  void valuesMatchesWideVariablesWithoutTheirValues() {
+    // nvalue over var int: the value graph of the matching had one edge per value of each domain
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar a = new IntVar(store, "a", -536870909, 536870909);
+          IntVar b = new IntVar(store, "b", 1, 1);
+          IntVar c = new IntVar(store, "c", 1, 1);
+          IntVar count = new IntVar(store, "count", 1, 3);
+          store.impose(new Values(new IntVar[] {a, b, c}, count));
+          assertThat(store.consistency()).isTrue();
+          assertThat(count.max()).isEqualTo(2);
+          store.impose(new XeqC(count, 1));
+          assertThat(store.consistency()).isTrue();
+          assertThat(a.singleton(1)).isTrue();
+        });
+  }
+
+  @Test
+  void sameAndUsedByOverWideDomainsPruneToTheOtherListUntilTheNetworkFits() {
+    // var int lists: the flow network had a node per value and an arc per value of each domain
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (boolean usedBy : new boolean[] {false, true}) {
+            Store store = new Store();
+            IntVar a = new IntVar(store, "a", -536870909, 536870909);
+            IntVar b = new IntVar(store, "b", -536870909, 536870909);
+            IntVar c = new IntVar(store, "c", -536870909, 536870909);
+            IntVar d = new IntVar(store, "d", -536870909, 536870909);
+            IntVar[] x = {a, b};
+            IntVar[] y = {c, d};
+            store.impose(usedBy ? new UsedBy(x, y) : new Same(x, y));
+            assertThat(store.consistency()).isTrue();
+            store.impose(new XeqC(a, 3));
+            store.impose(new XeqC(b, 5));
+            assertThat(store.consistency()).isTrue();
+            assertThat(c.getSize() == 2 && c.domain.contains(3) && c.domain.contains(5)).isTrue();
+            store.impose(new XneqC(c, 5));
+            assertThat(store.consistency()).isTrue();
+            assertThat(c.singleton(3)).isTrue();
+            assertThat(d.singleton(5)).isTrue();
+          }
+        });
+  }
+
+  @Test
+  void softAlldifferentOverWideDomainsCountsWithoutTheFlowNetwork() {
+    // var int variables: the flow network had a node per value of the union of the domains
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (ViolationMeasure measure :
+              new ViolationMeasure[] {
+                ViolationMeasure.VARIABLE_BASED, ViolationMeasure.DECOMPOSITION_BASED
+              }) {
+            Store store = new Store();
+            IntVar[] x = new IntVar[3];
+            for (int i = 0; i < x.length; i++) {
+              x[i] = new IntVar(store, "x" + i, -536870909, 536870909);
+            }
+            IntVar cost = new IntVar(store, "cost", 0, 3);
+            store.imposeDecompositionWithConsistency(new SoftAlldifferent(x, cost, measure));
+            assertThat(store.consistency()).isTrue();
+            store.impose(new XeqC(x[0], 5));
+            store.impose(new XeqC(x[1], 5));
+            assertThat(store.consistency()).isTrue();
+            assertThat(cost.min()).isEqualTo(1);
+            store.impose(new XeqC(x[2], 5));
+            assertThat(store.consistency()).isTrue();
+            assertThat(cost.singleton(measure == ViolationMeasure.VARIABLE_BASED ? 2 : 3)).isTrue();
+          }
+        });
+  }
+
+  @Test
+  void alldifferentMatchesWideVariablesWithoutTheirValues() {
+    // the matching check of Alldifferent and AlldifferentExcept listed every value of a var int
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (boolean except : new boolean[] {false, true}) {
+            Store store = new Store();
+            IntVar[] x = new IntVar[5];
+            for (int i = 0; i < 3; i++) {
+              x[i] = new IntVar(store, "x" + i, -536870909, 536870909);
+            }
+            x[3] = new IntVar(store, "x3", 1, 2);
+            x[4] = new IntVar(store, "x4", 1, 2);
+            IntVar[] y = {
+              new IntVar(store, "y0", -536870909, 536870909), new IntVar(store, "y1", 1, 2)
+            };
+            IntVar[] all = {x[0], x[1], x[2], x[3], x[4], y[0], y[1]};
+            store.impose(
+                except ? new AlldifferentExcept(all, new IntervalDomain()) : new Alldifferent(all));
+            // three variables over 1..2 have no matching
+            assertThat(store.consistency()).isFalse();
+          }
+        });
+  }
+
+  @Test
+  void knapsackDpGateCountsTheValuesOfEachQuantity() {
+    // a layer costs (c + 1) cells per value of its quantity below c / weight, while the gate
+    // counted (n + 1) * (c + 1); the first adaptive call also overflowed its work estimate
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (boolean adaptive : new boolean[] {false, true}) {
+            Store store = new Store();
+            int wide = adaptive ? -536870909 : 0;
+            IntVar[] q = {
+              new IntVar(store, "q0", wide, 536870909), new IntVar(store, "q1", wide, 536870909)
+            };
+            IntVar capacity = new IntVar(store, "capacity", -536870909, 536870909);
+            IntVar profit = new IntVar(store, "profit", -536870909, 536870909);
+            store.impose(
+                new KnapsackDP(new int[] {2, 3}, new int[] {3, 4}, q, capacity, profit)
+                    .adaptive(adaptive));
+            assertThat(store.consistency()).isTrue();
+            store.setLevel(store.level + 1);
+            q[0].domain.in(store.level, q[0], 0, 66_666);
+            q[1].domain.in(store.level, q[1], 0, 50_000);
+            capacity.domain.in(store.level, capacity, 0, 200_000);
+            assertThat(store.consistency()).isTrue();
+            assertThat(q[0].max()).isEqualTo(66_666);
+          }
+        });
+  }
+
+  @Test
+  void smallDenseDomainTakesSaturatedBoundsBelowItsWindow() {
+    // x * 10 over x down to -536870909 has the lower bound Integer.MIN_VALUE (saturated), and
+    // in(MIN_VALUE, 4040) on the small dense domain of z overflowed the offset from its minimum:
+    // z lost 4000..4031 and with them x = 400..403
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -536870909, 404);
+    IntVar z = new IntVar(store, "z", 4000, 4060);
+    assertThat(z.domain).isInstanceOf(SmallDenseDomain.class);
+    store.impose(new XmulCeqZ(x, 10, z));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(400);
+    assertThat(z.min()).isEqualTo(4000);
+    assertThat(z.domain.isIntersecting(Integer.MIN_VALUE, 4000)).isTrue();
+    assertThat(z.domain.nextValue(Integer.MAX_VALUE - 1)).isEqualTo(Integer.MAX_VALUE - 1);
+    assertThat(z.domain.previousValue(Integer.MIN_VALUE)).isEqualTo(Integer.MIN_VALUE);
+
+    // isIntersecting(MIN_VALUE, ...) said false, so a reified x * 1000 = 324000 was taken false
+    // although x = 324 satisfies it
+    store = new Store();
+    IntVar y = new IntVar(store, "y");
+    y.addDom(-536870909, -536870909);
+    y.addDom(324, 324);
+    y.addDom(405, 405);
+    IntVar c = new IntVar(store, "c", 324000, 324000);
+    BooleanVar b = new BooleanVar(store, "b");
+    store.impose(new Reified(new XmulCeqZ(y, 1000, c), b));
+    assertThat(store.consistency()).isTrue();
+    assertThat(b.singleton()).isFalse();
+    store.setLevel(store.level + 1);
+    y.domain.in(store.level, y, 324, 324);
+    assertThat(store.consistency()).isTrue();
+    assertThat(b.value()).isEqualTo(1);
   }
 }

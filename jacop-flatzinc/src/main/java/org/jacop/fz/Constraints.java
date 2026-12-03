@@ -270,9 +270,12 @@ public class Constraints implements ParserTreeConstants {
       sat.collectClauses();
     }
     // a satisfaction model over small domains under free search is also compiled into one CNF,
-    // which Solve gives to JaSAT; the store is built as usual, to check the solution
+    // which Solve gives to JaSAT; the store is built as usual, to check the solution. A product
+    // posted saturated keeps the pairs of factors beyond JaCoP's range, which the CNF over the
+    // narrowed domain would lose, so that its unsatisfiability would prove nothing
     if (ClausalCompiler.enabled()
         && options.lcg()
+        && !dictionary.hasSaturationCandidates()
         && options.proof() == null
         && !manySolutions
         && satisfaction(astTree)

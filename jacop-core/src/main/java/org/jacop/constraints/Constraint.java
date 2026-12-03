@@ -996,7 +996,9 @@ public abstract class Constraint extends DecomposedConstraint<Constraint> {
 
   /**
    * Computes the maximum bipartite matching between the given variables and their domain values
-   * using the Hopcroft-Karp algorithm.
+   * using the Hopcroft-Karp algorithm. A variable with at least as many values as there are
+   * variables always finds a value the others leave free, so it counts without its value edges (a
+   * {@code var int} has 2^30 of them).
    *
    * @param vs the array of integer variables.
    * @return the size of the maximum matching.
@@ -1004,6 +1006,23 @@ public abstract class Constraint extends DecomposedConstraint<Constraint> {
   protected static int computeMaxBipartiteMatching(IntVar[] vs) {
     Map<Integer, Integer> valueMap = new HashMap<>();
     int valueIndex = 0;
+
+    int wide = 0;
+    for (IntVar v : vs) {
+      if (v.dom().getSize() >= vs.length) {
+        wide++;
+      }
+    }
+    if (wide > 0) {
+      IntVar[] narrow = new IntVar[vs.length - wide];
+      int k = 0;
+      for (IntVar v : vs) {
+        if (v.dom().getSize() < vs.length) {
+          narrow[k++] = v;
+        }
+      }
+      return wide + computeMaxBipartiteMatching(narrow);
+    }
 
     int[][] adj = new int[vs.length + 1][];
     adj[0] = new int[0];

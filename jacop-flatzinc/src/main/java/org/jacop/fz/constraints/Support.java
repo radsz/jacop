@@ -50,6 +50,7 @@ import java.util.function.ToIntFunction;
 import org.jacop.api.Copyable;
 import org.jacop.api.VarMap;
 import org.jacop.api.Violation;
+import org.jacop.constraints.Alldiff;
 import org.jacop.constraints.AlldiffSum;
 import org.jacop.constraints.Alldistinct;
 import org.jacop.constraints.Constraint;
@@ -1332,6 +1333,9 @@ public class Support implements ParserTreeConstants {
         || new DiffnKHandleProbing(store, timeOutDeadline()).probe(nonStrictDiffnK);
   }
 
+  // the most values in the union of the domains of an Alldistinct
+  static final int ALLDISTINCT_MAX_VALUES = 1 << 20;
+
   void poseAlldistinctConstraints() {
     // the same array can be collected twice, e.g. from circuit and from all_different
     Set<List<IntVar>> posted = new HashSet<>();
@@ -1344,7 +1348,14 @@ public class Support implements ParserTreeConstants {
       if (!posted.add(key)) {
         continue;
       }
-      Alldistinct ad = new Alldistinct(v);
+      // Alldistinct keeps arrays over the union of the domains: over wide domains (a var int has
+      // 2^30 values) Alldiff takes its place
+      IntDomain union = new IntervalDomain();
+      for (IntVar x : v) {
+        union.unionAdapt(x.dom());
+      }
+      Constraint ad =
+          union.getSize() > ALLDISTINCT_MAX_VALUES ? new Alldiff(v) : new Alldistinct(v);
       store.impose(ad);
       // implied when no constraint of the model collected the same list
       if (collected.get(key).equals(impliedAlldistincts.get(key))) {

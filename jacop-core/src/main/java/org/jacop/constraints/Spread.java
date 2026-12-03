@@ -117,8 +117,12 @@ public class Spread extends AbstractBalance implements Copyable<Spread> {
 
   @Override
   void narrow(Store store) {
+    if (cost.max() < 0) {
+      // no sum of squares is negative (and the search for root below would not end)
+      throw Store.failException;
+    }
     // every term is at most d.max: |a * x[i] - b| <= root
-    long root = (long) Math.sqrt(Math.max(0, cost.max()));
+    long root = (long) Math.sqrt(cost.max());
     while ((root + 1) * (root + 1) <= cost.max()) {
       root++;
     }

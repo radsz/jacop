@@ -46,10 +46,20 @@ import org.jacop.core.ValueEnumeration;
  * This class provides soft-alldifferent constraint by decomposing it either into a network flow
  * constraint or a set of primitive constraints.
  *
+ * <p>The flow network has a node per value of the union of the domains and an arc per value of each
+ * domain, so it is built only up to {@value #VALUE_LIMIT} values and {@value #ARC_LIMIT} value
+ * arcs. Over wider domains (a {@code var int} has 2^30 values) the cost is posted with weaker
+ * constraints that do not list the values: the number of distinct values ({@link Values}) for the
+ * variable based measure and the equal pairs for the decomposition based one.
+ *
  * @author Robin Steiger and Radoslaw Szymanek
  * @version 5.0
  */
 public class SoftAlldifferent extends DecomposedConstraint<Constraint> {
+
+  // the most values, and value arcs, of the flow network
+  static final int VALUE_LIMIT = 1 << 14;
+  static final long ARC_LIMIT = 1 << 20;
 
   private final IntVar[] xVars;
   private final IntVar costVar;
@@ -116,8 +126,14 @@ public class SoftAlldifferent extends DecomposedConstraint<Constraint> {
 
       // compute union of all domains
       IntDomain all = new IntervalDomain();
+      long arcs = 0;
       for (IntVar v : xVars) {
         all.addDom(v.domain);
+        arcs += v.domain.getSize();
+      }
+      if (all.getSize() > VALUE_LIMIT || arcs > ARC_LIMIT) {
+        decomposition = wideDecomposition(store);
+        return decomposition;
       }
 
       // create values
@@ -134,6 +150,23 @@ public class SoftAlldifferent extends DecomposedConstraint<Constraint> {
     }
 
     return decomposition;
+  }
+
+  // the cost without the flow network, whose size grows with the number of values
+  private List<Constraint> wideDecomposition(Store store) {
+    int n = xVars.length;
+    if (violationMeasure == ViolationMeasure.DECOMPOSITION_BASED) {
+      return buildDecompositionBasedConstraints(store);
+    }
+    if (violationMeasure != ViolationMeasure.VARIABLE_BASED) {
+      throw new UnsupportedOperationException("Unknown violation measure : " + violationMeasure);
+    }
+    // every variable that repeats a value counts once
+    List<Constraint> result = new ArrayList<>();
+    IntVar distinct = new IntVar(store, 1, n);
+    result.add(new Values(xVars, distinct));
+    result.add(new XplusYeqC(distinct, costVar, n));
+    return result;
   }
 
   @Override

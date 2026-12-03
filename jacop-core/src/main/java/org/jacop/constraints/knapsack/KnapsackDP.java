@@ -86,7 +86,7 @@ public class KnapsackDP extends Constraint
 
   private static final AtomicInteger idNumber = new AtomicInteger(0);
 
-  /** The default limit on the number of items times the remaining capacity. */
+  /** The default limit on the table cells of one pass, about items times remaining capacity. */
   public static final long DEFAULT_LIMIT = 2_000_000L;
 
   /** The default share of the search effort the adaptive mode may spend on the tables. */
@@ -169,8 +169,8 @@ public class KnapsackDP extends Constraint
    * @param quantity the quantity of each item.
    * @param knapsackCapacity the used capacity.
    * @param knapsackProfit the obtained profit.
-   * @param limit the maximal number of items times remaining capacity for which the dynamic program
-   *     is run.
+   * @param limit the maximal number of table cells of one pass, about the number of items times the
+   *     remaining capacity (see {@link #cells}), for which the dynamic program is run.
    */
   public KnapsackDP(
       int[] profits,
@@ -259,7 +259,26 @@ public class KnapsackDP extends Constraint
       span += (long) (quantity[i].max() - quantity[i].min()) * weights[i];
     }
     long capacity = Math.min(knapsackCapacity.max() - base, span);
-    return capacity >= 0 && (quantity.length + 1) * (capacity + 1) <= DEFAULT_LIMIT;
+    return capacity >= 0 && cells(weights, quantity, capacity) <= DEFAULT_LIMIT;
+  }
+
+  /**
+   * It returns the cells of one table pass for the remaining capacity c: c + 1 cells for the first
+   * layer and for every unit of an item beyond its minimum that fits in c. A layer costs c + 1
+   * cells for each value of its item below c / weight, so a quantity with many values costs more
+   * than one layer. For items of two values it is (n + 1) * (c + 1). It saturates instead of
+   * overflowing.
+   */
+  static double cells(int[] weights, IntVar[] quantity, long c) {
+    double units = 1;
+    for (int i = 0; i < quantity.length; i++) {
+      long size = quantity[i].getSize();
+      if (weights[i] > 0) {
+        size = Math.min(size, c / weights[i] + 1);
+      }
+      units += size - 1;
+    }
+    return units * (c + 1.0);
   }
 
   @Override
@@ -312,17 +331,15 @@ public class KnapsackDP extends Constraint
   }
 
   /** It estimates the work of computing all the tables, for the first call. */
-  private long fullWork() {
+  private double fullWork() {
     long base = 0;
     long span = 0;
-    long values = 0;
     for (int i = 0; i < quantity.length; i++) {
       base += (long) quantity[i].min() * weights[i];
       span += (long) (quantity[i].max() - quantity[i].min()) * weights[i];
-      values += quantity[i].getSize() + 2;
     }
     long capacity = Math.max(0, Math.min(knapsackCapacity.max() - base, span));
-    return 2 * values * (capacity + 1);
+    return 2 * (cells(weights, quantity, capacity) + 2.0 * quantity.length * (capacity + 1));
   }
 
   private void singlePass(Store store) {
@@ -344,7 +361,7 @@ public class KnapsackDP extends Constraint
       throw Store.failException;
     }
     long capacity = Math.min(capacityMax, spanWeight);
-    if ((n + 1) * (capacity + 1) > limit || spanProfit > MAX_PROFIT_SPAN) {
+    if (cells(weights, quantity, capacity) > limit || spanProfit > MAX_PROFIT_SPAN) {
       return;
     }
     int c = (int) capacity;
