@@ -15372,4 +15372,44 @@ class SingleConstraintTest extends TestHelper {
       assertThat(store.level).isZero();
     }
   }
+
+  @Test
+  void returnSolutionGivesTheValuesOfTheSolution() {
+    // returnSolution read solutions[variable][solution] instead of solutions[solution][variable]:
+    // it gave the values of other solutions or threw ArrayIndexOutOfBoundsException, and without
+    // recording it read a slot that was never written
+    for (boolean record : new boolean[] {true, false}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 1, 2);
+      IntVar y = new IntVar(store, "y", 5, 7);
+      IntVar[] vars = {x, y};
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      search.setAssignSolution(false);
+      search.getSolutionListener().searchAll(true);
+      search.getSolutionListener().recordSolutions(record);
+      assertThat(search.labeling(store, new InputOrderSelect<>(store, vars, new IndomainMin<>())))
+          .isTrue();
+      SimpleSolutionListener<IntVar> listener =
+          (SimpleSolutionListener<IntVar>) search.getSolutionListener();
+      assertThat(listener.solutionsNo()).isEqualTo(6);
+      if (record) {
+        assertThat(solutionValues(store, listener.returnSolution(1), vars)).containsExactly(1, 6);
+      }
+      // the last solution
+      assertThat(solutionValues(store, listener.returnSolution(), vars)).containsExactly(2, 7);
+    }
+  }
+
+  private static int[] solutionValues(Store store, PrimitiveConstraint[] solution, IntVar[] vars) {
+    store.setLevel(store.level + 1);
+    for (PrimitiveConstraint c : solution) {
+      store.impose(c);
+    }
+    assertThat(store.consistency()).isTrue();
+    int[] values = Arrays.stream(vars).mapToInt(IntVar::value).toArray();
+    store.removeLevel(store.level);
+    store.setLevel(store.level - 1);
+    return values;
+  }
 }

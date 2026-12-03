@@ -389,13 +389,16 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
       return null;
     }
 
+    // without recording, the last solution is the only one kept, at position 0
+    if (number == noSolutions - 1 && !recordSolutions) {
+      number = 0;
+    }
+
     PrimitiveConstraint[] result = new PrimitiveConstraint[vars.length];
-    int no = 0;
     for (int i = 0; i < vars.length; i++) {
       if (vars[i] instanceof IntVar v) {
-        result[no] = new XeqC(v, ((IntDomain) solutions[i][number]).min());
+        result[i] = new XeqC(v, ((IntDomain) solutions[number][i]).min());
       }
-      no++;
     }
     return result;
   }
