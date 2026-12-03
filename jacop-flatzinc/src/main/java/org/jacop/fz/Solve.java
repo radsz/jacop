@@ -8768,6 +8768,23 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private Hint tabuHint;
 
   /**
+   * The moves of the tabu search of a functional model that count as one millisecond of the virtual
+   * clock (system property {@code jacop.virtualClock.tabuMovesPerMs}).
+   */
+  static final long VIRTUAL_TABU_MOVES_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.tabuMovesPerMs", 300));
+
+  // the clock of the tabu search of a functional model, in milliseconds: the wall clock, or under
+  // the virtual clock the moves it evaluated, so that the search stops at the same step whatever
+  // the load
+  private static LongSupplier tabuClock(FunctionalTabuSearch ts) {
+    if (!CdclSolver.VIRTUAL_CLOCK) {
+      return System::currentTimeMillis;
+    }
+    return () -> ts.evaluations() / VIRTUAL_TABU_MOVES_PER_MS;
+  }
+
+  /**
    * Runs tabu search ({@link FunctionalTabuSearch}) when the cost is a function of a few decision
    * variables ({@link FunctionalModel}): every constraint defines one variable from others. The
    * best assignment it finds in its share of the time is checked in the store and printed, and
@@ -8799,22 +8816,29 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     long budget = Long.parseLong(options.freeConfig("tabu-max", "0"));
     if (options.getTimeOut() > 0) {
+      // under the virtual clock a share of the whole time-out, as for LCG: the time left on the
+      // wall clock depends on how long reading the model took
       long part =
           (long)
               (Double.parseDouble(options.freeConfig("tabu-share", "0.9"))
-                  * options.getRemainingTimeOut());
+                  * (CdclSolver.VIRTUAL_CLOCK
+                      ? options.getTimeOut()
+                      : options.getRemainingTimeOut()));
       budget = budget > 0 ? Math.min(budget, part) : part;
     } else if (budget <= 0) {
       budget = 10_000;
     }
-    long deadline = begin + budget;
+    LongSupplier clock = tabuClock(ts);
+    // the detection took part of the wall-clock budget; the moves of the virtual clock start here
+    long started = CdclSolver.VIRTUAL_CLOCK ? clock.getAsLong() : begin;
+    long deadline = started + budget;
     boolean[] stopped = {false};
     if (worker != null) {
       worker.onStop(() -> stopped[0] = true);
     }
     int[] hintValues = null;
     long best = Long.MAX_VALUE;
-    long improvedAt = begin;
+    long improvedAt = started;
     double stall = Double.parseDouble(options.freeConfig("tabu-stall", "0.9"));
     // and no improvement for this many generations of the population
     long stallSteps =
@@ -8829,24 +8853,24 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       functional = model;
       functionalSearch = ts;
       while (!stopped[0]) {
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         if (now > deadline
-            || (now - begin > 1000
-                && now - improvedAt > stall * (now - begin)
+            || (now - started > 1000
+                && now - improvedAt > stall * (now - started)
                 && ts.steps() - improvedStep > stallSteps)) {
           break;
         }
-        long found = ts.run(1000, () -> stopped[0] || System.currentTimeMillis() > deadline);
+        long found = ts.run(1000, () -> stopped[0] || clock.getAsLong() > deadline);
         if (found < best) {
           best = found;
-          improvedAt = System.currentTimeMillis();
+          improvedAt = clock.getAsLong();
           improvedStep = ts.steps();
           if (options.debug()) {
             IO.println(
                 "% tabu search: "
                     + found
                     + " at "
-                    + (improvedAt - begin)
+                    + (improvedAt - started)
                     + " ms, "
                     + ts.steps()
                     + " steps");

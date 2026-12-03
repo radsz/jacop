@@ -1160,6 +1160,42 @@ class LcgSlowFallbackFlatzincTest {
     assertEquals(counts.get(0), counts.get(1));
   }
 
+  /**
+   * Under the virtual clock the tabu search of a functional model ran for a share of the wall time
+   * left and stopped on the wall clock: on a low autocorrelation sequence of length 30 at -t 2000
+   * it made 3,888 steps in one run, 13,872 in the next, and none in a run that started 1.5 s later,
+   * whose search then found other solutions. It must make the same steps whenever it starts.
+   */
+  @Test
+  void virtualClockTabuSearchCountsMoves() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("labs.fzn");
+    Files.writeString(fzn, FunctionalTabuFlatzincTest.sequenceModel(30), StandardCharsets.UTF_8);
+    List<List<String>> counts = new ArrayList<>();
+    for (String earlier : List.of("0", "1500")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      List<String> c = searchCounts(out);
+      Matcher m = Pattern.compile("%%%mzn-stat: tabuSteps=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      assertTrue(Long.parseLong(m.group(1)) > 0, out);
+      c.add(m.group());
+      counts.add(c);
+    }
+    assertEquals(counts.get(0), counts.get(1));
+  }
+
   // clauses of three literals over n Boolean variables, minimising how many are true
   private static String randomMaxSat(int n, int clauses, long seed) {
     java.util.Random r = new java.util.Random(seed);
