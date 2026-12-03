@@ -3451,6 +3451,21 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   // the time root probing may take, in nanoseconds: its share of the time left, at most the cap
+  /**
+   * The time root probing takes its share of, in milliseconds: the time left, or under the virtual
+   * clock, which counts the solver's work only, the whole time-out. The time left on the wall clock
+   * depends on how long building the model took, so that runs with the same flags probed for
+   * different budgets (2021 mapping mesh_star_mpeg: 54 to 66 probes) and then searched differently.
+   *
+   * @return the time, or a minute without a time-out
+   */
+  private long probeTimeLeft() {
+    if (options.getTimeOut() <= 0) {
+      return 60_000L;
+    }
+    return CdclSolver.VIRTUAL_CLOCK ? options.getTimeOut() : options.getRemainingTimeOut();
+  }
+
   private long probeBudget(long leftMillis) {
     long nanos = (long) (lcgProbe * leftMillis * 1_000_000L);
     return lcgProbeCap > 0 ? Math.min(nanos, lcgProbeCap * 1_000_000L) : nanos;
@@ -3564,12 +3579,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     for (IntVar[][] clause : sat.collectedClauses()) {
       early.addClause(clause[0], clause[1]);
     }
-    if (options.getTimeOut() > 0) {
+    if (options.getTimeOut() > 0 && CdclSolver.VIRTUAL_CLOCK) {
+      early.sat().setDeadline(early.sat().now() + options.getTimeOut() * 1_000_000L);
+    } else if (options.getTimeOut() > 0) {
       early.sat().setDeadline(System.nanoTime() + options.getRemainingTimeOut() * 1_000_000L);
     }
     early.keepProbeConflicts(Integer.getInteger("jacop.lcg.probe.conflicts", 100_000));
-    long left = options.getTimeOut() > 0 ? options.getRemainingTimeOut() : 60_000L;
-    probeRefuted = !early.probeRoot(probeBudget(left));
+    probeRefuted = !early.probeRoot(probeBudget(probeTimeLeft()));
     List<LinearForm> rows =
         probeRefuted
             ? List.of()
@@ -4199,11 +4215,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           (long) (lcgProbe * limit * 1_000_000L));
     } else if (lcgProbe > 0) {
       // root probing of the 0/1 variables: facts only, the model stays as it is
-      long left = options.getTimeOut() > 0 ? options.getRemainingTimeOut() : 60_000L;
       if (!"none".equals(lcgProbeLp)) {
         lcg.keepProbeConflicts(Integer.getInteger("jacop.lcg.probe.conflicts", 100_000));
       }
-      boolean feasible = lcg.probeRoot(probeBudget(left));
+      boolean feasible = lcg.probeRoot(probeBudget(probeTimeLeft()));
       printProbeStatistics(lcg);
       if (feasible && lcgProbeOnly && !"none".equals(lcgProbeLp)) {
         probedRootBound();

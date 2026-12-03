@@ -962,14 +962,9 @@ class LcgSlowFallbackFlatzincTest {
   }
 
   private String runVirtualClock(Path fzn) throws IOException, InterruptedException {
-    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
-    ProcessBuilder pb =
-        new ProcessBuilder(
-            java.toString(),
-            "-Djacop.virtualClock=true",
-            "-Djacop.virtualClock.propagationsPerMs=1000000000",
-            "-cp",
-            System.getProperty("java.class.path"),
+    return runInJvm(
+        List.of("-Djacop.virtualClock=true", "-Djacop.virtualClock.propagationsPerMs=1000000000"),
+        List.of(
             "org.jacop.fz.Fz2jacop",
             "--lcg",
             "on",
@@ -982,7 +977,20 @@ class LcgSlowFallbackFlatzincTest {
             "lcg-slow-at=0.01,lcg-hopeless-rate=0,lcg-slow-rate=1e9,lcg-slow-unsolved=0,"
                 + "lcg-slow-gain=1e9,lcg-slow-bound-gain=1e9,lcg-slow-stall=0.00001,"
                 + "lcg-slow-depth=1e12,lcg-core=0,lcg-cop-slices=1",
-            fzn.toString());
+            fzn.toString()));
+  }
+
+  // runs a main class in a JVM of its own, which reads the virtual clock's properties at its start
+  private static String runInJvm(List<String> properties, List<String> command)
+      throws IOException, InterruptedException {
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    List<String> line = new ArrayList<>();
+    line.add(java.toString());
+    line.addAll(properties);
+    line.add("-cp");
+    line.add(System.getProperty("java.class.path"));
+    line.addAll(command);
+    ProcessBuilder pb = new ProcessBuilder(line);
     pb.redirectErrorStream(true);
     Process p = pb.start();
     String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -1004,5 +1012,101 @@ class LcgSlowFallbackFlatzincTest {
       counts.add(m.group());
     }
     return counts;
+  }
+
+  /**
+   * Under the virtual clock root probing of LCG free search took its share of the time left on the
+   * wall clock, which depends on how long reading the model took: runs with the same flags probed
+   * for different budgets (2021 mapping mesh_star_mpeg: 54 to 66 probes) and then searched
+   * differently. A run that started a second later must probe as far.
+   */
+  @Test
+  void virtualClockProbingIgnoresTheTimeTheModelTookToRead()
+      throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("sat.fzn");
+    Files.writeString(fzn, randomMaxSat(60, 150, 5), StandardCharsets.UTF_8);
+    List<String> properties =
+        List.of(
+            "-Djacop.virtualClock=true",
+            "-Djacop.lcg.workPerMs=100",
+            "-Djacop.lcg.probe.only=true");
+    Pattern probes = Pattern.compile("%%%mzn-stat: lcgProbeProbes=(\\d+)");
+    List<String> counts = new ArrayList<>();
+    for (String earlier : List.of("0", "1000")) {
+      String out =
+          runInJvm(
+              properties,
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "-t",
+                  "2000",
+                  "--free-config",
+                  "maxsat=0",
+                  fzn.toString()));
+      Matcher m = probes.matcher(out);
+      assertTrue(m.find(), out);
+      counts.add(m.group());
+    }
+    assertEquals(counts.get(0), counts.get(1));
+  }
+
+  // clauses of three literals over n Boolean variables, minimising how many are true
+  private static String randomMaxSat(int n, int clauses, long seed) {
+    java.util.Random r = new java.util.Random(seed);
+    StringBuilder vars = new StringBuilder();
+    StringBuilder cons = new StringBuilder();
+    StringBuilder ones = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      vars.append("var bool: x").append(i).append(" :: output_var;\n");
+      ones.append(i == 0 ? "" : ",").append('1');
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+    }
+    for (int k = 0; k < clauses; k++) {
+      List<String> pos = new ArrayList<>();
+      List<String> neg = new ArrayList<>();
+      Set<Integer> picked = new java.util.TreeSet<>();
+      while (picked.size() < 3) {
+        picked.add(r.nextInt(n));
+      }
+      for (int v : picked) {
+        (r.nextBoolean() ? pos : neg).add("x" + v);
+      }
+      cons.append(
+          "constraint bool_clause([%s],[%s]);\n"
+              .formatted(String.join(",", pos), String.join(",", neg)));
+    }
+    vars.append("var 0..").append(n).append(": cost :: output_var;\n");
+    cons.append(
+        "constraint bool_lin_eq([%s],[%s],cost);\nsolve minimize cost;\n".formatted(ones, xs));
+    return vars.toString() + cons;
+  }
+
+  /**
+   * Runs a model as Fz2jacop does, in a JVM of its own, as if reading it had taken longer: the
+   * first argument is the milliseconds by which the run started earlier, the others are the options
+   * and the model.
+   */
+  static final class LateStart {
+    private LateStart() {}
+
+    public static void main(String[] args) throws IOException, ParseException {
+      org.jacop.core.Store.setSeed(0);
+      String[] rest = java.util.Arrays.copyOfRange(args, 1, args.length);
+      Options opt = new Options(rest);
+      opt.startedEarlier(Long.parseLong(args[0]));
+      try (java.io.InputStream in = Files.newInputStream(Path.of(rest[rest.length - 1]))) {
+        Parser parser = new Parser(in);
+        parser.setOptions(opt);
+        parser.model();
+      }
+      System.out.flush();
+      Runtime.getRuntime().halt(0);
+    }
   }
 }
