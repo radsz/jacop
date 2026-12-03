@@ -760,7 +760,7 @@ public abstract class AbstractAleqB extends PrimitiveConstraint implements Expla
       }
       return new IntervalDomain();
     }
-    return lub.intersect(IntDomain.MIN_INT, glb.max());
+    return lub.intersect(lub.min(), glb.max());
   }
 
   /**

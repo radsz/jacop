@@ -12591,4 +12591,23 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("s = {};"), out[0] + out[1]);
     assertEquals(1, out[0].split("----------", -1).length - 1, out[0] + out[1]);
   }
+
+  /**
+   * The lexicographically smallest value of a set was cut at JaCoP's smallest integer, so the
+   * constant {-600000000, 5} looked like {5}, and set_le_reif claimed {0} before it.
+   */
+  @Test
+  void setLeReifComparesElementsBelowJacopsRange() throws IOException {
+    String model =
+        """
+        var bool: r :: output_var;
+        var set of 0..1: s :: output_var;
+        constraint set_le_reif(s, {-600000000, 5}, r);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertEquals(4, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+    assertEquals(1, out[0].split("r = true;", -1).length - 1, out[0] + out[1]);
+    assertTrue(out[0].contains("r = true;\ns = {};"), out[0] + out[1]);
+  }
 }
