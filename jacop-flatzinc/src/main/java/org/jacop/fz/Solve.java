@@ -606,12 +606,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (satisfy && (opt.getAll() || opt.getNumberSolutions() > 1)) {
       return;
     }
-    // JaSAT solves the compiled CNF, which the symmetry breaking constraints of the store would not
-    // break: the symmetries are searched for all the same, and a model with symmetries to break
-    // goes to lazy clause generation with them instead (XCSP 2026 ColoredGrid-09: UNSAT in 6 s with
-    // its value precedence, no answer in 600 s from JaSAT on the CNF)
+    // JaSAT solves the compiled CNF, which gets the clauses of the symmetry breaking constraints
+    // posted in the store (XCSP 2026 ColoredGrid-09: UNSAT in 6 s with its value precedence, no
+    // answer in 600 s without it); a model with a constraint the CNF cannot take goes to lazy
+    // clause generation with the constraints
     boolean clausal = dictionary.clausalModel != null;
-    if (clausal && !ClausalCompiler.symmetryToLcg()) {
+    if (clausal && !ClausalCompiler.symmetryClauses()) {
       return;
     }
     if (dictionary.onRestart != null) {
@@ -678,6 +678,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     symmetry = new SymmetryBreaking(store, dictionary);
     SymmetryBreaking.Outcome o =
         symmetry
+            .clausal(dictionary.clausalModel)
             .keepLargest(largestFirst(item))
             .branchesOnSets(branchesOnSets(item))
             .freeSearch(opt.freeSearch())
@@ -688,15 +689,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
                 order,
                 budget * 1_000_000L);
     long time = timer.getCpuTime() - start;
-    if (clausal
-        && (o.constraints() > 0
-            || o.precedences() > 0
-            || o.orbitopes() > 0
-            || o.cuts() > 0
-            || symmetry.swaps() > 0)) {
+    if (clausal && !symmetry.clausalComplete()) {
       dictionary.clausalModel = null;
       if (opt.debug()) {
-        FzConsole.println("% clausal model left out: symmetry breaking constraints posted");
+        FzConsole.println("% clausal model left out: symmetry breaking it does not encode");
       }
     }
     if (!store.consistency()) {

@@ -82,9 +82,9 @@ import org.jacop.fz.SimpleNode;
  * generation), and the CNF has at most {@code org.jacop.fz.clausal.maxClauses} clauses (default
  * 2,000,000: CarSequencing, Primes and the large Crosswords are faster with lazy clause
  * generation). {@code org.jacop.fz.clausal.direct=false} gives every variable order literals. The
- * system property {@code org.jacop.fz.clausal=false} turns the compilation off. A model whose
- * symmetries the front end breaks with constraints is solved by lazy clause generation with them
- * instead of as a CNF ({@code org.jacop.fz.clausal.symmetryToLcg}, on by default).
+ * system property {@code org.jacop.fz.clausal=false} turns the compilation off. The symmetry
+ * breaking constraints the front end posts add their clauses to the CNF ({@link ClausalModel},
+ * property {@code org.jacop.fz.clausal.symmetry}).
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -208,15 +208,16 @@ public final class ClausalCompiler {
   }
 
   /**
-   * Returns whether a model whose symmetries the front end breaks with constraints (lex-leaders,
-   * value precedences, Schreier-Sims cuts, value swaps) is left to lazy clause generation with them
-   * instead of being solved as a CNF without them, the property {@code
-   * org.jacop.fz.clausal.symmetryToLcg}.
+   * Returns whether the symmetries of a compiled model are broken as in the store, with the clauses
+   * of the lex-leader constraints, value precedences and Schreier-Sims cuts added to the CNF (a
+   * model with a symmetry breaking constraint the CNF does not encode is then left to lazy clause
+   * generation), the property {@code org.jacop.fz.clausal.symmetry}; false solves the CNF without
+   * symmetry breaking, as before.
    *
    * @return true unless the property is false
    */
-  public static boolean symmetryToLcg() {
-    return Boolean.parseBoolean(System.getProperty("org.jacop.fz.clausal.symmetryToLcg", "true"));
+  public static boolean symmetryClauses() {
+    return Boolean.parseBoolean(System.getProperty("org.jacop.fz.clausal.symmetry", "true"));
   }
 
   /**
