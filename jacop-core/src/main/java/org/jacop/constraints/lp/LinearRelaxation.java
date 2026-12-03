@@ -1597,7 +1597,7 @@ public class LinearRelaxation extends Constraint
     // for an objective only, whose bound they raise: on satisfaction models (rubik) the longer
     // rows only make each call dearer
     if (PAIR_CLIQUES && objective != null) {
-      PairCliques merged = PairCliques.merge(localForms, relaxed);
+      PairCliques merged = PairCliques.merge(localForms, relaxed, ROW_CONFLICTS);
       localForms = merged.rows;
       relaxed = merged.further;
       pairCliques = merged.cliques;
@@ -2623,6 +2623,11 @@ public class LinearRelaxation extends Constraint
   // the conflicts of pairs of 0/1 literals merged into clique rows
   private static final boolean PAIR_CLIQUES =
       !FALSE.equals(System.getProperty("org.jacop.lp.pairCliques"));
+
+  // the conflicts that longer rows over 0/1 variables state join the pair cliques, and those no
+  // clique covers become pair rows (PairCliques); -Dorg.jacop.lp.rowConflicts=false leaves them out
+  private static final boolean ROW_CONFLICTS =
+      !FALSE.equals(System.getProperty("org.jacop.lp.rowConflicts"));
 
   // satisfaction models: a relaxation of the value encodings solved once at the root, to refute
   // the model (refutation)

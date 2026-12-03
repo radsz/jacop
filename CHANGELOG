@@ -9890,7 +9890,23 @@ Version 5.0 (unreleased)
    1,667 -> 321 s, 12 -> 14 decided in both (army13, 5_6_26 UNSAT in 75 s,
    compression64_9 UNSAT 342-411 -> 111-115 s).
 
-546. Free search keeps the value literals b <-> x = c and b <-> x != c
+546. The LP pair cliques (entry 145) also take the conflicts of longer
+   rows over 0/1 variables: two literals of a row conflict when their
+   weights together exceed what the rest of the row leaves (A. Atamturk,
+   G. L. Nemhauser, M. W. P. Savelsbergh, "Conflict graphs in solving
+   integer programming problems", EJOR 121, 2000; S. Brito, H. Santos,
+   "Preprocessing and cutting planes with conflict graphs", C&OR 128,
+   2021). With an indicator, x1 + ... + x5 <= 5 z and a + b + 3 c + 3 d
+   + 3 e <= 5 give the clique row c + d + e <= z, which neither row
+   states. Cliques are grown from these conflicts in a second pass, so
+   the cliques of pairwise rows stay as they were. neos1 (Pseudo-Boolean
+   Competition 2016): root bound 5.6 -> 18, optimum 19 proved in 12-13 s
+   instead of 95-130 s. It changes the LP of 56 of the 240 wide-set
+   instances; 240 s on those: total -f 0.929, default 1.008; 600 s on
+   the 12 hardest: -f 1.002, default 0.987, same solved.
+   Off: -Dorg.jacop.lp.rowConflicts=false.
+
+547. Free search keeps the value literals b <-> x = c and b <-> x != c
    (int_eq_reif, int_ne_reif with a constant) with the variables it
    branches on first, though defines_var names them: branching on b
    splits the domain of x. Since entry 366 they came after the other
@@ -9905,7 +9921,7 @@ Version 5.0 (unreleased)
    with total time 5,129 -> 5,108 s. -Dorg.jacop.fz.valueLiteralsFirst=false
    leaves them last.
 
-547. Float propagation that converges slowly now stops. Rows on one line
+548. Float propagation that converges slowly now stops. Rows on one line
    with opposite directions, one of them strict (for example
    y0 + 0.5 y1 >= 6.5 with y0 + 0.5 y1 < 6.5, or x < y with y <= x),
    moved their bounds by a few ulps per pass and needed about one pass
@@ -9923,7 +9939,7 @@ Version 5.0 (unreleased)
    equality holds; some models that got such a wrong answer quickly now
    end UNKNOWN at their time limit instead.
 
-548. Lazy clause generation: an improving solution counts as a conflict
+549. Lazy clause generation: an improving solution counts as a conflict
    of a run of branch and bound and of a neighbourhood run when
    minimising, which ended only on their conflicts. An objective that
    improves by 1 per solution without a conflict never ended without a
@@ -9932,7 +9948,7 @@ Version 5.0 (unreleased)
    -t. wide-quick, 240 s, virtual clock: the same results on all 62
    instances, -f and default.
 
-549. -a and -n N of a satisfaction model: lazy clause generation gives the
+550. -a and -n N of a satisfaction model: lazy clause generation gives the
    enumeration to search without learning once it printed 1,000
    solutions with fewer conflicts than solutions
    (org.jacop.fz.lcgEnumCp, 0 turns it off; lcgEnumCpConflicts). Each
