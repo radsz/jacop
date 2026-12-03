@@ -255,6 +255,8 @@ public final class LcgSolver implements ExternalPropagator {
   private int[] propagated = new int[16]; // per DIMACS variable pushed as an atom: its entry
   private int[] solution;
   private Runnable onSolution;
+  // run after a solution of the enumeration is blocked (see onBlocked)
+  private Runnable onBlocked;
   // the variables whose values each solution of a satisfaction search excludes, so that the search
   // goes on to the next solution (see setEnumeration); null: the search stops at the first one
   private int[] enumerated;
@@ -5067,6 +5069,12 @@ public final class LcgSolver implements ExternalPropagator {
    * assumption impossible, the lower bound goes up by a clause; when it finds a solution, the
    * solution is optimal. The budget of conflicts grows by half at each round.
    */
+  // the improving solutions after which a run of minimizeWithLowerBoundSearch stops, and whether
+  // it stopped so
+  private long runSolutionLimit = Long.MAX_VALUE;
+
+  private boolean solutionStopped;
+
   private int minimizeWithLowerBoundSearch() {
     long budget = lowerBoundBudget;
     double share = lowerBoundShare;
@@ -5080,10 +5088,20 @@ public final class LcgSolver implements ExternalPropagator {
       long limit = sat.conflicts + budget;
       sat.setConflictLimit(limit);
       long start = sat.now();
-      int result = branchAndBound();
-      if (result != CdclSolver.UNKNOWN || sat.conflicts < limit) {
+      // an improving solution counts as a conflict of the run: a run whose solutions each improve
+      // the best by 1 without a conflict otherwise never ends without a time limit
+      runSolutionLimit = solutions + budget;
+      solutionStopped = false;
+      int result;
+      try {
+        result = branchAndBound();
+      } finally {
+        runSolutionLimit = Long.MAX_VALUE;
+      }
+      if (result != CdclSolver.UNKNOWN || sat.conflicts < limit && !solutionStopped) {
         return result; // done, or stopped by the deadline
       }
+      solutionStopped = false;
       if (lns != null && best != null && lnsStalled()) {
         lnsStallSkips++;
       } else if (lns != null && best != null) {
@@ -5330,7 +5348,15 @@ public final class LcgSolver implements ExternalPropagator {
       long limit = sat.conflicts + lnsConflicts;
       sat.setConflictLimit(limit);
       lnsRuns++;
-      int result = solve(Arrays.copyOf(assumed, n));
+      // as in a run of branch and bound, an improving solution counts as a conflict
+      runSolutionLimit = solutions + lnsConflicts;
+      solutionStopped = false;
+      int result;
+      try {
+        result = solve(Arrays.copyOf(assumed, n));
+      } finally {
+        runSolutionLimit = Long.MAX_VALUE;
+      }
       boolean improved = best[objective] < before;
       if (improved) {
         lnsImproved++;
@@ -5339,7 +5365,7 @@ public final class LcgSolver implements ExternalPropagator {
           || (result == CdclSolver.UNSAT && sat.failedAssumptions().length == 0)) {
         return result;
       }
-      if (result == CdclSolver.UNKNOWN && sat.conflicts < limit) {
+      if (result == CdclSolver.UNKNOWN && sat.conflicts < limit && !solutionStopped) {
         // stopped by the deadline, a stop request or the work limit of the phase, not by its own
         // conflicts: the size of the neighbourhood was not too large, and the runs end. On
         // MaximumAgreementForest2-exact12 (XCSP 2026) the slow-LCG hand-over stopped LCG in its
@@ -7358,6 +7384,16 @@ public final class LcgSolver implements ExternalPropagator {
   }
 
   /**
+   * Sets an action run after each solution of an enumeration ({@link #setEnumeration}) is printed
+   * and blocked, while the store's domains are still fixed to it; it may stop the search.
+   *
+   * @param action the action, or null for none
+   */
+  public void onBlocked(Runnable action) {
+    onBlocked = action;
+  }
+
+  /**
    * Makes {@link #solve} enumerate the solutions that differ on the given variables, as the search
    * for all solutions of a satisfaction model does: after each solution, given to the action of
    * {@link #onSolution}, the solver adds the clause that one of the variables takes another value
@@ -7953,7 +7989,7 @@ public final class LcgSolver implements ExternalPropagator {
           on = true;
           toDecisions = true;
         }
-        case "false" -> {
+        case FALSE -> {
           on = false;
           toDecisions = false;
         }
@@ -10099,6 +10135,9 @@ public final class LcgSolver implements ExternalPropagator {
       // the literals first, so that the linking clauses of a new [x = v] come before the clause
       blockedSolutions++;
       structural.add(blockingClause());
+      if (onBlocked != null) {
+        onBlocked.run();
+      }
       return false;
     }
     if (objective < 0) {
@@ -10115,6 +10154,10 @@ public final class LcgSolver implements ExternalPropagator {
       solutions++;
       if (lns != null) {
         lns.solution();
+      }
+      if (solutions >= runSolutionLimit && !coreMode) {
+        solutionStopped = true;
+        sat.interrupt();
       }
     }
     if (coreMode) {

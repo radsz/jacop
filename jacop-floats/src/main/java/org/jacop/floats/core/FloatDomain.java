@@ -161,6 +161,33 @@ public abstract class FloatDomain extends Domain {
   }
 
   /**
+   * The narrowings of one variable within one call of {@link org.jacop.core.Store#consistency()}
+   * after which the linear rows and the strict orders of floats skip those that remove less than a
+   * thousandth of its width ({@link FloatVar#stalledNarrowing(double, double)}). Set by system
+   * property {@code org.jacop.floats.stallLimit}.
+   */
+  static int stallLimit = Integer.getInteger("org.jacop.floats.stallLimit", 1000);
+
+  /**
+   * It returns the narrowings of a variable within one propagation after which small ones are
+   * skipped.
+   *
+   * @return the number of narrowings.
+   */
+  public static int stallLimit() {
+    return stallLimit;
+  }
+
+  /**
+   * It sets the narrowings of a variable within one propagation after which small ones are skipped.
+   *
+   * @param limit the number of narrowings, Integer.MAX_VALUE to apply every narrowing
+   */
+  public static void setStallLimit(int limit) {
+    stallLimit = limit;
+  }
+
+  /**
    * It specifies the previous domain which was used by this domain. The old domain is stored here
    * and can be easily restored if necessary.
    */

@@ -435,6 +435,13 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
    */
   private void checkStrictRelationWhenGround(byte rel) {
 
+    // the equality holds on a sum within the precision of sum (satisfied() of == and notSatisfied()
+    // of !=), so the disequality fails there: under a reification rewritten to the disequality it
+    // was not asked again and a box on which == holds was accepted with the reification false
+    if (rel == NE && entailed(EQ)) {
+      throw Store.failException;
+    }
+
     if (rel != LT && rel != GT && rel != NE) {
       return;
     }

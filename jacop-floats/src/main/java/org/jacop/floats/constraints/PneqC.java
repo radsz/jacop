@@ -74,6 +74,10 @@ public class PneqC extends AbstractPcompC implements Copyable<PneqC> {
   @Override
   public void consistency(Store store) {
 
+    // a singleton within the precision of c equals c (notSatisfied), so the disequality fails
+    if (p.singleton(c)) {
+      throw Store.failException;
+    }
     p.domain.inComplement(store.level, p, c);
   }
 

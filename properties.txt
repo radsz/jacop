@@ -190,6 +190,10 @@ Constraints (core):
 - org.jacop.floats.minReduction: the smallest relative reduction of a
   float domain that is applied; smaller narrowings are skipped, 0
   applies every one; default 0.
+- org.jacop.floats.stallLimit: the narrowings of a float variable within
+  one propagation after which the linear rows and strict orders of floats
+  skip those removing less than a thousandth of its width (against slow
+  convergence); default 1000.
 - org.jacop.search.free.domWdegScan: free search dom/wdeg scans all
   variables at each decision instead of selecting incrementally (both
   give the same variable); default false.

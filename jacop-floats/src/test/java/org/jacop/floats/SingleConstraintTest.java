@@ -47,6 +47,7 @@ import org.jacop.constraints.Constraint;
 import org.jacop.constraints.IfThen;
 import org.jacop.constraints.Implies;
 import org.jacop.constraints.Not;
+import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.constraints.Reified;
 import org.jacop.constraints.XeqC;
 import org.jacop.core.FailException;
@@ -76,6 +77,7 @@ import org.jacop.floats.constraints.PltQ;
 import org.jacop.floats.constraints.PlteqQ;
 import org.jacop.floats.constraints.PmulCeqR;
 import org.jacop.floats.constraints.PmulQeqR;
+import org.jacop.floats.constraints.PneqC;
 import org.jacop.floats.constraints.PneqQ;
 import org.jacop.floats.constraints.PplusCeqR;
 import org.jacop.floats.constraints.PplusQeqR;
@@ -1156,5 +1158,84 @@ class SingleConstraintTest {
     } finally {
       FloatDomain.setPrecision(precision);
     }
+  }
+
+  /**
+   * A float variable narrower than the precision is a singleton, but propagation can still narrow
+   * it; a constraint imposed during search on such variables was not attached to them and never ran
+   * again. Under a reification fixed to false and rewritten to the negated row, q5 of the float
+   * fuzz printed rb = false on a box where the row held everywhere.
+   */
+  @Test
+  void constraintImposedOnFloatsWithinPrecisionRunsWhenTheyNarrow() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 5e-12);
+    FloatVar y = new FloatVar(store, "y", 0, 5e-12);
+    assertThat(x.singleton()).isTrue();
+    store.setLevel(1);
+    store.impose(new PlteqQ(x, y));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(2);
+    y.domain.inMax(2, y, 1e-12);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isLessThanOrEqualTo(1e-12);
+  }
+
+  /**
+   * A disequality of floats within the precision of each other fails, as its notSatisfied() and the
+   * satisfied() of the equality say: under a reification of float_lin_eq rewritten to the negated
+   * row once rb = false, the row only removed exact points and the search accepted a box on which
+   * the equality holds with rb = false.
+   */
+  @Test
+  void floatDisequalitiesWithinPrecisionFail() {
+    List<BiFunction<FloatVar, FloatVar, Constraint>> cases =
+        List.of(
+            (x, y) -> new LinearFloat(new FloatVar[] {x, y}, new double[] {1, -1}, "!=", 0),
+            PneqQ::new,
+            (x, y) -> new PneqC(x, 1.0),
+            (x, y) -> new Not(new PeqC(x, 1.0)),
+            (x, y) ->
+                new Not(new LinearFloat(new FloatVar[] {x, y}, new double[] {1, -1}, "==", 0)));
+    for (BiFunction<FloatVar, FloatVar, Constraint> make : cases) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 1 - 1e-12, 1 + 1e-12);
+      FloatVar y = new FloatVar(store, "y", 1 - 1e-12, 1 + 1e-12);
+      Constraint c = make.apply(x, y);
+      assertThat(((PrimitiveConstraint) c).notSatisfied()).as(c.toString()).isTrue();
+      store.impose(c);
+      assertThat(store.consistency()).as(c.toString()).isFalse();
+    }
+  }
+
+  /**
+   * Rows on one line with opposite directions, one strict, have no common point, but bounds
+   * propagation moved the bounds by a few ulps per pass and needed about one pass per float of the
+   * width: y0 + 0.5 y1 >= 6.5 with y0 + 0.5 y1 < 6.5 ran for 10^7 propagations without an end after
+   * the first split, and so did x < y with y <= x. Propagation now stops the small steps.
+   */
+  @Test
+  void slowlyConvergingFloatRowsReachAFixpoint() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          Store store = new Store();
+          FloatVar y0 = new FloatVar(store, "y0", -2.5, 1.75);
+          FloatVar y1 = new FloatVar(store, "y1", -100, 100);
+          FloatVar[] ys = {y0, y1};
+          store.impose(new LinearFloat(ys, new double[] {-1, -0.5}, "<=", -6.5));
+          store.impose(new LinearFloat(ys, new double[] {1, 0.5}, "<", 6.5));
+          assertThat(store.consistency()).isTrue();
+          store.setLevel(1);
+          store.impose(new PgtC(y0, (y0.min() + y0.max()) / 2));
+          store.consistency();
+
+          store = new Store();
+          FloatVar x = new FloatVar(store, "x", 0, 1);
+          FloatVar y = new FloatVar(store, "y", 0, 1);
+          store.impose(new PltQ(x, y));
+          store.impose(new PlteqQ(y, x));
+          store.consistency();
+        });
   }
 }

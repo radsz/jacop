@@ -98,7 +98,9 @@ public abstract class AbstractPeqQ extends PrimitiveConstraint {
    */
   protected void complementConsistency(Store store) {
 
-    if (p == q) {
+    // p and q within the precision of each other are equal (satisfiedWhenEqual), so the
+    // disequality fails, as its reification does
+    if (p == q || satisfiedWhenEqual()) {
       throw Store.failException;
     }
 
