@@ -12955,4 +12955,49 @@ class FlatzincFrontEndTest {
     assertTrue(out.matches("(?s).*\\ny = [123];.*"), out);
     assertTrue(out.matches("(?s).*\\ns = (\\{\\}|1|2|1\\.\\.2);.*"), out);
   }
+
+  /**
+   * A parallel portfolio reads the model once before its threads start; an out of memory error
+   * there was not caught, and the run ended with a stack trace, no answer and exit status 1, where
+   * one thread prints the out of memory message and UNKNOWN.
+   */
+  @Test
+  void aPortfolioOutOfMemoryWhileReadingTheModelAnswersUnknown()
+      throws IOException, InterruptedException {
+    StringBuilder model = new StringBuilder();
+    int n = 10000;
+    for (int i = 0; i < n; i++) {
+      model.append("var 0..1000: x").append(i).append(i == 0 ? " :: output_var;\n" : ";\n");
+    }
+    for (int i = 0; i + 1 < n; i++) {
+      model.append("constraint int_le(x").append(i).append(",x").append(i + 1).append(");\n");
+    }
+    model.append("solve satisfy;\n");
+    Path fzn = tmp.resolve("portfolio-oom.fzn");
+    Files.writeString(fzn, model);
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+            java.toString(),
+            "-Xmx12m",
+            "-XX:+UseSerialGC",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.Fz2jacop",
+            "-p",
+            "2",
+            fzn.toString());
+    pb.redirectErrorStream(true);
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
+    assertTrue(out.contains("%% Out of memory error"), out);
+    assertTrue(out.contains("=====UNKNOWN=====\n"), out);
+    assertFalse(out.contains("Exception in thread"), out);
+    assertEquals(0, p.exitValue(), out);
+  }
 }
