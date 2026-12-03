@@ -12645,4 +12645,22 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("s = {};") && out[0].contains("s = 5..5;"), out[0] + out[1]);
     assertEquals(2, out[0].split("----------", -1).length - 1, out[0] + out[1]);
   }
+
+  /**
+   * Under LCG, the explanation of the reified set_superset read every element of the constant
+   * -1100000000..-268435455 at each conflict, and listing the eight solutions took half a minute.
+   */
+  @Test
+  void lcgExplainsAReifiedRelationOnAWideConstantSetQuickly() throws IOException {
+    String model =
+        """
+        var set of {-536870909, 268435455, 536870908}: s0 :: output_var;
+        var set of {536870908}: s1 :: output_var;
+        constraint set_superset_reif(-1100000000..-268435455, s1, false);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "--lcg", "on", "-t", "5000");
+    assertTrue(out[0].contains("=========="), out[0] + out[1]);
+    assertEquals(8, out[0].split("----------", -1).length - 1, out[0] + out[1]);
+  }
 }
