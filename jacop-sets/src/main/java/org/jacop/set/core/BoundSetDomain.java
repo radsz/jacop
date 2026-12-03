@@ -1127,6 +1127,11 @@ public class BoundSetDomain extends SetDomain {
   @Override
   public void inCardinality(int level, SetVar v, int min, int max) {
 
+    // an empty range: IntDomain.intersect(min, max) would build the invalid interval min..max
+    if (min > max) {
+      throw Store.failException;
+    }
+
     if (min <= cardDomain.min() && cardDomain.max() <= max) {
       return;
     }
