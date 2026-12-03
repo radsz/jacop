@@ -237,7 +237,14 @@ public abstract class AbstractExtensionalVa extends Constraint
     }
   }
 
-  private boolean pruneUnsupportedForVariable(Store store, int varPosition) {
+  /**
+   * Removes the values of one variable that have no support.
+   *
+   * @param store the constraint store
+   * @param varPosition position of the variable
+   * @return whether a value was removed
+   */
+  protected boolean pruneUnsupportedForVariable(Store store, int varPosition) {
     boolean pruned = false;
     for (ValueEnumeration enumer = list[varPosition].domain.valueEnumeration();
         enumer.hasMoreElements(); ) {

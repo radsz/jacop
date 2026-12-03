@@ -15412,4 +15412,36 @@ class SingleConstraintTest extends TestHelper {
     store.setLevel(store.level - 1);
     return values;
   }
+
+  /**
+   * ExtensionalConflictVa sought a support for every value of every variable at each execution,
+   * which took about 20 s on two variables of a billion values each; a value that no forbidden
+   * tuple holds is supported by any tuple of the other domains.
+   */
+  @Test
+  void extensionalConflictOnWideDomainsChecksOnlyForbiddenValues() {
+    int limit = 536870909;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -limit, limit);
+    IntVar y = new IntVar(store, "y", -limit, limit);
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          store.impose(
+              new ExtensionalConflictVa(new IntVar[] {x, y}, new int[][] {{0, 0}, {1, 2}}));
+          assertThat(store.consistency()).isTrue();
+          store.setLevel(1);
+          x.domain.in(1, x, 0, 0);
+          assertThat(store.consistency()).isTrue();
+          assertThat(y.domain.contains(0)).isFalse();
+          assertThat(y.getSize()).isEqualTo(2 * limit);
+          store.removeLevel(1);
+          store.setLevel(0);
+          store.setLevel(1);
+          y.domain.in(1, y, 2, 2);
+          assertThat(store.consistency()).isTrue();
+          assertThat(x.domain.contains(1)).isFalse();
+          assertThat(x.getSize()).isEqualTo(2 * limit);
+        });
+  }
 }
