@@ -627,16 +627,6 @@ final class SymmetryBreaking implements ParserTreeConstants {
   }
 
   /**
-   * Keeps the lexicographically largest solution of each orbit of the variable symmetries, for a
-   * search that tries the largest values first; with the smallest one kept, such a search would
-   * first meet the solutions the lex-leader constraints remove. Value precedence keeps the values
-   * in order of first use, which goes with the smallest solution only, so the variable symmetries
-   * are then broken towards the smallest one all the same.
-   *
-   * @param largest true for the largest solution.
-   * @return this.
-   */
-  /**
    * Sets the CNF of the model, which then gets the clauses of the symmetry breaking constraints
    * posted, so that JaSAT solving it breaks the same symmetries.
    *
@@ -652,8 +642,8 @@ final class SymmetryBreaking implements ParserTreeConstants {
   }
 
   /**
-   * Returns whether the CNF given by {@link #clausal(ClausalModel)} got the clauses of every
-   * constraint posted.
+   * Returns whether the CNF given by {@link #clausal(ClausalModel, boolean)} got the clauses of
+   * every constraint posted.
    *
    * @return false when a constraint posted has no clauses in it
    */
@@ -665,6 +655,16 @@ final class SymmetryBreaking implements ParserTreeConstants {
     clausalIncomplete |= !encoded;
   }
 
+  /**
+   * Keeps the lexicographically largest solution of each orbit of the variable symmetries, for a
+   * search that tries the largest values first; with the smallest one kept, such a search would
+   * first meet the solutions the lex-leader constraints remove. Value precedence keeps the values
+   * in order of first use, which goes with the smallest solution only, so the variable symmetries
+   * are then broken towards the smallest one all the same.
+   *
+   * @param largest true for the largest solution.
+   * @return this.
+   */
   SymmetryBreaking keepLargest(boolean largest) {
     this.largest = largest;
     return this;
