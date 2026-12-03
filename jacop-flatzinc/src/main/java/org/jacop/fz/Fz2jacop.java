@@ -57,6 +57,14 @@ public class Fz2jacop {
   // it halts the JVM)
   private boolean watchdog;
 
+  // memory a run gives back when it runs out of memory, so that it can still print its answer: the
+  // model and the search state stay reachable, and printing the answer allocates (on
+  // debruijn_binary 04_08 with -f, linking the lambda of the handler threw a second, uncaught
+  // OutOfMemoryError)
+  private static final int MEMORY_RESERVE = 8 << 20;
+
+  private byte[] memoryReserve;
+
   /**
    * Parses and solves the model like the command line does, without exiting the JVM.
    *
@@ -309,6 +317,7 @@ public class Fz2jacop {
 
   private int solve(Options opt, Parser parser, SimpleNode model, RunWhenShuttingDown t) {
     int status = 1;
+    memoryReserve = new byte[MEMORY_RESERVE];
     try {
       if (model == null) {
         parser.model();
@@ -340,8 +349,9 @@ public class Fz2jacop {
     } catch (ArrayIndexOutOfBoundsException e) {
       print(opt, () -> handleArrayIndexOutOfBoundsException(e));
     } catch (OutOfMemoryError _) {
-      // as a stack overflow: the run ended before it was complete, and the unwound search has
-      // left the memory its last allocation lacked
+      // as a stack overflow: the run ended before it was complete; the reserve gives the answer
+      // the memory to be printed
+      memoryReserve = null;
       print(
           opt,
           () ->
@@ -379,6 +389,7 @@ public class Fz2jacop {
       removeHook(t);
       print(opt, () -> printStatisticsTime(parser));
     }
+    memoryReserve = null;
     return status;
   }
 
