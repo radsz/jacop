@@ -340,6 +340,9 @@ public class Store {
   /** This flag is set to true when consistency function of the store encounters failure. */
   public boolean isLastConsistencyFailure;
 
+  /** The level at which the last propagation failed: only removing it clears the failure. */
+  private int lastFailureLevel;
+
   /**
    * The variables that have been watched by a constraint as a watched literal, in the order of
    * their first watch; the watching constraints are kept in each variable.
@@ -882,6 +885,7 @@ public class Store {
     recentlyFailedConstraint = currentConstraint;
     currentConstraint = null;
     isLastConsistencyFailure = true;
+    lastFailureLevel = level;
   }
 
   /**
@@ -1679,8 +1683,11 @@ public class Store {
       throw new IllegalStateException("Store is " + state + "; it cannot remove a level");
     }
 
-    // Remove level is called so we clear flag isLastConsistencyFailure.
-    isLastConsistencyFailure = false;
+    // Removing the level of the last failure, or one below it, clears the failure; removing a
+    // level above it does not: a search that set a level above a failed root fails again.
+    if (level <= lastFailureLevel) {
+      isLastConsistencyFailure = false;
+    }
 
     // the constraints imposed at this level go with it
     int kept = 0;

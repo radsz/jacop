@@ -15352,4 +15352,24 @@ class SingleConstraintTest extends TestHelper {
     assertThat(x.getSize()).isEqualTo(3);
     assertThat(load[0].max()).isEqualTo(0);
   }
+
+  @Test
+  void searchAfterSearchWithFailedRootFailsToo() {
+    // a search whose root propagation failed removed only the level it set above the root, and
+    // that cleared the store's failure: a second search on the store found no failing
+    // propagation left and reported x = 1, y = 1 as a solution of x != y
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 1, 1);
+    IntVar y = new IntVar(store, "y", 1, 1);
+    IntVar z = new IntVar(store, "z", 0, 2);
+    store.impose(new XneqY(x, y));
+    IntVar[] vars = {x, y, z};
+    for (int run = 0; run < 2; run++) {
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      assertThat(search.labeling(store, new InputOrderSelect<>(store, vars, new IndomainMin<>())))
+          .isFalse();
+      assertThat(store.level).isZero();
+    }
+  }
 }
