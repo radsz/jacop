@@ -12663,4 +12663,20 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("=========="), out[0] + out[1]);
     assertEquals(8, out[0].split("----------", -1).length - 1, out[0] + out[1]);
   }
+
+  /**
+   * jacop_sum_set gave every element of the upper bound of the set a weight, so the constant set
+   * -1100000000..5 ran out of memory; the sum is now taken over the weighted elements only.
+   */
+  @Test
+  void sumSetOverAWideConstantSetSumsTheWeightedElements() throws IOException {
+    String model =
+        """
+        var 0..10: t :: output_var;
+        constraint jacop_sum_set([2, 5, 7], [3, 4, 1], -1100000000..5, t);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-a", "-t", "10000");
+    assertTrue(out[0].contains("t = 7;\n----------\n=========="), out[0] + out[1]);
+  }
 }

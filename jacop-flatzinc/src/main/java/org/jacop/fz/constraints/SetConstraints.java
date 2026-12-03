@@ -93,6 +93,9 @@ class SetConstraints implements ParserTreeConstants {
     }
   }
 
+  /** The most elements of the lub for which jacop_sum_set gives every element a weight. */
+  static final int SUM_SET_ELEMENTS = 1 << 20;
+
   /**
    * Posts sum_set: total is the sum of weights[j] over the j with values[j] in selected. The
    * weights are non-negative. SumWeightedSet takes one weight per element of the upper bound of
@@ -107,6 +110,24 @@ class SetConstraints implements ParserTreeConstants {
     Map<Integer, Integer> weightOf = new HashMap<>();
     for (int j = 0; j < values.length; j++) {
       weightOf.merge(values[j], weights[j], Math::addExact);
+    }
+    if (selected.domain.lub().getSize() > SUM_SET_ELEMENTS) {
+      // the elements without a weight add nothing, and a constant set may hold a billion of them:
+      // the sum is taken over the elements of selected that have a weight
+      IntDomain weighted = new IntervalDomain();
+      for (int v : values) {
+        weighted.unionAdapt(v, v);
+      }
+      SetVar part =
+          new SetVar(
+              store,
+              new BoundSetDomain(
+                  selected.domain.glb().intersect(weighted),
+                  selected.domain.lub().intersect(weighted)));
+      support.pose(
+          new AintersectBeqC(
+              selected, new SetVar(store, new BoundSetDomain(weighted, weighted)), part));
+      selected = part;
     }
     int[] lub = selected.domain.lub().toIntArray();
     int[] lubWeights = new int[lub.length];
