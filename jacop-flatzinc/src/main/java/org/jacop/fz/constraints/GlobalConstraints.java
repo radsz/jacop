@@ -49,7 +49,6 @@ import org.jacop.constraints.AllEqual;
 import org.jacop.constraints.Alldiff;
 import org.jacop.constraints.AlldifferentExcept;
 import org.jacop.constraints.AlldifferentExceptZero;
-import org.jacop.constraints.Alldistinct;
 import org.jacop.constraints.Alternative;
 import org.jacop.constraints.Among;
 import org.jacop.constraints.AmongVar;
@@ -879,7 +878,9 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar cost = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(4));
     int offset = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(5));
     checkForDuplicateVariables(next);
-    support.pose(new Alldistinct(next));
+    // posted with the other all different constraints, which over wide domains take Alldiff: an
+    // Alldistinct over a declared var int keeps arrays of 2^30 values and ran out of memory
+    support.parameterListForAlldistincts.add(next);
     // tour, tourCost and cost may share variables (or equal constants) with each other and with
     // next; WeightedSubcircuits needs distinct variables, so repeated ones become equal copies
     Set<IntVar> seen = new HashSet<>(Arrays.asList(next));

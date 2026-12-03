@@ -13000,4 +13000,65 @@ class FlatzincFrontEndTest {
     assertFalse(out.contains("Exception in thread"), out);
     assertEquals(0, p.exitValue(), out);
   }
+
+  /**
+   * weighted_subcircuits posted an Alldistinct on the successors at once, over their declared
+   * domains: with var int successors it allocated arrays of 2^30 values and the run ended out of
+   * memory. The successors' all different is posted with the others, which take Alldiff over wide
+   * domains, and the model has the solutions it has with successors in 1..3.
+   */
+  @Test
+  void weightedSubcircuitsOverWideSuccessorsDoesNotRunOutOfMemory()
+      throws IOException, InterruptedException {
+    String model =
+        """
+        array [1..9] of int: d = [0,1,2,1,0,1,2,1,0];
+        var -536870909..536870909: n1 :: output_var;
+        var -536870909..536870909: n2 :: output_var;
+        var -536870909..536870909: n3 :: output_var;
+        var 0..1: t1 :: output_var;
+        var 0..1: t2 :: output_var;
+        var 0..1: t3 :: output_var;
+        var 0..100: tc :: output_var;
+        var 0..100: c :: output_var;
+        constraint jacop_weighted_subcircuits([n1,n2,n3],[t1,t2,t3],d,[tc],c,1);
+        solve satisfy;
+        """;
+    String expected = run(model.replace("-536870909..536870909", "1..3"), "-a")[0];
+    assertEquals(6, expected.split("----------", -1).length - 1, expected);
+    Path fzn = tmp.resolve("wide-weighted-subcircuits.fzn");
+    Files.writeString(fzn, model);
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+            java.toString(),
+            "-Xmx256m",
+            "-XX:+UseSerialGC",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.Fz2jacop",
+            "-a",
+            fzn.toString());
+    pb.redirectErrorStream(true);
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
+    assertFalse(out.contains("Out of memory"), out);
+    assertEquals(solutionSet(expected), solutionSet(out), out);
+    assertTrue(out.contains("==========\n"), out);
+  }
+
+  private static Set<String> solutionSet(String out) {
+    Set<String> solutions = new HashSet<>();
+    String[] blocks = out.replace("\r\n", "\n").split("----------\n", -1);
+    for (int i = 0; i < blocks.length - 1; i++) {
+      String b = blocks[i];
+      solutions.add(b.substring(b.indexOf("n1 = ")));
+    }
+    return solutions;
+  }
 }
