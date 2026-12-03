@@ -1470,4 +1470,17 @@ class SingleConstraintTest {
     assertThat(store.consistency()).isTrue();
     assertThat(a.domain.lub().eq(new IntervalDomain(1, 5).union(100, 200))).isTrue();
   }
+
+  /** BoundSetDomain.subtract(int) dropped the results of IntDomain.subtract and removed nothing. */
+  @Test
+  void boundSetDomainSubtractsAnElement() {
+    BoundSetDomain d = new BoundSetDomain(dom(1), new IntervalDomain(1, 5));
+    SetDomain glbElement = d.subtract(1);
+    SetDomain lubElement = d.subtract(4);
+    assertThat(glbElement.glb().isEmpty()).isTrue();
+    assertThat(glbElement.lub().eq(new IntervalDomain(2, 5))).isTrue();
+    assertThat(lubElement.glb().eq(dom(1))).isTrue();
+    assertThat(lubElement.lub().eq(dom(1, 2, 3, 5))).isTrue();
+    assertThat(d.lub().eq(new IntervalDomain(1, 5))).isTrue();
+  }
 }
