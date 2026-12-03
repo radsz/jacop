@@ -336,8 +336,9 @@ class FloatOperationConstraints implements ParserTreeConstants {
       support.pose(new PowPeqR(x, c, z));
       return;
     }
-    // x^-n = 1 / x^n, undefined for x = 0 (z * x^n = 1 has no solution with x^n = 0)
-    FloatVar xn = new FloatVar(store, -1e150, 1e150);
+    // x^-n = 1 / x^n, undefined for x = 0 (z * x^n = 1 has no solution with x^n = 0); x^n
+    // exceeds the 1e150 of the model's variables when z is small (x = 1e100, n = 2)
+    FloatVar xn = new FloatVar(store, -Double.MAX_VALUE, Double.MAX_VALUE);
     support.pose(new PowPeqR(x, -c, xn));
     support.pose(new PmulQeqR(z, xn, new FloatVar(store, 1.0, 1.0)));
   }

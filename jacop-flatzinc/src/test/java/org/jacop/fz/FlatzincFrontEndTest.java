@@ -13112,4 +13112,25 @@ class FlatzincFrontEndTest {
     assertEquals(6, out.split("----------", -1).length - 1, out);
     assertTrue(out.contains("==========\n"), out);
   }
+
+  /**
+   * float_pow with a negative constant exponent was posted as z * x^n = 1 with x^n bounded by
+   * 1e150, so 1e100^-2 = 1e-200 (x and z well inside the model's range) was reported UNSAT.
+   */
+  @Test
+  void floatPowerWithNegativeExponentKeepsAnIntermediatePowerBeyondTheFloatRange()
+      throws IOException {
+    String out =
+        run(
+            """
+            var 0.0..1.0e150: x :: output_var;
+            var 0.0..1.0e150: z :: output_var;
+            constraint float_eq(x, 1.0e100);
+            constraint float_pow(x, -2.0, z);
+            solve satisfy;
+            """)[
+            0];
+    assertTrue(out.contains("x = 1.0E100;"), out);
+    assertTrue(out.contains("----------"), out);
+  }
 }
