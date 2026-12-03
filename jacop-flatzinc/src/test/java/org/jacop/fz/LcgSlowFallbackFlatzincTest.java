@@ -1127,6 +1127,39 @@ class LcgSlowFallbackFlatzincTest {
     assertEquals(counts.get(0), counts.get(1));
   }
 
+  /**
+   * Under the virtual clock the search counts its work only and gets the whole time-out whenever it
+   * starts, but building the model and the steps at the root stopped at the time-out on the wall
+   * clock: on a loaded machine celar graph11 and work-task-variation at -t 10000 built for 10 to 14
+   * s and ended as time-outs without a search. The set-up has the time the watchdog waits, so a run
+   * that started after its time-out had passed must search as one that did not.
+   */
+  @Test
+  void virtualClockSetUpOutlastsTheTimeOut() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("late.fzn");
+    Files.writeString(fzn, randomMaxSat(60, 150, 5), StandardCharsets.UTF_8);
+    List<List<String>> counts = new ArrayList<>();
+    for (String earlier : List.of("0", "3000")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      assertTrue(out.contains("=========="), out);
+      counts.add(searchCounts(out));
+    }
+    assertEquals(counts.get(0), counts.get(1));
+  }
+
   // clauses of three literals over n Boolean variables, minimising how many are true
   private static String randomMaxSat(int n, int clauses, long seed) {
     java.util.Random r = new java.util.Random(seed);

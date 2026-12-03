@@ -207,16 +207,12 @@ public class Fz2jacop {
     return new Fz2jacop().solve(opt, InputStream.nullInputStream(), model);
   }
 
-  // how many times the time-out the watchdog waits under the virtual clock
-  private static final long VIRTUAL_CLOCK_WALL_FACTOR =
-      Long.getLong("jacop.virtualClock.wallFactor", 10);
-
   // when the watchdog fires, before its grace period: under the virtual clock the search stops on
   // its work, which can take longer than the time-out on the wall clock, and the watchdog only
   // catches a run that hangs
   private static long watchdogDelay(Options opt) {
     return CdclSolver.VIRTUAL_CLOCK
-        ? VIRTUAL_CLOCK_WALL_FACTOR * opt.getRemainingTimeOut()
+        ? Options.VIRTUAL_CLOCK_WALL_FACTOR * opt.getRemainingTimeOut()
         : opt.getRemainingTimeOut();
   }
 

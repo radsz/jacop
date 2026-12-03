@@ -961,14 +961,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   /**
    * The time-out of the run as given by {@link System#currentTimeMillis()}, for {@link
-   * Store#consistencyUntil(long)}.
+   * Store#consistencyUntil(long)}; under the virtual clock the end of the set-up ({@link
+   * Options#setUpDeadline()}).
    *
    * @return the deadline, or 0 when there is no time-out
    */
   private long timeOutDeadline() {
-    return options.getTimeOut() > 0
-        ? System.currentTimeMillis() + options.getRemainingTimeOut()
-        : 0;
+    return options.setUpDeadline();
   }
 
   /**
