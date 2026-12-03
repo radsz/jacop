@@ -1333,4 +1333,21 @@ class SingleConstraintTest {
     store.impose(new ExpPeqR(p, q));
     assertThat(store.consistency()).isFalse();
   }
+
+  /**
+   * A fixed variable of a float row moved into the constant when its product looked exact, but the
+   * fused multiply-add cannot see the error of a product in the subnormal range: 0.5 x + 1e-300 y
+   * <= 2 MIN_VALUE with x = 3 MIN_VALUE became 1e-300 y <= 0 and removed y = 1e-30, a solution.
+   */
+  @Test
+  void floatRowKeepsASubnormalProductOfAFixedVariable() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 3 * Double.MIN_VALUE, 3 * Double.MIN_VALUE);
+    FloatVar y = new FloatVar(store, "y", -1, 1);
+    store.impose(
+        new LinearFloat(
+            new FloatVar[] {x, y}, new double[] {0.5, 1e-300}, "<=", 2 * Double.MIN_VALUE));
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.max()).isGreaterThanOrEqualTo(1e-30);
+  }
 }

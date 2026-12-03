@@ -314,6 +314,11 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     if (!Double.isFinite(product) || Math.fma(value, weight, -product) != 0) {
       return false;
     }
+    // near the underflow range the error of the product rounds too, so the fused multiply-add can
+    // report an inexact product exact: 0.5 * 3 MIN_VALUE rounds to 2 MIN_VALUE with an error of 0
+    if (value != 0 && Math.abs(product) < 0x1.0p-960) {
+      return false;
+    }
     double s = this.sum - product;
     // TwoSum: the rounding error of s, zero exactly when s is the exact difference
     double bv = s - this.sum;
