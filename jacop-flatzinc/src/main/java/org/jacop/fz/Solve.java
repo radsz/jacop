@@ -108,6 +108,7 @@ import org.jacop.floats.search.FloatDive;
 import org.jacop.floats.search.LargestDomainFloat;
 import org.jacop.floats.search.SplitSelectFloat;
 import org.jacop.fz.constraints.ClampedBounds;
+import org.jacop.fz.constraints.ClausalCompiler;
 import org.jacop.fz.constraints.ClausalModel;
 import org.jacop.fz.constraints.CostNetworkDetector;
 import org.jacop.fz.constraints.ObjectiveDetector;
@@ -605,8 +606,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (satisfy && (opt.getAll() || opt.getNumberSolutions() > 1)) {
       return;
     }
-    if (dictionary.clausalModel != null) {
-      // JaSAT solves the compiled CNF, which lex-leader constraints of the store would not break
+    // JaSAT solves the compiled CNF, which gets the clauses of the value precedences posted in the
+    // store (XCSP 2026 ColoredGrid-09: UNSAT in 3 s with its value precedence, no answer in 600 s
+    // without it); a model with a constraint the CNF does not take, by default those of variable
+    // symmetries (Hadamard-27 26 s with lazy clause generation, no answer in 240 s from the CNF
+    // with or without their clauses), goes to lazy clause generation with the constraints
+    boolean clausal = dictionary.clausalModel != null;
+    String clausalSymmetry = ClausalCompiler.symmetry();
+    if (clausal && "off".equals(clausalSymmetry)) {
       return;
     }
     if (dictionary.onRestart != null) {
@@ -673,6 +680,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     symmetry = new SymmetryBreaking(store, dictionary);
     SymmetryBreaking.Outcome o =
         symmetry
+            .clausal(
+                "lcg".equals(clausalSymmetry) ? null : dictionary.clausalModel,
+                "all".equals(clausalSymmetry))
             .keepLargest(largestFirst(item))
             .branchesOnSets(branchesOnSets(item))
             .freeSearch(opt.freeSearch())
@@ -683,6 +693,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
                 order,
                 budget * 1_000_000L);
     long time = timer.getCpuTime() - start;
+    if (clausal
+        && (!symmetry.clausalComplete()
+            || "lcg".equals(clausalSymmetry) && o.constraints() + o.precedences() > 0)) {
+      dictionary.clausalModel = null;
+      if (opt.debug()) {
+        FzConsole.println("% clausal model left out: symmetry breaking it does not encode");
+      }
+    }
     if (!store.consistency()) {
       throw Store.failException;
     }
