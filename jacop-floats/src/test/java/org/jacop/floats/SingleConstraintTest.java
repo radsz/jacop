@@ -1259,4 +1259,48 @@ class SingleConstraintTest {
     assertThat(b.min()).isZero();
     assertThat(b.max()).isOne();
   }
+
+  /**
+   * The nodes of a float row started at MIN_FLOAT..MAX_FLOAT, so a weighted sum beyond the largest
+   * double was clamped to it and the other variables were pruned from the clamped sum: with y fixed
+   * to -MAX_VALUE, -1e150 x - y != 0 fixed x to about 1e-308 although x = -2.4e106 is a solution,
+   * the negation of -1e9 x - y == 0 failed at x = -1e-100, and the negation of a row with large
+   * terms removed z = -MAX_VALUE.
+   */
+  @Test
+  void floatRowSumBeyondTheLargestDoubleKeepsSolutions() {
+    double max = Double.MAX_VALUE;
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -4.343901251200479E106, 2.2250738585072014E-308);
+    FloatVar y = new FloatVar(store, "y", -max, 9.640798620775038E124);
+    store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {-1e150, -1}, "!=", 0));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    y.domain.in(store.level, y, -max, -max);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(-4.343901251200479E106);
+
+    store = new Store();
+    x = new FloatVar(store, "x", -1e-100, -1e-100);
+    y = new FloatVar(store, "y", -max, 1e-91);
+    store.impose(new Not(new LinearFloat(new FloatVar[] {x, y}, new double[] {-1e9, -1}, "==", 0)));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    y.domain.in(store.level, y, -max, -max);
+    assertThat(store.consistency()).isTrue();
+
+    store = new Store();
+    FloatVar[] v = {
+      new FloatVar(store, "v0", -4.157737095510138, -4.157737095501539),
+      new FloatVar(store, "v1", -3.1373236058101006E297, -3.137323605785614E297),
+      new FloatVar(store, "v2", -max, 10.000000000000002)
+    };
+    FloatVar s = new FloatVar(store, "s", -6.274647211620201E297, -6.2746472116202E297);
+    store.impose(
+        new Not(
+            new LinearFloat(
+                v, new double[] {1.0000000000000002E150, 1.9999999999999998, -1}, "==", s)));
+    assertThat(store.consistency()).isTrue();
+    assertThat(v[2].min()).isEqualTo(-max);
+  }
 }

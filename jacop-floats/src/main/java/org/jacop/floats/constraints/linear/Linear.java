@@ -363,10 +363,13 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
       for (int i = 0; i < nodes.length - 1; i += 2) {
         BinaryNode parent;
 
+        // the bounds of a node start unbounded, not at MIN_FLOAT..MAX_FLOAT: a weighted sum may
+        // exceed the largest double, and a node clamped to it would prune the other children
+        // from a wrong sum (x - y != 0 with y = -MAX_VALUE fixed x to 0)
         if (nodes.length == 2) {
-          parent = new RootBnode(store, FloatDomain.MIN_FLOAT, FloatDomain.MAX_FLOAT);
+          parent = new RootBnode(store, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY);
         } else {
-          parent = new Bnode(store, FloatDomain.MIN_FLOAT, FloatDomain.MAX_FLOAT);
+          parent = new Bnode(store, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY);
         }
 
         parent.left = nodes[i];
