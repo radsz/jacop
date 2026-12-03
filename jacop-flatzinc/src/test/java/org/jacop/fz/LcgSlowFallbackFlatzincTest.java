@@ -1234,6 +1234,72 @@ class LcgSlowFallbackFlatzincTest {
     assertEquals(counts.get(0), counts.get(1));
   }
 
+  /**
+   * Under the virtual clock the project scheduling heuristic of -f took its share of the wall time
+   * left and stopped on the wall clock: rcpsp 13 (MiniZinc Challenge 2013) at -t 4000 made 11,165
+   * schedules in one run and 2 in a run that started 3.5 s later, which printed 85 instead of 78
+   * first. It must make the same schedules whenever it starts.
+   */
+  @Test
+  void virtualClockProjectScheduleCountsTasks() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("rcpsp.fzn");
+    Files.writeString(fzn, randomProject(20, 2), StandardCharsets.UTF_8);
+    List<String> schedules = new ArrayList<>();
+    for (String earlier : List.of("0", "1500")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      Matcher m = Pattern.compile("%%%mzn-stat: sgsSchedules=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      assertTrue(Long.parseLong(m.group(1)) > 100, out);
+      schedules.add(m.group());
+    }
+    assertEquals(schedules.get(0), schedules.get(1));
+  }
+
+  // n tasks on two cumulative resources of capacity 6 with random precedences, minimising the
+  // makespan
+  private static String randomProject(int n, long seed) {
+    java.util.Random r = new java.util.Random(seed);
+    StringBuilder fzn = new StringBuilder();
+    StringBuilder starts = new StringBuilder();
+    int[] d = new int[n];
+    for (int i = 0; i < n; i++) {
+      d[i] = 1 + r.nextInt(10);
+      fzn.append("var 0..").append(6 * n).append(": s").append(i).append(" :: output_var;\n");
+      starts.append(i == 0 ? "" : ",").append('s').append(i);
+    }
+    fzn.append("var 0..").append(6 * n + 10).append(": m :: output_var;\n");
+    for (int k = 0; k < 2; k++) {
+      StringBuilder ds = new StringBuilder();
+      StringBuilder rs = new StringBuilder();
+      for (int i = 0; i < n; i++) {
+        ds.append(i == 0 ? "" : ",").append(d[i]);
+        rs.append(i == 0 ? "" : ",").append(1 + r.nextInt(4));
+      }
+      fzn.append("constraint jacop_cumulative([%s],[%s],[%s],6);\n".formatted(starts, ds, rs));
+    }
+    for (int i = 0; i < n; i++) {
+      for (int p = 0; p < 2; p++) {
+        if (i > 0 && r.nextDouble() < 0.6) {
+          int j = r.nextInt(i);
+          fzn.append("constraint int_lin_le([1,-1],[s%d,s%d],%d);\n".formatted(j, i, -d[j]));
+        }
+      }
+      fzn.append("constraint int_lin_le([1,-1],[s%d,m],%d);\n".formatted(i, -d[i]));
+    }
+    return fzn.append("solve minimize m;\n").toString();
+  }
+
   // clauses of three literals over n Boolean variables, minimising how many are true
   private static String randomMaxSat(int n, int clauses, long seed) {
     java.util.Random r = new java.util.Random(seed);

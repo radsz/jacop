@@ -8275,6 +8275,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // the cost of the best project schedule, printed before the solver starts
   private int scheduledCost;
 
+  /**
+   * The tasks placed by the schedules of the project scheduling heuristic that count as one
+   * millisecond of the virtual clock (system property {@code jacop.virtualClock.sgsTasksPerMs}).
+   */
+  static final long VIRTUAL_SGS_TASKS_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.sgsTasksPerMs", 2000));
+
   // the project schedule of the cumulative resources, or null
   private ProjectSchedule projectSchedule;
   private long projectScheduleMillis;
@@ -8309,9 +8316,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               budget,
               (long)
                   (Double.parseDouble(options.freeConfig("sgs-share", "0.03"))
-                      * options.getRemainingTimeOut()));
+                      * (CdclSolver.VIRTUAL_CLOCK
+                          ? options.getTimeOut()
+                          : options.getRemainingTimeOut())));
     }
-    long deadline = begin + budget;
+    // under the virtual clock the budget counts the tasks the schedules placed, from here: the
+    // detection took part of the wall-clock budget
+    LongSupplier clock =
+        CdclSolver.VIRTUAL_CLOCK
+            ? () -> ps.schedules() * ps.tasks() / VIRTUAL_SGS_TASKS_PER_MS
+            : System::currentTimeMillis;
+    long deadline = (CdclSolver.VIRTUAL_CLOCK ? clock.getAsLong() : begin) + budget;
     long patience = Long.parseLong(options.freeConfig("sgs-patience", "20000"));
     IntVar[] starts = ps.starts();
     IntVar[] hinted = hintedVariables();
@@ -8336,7 +8351,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
           @Override
           public boolean stop() {
-            return stopped[0] || System.currentTimeMillis() > deadline;
+            return stopped[0] || clock.getAsLong() > deadline;
           }
 
           @Override
