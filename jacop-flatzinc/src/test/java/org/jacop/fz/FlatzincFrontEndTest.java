@@ -13061,4 +13061,55 @@ class FlatzincFrontEndTest {
     }
     return solutions;
   }
+
+  /**
+   * The bin packing cliques (org.jacop.fz.binPackingCliques=vector) post an Alldistinct over the
+   * bins of conflicting items, built over the declared domains of the bins: over var int bins it
+   * allocated arrays of 2^30 values and the run ended out of memory. Over such bins the implied
+   * cliques are left out.
+   */
+  @Test
+  void binPackingCliquesOverWideBinsDoNotRunOutOfMemory() throws IOException, InterruptedException {
+    String model =
+        """
+        var -536870909..536870909: b1 :: output_var;
+        var -536870909..536870909: b2 :: output_var;
+        var -536870909..536870909: b3 :: output_var;
+        var 0..10: l1;
+        var 0..10: l2;
+        var 0..10: l3;
+        var 0..10: m1;
+        var 0..10: m2;
+        var 0..10: m3;
+        constraint jacop_bin_packing([b1,b2,b3],[l1,l2,l3],[6,6,6],1);
+        constraint jacop_bin_packing([b1,b2,b3],[m1,m2,m3],[1,2,6],1);
+        solve satisfy;
+        """;
+    Path fzn = tmp.resolve("wide-bins.fzn");
+    Files.writeString(fzn, model);
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+            java.toString(),
+            "-Xmx256m",
+            "-XX:+UseSerialGC",
+            "-Dorg.jacop.fz.binPackingCliques=vector",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.Fz2jacop",
+            "-a",
+            fzn.toString());
+    pb.redirectErrorStream(true);
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
+    assertFalse(out.contains("Out of memory"), out);
+    // the three items of size 6 take the three bins, one each
+    assertEquals(6, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("==========\n"), out);
+  }
 }
