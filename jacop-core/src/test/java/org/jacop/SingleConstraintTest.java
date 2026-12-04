@@ -209,6 +209,7 @@ import org.jacop.constraints.cumulative.CumulativeBasic;
 import org.jacop.constraints.cumulative.CumulativeOptional;
 import org.jacop.constraints.cumulative.CumulativeUnary;
 import org.jacop.constraints.cumulative.CumulativeUnaryOptional;
+import org.jacop.constraints.cumulative.EnergyPrecedence;
 import org.jacop.constraints.cumulative.MultiCumulative;
 import org.jacop.constraints.diffn.Diffn;
 import org.jacop.constraints.diffn.DiffnK;
@@ -15601,5 +15602,50 @@ class SingleConstraintTest extends TestHelper {
     store.clearEntailed(g);
     g.impose(store);
     assertThat(store.consistency()).isTrue();
+  }
+
+  /**
+   * EnergyPrecedence keeps the precedences its rule uses, picked when it is built by the smallest
+   * durations, and holds only when they hold. Its copy built it again over the variables of the
+   * copy: over narrower durations (the LCG explanation checker copies over the root domains and the
+   * atoms of a reason) the precedences were dropped, and the copy accepted assignments that the
+   * constraint rejects, which the checker reported as wrong explanations.
+   */
+  @Test
+  void energyPrecedenceCopyOverNarrowerDurationsKeepsThePrecedences() {
+    Store store = new Store();
+    IntVar[] s = {new IntVar(store, "s0", 0, 5), new IntVar(store, "s1", 0, 5)};
+    IntVar[] d = {new IntVar(store, "d0", 2, 3), new IntVar(store, "d1", 2, 3)};
+    IntVar[] h = {new IntVar(store, "h0", 0, 0), new IntVar(store, "h1", 0, 0)};
+    IntVar limit = new IntVar(store, "limit", 1, 1);
+    IntVar end = new IntVar(store, "end", 0, 10);
+    EnergyPrecedence rule =
+        new EnergyPrecedence(s, d, h, limit, s, new IntVar[] {end, end}, new int[] {2, 2});
+    assertThat(rule.toString()).contains("s0 + 2 <= end").contains("s1 + 2 <= end");
+    // s0 + 2 <= end is broken, with the durations at 3
+    int[] values = {4, 0, 3, 3, 0, 0, 1, 5};
+    IntVar[] vars = {s[0], s[1], d[0], d[1], h[0], h[1], limit, end};
+    Store other = new Store();
+    Map<Var, Var> copies = new HashMap<>();
+    for (int k = 0; k < vars.length; k++) {
+      copies.put(vars[k], new IntVar(other, vars[k].id(), values[k], values[k]));
+    }
+    VarMap map =
+        new VarMap() {
+          @Override
+          public Store target() {
+            return other;
+          }
+
+          @Override
+          @SuppressWarnings("unchecked")
+          public <V extends Var> V get(V v) {
+            return (V) copies.get(v);
+          }
+        };
+    EnergyPrecedence copy = rule.copy(map);
+    assertThat(copy.toString()).contains("s0 + 2 <= end").contains("s1 + 2 <= end");
+    other.impose(copy);
+    assertThat(other.consistency()).isFalse();
   }
 }
