@@ -3584,7 +3584,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (options.getTimeOut() > 0 && CdclSolver.VIRTUAL_CLOCK) {
       early.sat().setDeadline(early.sat().now() + options.getTimeOut() * 1_000_000L);
     } else if (options.getTimeOut() > 0) {
-      early.sat().setDeadline(System.nanoTime() + options.getRemainingTimeOut() * 1_000_000L);
+      early.sat().setDeadline(early.sat().now() + options.getRemainingTimeOut() * 1_000_000L);
     }
     early.keepProbeConflicts(Integer.getInteger("jacop.lcg.probe.conflicts", 100_000));
     probeRefuted = !early.probeRoot(probeBudget(probeTimeLeft()));

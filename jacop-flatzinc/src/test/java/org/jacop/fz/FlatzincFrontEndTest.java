@@ -5488,6 +5488,42 @@ class FlatzincFrontEndTest {
     assertTrue(millis < 15_000, "ended after " + millis + " ms");
   }
 
+  /**
+   * The LCG copies that bound the objective of a block (ObjectiveBlockBound) set their deadline in
+   * nanoseconds of the wall clock, which the virtual clock of the benchmarks (work done since the
+   * start) never reaches: tppv circ20fnonbal ran past 300 s with -t 240000, and circ20inonbal took
+   * 35 s with -t 5000. The deadline now reads the solver's own clock.
+   */
+  @Test
+  void blockBoundCopiesEndUnderTheVirtualClock() throws IOException, InterruptedException {
+    Path fzn =
+        Path.of("../jacop-benchmarks/src/test/fz/above10min/traveling-tppv/circ20inonbal.fzn");
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+            java.toString(),
+            "-Djacop.virtualClock=true",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.Fz2jacop",
+            "-t",
+            "3000",
+            fzn.toString());
+    pb.redirectErrorStream(true);
+    long start = System.nanoTime();
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(120, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    long millis = (System.nanoTime() - start) / 1_000_000;
+    assertTrue(ended, out);
+    assertTrue(out.contains("=====TIME-OUT====="), out);
+    // 3 s of work, parsing and the start of a JVM; 25-35 s before
+    assertTrue(millis < 20_000, "ended after " + millis + " ms");
+  }
+
   /** What the watchdog prints when it fires, by what the solver printed before. */
   @Test
   void timeLimitWatchdogPrintsWhatTheRunLacks() throws InterruptedException {

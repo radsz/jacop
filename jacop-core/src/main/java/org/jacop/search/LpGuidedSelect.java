@@ -75,6 +75,12 @@ public class LpGuidedSelect implements SelectChoicePoint<Var> {
   public long lpDecisions;
 
   /**
+   * Statistics: decisions asked for a solution of a relaxation that is not large after its first,
+   * taken from the order of its columns instead of a scan of them.
+   */
+  public long reusedDecisions;
+
+  /**
    * Creates the selection.
    *
    * @param lp the linear relaxation
@@ -102,9 +108,10 @@ public class LpGuidedSelect implements SelectChoicePoint<Var> {
     lp.keepSolutions();
   }
 
-  // for a large relaxation, whose last solution stays as it is in search: its candidate columns in
-  // the order the scan below picks them, the fractional ones nearest to 0.5 first and then those
-  // at 1, each by index, and the solution they were taken from
+  // for a large relaxation, whose last solution stays as it is in search, or a solution that more
+  // than one decision follows (see reused): its candidate columns in the order the scan below picks
+  // them, the fractional ones nearest to 0.5 first and then those at 1, each by index, and the
+  // solution they were taken from
   private int[] order;
   private int orderVersion = -1;
 
@@ -118,7 +125,7 @@ public class LpGuidedSelect implements SelectChoicePoint<Var> {
 
   @Override
   public Var getChoiceVariable(int index) {
-    if (!root && lp.large()) {
+    if (!root && (lp.large() || reused(lp.solutionVersion()))) {
       return chooseInOrder(index);
     }
     if (root && !hasRootValueColumns()) {
@@ -190,6 +197,31 @@ public class LpGuidedSelect implements SelectChoicePoint<Var> {
     }
     fromLp = false;
     return fallback == null ? null : fallback.getChoiceVariable(index);
+  }
+
+  // the solution of the relaxation at the last scan
+  private int scannedVersion = -1;
+
+  // whether decisions after the first of a solution come from chooseInOrder (see reused); false
+  // scans the columns at every decision, as before (system property
+  // org.jacop.search.lpGuidedScanAlways, for tests and comparisons)
+  private final boolean reuseOrder = !Boolean.getBoolean("org.jacop.search.lpGuidedScanAlways");
+
+  // whether a second decision follows the same solution: the decisions of a solution after its
+  // first come from its order in chooseInOrder, which gives the scan's decision without reading
+  // every column again. Under LCG free search the relaxation is solved far less often than it is
+  // asked for a decision: on code-generator mips_pgp.crypto.encryptfile (49,976 columns) the scan
+  // of each decision took 6.5 % of the run, mostly over value columns at 0 and decided ones
+  private boolean reused(int version) {
+    if (!reuseOrder) {
+      return false;
+    }
+    if (version == orderVersion || version == scannedVersion) {
+      reusedDecisions++;
+      return true;
+    }
+    scannedVersion = version;
+    return false;
   }
 
   private boolean hasRootValueColumns() {
