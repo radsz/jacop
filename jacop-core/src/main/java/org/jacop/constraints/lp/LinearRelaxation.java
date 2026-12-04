@@ -7873,8 +7873,10 @@ public class LinearRelaxation extends Constraint
       same = !used[j] || lpOnly[j] || x[j].min() >= firstLo[j] && x[j].max() <= firstHi[j];
     }
     if (same) {
-      // the first solve holds at the level below as well
+      // the first solve holds at the level below as well, which is the root's now: a restart
+      // solve at the removed level would take the decisions of a later search as root bounds
       firstBoundsLevel = level - 1;
+      rootLevel = Math.min(rootLevel, level - 1);
     } else {
       firstSolveLost = true;
     }

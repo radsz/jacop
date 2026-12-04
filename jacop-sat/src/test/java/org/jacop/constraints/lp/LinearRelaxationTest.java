@@ -3806,4 +3806,104 @@ class LinearRelaxationTest {
       LinearRelaxation.rootRecutOn = recut;
     }
   }
+
+  /**
+   * The first solve made a few levels above the root, over the bounds of the root (the relaxation
+   * was suspended there, as by org.jacop.fz.lpProbe), holds below when those levels are removed,
+   * and the root level of the relaxation goes down with it: it stayed at the level of the first
+   * solve, where lazy clause generation then takes decisions, and with org.jacop.lp.rootRecut a
+   * restart solve there cut over the bounds of those decisions (optimum 4 or 0 instead of -6).
+   */
+  @Test
+  void theRootLevelFollowsAFirstSolveThatHoldsBelow() {
+    int[] upper = {2, 3, 7, 5, 4, 6, 7, 4, 8};
+    int[][] weights = {
+      {0, 0, 0, 7, 4, 0, 3, 3, 2}, {-2, 0, 0, 0, 7, 0, 4, 5, 7}, {0, 1, -3, -3, 4, -1, -2, 5, 0}
+    };
+    int[] relations = {LinearForm.GE, LinearForm.EQ, LinearForm.LE};
+    int[] rhs = {21, 11, 16};
+    int[] cost = {-2, -4, 0, 2, 4, 2, 8, 2, 2};
+    // the optimum by enumeration
+    long expected = Long.MAX_VALUE;
+    int[] point = new int[upper.length];
+    for (boolean more = true; more; ) {
+      boolean holds = true;
+      for (int r = 0; r < weights.length && holds; r++) {
+        long sum = 0;
+        for (int i = 0; i < point.length; i++) {
+          sum += (long) weights[r][i] * point[i];
+        }
+        holds =
+            relations[r] == LinearForm.EQ
+                ? sum == rhs[r]
+                : relations[r] == LinearForm.GE ? sum >= rhs[r] : sum <= rhs[r];
+      }
+      if (holds) {
+        long value = 0;
+        for (int i = 0; i < point.length; i++) {
+          value += (long) cost[i] * point[i];
+        }
+        expected = Math.min(expected, value);
+      }
+      int i = 0;
+      while (i < point.length && point[i] == upper[i]) {
+        point[i++] = 0;
+      }
+      more = i < point.length;
+      if (more) {
+        point[i]++;
+      }
+    }
+    assertThat(expected).isEqualTo(-6);
+    boolean was = LinearRelaxation.restartSolvesOn;
+    boolean bounds = LinearRelaxation.restartBoundsOn;
+    boolean recut = LinearRelaxation.rootRecutOn;
+    try {
+      LinearRelaxation.restartSolvesOn = true;
+      LinearRelaxation.restartBoundsOn = true;
+      LinearRelaxation.rootRecutOn = true;
+      for (int depth = 1; depth <= 3; depth++) {
+        Store store = new Store();
+        IntVar[] x = new IntVar[upper.length];
+        for (int i = 0; i < x.length; i++) {
+          x[i] = new IntVar(store, "x" + i, 0, upper[i]);
+        }
+        List<LinearForm> rows = new ArrayList<>();
+        for (int r = 0; r < weights.length; r++) {
+          String relation =
+              relations[r] == LinearForm.EQ ? "==" : relations[r] == LinearForm.GE ? ">=" : "<=";
+          store.impose(new LinearInt(x, weights[r], relation, rhs[r]));
+          long[] w = Arrays.stream(weights[r]).asLongStream().toArray();
+          rows.add(new LinearForm(x, w, rhs[r], relations[r]));
+        }
+        IntVar objective = new IntVar(store, "obj", -1000, 1000);
+        IntVar[] vars = Arrays.copyOf(x, x.length + 1);
+        vars[x.length] = objective;
+        int[] w = Arrays.copyOf(cost, cost.length + 1);
+        w[cost.length] = -1;
+        store.impose(new LinearInt(vars, w, "==", 0));
+        rows.add(new LinearForm(vars, Arrays.stream(w).asLongStream().toArray(), 0, LinearForm.EQ));
+        LinearRelaxation relaxation = new LinearRelaxation(rows, objective, false);
+        store.impose(relaxation);
+        relaxation.suspend(true);
+        assertThat(store.consistency()).isTrue();
+        store.setLevel(depth);
+        relaxation.suspend(false);
+        store.addChanged(relaxation);
+        assertThat(store.consistency()).isTrue();
+        while (store.level > 0) {
+          store.removeLevel(store.level);
+          store.setLevel(store.level - 1);
+        }
+        assertThat(relaxation.firstSolveLost()).isFalse();
+        LcgSolver solver = new LcgSolver(store);
+        assertThat(solver.minimize(objective)).as("depth %d", depth).isEqualTo(CdclSolver.SAT);
+        assertThat(solver.value(objective)).as("depth %d", depth).isEqualTo(-6);
+      }
+    } finally {
+      LinearRelaxation.restartSolvesOn = was;
+      LinearRelaxation.restartBoundsOn = bounds;
+      LinearRelaxation.rootRecutOn = recut;
+    }
+  }
 }
