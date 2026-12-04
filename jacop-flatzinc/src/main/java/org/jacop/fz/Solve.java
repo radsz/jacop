@@ -6544,6 +6544,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * 1,900 propagations of the order literals of domains of a million values, and backjumps one
    * level a conflict. JaCoP 4.10 proved city-5-05 in 52 s, and 5.0 not in 240 s.
    *
+   * <p>It runs under -f too (fixed-first-free, default 1; 0 = only without -f): free search may
+   * take the annotation's decisions, and on some models they find the optimum at once while LCG
+   * with its own decisions improves the cost by one at a time. MiniZinc Challenge 2021 mapping
+   * mesh_star_mpeg: LCG went from 788 down to 515 in 60 solutions over 15 to 85 s, and the
+   * annotation's search finds 515 in about 100 nodes, after which LCG proves it at once (5.5 s).
+   *
    * @param label the annotation's search
    * @param select its choice points
    * @param costVar the cost variable
@@ -6554,7 +6560,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       DepthFirstSearch<T> label, SelectChoicePoint<T> select, Var costVar, String solveType) {
     double share = Double.parseDouble(options.freeConfig("fixed-first", "0.005"));
     if (share <= 0
-        || options.freeSearch()
+        || options.freeSearch() && "0".equals(options.freeConfig("fixed-first-free", "1"))
         || options.getTimeOut() <= 0
         || options.portfolioWorker() != null
         || options.proof() != null

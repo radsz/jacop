@@ -230,6 +230,23 @@ class FixedFirstFlatzincTest {
   }
 
   @Test
+  void runsUnderFreeSearch() throws IOException {
+    Random random = new Random(Long.getLong("fixedfirst.seed", 20261204L));
+    int trials = Integer.getInteger("fixedfirst.trials", 4);
+    for (int t = 0; t < trials; t++) {
+      String model = cityModel(random, 5, 4 + random.nextInt(2));
+      int optimum = optimum(model);
+      // -f takes the annotation's search first as well, and fixed-first-free=0 leaves it out
+      String out = runWith(model, List.of("--lcg", "-f"), "", "");
+      checkCosts(out, optimum, "trial " + t + "\n" + model + "\n" + out);
+      assertTrue(out.contains("fixedFirst="), out);
+      out = runWith(model, List.of("--lcg", "-f"), "fixed-first-free=0", "");
+      checkCosts(out, optimum, "trial " + t + " off\n" + model + "\n" + out);
+      assertTrue(!out.contains("fixedFirst="), out);
+    }
+  }
+
+  @Test
   void diffnByPairsUnderLcg() throws IOException {
     Random random = new Random(Long.getLong("fixedfirst.seed", 20261121L));
     int trials = Integer.getInteger("fixedfirst.trials", 4);
