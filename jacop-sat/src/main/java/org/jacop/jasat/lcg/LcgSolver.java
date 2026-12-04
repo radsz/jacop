@@ -3932,6 +3932,8 @@ public final class LcgSolver implements ExternalPropagator {
    *     there is no solution, or {@link CdclSolver#UNKNOWN} when a limit stopped the search
    */
   public int minimize(IntVar objective) {
+    shrinkOptimizing = true;
+    applyShrink(shrinkFixedSearch);
     minimizeStart = sat.now();
     lastImprovement = minimizeStart;
     clauseObjective = objective;
@@ -7963,21 +7965,28 @@ public final class LcgSolver implements ExternalPropagator {
    * How learnt clauses are shrunk to one literal per lower decision level (all-UIP shrinking,
    * Fleury and Biere 2021) under lazy clause generation ({@code jacop.lcg.shrink}): {@code true}
    * replaces the literals of a level by any UIP of that level, {@code propagated} only by a UIP
-   * that propagation set, not by the decision, and {@code false} keeps them all. Unset, fixed
-   * search keeps them all and every other search shrinks to propagated UIPs. Under lazy clause
-   * generation the literals of a lower level are bounds and values reached by propagation, which
-   * other orders of the decisions reach too, while the decision pins the clause to one prefix of
-   * the search: open stacks problem_20_20_1 under fixed search needs 90,000 conflicts when
-   * shrinking to decisions and 39,000 without. Under free search, shrinking to propagated UIPs
-   * keeps the short clauses that shrinking gave without the decisions: black-hole 19 with -f needs
-   * 1,800 conflicts against 13,000 without shrinking and 3,600 with decisions.
+   * that propagation set, not by the decision, and {@code false} keeps them all. Unset, an
+   * optimisation by free search shrinks to propagated UIPs and every other search keeps them all.
+   * Under lazy clause generation the literals of a lower level are bounds and values reached by
+   * propagation, which other orders of the decisions reach too, while the decision pins the clause
+   * to one prefix of the search: open stacks problem_20_20_1 under fixed search needs 90,000
+   * conflicts when shrinking to decisions and 39,000 without. Under free search, shrinking to
+   * propagated UIPs keeps the short clauses that shrinking gave without the decisions: black-hole
+   * 19 with -f needs 1,800 conflicts against 13,000 without shrinking and 3,600 with decisions.
    */
   static final String SHRINK = System.getProperty("jacop.lcg.shrink", "");
 
   // the shrinking set by setShrink, or null for the default of the search
   private Boolean shrinkSet;
 
+  // whether the search follows its annotation alone, as applyShrink was last told
+  private boolean shrinkFixedSearch;
+
+  // whether minimize was called, so that the default shrinking is that of an optimisation
+  private boolean shrinkOptimizing;
+
   private void applyShrink(boolean fixedSearch) {
+    shrinkFixedSearch = fixedSearch;
     boolean on;
     boolean toDecisions;
     if (shrinkSet != null) {
@@ -7998,7 +8007,10 @@ public final class LcgSolver implements ExternalPropagator {
           toDecisions = false;
         }
         default -> {
-          on = !fixedSearch;
+          // only an optimisation by free search shrinks: satisfaction searches keep their clauses,
+          // which XCSP 2025 RamseyPartition-equ-4-0064 (19 s against 253 s and two time-outs in
+          // 600 s) and ChainReaction-70-100 (170 s against 534 s) need
+          on = !fixedSearch && shrinkOptimizing;
           toDecisions = false;
         }
       }

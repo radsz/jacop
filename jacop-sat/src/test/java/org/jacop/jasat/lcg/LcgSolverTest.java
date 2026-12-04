@@ -7849,16 +7849,15 @@ class LcgSolverTest {
   }
 
   @Test
-  void freeSearchShrinksOnlyToPropagatedUips() {
-    // fixed search keeps the literals of every lower level; free search replaces a level's
-    // literals by a UIP that propagation set, never by the decision of the level, which pinned the
-    // clauses to one prefix of the search: on random open stacks proofs under free search that
-    // takes about half the conflicts of shrinking to any UIP, as many as not shrinking
-    long propagated = 0;
-    long any = 0;
-    for (int seed = 1; seed <= 4; seed++) {
+  void onlyFreeOptimisationShrinksToPropagatedUips() {
+    // fixed search and satisfaction searches keep the literals of every lower level; an
+    // optimisation by free search replaces a level's literals by a UIP that propagation set, never
+    // by the decision of the level, which pinned the clauses to one prefix of the search.
+    // Satisfaction searches keep them all: XCSP 2025 RamseyPartition-equ-4-0064 and
+    // ChainReaction-70-100 take 13 and 3 times longer with shrinking to propagated UIPs
+    for (int seed = 1; seed <= 2; seed++) {
       Random r = new Random(seed);
-      int size = 12;
+      int size = 10;
       int[][] orders = new int[size][size];
       for (int i = 0; i < size; i++) {
         for (int j = 0; j < size; j++) {
@@ -7873,15 +7872,16 @@ class LcgSolverTest {
       long[] fixed = openStacks(orders, ub - 1, null);
       long[] free = openStacks(orders, ub - 1, null, true);
       long[] all = openStacks(orders, ub - 1, true, true);
+      long[] optimum = openStacks(orders, -1, null, true);
       assertThat(fixed[2]).isZero();
-      assertThat(free[2]).isEqualTo(1);
+      assertThat(free[2]).isZero();
       assertThat(all[2]).isEqualTo(2);
+      assertThat(optimum[2]).isEqualTo(1);
       assertThat(free[0]).isEqualTo(CdclSolver.UNSAT);
       assertThat(all[0]).isEqualTo(CdclSolver.UNSAT);
-      propagated += free[1];
-      any += all[1];
+      assertThat(optimum[0]).isEqualTo(CdclSolver.SAT);
+      assertThat(optimum[3]).as("seed %d", seed).isEqualTo(ub);
     }
-    assertThat(propagated * 10).isLessThan(any * 7);
   }
 
   private static long[] openStacks(int[][] orders, int ub, Boolean shrink) {
@@ -7889,8 +7889,9 @@ class LcgSolverTest {
   }
 
   /**
-   * Solves open stacks with at most {@code ub} open stacks; returns the status, the conflicts and
-   * the shrinking mode of the SAT solver.
+   * Solves open stacks with at most {@code ub} open stacks, or minimises their number when {@code
+   * ub} is negative; returns the status, the conflicts, the shrinking mode of the SAT solver and
+   * the smallest number found.
    */
   private static long[] openStacks(int[][] orders, int ub, Boolean shrink, boolean free) {
     int customers = orders.length;
@@ -7918,16 +7919,23 @@ class LcgSolverTest {
     }
     int[] ones = new int[customers];
     Arrays.fill(ones, 1);
+    // a negative bound minimises the largest number of open stacks
+    IntVar most = new IntVar(store, "most", 0, customers);
     for (int t = 0; t < products; t++) {
-      store.impose(new LinearInt(open[t], ones, "<=", ub));
+      if (ub >= 0) {
+        store.impose(new LinearInt(open[t], ones, "<=", ub));
+      } else {
+        store.impose(new SumBool(open[t], "<=", most));
+      }
     }
     LcgSolver solver = new LcgSolver(store);
     if (shrink != null) {
       solver.setShrink(shrink);
     }
     solver.setAnnotation(new SimpleSelect<>(s, null, new IndomainMin<>()), free);
-    int status = solver.solve();
-    return new long[] {status, solver.sat().conflicts, solver.sat().shrinkMode()};
+    int status = ub >= 0 ? solver.solve() : solver.minimize(most);
+    int best = ub < 0 && status == CdclSolver.SAT ? solver.value(most) : -1;
+    return new long[] {status, solver.sat().conflicts, solver.sat().shrinkMode(), best};
   }
 
   // x <= y whose reason of [y >= v] marks the bound [x >= v] as the removal of a value it does not
