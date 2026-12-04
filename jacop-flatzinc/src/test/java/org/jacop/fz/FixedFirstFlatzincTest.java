@@ -236,10 +236,17 @@ class FixedFirstFlatzincTest {
     for (int t = 0; t < trials; t++) {
       String model = cityModel(random, 5, 4 + random.nextInt(2));
       int optimum = optimum(model);
-      // -f takes the annotation's search first as well, and fixed-first-free=0 leaves it out
-      String out = runWith(model, List.of("--lcg", "-f"), "", "");
+      // -f takes the annotation's search first as well (fixed-first-lcg=0 would make LCG give way
+      // at once without -f), and fixed-first-free=0 leaves it out
+      String out =
+          runWith(
+              model,
+              List.of("--lcg", "-f"),
+              "fixed-first-lcg=0,fixed-first-lcg-min=0,fixed-first-rate=0",
+              "");
       checkCosts(out, optimum, "trial " + t + "\n" + model + "\n" + out);
-      assertTrue(out.contains("fixedFirst="), out);
+      // and LCG never gives way to it under -f
+      assertTrue(out.contains("fixedFirst=lcg") || out.contains("fixedFirst=decided"), out);
       out = runWith(model, List.of("--lcg", "-f"), "fixed-first-free=0", "");
       checkCosts(out, optimum, "trial " + t + " off\n" + model + "\n" + out);
       assertTrue(!out.contains("fixedFirst="), out);

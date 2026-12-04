@@ -9984,6 +9984,20 @@ Version 5.0 (unreleased)
    org.jacop.search.lpGuidedScanAlways=true scans at every decision as
    before.
 
+553. Free search (-f) on an optimisation model now also runs the
+   annotation's search without learning for its short first slice (at
+   most a second) before LCG, as fixed search does since 5.0; LCG then
+   keeps the search. On mapping mesh_star_mpeg (MiniZinc Challenge 2021)
+   LCG lowered the cost one step at a time from 788 to 515 in 15 to 85 s,
+   while the annotation's search finds 515 in about 100 nodes, and LCG
+   proves it at once (5.5 s). On the 240 instances of the wide set with
+   -f at 240 s, total time 0.915, 197 decided instead of 196; on the 115
+   where the slice runs, at 600 s, total time 0.877 (fast-food ff58 36 s
+   to 4 s, javarouting trip_7_2 120 s to 5 s, liner-sf-repositioning
+   tp7_4 92 s to 4 s, graph-clear planar_n30 and saeling j0050 proved in
+   8 to 10 s instead of not in 600 s). --free-config fixed-first-free=0
+   leaves -f as before.
+
 Version 4.11
 =============
 

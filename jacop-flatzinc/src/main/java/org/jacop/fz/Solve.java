@@ -4225,7 +4225,16 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         worker == null && (free || fixedLabel != null) && !enumerate && options.proof() == null
             ? slowLcgCheck(costVar, !free)
             : null;
-    Thread firstCheck = fixedFirstMillis > 0 ? fixedFirstCheck(lcg) : null;
+    // under -f LCG keeps the search after the annotation's search: it gave way on 4 of the 115
+    // models of the wide set where that search runs, and at 600 s the search without learning
+    // proved 1 of them, LCG 3 (crosswords grid-05.04_dict-80 in 315 s, generalized peaceable queens
+    // n9_q5 in 170 s)
+    Thread firstCheck = null;
+    if (fixedFirstMillis > 0 && free) {
+      fixedFirstOutcome = 2;
+    } else if (fixedFirstMillis > 0) {
+      firstCheck = fixedFirstCheck(lcg);
+    }
     if (lpProbing) {
       linearRelaxation.rememberSearchStart();
       lcg.atRootAfter(lpProbeMs * 1_000_000L, this::resumeRelaxation);
