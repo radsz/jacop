@@ -3696,7 +3696,8 @@ class GlobalConstraints implements ParserTreeConstants {
     if (at != scenFlat.length || tupleAt != tupleFlat.length) {
       throw new IllegalArgumentException("jacop_chance_table: arrays of the wrong length");
     }
-    support.delayedConstraints.add(new ChanceTable(x, scopes, tuples, scenarios, weights, p));
+    support.delayedConstraints.add(
+        new ChanceTable(x, scopes, tuples, scenarios, weights, apartFrom(x, p)));
   }
 
   // the lengths and indices that chance_table asserts, checked before the arrays are cut by them
@@ -3758,7 +3759,19 @@ class GlobalConstraints implements ParserTreeConstants {
       target[e] = edgeTo[e] - 1;
     }
     support.delayedConstraints.add(
-        new ProbMdd(x, var, levelDen, levelSize, nodeEdges, edgeLabel, target, scale, p));
+        new ProbMdd(
+            x, var, levelDen, levelSize, nodeEdges, edgeLabel, target, scale, apartFrom(x, p)));
+  }
+
+  // p itself when it is not in x, else a copy of it: ChanceTable and ProbMdd need p apart from
+  // their decisions, and an equal constant of x and p is one variable of the dictionary
+  private IntVar apartFrom(IntVar[] x, IntVar p) {
+    if (!Arrays.asList(x).contains(p)) {
+      return p;
+    }
+    IntVar copy = new IntVar(store, p.dom().cloneLight());
+    support.pose(new XeqY(p, copy));
+    return copy;
   }
 
   void gen_jacop_mdd(SimpleNode node) {

@@ -13133,4 +13133,26 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("x = 1.0E100;"), out);
     assertTrue(out.contains("----------"), out);
   }
+
+  // ChanceTable and ProbMdd reject a p that is one of their decisions; chance_table(x, ..., p) with
+  // p among x, or a constant p equal to a constant of x (one dictionary variable), stopped the run
+  @Test
+  void aChanceTableOrProbMddProbabilityAmongItsDecisionsIsCopied()
+      throws IOException, ParseException {
+    String vars = "var 0..2: a :: output_var;\nvar 0..3: b :: output_var;\n";
+    // p = 2 * [a in {0, 1}]
+    String table = "constraint jacop_chance_table([a,%s],[1],[1],[2],[0,1],[1],[1],[2],%s);\n";
+    assertEquals(3, allSolutions(vars + table.formatted("b", "b") + "solve satisfy;\n"));
+    assertEquals(
+        2,
+        allSolutions(
+            vars + table.formatted("2", "2") + "constraint int_eq(b, 0);\n" + "solve satisfy;\n"));
+    // p = [a in {0, 1}] with scale 1
+    String mdd = "constraint jacop_prob_mdd([a,%s],[1],[1],[1],[2],[0,1],[0,0],1,%s);\n";
+    assertEquals(
+        2,
+        allSolutions(
+            vars + mdd.formatted("1", "1") + "constraint int_eq(b, 0);\n" + "solve satisfy;\n"));
+    assertEquals(3, allSolutions(vars + mdd.formatted("b", "b") + "solve satisfy;\n"));
+  }
 }
