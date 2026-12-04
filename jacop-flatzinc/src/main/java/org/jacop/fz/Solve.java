@@ -2092,6 +2092,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           kept.add(k);
           kept.add(v);
         });
+    keepOnRestart(kept);
+    kept.remove(null);
+    return kept.toArray(new Var[0]);
+  }
+
+  // the variables of on_restart, which the front end reads and sets outside the constraints
+  private void keepOnRestart(Set<Var> kept) {
     OnRestart r = output.onRestart;
     if (r != null) {
       for (List<? extends Var> vars :
@@ -2111,8 +2118,6 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         kept.addAll(vars);
       }
     }
-    kept.remove(null);
-    return kept.toArray(new Var[0]);
   }
 
   /** Adds the variables and arrays of variables named anywhere in a node. */
@@ -3364,6 +3369,29 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return costVar == null && (options.getAll() || options.getNumberSolutions() > 1);
   }
 
+  // the variables that became aliases of others (an equality of common subexpressions) and are in
+  // no constraint, not printed, not the objective, not in on_restart nor in a collected clause: LCG
+  // branched on each of them once every other variable was fixed, with a scan of the variables per
+  // decision, quadratic in a chain of equalities
+  private List<IntVar> unconstrainedAliases() {
+    Set<Var> kept = Collections.newSetFromMap(new IdentityHashMap<>());
+    kept.addAll(printedVariables());
+    kept.add(costVariable);
+    kept.add(objectiveVariable);
+    keepOnRestart(kept);
+    for (IntVar[][] clause : sat.collectedClauses()) {
+      Collections.addAll(kept, clause[0]);
+      Collections.addAll(kept, clause[1]);
+    }
+    List<IntVar> aliases = new ArrayList<>();
+    for (IntVar x : dictionary.aliasTable.keySet()) {
+      if (!x.singleton() && x.dom().sizeConstraints() == 0 && !kept.contains(x)) {
+        aliases.add(x);
+      }
+    }
+    return aliases;
+  }
+
   // the printed variables: the output variables and the arrays of the output
   private List<Var> printedVariables() {
     List<Var> printed = new ArrayList<>(output.outputVariables);
@@ -3775,6 +3803,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // output, whose equality with the Boolean is posted
     lcg.setUnusedVariables(
         dictionary.binaryEqAliases.stream().filter(x -> x.dom().sizeConstraints() == 0).toList());
+    lcg.setUnusedVariables(unconstrainedAliases());
     if (options.proof() != null) {
       try {
         lcg.setProof(
@@ -10097,6 +10126,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     probe.setUnusedVariables(dictionary.unusedVariables);
     probe.setUnusedVariables(
         dictionary.binaryEqAliases.stream().filter(x -> x.dom().sizeConstraints() == 0).toList());
+    probe.setUnusedVariables(unconstrainedAliases());
     for (IntVar[][] clause : sat.collectedClauses()) {
       probe.addClause(clause[0], clause[1]);
     }

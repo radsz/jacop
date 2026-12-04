@@ -13476,4 +13476,28 @@ class FlatzincFrontEndTest {
     String[] out = run(model.toString(), "-t", "30000");
     assertEquals("x0 = 3;\n----------\n", out[0], out[0] + out[1]);
   }
+
+  /**
+   * The variables that common subexpressions made aliases of others are in no constraint, but LCG
+   * branched on each of them once every other variable was fixed, with a scan of the variables per
+   * decision: a chain of 40,000 equalities under an objective took 10 s in 39,998 decisions. LCG
+   * takes them as unused, as the variables the other reformulations replace.
+   */
+  @Test
+  void lcgDoesNotBranchOnTheAliasesOfAChainOfEqualities() throws IOException {
+    int n = 3000;
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      model.append("var 0..10: x").append(i).append(i == n - 1 ? " :: output_var;\n" : ";\n");
+    }
+    for (int i = 0; i + 1 < n; i++) {
+      model.append("constraint int_eq(x").append(i).append(",x").append(i + 1).append(");\n");
+    }
+    model.append("constraint int_le(3,x0);\nsolve minimize x0;\n");
+    String[] out = run(model.toString(), "--lcg", "on", "-s");
+    assertTrue(out[0].startsWith("x2999 = 3;\n----------\n==========\n"), out[0]);
+    Matcher nodes = Pattern.compile("%%%mzn-stat: nodes=(\\d+)").matcher(out[0]);
+    assertTrue(nodes.find(), out[0]);
+    assertTrue(Integer.parseInt(nodes.group(1)) < 10, out[0]);
+  }
 }
