@@ -618,6 +618,9 @@ public final class CdclSolver {
   /** Number of restarts so far. */
   public long restarts;
 
+  /** Number of restarts that began at the assumption level (only with an external propagator). */
+  long restartsAtAssumptionLevel;
+
   /**
    * Statistics: the decision levels of the conflicts that were analysed, summed. Divided by the
    * conflicts, the mean depth of a conflict.
@@ -4486,6 +4489,9 @@ public final class CdclSolver {
 
   private void restart() {
     restarts++;
+    if (decisionLevel <= assumptionLevels) {
+      restartsAtAssumptionLevel++;
+    }
     // vivification and elimination work at the root; other restarts keep the assumption level
     boolean root =
         forcedRestart || vivifyDue || conflicts >= nextElimination && elimination && !externalUsed;
