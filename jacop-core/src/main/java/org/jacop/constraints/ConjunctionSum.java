@@ -37,6 +37,7 @@ import java.util.stream.Stream;
 import org.jacop.api.Copyable;
 import org.jacop.api.SatisfiedPresent;
 import org.jacop.api.Stateful;
+import org.jacop.api.UsesQueueVariable;
 import org.jacop.api.VarMap;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
@@ -81,7 +82,11 @@ import org.jacop.lcg.Explainable;
  * @version 5.0
  */
 public class ConjunctionSum extends Constraint
-    implements SatisfiedPresent, Copyable<ConjunctionSum>, Explainable, Stateful {
+    implements SatisfiedPresent,
+        Copyable<ConjunctionSum>,
+        Explainable,
+        Stateful,
+        UsesQueueVariable {
 
   static final AtomicInteger idNumber = new AtomicInteger(0);
 

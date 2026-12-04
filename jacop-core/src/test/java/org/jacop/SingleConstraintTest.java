@@ -15685,4 +15685,35 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isTrue();
     assertThat(z.min()).isZero();
   }
+
+  /**
+   * A conjunction sum first propagated under the decisions that make its term hold, then
+   * backtracked to the level of the decisions: the store owes it a first run there, but it did not
+   * queue its variables again, so the term the removed level had activated stayed inactive and the
+   * sum kept its lower bound 0 instead of 2.
+   */
+  @Test
+  void conjunctionSumFirstPropagatedAboveItsDecisionsKeepsTheirTermAfterTheBacktrack() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar s = new IntVar(store, "s", 0, 5);
+    store.impose(
+        new ConjunctionSum(
+            new IntVar[][] {{x, y}},
+            new int[][] {{1, 1}},
+            new boolean[][] {{true, true}},
+            new int[] {2},
+            s));
+    store.setLevel(1);
+    x.domain.in(1, x, 1, 1);
+    y.domain.in(1, y, 1, 1);
+    store.setLevel(2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(s.min()).isEqualTo(2);
+    store.removeLevel(2);
+    store.setLevel(1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(s.min()).isEqualTo(2);
+  }
 }
