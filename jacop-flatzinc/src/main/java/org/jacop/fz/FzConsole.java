@@ -63,4 +63,16 @@ public final class FzConsole {
       System.err.println(line);
     }
   }
+
+  /**
+   * Prints a warning about the model to stdout; the threads of a portfolio, which all read the
+   * model, print it once for all of them.
+   *
+   * @param line the warning
+   */
+  public static void printlnWarning(Object line) {
+    if (!Portfolio.warning(String.valueOf(line), false)) {
+      System.out.println(line);
+    }
+  }
 }

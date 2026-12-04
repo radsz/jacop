@@ -13290,4 +13290,30 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  /**
+   * The threads of a portfolio printed their warnings about the model on stdout into their captured
+   * output, which keeps only status and statistics lines: the portfolio dropped the warning that
+   * one thread prints about a warm start value outside its domain, and the comment on the
+   * constraint that failed as the model was built.
+   */
+  @Test
+  void aPortfolioPrintsTheWarningsAboutTheModelOnce() throws IOException {
+    String warm =
+        "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\nconstraint int_lt(x,y);\n"
+            + "solve :: warm_start([x,y],[7,3]) minimize y;\n";
+    String warning = "% Warning: warm_start value 7 is not in domain of x::{1..2}; ignored\n";
+    String failing =
+        "var 1..3: x :: output_var;\nvar 0..9: y :: output_var;\n"
+            + "constraint int_lin_eq([5,1],[x,y],2);\nsolve satisfy;\n";
+    String problem = "%% problem detected for int_lin_eq\n";
+    for (String threads : new String[] {"1", "2", "4"}) {
+      String out = run(warm, "-p", threads)[0];
+      assertEquals(1, out.split(Pattern.quote(warning), -1).length - 1, out);
+      assertTrue(out.startsWith(warning), out);
+      assertTrue(out.endsWith("y = 2;\n----------\n==========\n"), out);
+      out = run(failing, "-p", threads)[0];
+      assertEquals(problem + "=====UNSATISFIABLE=====\n", out, out);
+    }
+  }
 }

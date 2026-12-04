@@ -230,6 +230,8 @@ final class Portfolio {
   private volatile boolean outOfMemory;
   // a thread's stack overflowed: with no answer the portfolio says so, as one thread does
   private volatile boolean stackOverflow;
+  // the times each warning about the model was printed: the most times one thread printed it
+  private final Map<String, Integer> warnings = new HashMap<>();
   // the factor the threads divided the objective by (ObjectiveScaling)
   private long objectiveScale = 1;
 
@@ -299,6 +301,36 @@ final class Portfolio {
    */
   static boolean inThread() {
     return CAPTURE.get() != null;
+  }
+
+  /**
+   * Prints a warning about the model in a thread of a portfolio: every thread reads the model and
+   * prints the same warnings, which the portfolio prints as one thread does, each as many times as
+   * one thread printed it, until it has printed its answer.
+   *
+   * @param line the warning
+   * @param err whether it goes to stderr, else to stdout
+   * @return false outside a portfolio, where the caller prints the warning itself
+   */
+  static boolean warning(String line, boolean err) {
+    if (!(CAPTURE.get() instanceof StatusCapture c) || c.portfolio == null) {
+      return false;
+    }
+    c.portfolio.warning(c, line, err);
+    return true;
+  }
+
+  private void warning(StatusCapture c, String line, boolean err) {
+    synchronized (lock) {
+      int times = c.warnings.merge(line, 1, Integer::sum);
+      if (printed || times <= warnings.getOrDefault(line, 0)) {
+        return;
+      }
+      warnings.put(line, times);
+      PrintStream out = err ? System.err : stdout;
+      out.println(line);
+      out.flush();
+    }
   }
 
   // the solve item is the last item of the model; a comment after it is not, and a comment that
@@ -1009,6 +1041,7 @@ final class Portfolio {
 
     private void run(String file, SimpleNode model) {
       capture.errors = errors;
+      capture.portfolio = Portfolio.this;
       CAPTURE.set(capture);
       boolean ran = false;
       try {
@@ -1349,6 +1382,10 @@ final class Portfolio {
     volatile boolean complete;
     // the error lines of all threads of the portfolio
     Set<String> errors;
+    // the portfolio of the thread, which prints its warnings
+    Portfolio portfolio;
+    // how many times the thread printed each warning, read under the portfolio's lock
+    final Map<String, Integer> warnings = new HashMap<>();
 
     @Override
     public void write(int b) {

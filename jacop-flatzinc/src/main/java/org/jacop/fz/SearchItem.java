@@ -305,7 +305,8 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         ASTAnnExpr expr2 = (ASTAnnExpr) ann.jjtGetChild(1).jjtGetChild(0);
         probability = ((ASTScalarFlatExpr) expr2.jjtGetChild(0)).getInt();
       }
-      case null, default -> IO.println("% Warning: Ignored search annotation " + searchType);
+      case null, default ->
+          FzConsole.printlnWarning("% Warning: Ignored search annotation " + searchType);
     }
 
     // compilation aborted.");
@@ -338,12 +339,14 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
       return;
     }
     if (!WARM_START.equals(ann.getAnnId())) {
-      IO.println("% Warning: Ignored annotation " + ann.getAnnId() + " in warm_start_array");
+      FzConsole.printlnWarning(
+          "% Warning: Ignored annotation " + ann.getAnnId() + " in warm_start_array");
       return;
     }
     int[] values = warmStartValues((SimpleNode) ann.jjtGetChild(1));
     if (values == null) {
-      IO.println("% Warning: warm_start for float and set variables is not supported; ignored");
+      FzConsole.printlnWarning(
+          "% Warning: warm_start for float and set variables is not supported; ignored");
       return;
     }
     if (values.length == 0) {
@@ -351,11 +354,11 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     }
     IntVar[] hinted = getVarArray((SimpleNode) ann.jjtGetChild(0));
     if (hinted == null) {
-      IO.println("% Warning: Not supported variables in warm_start; ignored");
+      FzConsole.printlnWarning("% Warning: Not supported variables in warm_start; ignored");
       return;
     }
     if (hinted.length != values.length) {
-      IO.println(
+      FzConsole.printlnWarning(
           "% Warning: warm_start has "
               + hinted.length
               + " variables and "
@@ -369,13 +372,14 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
 
   private void addWarmStartValue(IntVar v, int val, List<IntVar> vars, int[] nearMinNearMax) {
     if (!v.domain.contains(val)) {
-      IO.println("% Warning: warm_start value " + val + " is not in domain of " + v + "; ignored");
+      FzConsole.printlnWarning(
+          "% Warning: warm_start value " + val + " is not in domain of " + v + "; ignored");
       return;
     }
     Integer previous = preferedValues.get(v);
     if (previous != null) {
       if (previous != val) {
-        IO.println(
+        FzConsole.printlnWarning(
             "% Warning: Double defintion on warm_start for variable "
                 + v
                 + "("

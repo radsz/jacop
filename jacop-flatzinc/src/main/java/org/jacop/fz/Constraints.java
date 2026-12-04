@@ -1095,7 +1095,7 @@ public class Constraints implements ParserTreeConstants {
         Throwable cause = e.getCause();
         if (cause instanceof FailException) {
           // the comment explains an unsatisfiable model; other errors go to stderr
-          FzConsole.println("%% problem detected for " + p);
+          FzConsole.printlnWarning("%% problem detected for " + p);
         } else {
           FzConsole.printlnErr("%% problem detected for " + p);
         }
