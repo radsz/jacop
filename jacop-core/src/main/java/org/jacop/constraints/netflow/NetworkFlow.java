@@ -581,8 +581,13 @@ public class NetworkFlow extends Constraint
 
   @Override
   public void removeLevel(int level) {
-    queue.clear();
-    queuedLevel = Integer.MAX_VALUE;
+    // variables queued at a level below the removed one keep their changes, which the network has
+    // not seen yet; a variable queued at the removed level is then processed with its restored
+    // domain, which only sets its arc as it already is
+    if (queuedLevel >= level) {
+      queue.clear();
+      queuedLevel = Integer.MAX_VALUE;
+    }
   }
 
   @Override

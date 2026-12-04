@@ -15510,4 +15510,61 @@ class SingleConstraintTest extends TestHelper {
     store.setLevel(0);
     assertThat(store.consistency()).isTrue();
   }
+
+  // NetworkFlow: a variable changed at one level without a consistency call there stays queued
+  // when a level above it is removed, so that the network does not keep a capacity of a deeper
+  // level
+  @Test
+  void networkFlowKeepsChangesQueuedBelowARemovedLevel() {
+    Store store = new Store();
+    IntVar[] f = networkFlowQueuedChanges(store);
+    assertThat(store.consistency()).isTrue();
+    // f4 = 1 at level 1, given up before any consistency
+    store.setLevel(1);
+    f[4].domain.in(1, f[4], 1, 1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    // f4 in 1..2 at level 1, no consistency; a level 2 opened and removed above it
+    store.setLevel(1);
+    f[4].domain.in(1, f[4], 1, 2);
+    store.setLevel(2);
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.setLevel(2);
+    f[4].domain.in(2, f[4], 2, 2);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+
+    Store fresh = new Store();
+    IntVar[] g = networkFlowQueuedChanges(fresh);
+    int expected = noOfAllSolutions(fresh, g);
+    assertThat(expected).isPositive();
+    // the solution f = (0, 0, 3, 0, 3), cost 12, was lost
+    assertThat(noOfAllSolutions(store, f)).isEqualTo(expected);
+  }
+
+  private static IntVar[] networkFlowQueuedChanges(Store store) {
+    IntVar[] f = {
+      new IntVar(store, "f0", 0, 3),
+      new IntVar(store, "f1", 0, 3),
+      new IntVar(store, "f2", 0, 3),
+      new IntVar(store, "f3", 0, 0),
+      new IntVar(store, "f4", 1, 3),
+      new IntVar(store, "cost", -3, 12)
+    };
+    f[3].addDom(2, 2);
+    NetworkBuilder net = new NetworkBuilder();
+    Node[] n = {net.addNode("n0", 0), net.addNode("n1", 0), net.addNode("n2", 0)};
+    net.addArc(n[1], n[0], 0, f[0]);
+    net.addArc(n[2], n[0], 2, f[1]);
+    net.addArc(n[0], n[1], 1, f[2]);
+    net.addArc(n[2], n[0], 3, f[3]);
+    net.addArc(n[1], n[0], 3, f[4]);
+    net.setCostVariable(f[5]);
+    store.impose(new NetworkFlow(net));
+    return f;
+  }
 }
