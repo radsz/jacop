@@ -106,6 +106,7 @@ import org.jacop.constraints.DecomposedConstraint;
 import org.jacop.constraints.Decreasing;
 import org.jacop.constraints.Deviation;
 import org.jacop.constraints.Diff2;
+import org.jacop.constraints.DifferenceCycles;
 import org.jacop.constraints.Disjoint;
 import org.jacop.constraints.DisjointConditional;
 import org.jacop.constraints.Distance;
@@ -15462,5 +15463,51 @@ class SingleConstraintTest extends TestHelper {
     }
     assertThatThrownBy(() -> new ExtensionalSupportMdd(new IntVar[] {x, y}, table))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  // DifferenceCycles.impose made new arrays for the active conditional arcs but kept their count,
+  // so a second imposition with more than eight active arcs threw ArrayIndexOutOfBoundsException
+  @Test
+  void differenceCyclesSecondImpositionKeepsItsActiveArcs() {
+    Store store = new Store();
+    int n = 12;
+    IntVar[] x = new IntVar[n];
+    IntVar[] b = new IntVar[n];
+    for (int i = 0; i < n; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 100);
+      b[i] = new IntVar(store, "b" + i, 0, 1);
+    }
+    IntVar[] xs = new IntVar[n];
+    IntVar[] ys = new IntVar[n];
+    int[] c = new int[n];
+    int[] v = new int[n];
+    for (int i = 0; i < n; i++) {
+      // b[i] = 1 -> x[i + 1] - x[i] <= -1: all of them make a cycle of weight -n
+      xs[i] = x[(i + 1) % n];
+      ys[i] = x[i];
+      c[i] = -1;
+      v[i] = 1;
+    }
+    DifferenceCycles d = new DifferenceCycles(xs, ys, c, b, v);
+    store.impose(d);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    for (int i = 0; i < n - 1; i++) {
+      b[i].domain.in(1, b[i], 1, 1);
+    }
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(2);
+    store.impose(d);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(3);
+    b[n - 1].domain.in(3, b[n - 1], 1, 1);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(3);
+    store.setLevel(2);
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    assertThat(store.consistency()).isTrue();
   }
 }
