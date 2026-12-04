@@ -224,6 +224,51 @@ class LargeRelaxationTest {
   }
 
   @Test
+  void decisionsFromTheOrderOfASolutionAreThoseOfTheScan() {
+    // a relaxation that is not large: the decisions after the first of a solution come from the
+    // order of its columns (LpGuidedSelect.reused), which must give the decisions of the scan of
+    // every column, so the search is the same node for node
+    long reused = 0;
+    for (int run = 0; run < INSTANCES; run++) {
+      for (int limit : new int[] {0, 5}) {
+        long[] scan = guidedSearch(run, limit, true);
+        long[] order = guidedSearch(run, limit, false);
+        assertThat(order).as("run %d limit %d", run, limit).startsWith(scan[0], scan[1], scan[2]);
+        reused += order[3];
+      }
+    }
+    assertThat(reused).isPositive();
+  }
+
+  // the cost, nodes and decisions from the relaxation of the guided search of model run, with
+  // that pivot limit (0: none), and the decisions that came from the order of a solution
+  private static long[] guidedSearch(int run, int limit, boolean scanAlways) {
+    String key = "org.jacop.search.lpGuidedScanAlways";
+    Model m = new Model(run);
+    LinearRelaxation r = LinearRelaxation.of(m.store, m.cost, false);
+    assertThat(r).as("run %d", run).isNotNull();
+    assertThat(r.large()).as("run %d", run).isFalse();
+    if (limit > 0) {
+      r.setPivotLimit(limit);
+    }
+    m.store.impose(r);
+    LpGuidedSelect select;
+    System.setProperty(key, Boolean.toString(scanAlways));
+    try {
+      select =
+          new LpGuidedSelect(
+              r,
+              new InputOrderSelect<>(m.store, m.vars.toArray(new IntVar[0]), new IndomainMin<>()));
+    } finally {
+      System.clearProperty(key);
+    }
+    DepthFirstSearch<Var> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    long cost = search.labeling(m.store, select, m.cost) ? search.getCostValue() : Long.MIN_VALUE;
+    return new long[] {cost, search.getNodes(), select.lpDecisions, select.reusedDecisions};
+  }
+
+  @Test
   void smallRelaxationIsNotLarge() {
     Model m = new Model(1);
     LinearRelaxation r = LinearRelaxation.of(m.store, m.cost, false);

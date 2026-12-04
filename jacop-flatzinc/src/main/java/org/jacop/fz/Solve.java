@@ -3565,7 +3565,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       early.addClause(clause[0], clause[1]);
     }
     if (options.getTimeOut() > 0) {
-      early.sat().setDeadline(System.nanoTime() + options.getRemainingTimeOut() * 1_000_000L);
+      early.sat().setDeadline(early.sat().now() + options.getRemainingTimeOut() * 1_000_000L);
     }
     early.keepProbeConflicts(Integer.getInteger("jacop.lcg.probe.conflicts", 100_000));
     long left = options.getTimeOut() > 0 ? options.getRemainingTimeOut() : 60_000L;
