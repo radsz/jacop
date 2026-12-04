@@ -99,7 +99,13 @@ final class JalpSimplex implements LpSolver {
 
   @Override
   public int solve(int limit) {
+    long before = LpClock.VIRTUAL ? lp.work() : 0;
     int status = lp.solve(limit);
+    if (LpClock.VIRTUAL) {
+      // every solve counts at least the work of a pivot, so that a loop of solves that make no
+      // progress still moves the virtual clock
+      LpClock.add(Math.max(lp.work() - before, lp.pivotWork()));
+    }
     // an unbounded relaxation (no finite bound on the objective) prunes nothing, like a limit
     return status == RevisedDualSimplex.UNBOUNDED ? LIMIT : status;
   }

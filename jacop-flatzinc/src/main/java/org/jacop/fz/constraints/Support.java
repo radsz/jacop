@@ -1224,7 +1224,7 @@ public class Support implements ParserTreeConstants {
     // graph
     boolean timed = options != null && options.getTimeOut() > 0;
     if (timed) {
-      store.setImposeDeadline(System.currentTimeMillis() + options.getRemainingTimeOut());
+      store.setImposeDeadline(options.setUpDeadline());
     }
     try {
       for (Constraint c : delayedConstraints) {
@@ -1892,9 +1892,7 @@ public class Support implements ParserTreeConstants {
    * @return the deadline, or 0 when there is no time-out
    */
   public long timeOutDeadline() {
-    return options != null && options.getTimeOut() > 0
-        ? System.currentTimeMillis() + options.getRemainingTimeOut()
-        : 0;
+    return options != null ? options.setUpDeadline() : 0;
   }
 
   /**
@@ -1909,7 +1907,7 @@ public class Support implements ParserTreeConstants {
     boolean deadline =
         options != null && options.getTimeOut() > 0 && store.getConsistencyDeadline() == 0;
     if (deadline) {
-      store.setConsistencyDeadline(System.currentTimeMillis() + options.getRemainingTimeOut());
+      store.setConsistencyDeadline(options.setUpDeadline());
     }
     try {
       propagation.run();

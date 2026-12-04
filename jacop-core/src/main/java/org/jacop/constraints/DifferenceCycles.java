@@ -588,6 +588,9 @@ public class DifferenceCycles extends Constraint
     inSet = new boolean[tail.length];
     setArc = new int[8];
     setLevel = new int[8];
+    // a second imposition starts from an empty set of active arcs, as the new arrays are
+    setSize = 0;
+    first = true;
     initialPotential();
     super.impose(store);
   }

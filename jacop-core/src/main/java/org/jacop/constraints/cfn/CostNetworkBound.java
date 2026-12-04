@@ -48,6 +48,7 @@ import org.jacop.core.Var;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.EntryList;
 import org.jacop.lcg.Explainable;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * A lower bound of the objective from a cost function network that the objective is at least: the
@@ -81,9 +82,10 @@ import org.jacop.lcg.Explainable;
  * or freed are computed again.
  *
  * <p>The sweeps of the reparametrisation stop after {@code org.jacop.cfn.rootMs} milliseconds
- * (2,000) or {@code org.jacop.cfn.sweeps} sweeps (1,000), or when they stop raising the bound.
- * {@code org.jacop.cfn.dump=file} writes the network before the sweeps in the wcsp format of
- * toulbar2.
+ * (2,000) or {@code org.jacop.cfn.sweeps} sweeps (1,000), or when they stop raising the bound;
+ * under the virtual clock the milliseconds count {@code jacop.virtualClock.cfnWorkPerMs} (125,000)
+ * costs of the binary functions that the sweeps update. {@code org.jacop.cfn.dump=file} writes the
+ * network before the sweeps in the wcsp format of toulbar2.
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -97,6 +99,14 @@ public final class CostNetworkBound extends Constraint
       Boolean.parseBoolean(System.getProperty("org.jacop.cfn.prune", "true"));
 
   static final int SWEEPS = Integer.getInteger("org.jacop.cfn.sweeps", 1000);
+
+  /**
+   * The costs of the binary functions that the sweeps update that count as one millisecond under
+   * the virtual clock ({@link FreeSearch#VIRTUAL_CLOCK}, system property {@code
+   * jacop.virtualClock.cfnWorkPerMs}).
+   */
+  static final long VIRTUAL_WORK_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.cfnWorkPerMs", 125_000L));
 
   static final AtomicInteger idNumber = new AtomicInteger(0);
 
@@ -284,7 +294,12 @@ public final class CostNetworkBound extends Constraint
     Reparam p = new Reparam();
     CostNetwork.Solution s;
     try {
-      s = net.solve(start + ROOT_MS * 1_000_000L, SWEEPS);
+      // under the virtual clock the time of the sweeps counts their work, so that they make the
+      // same sweeps whatever the load of the machine
+      s =
+          FreeSearch.VIRTUAL_CLOCK
+              ? net.solve(Long.MAX_VALUE, SWEEPS, ROOT_MS * VIRTUAL_WORK_PER_MS)
+              : net.solve(start + ROOT_MS * 1_000_000L, SWEEPS);
     } catch (ArithmeticException e) {
       // costs too large to scale: no bound
       s = null;

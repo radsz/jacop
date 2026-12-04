@@ -283,4 +283,29 @@ class OnRestartFlatzincTest {
     }
     return out.toString(StandardCharsets.UTF_8);
   }
+
+  @Test
+  void completeMarkerOfAFailedNodeDoesNotEndTheSearch() throws IOException {
+    // b holds only at nodes where x = 1, and they all fail: the marker never holds at the root of
+    // a run, so the search goes on to the solutions with x = 2 instead of claiming none exists
+    String fzn =
+        """
+        var 1..2: x:: output_var;
+        var 1..5: y1:: output_var;
+        var 1..5: y2:: output_var;
+        var 1..5: y3:: output_var;
+        var bool: b;
+        constraint int_eq_reif(x,1,b);
+        constraint int_eq_reif(y1,y2,b);
+        constraint int_ne(y1,y2);
+        constraint jacop_on_restart_complete(b);
+        solve :: seq_search([int_search([x],input_order,indomain_min,complete),
+          int_search([y1,y2,y3],input_order,indomain_max,complete)]) :: restart_luby(2) satisfy;
+        """;
+    for (String[] options : new String[][] {{}, {"-f"}, {"--lcg", "on"}}) {
+      String out = run(fzn, options);
+      assertFalse(out.contains("UNSATISFIABLE"), out);
+      assertTrue(out.contains("x = 2;"), out);
+    }
+  }
 }

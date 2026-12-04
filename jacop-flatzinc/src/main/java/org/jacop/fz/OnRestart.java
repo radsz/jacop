@@ -88,6 +88,9 @@ public class OnRestart implements RestartHook {
   final List<IntVar> completeMarkers = new ArrayList<>();
   boolean completeMarked;
   boolean imposed;
+  // the level at which the last run fixed the outputs; a complete() marker counts only when it is
+  // true there, not at a node of the run's search, which may fail
+  int runRootLevel = Integer.MAX_VALUE;
 
   /**
    * Adds {@code status()}.
@@ -229,6 +232,7 @@ public class OnRestart implements RestartHook {
   @Override
   public void restart(Store store, int lastStatus) {
     int level = store.level;
+    runRootLevel = level;
     for (IntVar s : status) {
       s.domain.in(level, s, lastStatus, lastStatus);
     }
@@ -289,7 +293,8 @@ public class OnRestart implements RestartHook {
 
   /**
    * Records the value of a {@code last_val} input whenever it is assigned and notes a {@code
-   * complete()} marker that becomes true. The records are not undone on backtracking.
+   * complete()} marker that becomes true at the root of a run. The records are not undone on
+   * backtracking.
    */
   class Recorder extends Constraint implements UsesQueueVariable {
 
@@ -327,7 +332,7 @@ public class OnRestart implements RestartHook {
     public void impose(Store store) {
       super.impose(store);
       for (Var v : positions.keySet()) {
-        rec(v);
+        rec(v, Integer.MIN_VALUE);
       }
     }
 
@@ -338,16 +343,18 @@ public class OnRestart implements RestartHook {
 
     @Override
     public void queueVariable(int level, Var v) {
-      rec(v);
+      rec(v, level);
     }
 
-    private void rec(Var v) {
+    private void rec(Var v, int level) {
       if (!v.singleton()) {
         return;
       }
       for (int p : positions.get(v)) {
         if (p == Integer.MAX_VALUE) {
-          completeMarked |= ((IntVar) v).value() == 1;
+          // a marker that holds only below the root of a run, at a node that may fail, proves
+          // nothing about the search space
+          completeMarked |= ((IntVar) v).value() == 1 && level <= runRootLevel;
         } else if (p >= 0) {
           lastValues[p] = ((IntVar) v).value();
         } else {

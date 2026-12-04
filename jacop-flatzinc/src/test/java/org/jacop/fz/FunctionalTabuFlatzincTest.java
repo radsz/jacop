@@ -243,7 +243,7 @@ class FunctionalTabuFlatzincTest {
   }
 
   // low autocorrelation binary sequence of length n, minimising z
-  private static String sequenceModel(int n) {
+  static String sequenceModel(int n) {
     StringBuilder fzn = new StringBuilder();
     StringBuilder cons = new StringBuilder();
     for (int i = 0; i < n; i++) {

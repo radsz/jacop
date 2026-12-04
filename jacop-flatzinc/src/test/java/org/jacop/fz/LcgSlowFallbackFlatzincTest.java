@@ -45,6 +45,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -938,5 +939,748 @@ class LcgSlowFallbackFlatzincTest {
     }
     assertEquals(49, costs.get(costs.size() - 1), out);
     assertTrue(out.contains("=========="), out);
+  }
+
+  /**
+   * Under the virtual clock (-Djacop.virtualClock=true) a run repeats whatever the load: the slices
+   * of free search without learning that alternate with a slow LCG search (lcg-cop-slices) ended on
+   * a wall-clock deadline of their own length as well, which fired before their budget of
+   * propagations when propagation ran slower than the virtual rate. Runs with the same flags then
+   * took 3 or 4 slices and 204k to 295k propagations. With a rate no slice reaches, the first slice
+   * must run until it proves the optimum, and two runs must make the same search.
+   */
+  @Test
+  void virtualClockSlicesRepeat() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("tardiness.fzn");
+    Files.writeString(fzn, tardiness(), StandardCharsets.UTF_8);
+    String first = runVirtualClock(fzn);
+    String second = runVirtualClock(fzn);
+    assertTrue(first.contains("=========="), first);
+    assertEquals(49, lastCost(first), first);
+    assertTrue(first.contains("%%%mzn-stat: lcgCopSlices=1\n"), first);
+    assertEquals(searchCounts(first), searchCounts(second), first + second);
+  }
+
+  private String runVirtualClock(Path fzn) throws IOException, InterruptedException {
+    return runInJvm(
+        List.of("-Djacop.virtualClock=true", "-Djacop.virtualClock.propagationsPerMs=1000000000"),
+        List.of(
+            "org.jacop.fz.Fz2jacop",
+            "--lcg",
+            "on",
+            "-f",
+            "-s",
+            "--search-statistics",
+            "-t",
+            "1000",
+            "--free-config",
+            "lcg-slow-at=0.01,lcg-hopeless-rate=0,lcg-slow-rate=1e9,lcg-slow-unsolved=0,"
+                + "lcg-slow-gain=1e9,lcg-slow-bound-gain=1e9,lcg-slow-stall=0.00001,"
+                + "lcg-slow-depth=1e12,lcg-core=0,lcg-cop-slices=1",
+            fzn.toString()));
+  }
+
+  // runs a main class in a JVM of its own, which reads the virtual clock's properties at its start
+  private static String runInJvm(List<String> properties, List<String> command)
+      throws IOException, InterruptedException {
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    List<String> line = new ArrayList<>();
+    line.add(java.toString());
+    line.addAll(properties);
+    line.add("-cp");
+    line.add(System.getProperty("java.class.path"));
+    line.addAll(command);
+    ProcessBuilder pb = new ProcessBuilder(line);
+    pb.redirectErrorStream(true);
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
+    return out;
+  }
+
+  // the counts of the search, which do not depend on the time it took
+  private static List<String> searchCounts(String out) {
+    List<String> counts = new ArrayList<>();
+    Matcher m =
+        Pattern.compile("%%%mzn-stat: (nodes|propagations|failures|lcgCopSlices)=\\d+")
+            .matcher(out);
+    while (m.find()) {
+      counts.add(m.group());
+    }
+    return counts;
+  }
+
+  /**
+   * Under the virtual clock root probing of LCG free search took its share of the time left on the
+   * wall clock, which depends on how long reading the model took: runs with the same flags probed
+   * for different budgets (2021 mapping mesh_star_mpeg: 54 to 66 probes) and then searched
+   * differently. A run that started a second later must probe as far.
+   */
+  @Test
+  void virtualClockProbingIgnoresTheTimeTheModelTookToRead()
+      throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("sat.fzn");
+    Files.writeString(fzn, randomMaxSat(60, 150, 5), StandardCharsets.UTF_8);
+    List<String> properties =
+        List.of(
+            "-Djacop.virtualClock=true",
+            "-Djacop.lcg.workPerMs=100",
+            "-Djacop.lcg.probe.only=true");
+    Pattern probes = Pattern.compile("%%%mzn-stat: lcgProbeProbes=(\\d+)");
+    List<String> counts = new ArrayList<>();
+    for (String earlier : List.of("0", "1000")) {
+      String out =
+          runInJvm(
+              properties,
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "-t",
+                  "2000",
+                  "--free-config",
+                  "maxsat=0",
+                  fzn.toString()));
+      Matcher m = probes.matcher(out);
+      assertTrue(m.find(), out);
+      counts.add(m.group());
+    }
+    assertEquals(counts.get(0), counts.get(1));
+  }
+
+  /**
+   * Under the virtual clock the bound of the objective's blocks (ObjectiveBlockBound) gave its
+   * blocks a share of the time limit on the wall clock: under load the first block's solver took
+   * the whole budget and the second was left out, so that one run in five of a 60-variable MaxSAT
+   * model at -t 2000 started from the bound 0 instead of 6 and searched differently. A wall-clock
+   * budget of a millisecond, which the first block always overruns, must not change the bound.
+   */
+  @Test
+  void virtualClockBlockBoundIgnoresTheWallClock() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("blocks.fzn");
+    Files.writeString(fzn, randomMaxSat(60, 150, 5), StandardCharsets.UTF_8);
+    List<String> bounds = new ArrayList<>();
+    for (String ms : List.of("5000", "1")) {
+      String out =
+          runInJvm(
+              List.of(
+                  "-Djacop.virtualClock=true",
+                  "-Djacop.lcg.workPerMs=1000000000",
+                  "-Dorg.jacop.fz.blockBound.ms=" + ms),
+              List.of(
+                  "org.jacop.fz.Fz2jacop",
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      Matcher m = Pattern.compile("%%%mzn-stat: objectiveBound=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      bounds.add(m.group(1));
+    }
+    assertTrue(Integer.parseInt(bounds.get(0)) > 0, bounds.toString());
+    assertEquals(bounds.get(0), bounds.get(1));
+  }
+
+  /**
+   * Under the virtual clock MaxSAT local search before LCG free search ran for a share of the wall
+   * time left and stopped on the wall clock: this model at -t 2000 made 758,368 flips in one run
+   * and 186,016 in a run that started a second later (on another 60-variable model the search after
+   * it differed too, 139 against 3,014 nodes). It must make the same flips whenever it starts.
+   */
+  @Test
+  void virtualClockMaxSatLocalSearchCountsFlips() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("maxsat.fzn");
+    Files.writeString(fzn, randomMaxSat(60, 150, 5), StandardCharsets.UTF_8);
+    List<List<String>> counts = new ArrayList<>();
+    for (String earlier : List.of("0", "1000")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true", "-Dorg.jacop.fz.blockBound=false"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      List<String> c = searchCounts(out);
+      Matcher m = Pattern.compile("%%%mzn-stat: maxsatFlips=\\d+").matcher(out);
+      assertTrue(m.find(), out);
+      c.add(m.group());
+      counts.add(c);
+    }
+    assertEquals(counts.get(0), counts.get(1));
+  }
+
+  /**
+   * Under the virtual clock the search counts its work only and gets the whole time-out whenever it
+   * starts, but building the model and the steps at the root stopped at the time-out on the wall
+   * clock: on a loaded machine celar graph11 and work-task-variation at -t 10000 built for 10 to 14
+   * s and ended as time-outs without a search. The set-up has the time the watchdog waits, so a run
+   * that started after its time-out had passed must search as one that did not.
+   */
+  @Test
+  void virtualClockSetUpOutlastsTheTimeOut() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("late.fzn");
+    Files.writeString(fzn, randomMaxSat(60, 150, 5), StandardCharsets.UTF_8);
+    List<List<String>> counts = new ArrayList<>();
+    for (String earlier : List.of("0", "3000")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      assertTrue(out.contains("=========="), out);
+      counts.add(searchCounts(out));
+    }
+    assertEquals(counts.get(0), counts.get(1));
+  }
+
+  /**
+   * Under the virtual clock the tabu search of a functional model ran for a share of the wall time
+   * left and stopped on the wall clock: on a low autocorrelation sequence of length 30 at -t 2000
+   * it made 3,888 steps in one run, 13,872 in the next, and none in a run that started 1.5 s later,
+   * whose search then found other solutions. It must make the same steps whenever it starts.
+   */
+  @Test
+  void virtualClockTabuSearchCountsMoves() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("labs.fzn");
+    Files.writeString(fzn, FunctionalTabuFlatzincTest.sequenceModel(30), StandardCharsets.UTF_8);
+    List<List<String>> counts = new ArrayList<>();
+    for (String earlier : List.of("0", "1500")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      List<String> c = searchCounts(out);
+      Matcher m = Pattern.compile("%%%mzn-stat: tabuSteps=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      assertTrue(Long.parseLong(m.group(1)) > 0, out);
+      c.add(m.group());
+      counts.add(c);
+    }
+    assertEquals(counts.get(0), counts.get(1));
+  }
+
+  /**
+   * Under the virtual clock local search before free search took its share of the wall time left
+   * and stopped and lost patience on the wall clock: a random RCPSP of 60 tasks at -t 2000 made 42
+   * evaluations in one run and none in a run that started 1.5 s later, whose search then differed.
+   * Here local search of a 60-variable MaxSAT model (ls=0.2) must make the same steps whenever it
+   * starts.
+   */
+  @Test
+  void virtualClockLocalSearchCountsWork() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("ls.fzn");
+    Files.writeString(fzn, randomMaxSat(60, 150, 5), StandardCharsets.UTF_8);
+    List<List<String>> counts = new ArrayList<>();
+    for (String earlier : List.of("0", "1500")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true", "-Dorg.jacop.fz.blockBound=false"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "--lcg",
+                  "on",
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  "--free-config",
+                  "ls=0.2,maxsat=0",
+                  fzn.toString()));
+      List<String> c = searchCounts(out);
+      Matcher m = Pattern.compile("%%%mzn-stat: lsSteps=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      c.add(m.group());
+      counts.add(c);
+    }
+    assertEquals(counts.get(0), counts.get(1));
+  }
+
+  /**
+   * Under the virtual clock the project scheduling heuristic of -f took its share of the wall time
+   * left and stopped on the wall clock: rcpsp 13 (MiniZinc Challenge 2013) at -t 4000 made 11,165
+   * schedules in one run and 2 in a run that started 3.5 s later, which printed 85 instead of 78
+   * first. It must make the same schedules whenever it starts.
+   */
+  @Test
+  void virtualClockProjectScheduleCountsTasks() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("rcpsp.fzn");
+    Files.writeString(fzn, randomProject(20, 2), StandardCharsets.UTF_8);
+    List<String> schedules = new ArrayList<>();
+    for (String earlier : List.of("0", "1500")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      Matcher m = Pattern.compile("%%%mzn-stat: sgsSchedules=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      assertTrue(Long.parseLong(m.group(1)) > 100, out);
+      schedules.add(m.group());
+    }
+    assertEquals(schedules.get(0), schedules.get(1));
+  }
+
+  // n tasks on two cumulative resources of capacity 6 with random precedences, minimising the
+  // makespan
+  private static String randomProject(int n, long seed) {
+    java.util.Random r = new java.util.Random(seed);
+    StringBuilder fzn = new StringBuilder();
+    StringBuilder starts = new StringBuilder();
+    int[] d = new int[n];
+    for (int i = 0; i < n; i++) {
+      d[i] = 1 + r.nextInt(10);
+      fzn.append("var 0..").append(6 * n).append(": s").append(i).append(" :: output_var;\n");
+      starts.append(i == 0 ? "" : ",").append('s').append(i);
+    }
+    fzn.append("var 0..").append(6 * n + 10).append(": m :: output_var;\n");
+    for (int k = 0; k < 2; k++) {
+      StringBuilder ds = new StringBuilder();
+      StringBuilder rs = new StringBuilder();
+      for (int i = 0; i < n; i++) {
+        ds.append(i == 0 ? "" : ",").append(d[i]);
+        rs.append(i == 0 ? "" : ",").append(1 + r.nextInt(4));
+      }
+      fzn.append("constraint jacop_cumulative([%s],[%s],[%s],6);\n".formatted(starts, ds, rs));
+    }
+    for (int i = 0; i < n; i++) {
+      for (int p = 0; p < 2; p++) {
+        if (i > 0 && r.nextDouble() < 0.6) {
+          int j = r.nextInt(i);
+          fzn.append("constraint int_lin_le([1,-1],[s%d,s%d],%d);\n".formatted(j, i, -d[j]));
+        }
+      }
+      fzn.append("constraint int_lin_le([1,-1],[s%d,m],%d);\n".formatted(i, -d[i]));
+    }
+    return fzn.append("solve minimize m;\n").toString();
+  }
+
+  /**
+   * Under the virtual clock the searches of the side components (--components) took their budget,
+   * jacop.components.budget (2000 ms), on the wall clock: 29 queens beside a two-variable objective
+   * at -t 5000 were solved in 1.1 s in one run and timed out in a run on a loaded processor, which
+   * then printed other queens. Here the budget is 1 ms, which the search of 8 queens takes on the
+   * wall clock but not in propagations: both runs must solve them, and print the same.
+   */
+  @Test
+  void virtualClockComponentsCountPropagations() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("components.fzn");
+    Files.writeString(fzn, queensBesideObjective(8), StandardCharsets.UTF_8);
+    List<String> outs = new ArrayList<>();
+    for (String earlier : List.of("0", "1500")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true", "-Djacop.components.budget=1"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      assertTrue(out.contains("%%%mzn-stat: componentsSolved=1"), out);
+      Matcher m = Pattern.compile("(?m)^q\\d+ = \\d+;$").matcher(out);
+      StringBuilder queens = new StringBuilder();
+      while (m.find()) {
+        queens.append(m.group()).append('\n');
+      }
+      outs.add(queens.toString());
+    }
+    assertEquals(outs.get(0), outs.get(1));
+  }
+
+  // n queens, a component of their own, beside an objective over two other variables
+  private static String queensBesideObjective(int n) {
+    StringBuilder fzn = new StringBuilder();
+    for (int i = 1; i <= n; i++) {
+      fzn.append("var 1..").append(n).append(": q").append(i).append(" :: output_var;\n");
+    }
+    fzn.append("var 0..10: x :: output_var;\nvar 0..3: y :: output_var;\n");
+    for (int i = 1; i <= n; i++) {
+      for (int j = i + 1; j <= n; j++) {
+        fzn.append("constraint int_ne(q%d,q%d);\n".formatted(i, j));
+        fzn.append("constraint int_lin_ne([1,-1],[q%d,q%d],%d);\n".formatted(i, j, j - i));
+        fzn.append("constraint int_lin_ne([1,-1],[q%d,q%d],%d);\n".formatted(i, j, i - j));
+      }
+    }
+    return fzn.append("constraint int_lin_le([-1,-1],[x,y],-5);\nsolve minimize x;\n").toString();
+  }
+
+  /**
+   * Under the virtual clock bin completion before free search took its share of the wall time left
+   * and stopped on the wall clock: 20 triplets at -t 5000 were packed at the bound in a run alone
+   * and not in a run that started 4.5 s later, which printed other bins. Here 25 triplets must be
+   * packed, in the same nodes, also when reading the model took the whole time-out.
+   */
+  @Test
+  void virtualClockBinCompletionCountsNodes() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("triplets.fzn");
+    Files.writeString(fzn, triplets(25, 1), StandardCharsets.UTF_8);
+    List<String> nodes = new ArrayList<>();
+    for (String earlier : List.of("0", "5000")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "5000",
+                  fzn.toString()));
+      assertTrue(out.contains("%%%mzn-stat: binCompletionFound=true"), out);
+      Matcher m = Pattern.compile("%%%mzn-stat: binCompletionNodes=\\d+").matcher(out);
+      assertTrue(m.find(), out);
+      nodes.add(m.group());
+    }
+    assertEquals(nodes.get(0), nodes.get(1));
+  }
+
+  // t random triplets of items that fill a bin of 1000 each, shuffled, in a bin packing that
+  // minimises the bins used, flattened as MiniZinc flattens bin[i] <= bins
+  private static String triplets(int t, long seed) {
+    java.util.Random r = new java.util.Random(seed);
+    List<Integer> sizes = new ArrayList<>();
+    for (int k = 0; k < t; k++) {
+      int a;
+      int b;
+      int c;
+      do {
+        a = 250 + r.nextInt(250);
+        b = 250 + r.nextInt(250);
+        c = 1000 - a - b;
+      } while (c < 250 || c > 499);
+      sizes.addAll(List.of(a, b, c));
+    }
+    java.util.Collections.shuffle(sizes, r);
+    int m = t + 2;
+    StringBuilder fzn = new StringBuilder("var %d..%d: bins :: output_var;\n".formatted(t, m));
+    StringBuilder xs = new StringBuilder();
+    StringBuilder ls = new StringBuilder();
+    StringBuilder ws = new StringBuilder();
+    for (int b = 1; b <= m; b++) {
+      fzn.append("var 0..1000: l").append(b).append(";\n");
+      ls.append(b == 1 ? "" : ",").append('l').append(b);
+    }
+    for (int i = 0; i < sizes.size(); i++) {
+      fzn.append("var 1..").append(m).append(": x").append(i).append(" :: output_var;\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+      ws.append(i == 0 ? "" : ",").append(sizes.get(i));
+    }
+    for (int b = 2; b <= m; b++) {
+      fzn.append("var bool: e").append(b).append(";\nvar bool: a").append(b).append(";\n");
+    }
+    fzn.append("constraint jacop_bin_packing([%s],[%s],[%s],1);\n".formatted(xs, ls, ws));
+    for (int i = 0; i < sizes.size(); i++) {
+      fzn.append("constraint int_lin_le([1,-1],[x").append(i).append(",bins],0);\n");
+    }
+    for (int b = 2; b <= m; b++) {
+      fzn.append("constraint bool_clause([e%d,a%d],[]);\n".formatted(b, b));
+      fzn.append("constraint int_eq_imp(l%d,0,e%d);\n".formatted(b, b));
+      fzn.append("constraint int_le_imp(%d,bins,a%d);\n".formatted(b, b));
+    }
+    return fzn.append("solve minimize bins;\n").toString();
+  }
+
+  /**
+   * Under the virtual clock the dominance nogoods of fixed search stopped at the time-out left on
+   * the wall clock: harmony canon (MiniZinc Challenge 2024) at -t 5000 checked 441 pairs in a run
+   * alone and none in a run that started 1.5 s later on a loaded processor. Here a cover model must
+   * get the same nogoods also when reading it took the whole time-out.
+   */
+  @Test
+  void virtualClockDominanceCountsWork() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("cover.fzn");
+    Files.writeString(
+        fzn,
+        """
+        var 0..5: x0 :: output_var;
+        var 0..4: x1 :: output_var;
+        var 0..6: x2 :: output_var;
+        var 0..3: x3 :: output_var;
+        var 0..5: x4 :: output_var;
+        var 0..4: x5 :: output_var;
+        var 0..1000: cost :: output_var;
+        constraint int_lin_le([-1,-1,-1,-1,-1,-1],[x0,x1,x2,x3,x4,x5],-12);
+        constraint int_lin_le([1,1],[x0,x3],5);
+        constraint int_lin_le([1,1],[x2,x4],7);
+        constraint int_lin_eq([3,1,4,2,5,1,-1],[x0,x1,x2,x3,x4,x5,cost],0);
+        solve :: int_search([x0,x1,x2,x3,x4,x5],input_order,indomain_max,complete) minimize cost;
+        """,
+        StandardCharsets.UTF_8);
+    List<String> nogoods = new ArrayList<>();
+    for (String earlier : List.of("0", "5000")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "5000",
+                  fzn.toString()));
+      assertTrue(out.contains("%%%mzn-stat: dominanceComplete=true"), out);
+      Matcher m = Pattern.compile("%%%mzn-stat: dominanceNogoods=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      assertTrue(Long.parseLong(m.group(1)) > 0, out);
+      nogoods.add(m.group());
+    }
+    assertEquals(nogoods.get(0), nogoods.get(1));
+  }
+
+  // clauses of three literals over n Boolean variables, minimising how many are true
+  private static String randomMaxSat(int n, int clauses, long seed) {
+    java.util.Random r = new java.util.Random(seed);
+    StringBuilder vars = new StringBuilder();
+    StringBuilder cons = new StringBuilder();
+    StringBuilder ones = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      vars.append("var bool: x").append(i).append(" :: output_var;\n");
+      ones.append(i == 0 ? "" : ",").append('1');
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+    }
+    for (int k = 0; k < clauses; k++) {
+      List<String> pos = new ArrayList<>();
+      List<String> neg = new ArrayList<>();
+      Set<Integer> picked = new java.util.TreeSet<>();
+      while (picked.size() < 3) {
+        picked.add(r.nextInt(n));
+      }
+      for (int v : picked) {
+        (r.nextBoolean() ? pos : neg).add("x" + v);
+      }
+      cons.append(
+          "constraint bool_clause([%s],[%s]);\n"
+              .formatted(String.join(",", pos), String.join(",", neg)));
+    }
+    vars.append("var 0..").append(n).append(": cost :: output_var;\n");
+    cons.append(
+        "constraint bool_lin_eq([%s],[%s],cost);\nsolve minimize cost;\n".formatted(ones, xs));
+    return vars.toString() + cons;
+  }
+
+  /**
+   * Under the virtual clock the sweeps of the cost function network bound stopped at
+   * org.jacop.cfn.rootMs on the wall clock: a random network of 600 tables over 30 values made 3
+   * sweeps at rootMs 50 in a run alone and none in a run on a loaded processor, which then started
+   * from another root bound. Here the time of the sweeps counts their work, at a rate so high that
+   * one millisecond lets them run until they stop raising the bound, in two runs alike.
+   */
+  @Test
+  void virtualClockCostNetworkSweepsCountWork() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("wcsp.fzn");
+    Files.writeString(fzn, randomCostNetwork(30, 20, 200, 3), StandardCharsets.UTF_8);
+    List<String> sweeps = new ArrayList<>();
+    for (String earlier : List.of("0", "5000")) {
+      String out =
+          runInJvm(
+              List.of(
+                  "-Djacop.virtualClock=true",
+                  "-Djacop.virtualClock.cfnWorkPerMs=1000000000000",
+                  "-Dorg.jacop.cfn.rootMs=1"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "1000",
+                  fzn.toString()));
+      Matcher m = Pattern.compile("%%%mzn-stat: cfnSweeps=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      assertTrue(Integer.parseInt(m.group(1)) > 10, out);
+      sweeps.add(m.group());
+    }
+    assertEquals(sweeps.get(0), sweeps.get(1));
+  }
+
+  // a random binary cost function network: n variables over d values, m tables (x, y, cost) and
+  // the sum of the costs minimised
+  private static String randomCostNetwork(int n, int d, int m, long seed) {
+    java.util.Random r = new java.util.Random(seed);
+    StringBuilder vars = new StringBuilder();
+    StringBuilder cons = new StringBuilder();
+    StringBuilder ones = new StringBuilder();
+    StringBuilder ts = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      vars.append("var 0..").append(d - 1).append(": x").append(i).append(" :: output_var;\n");
+    }
+    Set<Long> pairs = new java.util.TreeSet<>();
+    while (pairs.size() < m) {
+      int i = r.nextInt(n);
+      int j = r.nextInt(n);
+      if (i < j) {
+        pairs.add((long) i * n + j);
+      }
+    }
+    int k = 0;
+    for (long pair : pairs) {
+      vars.append("var 0..99: t").append(k).append(" :: var_is_introduced;\n");
+      StringBuilder tuples = new StringBuilder();
+      for (int a = 0; a < d; a++) {
+        for (int b = 0; b < d; b++) {
+          tuples.append(tuples.isEmpty() ? "" : ",").append(a).append(',').append(b);
+          tuples.append(',').append(r.nextInt(100));
+        }
+      }
+      cons.append(
+          "constraint jacop_table_int([x%d,x%d,t%d],[%s]);\n"
+              .formatted(pair / n, pair % n, k, tuples));
+      ones.append(k == 0 ? "" : ",").append('1');
+      ts.append(k == 0 ? "" : ",").append('t').append(k);
+      k++;
+    }
+    vars.append("var 0..").append(100 * m).append(": obj :: output_var;\n");
+    cons.append(
+        "constraint int_lin_eq([%s,-1],[%s,obj],0);\nsolve minimize obj;\n".formatted(ones, ts));
+    return vars.toString() + cons;
+  }
+
+  /**
+   * Under the virtual clock the time budgets of the linear relaxation (the extra rounds of root
+   * cuts, the root solves of the sparse simplex, the shares of the restart solves and of the trial
+   * of extra rows) ran on the wall clock: a multi-dimensional knapsack of 300 items made 6 rounds
+   * of cuts at cutExtraSeconds 0.000001 and 10 at the default 1 s. Here they count the work of the
+   * simplex, at a rate so high that a microsecond lets the solves and the rounds go on as far as a
+   * second does.
+   */
+  @Test
+  void virtualClockLinearRelaxationCountsWork() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("knapsack.fzn");
+    Files.writeString(fzn, randomKnapsack(300, 60, 3, 2), StandardCharsets.UTF_8);
+    List<String> cuts = new ArrayList<>();
+    for (String extra : List.of("0.000001", "1")) {
+      String out =
+          runInJvm(
+              List.of(
+                  "-Djacop.virtualClock=true",
+                  "-Djacop.virtualClock.lpWorkPerMs=1000000000000",
+                  "-Dorg.jacop.lp.sparseRows=1",
+                  "-Dorg.jacop.lp.sparseRootSeconds=" + extra,
+                  "-Dorg.jacop.lp.cutExtraSeconds=" + extra),
+              List.of(
+                  LateStart.class.getName(),
+                  "0",
+                  "-s",
+                  "-f",
+                  "--search-statistics",
+                  "-t",
+                  "3000",
+                  fzn.toString()));
+      Matcher m = Pattern.compile("%%%mzn-stat: lpCutBound=.*").matcher(out);
+      assertTrue(m.find(), out);
+      Matcher r = Pattern.compile("%%%mzn-stat: lpRootBound=.*").matcher(out);
+      assertTrue(r.find(), out);
+      cuts.add(m.group() + " " + r.group() + " " + searchCounts(out));
+    }
+    assertEquals(cuts.get(0), cuts.get(1));
+  }
+
+  // a multi-dimensional knapsack: n items of 0..u, m rows each filled to a third, the profit
+  // maximised
+  private static String randomKnapsack(int n, int m, int u, long seed) {
+    java.util.Random r = new java.util.Random(seed);
+    StringBuilder fzn = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      fzn.append("var 0..").append(u).append(": x").append(i).append(" :: output_var;\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+    }
+    StringBuilder cons = new StringBuilder();
+    for (int k = 0; k < m; k++) {
+      StringBuilder w = new StringBuilder();
+      int sum = 0;
+      for (int i = 0; i < n; i++) {
+        int wi = 1 + r.nextInt(100);
+        sum += wi;
+        w.append(i == 0 ? "" : ",").append(wi);
+      }
+      cons.append("constraint int_lin_le([%s],[%s],%d);\n".formatted(w, xs, sum * u / 3));
+    }
+    StringBuilder p = new StringBuilder();
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+      int pi = 10 + r.nextInt(191);
+      total += pi;
+      p.append(i == 0 ? "" : ",").append(pi);
+    }
+    fzn.append("var 0..").append(total * u).append(": obj :: output_var;\n");
+    fzn.append(cons);
+    fzn.append("constraint int_lin_eq([%s,-1],[%s,obj],0);\n".formatted(p, xs));
+    return fzn.append("solve maximize obj;\n").toString();
+  }
+
+  /**
+   * Runs a model as Fz2jacop does, in a JVM of its own, as if reading it had taken longer: the
+   * first argument is the milliseconds by which the run started earlier, the others are the options
+   * and the model.
+   */
+  static final class LateStart {
+    private LateStart() {}
+
+    public static void main(String[] args) throws IOException, ParseException {
+      org.jacop.core.Store.setSeed(0);
+      String[] rest = java.util.Arrays.copyOfRange(args, 1, args.length);
+      Options opt = new Options(rest);
+      opt.startedEarlier(Long.parseLong(args[0]));
+      try (java.io.InputStream in = Files.newInputStream(Path.of(rest[rest.length - 1]))) {
+        Parser parser = new Parser(in);
+        parser.setOptions(opt);
+        parser.model();
+      }
+      System.out.flush();
+      Runtime.getRuntime().halt(0);
+    }
   }
 }

@@ -48,9 +48,11 @@ import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
+import org.jacop.search.ConsistencyListener;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.IndomainMin;
 import org.jacop.search.SimpleSelect;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * Independent components of a model (SCIP's {@code cons_components}): the variables that are not
@@ -153,14 +155,21 @@ final class Components {
     int solved = 0;
     int fixed = 0;
     int timedOut = 0;
-    // the budget is for the searches, not for finding the components
+    // the budget is for the searches, not for finding the components; under the virtual clock it
+    // counts propagations, as free search does, so that a loaded machine solves the same components
     long searches = System.currentTimeMillis();
+    long propagations = store.numberConsistencyCalls;
     for (Map.Entry<Var, List<Var>> e : components.entrySet()) {
       if (e.getKey() == kept) {
         continue;
       }
       List<IntVar> vars = variables(e.getValue(), order);
-      long left = budgetMillis - (System.currentTimeMillis() - searches);
+      long left =
+          budgetMillis
+              - (FreeSearch.VIRTUAL_CLOCK
+                  ? (store.numberConsistencyCalls - propagations)
+                      / FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS
+                  : System.currentTimeMillis() - searches);
       if (vars == null || vars.isEmpty() || left <= 0) {
         continue;
       }
@@ -245,7 +254,11 @@ final class Components {
     label.setPrintInfo(false);
     label.setAssignSolution(false);
     label.getSolutionListener().recordSolutions(true);
-    label.setTimeOutMilliseconds(ms);
+    if (FreeSearch.VIRTUAL_CLOCK) {
+      propagationBudget(label, store, ms);
+    } else {
+      label.setTimeOutMilliseconds(ms);
+    }
     boolean found;
     try {
       found = label.labeling(store, new SimpleSelect<>(array, null, new IndomainMin<>()));
@@ -266,6 +279,48 @@ final class Components {
       values[i] = ((IntDomain) solution[i]).value();
     }
     return values;
+  }
+
+  /**
+   * Stops a depth-first search once the store has made its budget of propagations, {@link
+   * FreeSearch#VIRTUAL_PROPAGATIONS_PER_MS} per millisecond as on the virtual clock of free search,
+   * instead of at a time-out on the wall clock: under {@link FreeSearch#VIRTUAL_CLOCK} the search
+   * then stops at the same node whatever the load of the machine. A search stopped there is marked
+   * as timed out.
+   *
+   * @param label the search, which has no time-out
+   * @param store the store it searches
+   * @param millis the budget in milliseconds of the virtual clock
+   */
+  static void propagationBudget(DepthFirstSearch<?> label, Store store, long millis) {
+    long end =
+        store.numberConsistencyCalls
+            + Math.min(millis, Long.MAX_VALUE / 2 / FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS)
+                * FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
+    ConsistencyListener previous = label.getConsistencyListener();
+    label.setConsistencyListener(
+        new ConsistencyListener() {
+          @Override
+          public boolean executeAfterConsistency(boolean consistent) {
+            boolean c =
+                previous == null ? consistent : previous.executeAfterConsistency(consistent);
+            if (store.numberConsistencyCalls > end) {
+              // the next node ends the search as a time-out does
+              label.setNodesOut(0);
+            }
+            return c;
+          }
+
+          @Override
+          public void setChildrenListeners(ConsistencyListener[] children) {
+            // no children
+          }
+
+          @Override
+          public void setChildrenListeners(ConsistencyListener child) {
+            // no children
+          }
+        });
   }
 
   // the component of a clause: that of its first variable that is not fixed, or null
