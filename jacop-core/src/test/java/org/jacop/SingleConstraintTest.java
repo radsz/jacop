@@ -15567,4 +15567,39 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new NetworkFlow(net));
     return f;
   }
+
+  // GlobalCardinality imposed again (LcgSolver.lend pattern) after its domains changed while it was
+  // out of the store kept a value list of its former imposition and failed on a solution
+  @Test
+  void globalCardinalitySecondImpositionReadsTheCurrentDomains() {
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", 0, 1);
+    x0.addDom(3, 3);
+    IntVar x1 = new IntVar(store, "x1", 0, 2);
+    GlobalCardinality g =
+        new GlobalCardinality(
+            new IntVar[] {x0, x1}, new int[] {0, 1}, new int[] {0, 0}, new int[] {0, 1});
+    store.impose(g);
+    assertThat(store.consistency()).isTrue();
+    g.removeConstraint();
+    x1.domain.inComplement(0, x1, 2);
+    // imposed at level 2 over x0 = 1, x1 = 1: value 1 taken twice, a right failure
+    store.setLevel(1);
+    x0.domain.in(1, x0, 1, 1);
+    store.setLevel(2);
+    store.clearEntailed(g);
+    g.impose(store);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    // imposed again over x0 = 3, x1 = 1, a solution
+    store.setLevel(1);
+    x0.domain.in(1, x0, 3, 3);
+    store.setLevel(2);
+    store.clearEntailed(g);
+    g.impose(store);
+    assertThat(store.consistency()).isTrue();
+  }
 }
