@@ -204,6 +204,8 @@ import org.jacop.constraints.XplusYgtC;
 import org.jacop.constraints.XplusYlteqZ;
 import org.jacop.constraints.binpacking.Binpacking;
 import org.jacop.constraints.binpacking.VectorBinpacking;
+import org.jacop.constraints.cfn.CostNetwork;
+import org.jacop.constraints.cfn.CostNetworkBound;
 import org.jacop.constraints.cumulative.Cumulative;
 import org.jacop.constraints.cumulative.CumulativeBasic;
 import org.jacop.constraints.cumulative.CumulativeOptional;
@@ -15647,5 +15649,40 @@ class SingleConstraintTest extends TestHelper {
     assertThat(copy.toString()).contains("s0 + 2 <= end").contains("s1 + 2 <= end");
     other.impose(copy);
     assertThat(other.consistency()).isFalse();
+  }
+
+  /**
+   * A cost network bound whose first propagation is under a decision: the reparametrisation took
+   * the values the decision removed as absent, and the contributions evaluated then were not
+   * evaluated again when the decision was undone, so the bound stayed at 5 instead of 0.
+   */
+  @Test
+  void costNetworkBoundFirstPropagatedUnderADecisionHoldsAfterTheBacktrack() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar z = new IntVar(store, "z", 0, 10);
+    CostNetwork network = new CostNetwork(new int[][] {{0, 1}, {0, 1}});
+    network.addUnary(0, 0, 0);
+    network.addUnary(0, 1, 5);
+    store.impose(new CostNetworkBound(z, false, new IntVar[] {x, y}, network));
+    // the first propagation under x = 1, then back to the root
+    store.setLevel(1);
+    x.domain.in(1, x, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.min()).isEqualTo(5);
+    store.removeLevel(1);
+    store.setLevel(0);
+    // x = 0 costs nothing: no decision on y may raise the bound
+    store.setLevel(1);
+    y.domain.in(1, y, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.min()).isZero();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.setLevel(1);
+    x.domain.in(1, x, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.min()).isZero();
   }
 }
