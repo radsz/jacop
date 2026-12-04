@@ -1430,6 +1430,54 @@ class LcgSlowFallbackFlatzincTest {
     return fzn.append("solve minimize bins;\n").toString();
   }
 
+  /**
+   * Under the virtual clock the dominance nogoods of fixed search stopped at the time-out left on
+   * the wall clock: harmony canon (MiniZinc Challenge 2024) at -t 5000 checked 441 pairs in a run
+   * alone and none in a run that started 1.5 s later on a loaded processor. Here a cover model must
+   * get the same nogoods also when reading it took the whole time-out.
+   */
+  @Test
+  void virtualClockDominanceCountsWork() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("cover.fzn");
+    Files.writeString(
+        fzn,
+        """
+        var 0..5: x0 :: output_var;
+        var 0..4: x1 :: output_var;
+        var 0..6: x2 :: output_var;
+        var 0..3: x3 :: output_var;
+        var 0..5: x4 :: output_var;
+        var 0..4: x5 :: output_var;
+        var 0..1000: cost :: output_var;
+        constraint int_lin_le([-1,-1,-1,-1,-1,-1],[x0,x1,x2,x3,x4,x5],-12);
+        constraint int_lin_le([1,1],[x0,x3],5);
+        constraint int_lin_le([1,1],[x2,x4],7);
+        constraint int_lin_eq([3,1,4,2,5,1,-1],[x0,x1,x2,x3,x4,x5,cost],0);
+        solve :: int_search([x0,x1,x2,x3,x4,x5],input_order,indomain_max,complete) minimize cost;
+        """,
+        StandardCharsets.UTF_8);
+    List<String> nogoods = new ArrayList<>();
+    for (String earlier : List.of("0", "5000")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "5000",
+                  fzn.toString()));
+      assertTrue(out.contains("%%%mzn-stat: dominanceComplete=true"), out);
+      Matcher m = Pattern.compile("%%%mzn-stat: dominanceNogoods=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      assertTrue(Long.parseLong(m.group(1)) > 0, out);
+      nogoods.add(m.group());
+    }
+    assertEquals(nogoods.get(0), nogoods.get(1));
+  }
+
   // clauses of three literals over n Boolean variables, minimising how many are true
   private static String randomMaxSat(int n, int clauses, long seed) {
     java.util.Random r = new java.util.Random(seed);

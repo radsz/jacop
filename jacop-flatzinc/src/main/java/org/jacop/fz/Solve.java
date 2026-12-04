@@ -774,7 +774,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     long start = timer.getCpuTime();
     DominanceNogoods dominance = new DominanceNogoods(store, objective, k == 1);
-    if (options.getTimeOut() > 0) {
+    // under the virtual clock its time budget counts its work alone: the time left on the wall
+    // clock depends on how long reading the model took (harmony canon checked no pair in a run that
+    // started 1.5 s later on a loaded processor)
+    if (options.getTimeOut() > 0 && !CdclSolver.VIRTUAL_CLOCK) {
       dominance.setDeadline(System.nanoTime() + options.getRemainingTimeOut() * 1_000_000L);
     }
     DominanceNogoods.Outcome o = dominance.run(sat.collectedClauses());

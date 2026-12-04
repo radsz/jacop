@@ -61,6 +61,7 @@ import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
 import org.jacop.lcg.LinearForm;
 import org.jacop.lcg.ValueIndicator;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * Automatic dominance breaking nogoods for constraint optimisation problems, after Lee and Zhong:
@@ -211,8 +212,20 @@ public final class DominanceNogoods {
 
   private static final long CLOCK_WORK = 1L << 14;
 
-  // whether the deadline has passed, read once per CLOCK_WORK steps of work
+  /**
+   * The work that counts as one millisecond of the time budget under the virtual clock ({@link
+   * FreeSearch#VIRTUAL_CLOCK}, system property {@code jacop.virtualClock.dominanceWorkPerMs}).
+   */
+  static final long VIRTUAL_WORK_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.dominanceWorkPerMs", 2000));
+
+  // whether the deadline has passed, read once per CLOCK_WORK steps of work; under the virtual
+  // clock whether the work has used the time budget, so that the same nogoods are found whatever
+  // the load of the machine
   private boolean pastDeadline(long deadline) {
+    if (FreeSearch.VIRTUAL_CLOCK) {
+      return work > TIME / 1_000_000L * VIRTUAL_WORK_PER_MS;
+    }
     if (work < nextClockWork) {
       return false;
     }
