@@ -1352,6 +1352,84 @@ class LcgSlowFallbackFlatzincTest {
     return fzn.append("constraint int_lin_le([-1,-1],[x,y],-5);\nsolve minimize x;\n").toString();
   }
 
+  /**
+   * Under the virtual clock bin completion before free search took its share of the wall time left
+   * and stopped on the wall clock: 20 triplets at -t 5000 were packed at the bound in a run alone
+   * and not in a run that started 4.5 s later, which printed other bins. Here 25 triplets must be
+   * packed, in the same nodes, also when reading the model took the whole time-out.
+   */
+  @Test
+  void virtualClockBinCompletionCountsNodes() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("triplets.fzn");
+    Files.writeString(fzn, triplets(25, 1), StandardCharsets.UTF_8);
+    List<String> nodes = new ArrayList<>();
+    for (String earlier : List.of("0", "5000")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-f",
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "5000",
+                  fzn.toString()));
+      assertTrue(out.contains("%%%mzn-stat: binCompletionFound=true"), out);
+      Matcher m = Pattern.compile("%%%mzn-stat: binCompletionNodes=\\d+").matcher(out);
+      assertTrue(m.find(), out);
+      nodes.add(m.group());
+    }
+    assertEquals(nodes.get(0), nodes.get(1));
+  }
+
+  // t random triplets of items that fill a bin of 1000 each, shuffled, in a bin packing that
+  // minimises the bins used, flattened as MiniZinc flattens bin[i] <= bins
+  private static String triplets(int t, long seed) {
+    java.util.Random r = new java.util.Random(seed);
+    List<Integer> sizes = new ArrayList<>();
+    for (int k = 0; k < t; k++) {
+      int a;
+      int b;
+      int c;
+      do {
+        a = 250 + r.nextInt(250);
+        b = 250 + r.nextInt(250);
+        c = 1000 - a - b;
+      } while (c < 250 || c > 499);
+      sizes.addAll(List.of(a, b, c));
+    }
+    java.util.Collections.shuffle(sizes, r);
+    int m = t + 2;
+    StringBuilder fzn = new StringBuilder("var %d..%d: bins :: output_var;\n".formatted(t, m));
+    StringBuilder xs = new StringBuilder();
+    StringBuilder ls = new StringBuilder();
+    StringBuilder ws = new StringBuilder();
+    for (int b = 1; b <= m; b++) {
+      fzn.append("var 0..1000: l").append(b).append(";\n");
+      ls.append(b == 1 ? "" : ",").append('l').append(b);
+    }
+    for (int i = 0; i < sizes.size(); i++) {
+      fzn.append("var 1..").append(m).append(": x").append(i).append(" :: output_var;\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+      ws.append(i == 0 ? "" : ",").append(sizes.get(i));
+    }
+    for (int b = 2; b <= m; b++) {
+      fzn.append("var bool: e").append(b).append(";\nvar bool: a").append(b).append(";\n");
+    }
+    fzn.append("constraint jacop_bin_packing([%s],[%s],[%s],1);\n".formatted(xs, ls, ws));
+    for (int i = 0; i < sizes.size(); i++) {
+      fzn.append("constraint int_lin_le([1,-1],[x").append(i).append(",bins],0);\n");
+    }
+    for (int b = 2; b <= m; b++) {
+      fzn.append("constraint bool_clause([e%d,a%d],[]);\n".formatted(b, b));
+      fzn.append("constraint int_eq_imp(l%d,0,e%d);\n".formatted(b, b));
+      fzn.append("constraint int_le_imp(%d,bins,a%d);\n".formatted(b, b));
+    }
+    return fzn.append("solve minimize bins;\n").toString();
+  }
+
   // clauses of three literals over n Boolean variables, minimising how many are true
   private static String randomMaxSat(int n, int clauses, long seed) {
     java.util.Random r = new java.util.Random(seed);

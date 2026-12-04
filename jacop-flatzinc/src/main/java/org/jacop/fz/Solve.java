@@ -6970,6 +6970,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return select;
   }
 
+  /**
+   * The nodes of bin completion that count as one millisecond of the virtual clock (system property
+   * {@code jacop.virtualClock.binNodesPerMs}).
+   */
+  static final long VIRTUAL_BIN_NODES_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.binNodesPerMs", 1000));
+
   // the items of the bin packing that binCompletionHint packed, 0 when it did not run
   private int binCompletionItems;
 
@@ -7068,16 +7075,27 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     long start = System.currentTimeMillis();
     long budget = 30_000;
     if (options.getTimeOut() > 0) {
+      // under the virtual clock a share of the whole time-out: the time left on the wall clock
+      // depends on how long reading the model took
       budget =
           Math.min(
               budget,
               (long)
                   (Double.parseDouble(options.freeConfig("bin-completion-share", "0.05"))
-                      * options.getRemainingTimeOut()));
+                      * (CdclSolver.VIRTUAL_CLOCK
+                          ? options.getTimeOut()
+                          : options.getRemainingTimeOut())));
     }
     long deadline = start + budget;
     BinCompletion search = new BinCompletion(weights, capacity, k, options.getRandomSeed());
-    int[][] bins = search.run(() -> System.currentTimeMillis() > deadline);
+    // under the virtual clock the budget counts the nodes of the search, so that it makes the same
+    // runs whatever the load of the machine
+    long nodeBudget = budget * VIRTUAL_BIN_NODES_PER_MS;
+    int[][] bins =
+        search.run(
+            CdclSolver.VIRTUAL_CLOCK
+                ? () -> search.nodes() > nodeBudget
+                : () -> System.currentTimeMillis() > deadline);
     binCompletionItems = weights.length;
     binCompletionNodes = search.nodes();
     binCompletionTime = System.currentTimeMillis() - start;
