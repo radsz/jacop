@@ -13455,4 +13455,25 @@ class FlatzincFrontEndTest {
     assertFalse(out[1].contains("problem detected"), out[1]);
     assertEquals(0, lastStatus);
   }
+
+  /**
+   * Common subexpressions made the second variable of each equality an alias of the first and moved
+   * the aliases of the second to the first: in a chain y = x, z = y, ... each equality moved all
+   * the aliases before it, and 40,000 equalities took 40 s. The variable with fewer aliases becomes
+   * the alias.
+   */
+  @Test
+  void aLongChainOfEqualitiesIsAliasedInLinearTime() throws IOException {
+    int n = 60000;
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      model.append("var 0..10: x").append(i).append(i == 0 ? " :: output_var;\n" : ";\n");
+    }
+    for (int i = 0; i + 1 < n; i++) {
+      model.append("constraint int_eq(x").append(i + 1).append(",x").append(i).append(");\n");
+    }
+    model.append("constraint int_le(3,x").append(n - 1).append(");\nsolve satisfy;\n");
+    String[] out = run(model.toString(), "-t", "30000");
+    assertEquals("x0 = 3;\n----------\n", out[0], out[0] + out[1]);
+  }
 }
