@@ -13406,4 +13406,33 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  /**
+   * The handler of Fz2jacop for an out of memory error gives back a reserve of memory to print the
+   * answer; in a portfolio another thread can take it, and the handler ran out of memory again. The
+   * error escaped the thread, which printed a stack trace and was not counted as run: with every
+   * thread so, the portfolio printed no answer and ended with status 1, where one thread prints the
+   * out of memory message and UNKNOWN. Likewise for a stack overflow.
+   */
+  @Test
+  void aPortfolioThreadEndedByAnErrorOutOfItsHandlerAnswersAsOneThread() throws IOException {
+    String model = "var 1..3: x :: output_var;\nconstraint int_ne(x, 2);\nsolve satisfy;\n";
+    String[][] cases = {
+      {"oom", "%% Out of memory error; consider option -Xmx... for JVM\n=====UNKNOWN=====\n"},
+      {"so", Portfolio.STACK_OVERFLOW + "\n=====UNKNOWN=====\n"}
+    };
+    for (String[] c : cases) {
+      Portfolio.workerErrorForTest =
+          c[0].equals("oom") ? new OutOfMemoryError("test") : new StackOverflowError("test");
+      String[] out;
+      try {
+        out = run(model, "-p", "2", "-t", "10000");
+      } finally {
+        Portfolio.workerErrorForTest = null;
+      }
+      assertEquals(c[1], out[0], out[0] + out[1]);
+      assertFalse(out[1].contains("Exception in thread"), out[1]);
+      assertEquals(0, lastStatus);
+    }
+  }
 }

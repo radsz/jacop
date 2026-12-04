@@ -1038,6 +1038,11 @@ final class Portfolio {
   }
 
   /** One thread of the portfolio, as seen by the model it solves. */
+  // test hook: the error that every thread throws when it starts, as an error out of the handlers
+  // of Fz2jacop (an out of memory error in the handler of one, once another thread has taken the
+  // memory it gave back)
+  static volatile Error workerErrorForTest;
+
   final class Worker {
 
     final String name;
@@ -1071,6 +1076,10 @@ final class Portfolio {
         a.add(file);
         Options opt = new Options(a.toArray(new String[0]));
         opt.portfolioWorker = this;
+        Error error = workerErrorForTest;
+        if (error != null) {
+          throw error;
+        }
         if (model != null) {
           ran = Fz2jacop.solveInPortfolio(opt, model) == 0;
         } else {
@@ -1086,6 +1095,15 @@ final class Portfolio {
                 FzConsole.printlnErr("%% portfolio thread " + name + " stopped: " + e);
               }
             });
+      } catch (OutOfMemoryError _) {
+        // an error out of the handler of Fz2jacop, which ran out of memory again once another
+        // thread took the memory it gave back: the thread ended as one thread out of memory does,
+        // and the portfolio prints the message when it has no answer
+        outOfMemory();
+        ran = true;
+      } catch (StackOverflowError _) {
+        stackOverflow();
+        ran = true;
       } finally {
         CAPTURE.remove();
         ended = true;
