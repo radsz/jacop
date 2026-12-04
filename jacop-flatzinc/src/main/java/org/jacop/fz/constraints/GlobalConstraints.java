@@ -3696,8 +3696,51 @@ class GlobalConstraints implements ParserTreeConstants {
     if (at != scenFlat.length || tupleAt != tupleFlat.length) {
       throw new IllegalArgumentException("jacop_chance_table: arrays of the wrong length");
     }
+    IntVar[] narrow = clampedToTuples(x, scopes, tuples);
     support.delayedConstraints.add(
-        new ChanceTable(x, scopes, tuples, scenarios, weights, apartFrom(x, p)));
+        new ChanceTable(narrow, scopes, tuples, scenarios, weights, apartFrom(x, p)));
+  }
+
+  // ChanceTable keeps its variables as value flags and takes none of more than 2^20 values; such a
+  // variable (an unbounded var int) is replaced by max(lo - 1, min(x, hi + 1)) over the range
+  // lo..hi
+  // of its tuple values, which keeps every value of a tuple and sends all others to lo - 1 or hi +
+  // 1
+  private IntVar[] clampedToTuples(IntVar[] x, int[][] scopes, int[][][] tuples) {
+    IntVar[] result = x.clone();
+    Map<IntVar, IntVar> clamped = new IdentityHashMap<>();
+    for (int i = 0; i < x.length; i++) {
+      IntVar v = x[i];
+      if ((long) v.max() - v.min() < 1 << 20) {
+        continue;
+      }
+      IntVar c = clamped.get(v);
+      if (c == null) {
+        long lo = 0;
+        long hi = 0;
+        boolean any = false;
+        for (int f = 0; f < scopes.length; f++) {
+          for (int k = 0; k < scopes[f].length; k++) {
+            if (x[scopes[f][k]] == v) {
+              for (int[] t : tuples[f]) {
+                lo = any ? Math.min(lo, t[k]) : t[k];
+                hi = any ? Math.max(hi, t[k]) : t[k];
+                any = true;
+              }
+            }
+          }
+        }
+        lo = Math.max(lo - 1, v.min());
+        hi = Math.min(hi + 1, v.max());
+        IntVar low = new IntVar(store, (int) Math.min(v.min(), hi), (int) hi);
+        support.pose(new Min(new IntVar[] {v, support.dictionary.getConstant((int) hi)}, low));
+        c = new IntVar(store, (int) lo, (int) Math.max(lo, hi));
+        support.pose(new Max(new IntVar[] {low, support.dictionary.getConstant((int) lo)}, c));
+        clamped.put(v, c);
+      }
+      result[i] = c;
+    }
+    return result;
   }
 
   // the lengths and indices that chance_table asserts, checked before the arrays are cut by them

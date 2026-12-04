@@ -13155,4 +13155,25 @@ class FlatzincFrontEndTest {
             vars + mdd.formatted("1", "1") + "constraint int_eq(b, 0);\n" + "solve satisfy;\n"));
     assertEquals(3, allSolutions(vars + mdd.formatted("b", "b") + "solve satisfy;\n"));
   }
+
+  // ChanceTable takes no variable of more than 2^20 values; chance_table over a variable of a wide
+  // domain (an unbounded var int) stopped the run, and the front end now clamps it to the range of
+  // its tuple values
+  @Test
+  void aChanceTableOverAWideVariableIsSolved() throws IOException, ParseException {
+    // scenario 1: y in {0, 1}, weight 2; scenario 2: (y, y) in {(1, 1), (2, 2), (3, 3)}, weight 3
+    String model =
+        """
+        var -2000000..2000000: y :: output_var;
+        var 0..10: p :: output_var;
+        constraint jacop_chance_table([y,y],[1,2],[1,1,2],[2,3],[0,1,1,1,2,2,3,3],[1,1],[1,2],
+                                      [2,3],p);
+        constraint int_eq(p, %d);
+        solve satisfy;
+        """;
+    assertEquals(1, allSolutions(model.formatted(5)));
+    assertEquals(1, allSolutions(model.formatted(2)));
+    assertEquals(2, allSolutions(model.formatted(3)));
+    assertEquals(0, allSolutions(model.formatted(4)));
+  }
 }
