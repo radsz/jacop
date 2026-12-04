@@ -8135,4 +8135,84 @@ class LcgSolverTest {
     assertThat(sat).isGreaterThan(100);
     assertThat(unsat).isGreaterThan(100);
   }
+
+  /**
+   * Neighbourhood runs without objective lower-bound search ({@link LcgSolver#setLns} alone) must
+   * still let minimize end, also when a solution stops it: the runs of branch and bound between
+   * them took the conflicts of the lower-bound search, 0 when it is off, so each ended at once at
+   * its conflict limit, a stop request looked like that limit, and minimize never returned.
+   */
+  @Test
+  void lnsWithoutLowerBoundSearchEnds() {
+    Random rnd = new Random(37);
+    for (int k = 0; k < 20; k++) {
+      int n = 6;
+      Store store = new Store();
+      IntVar[] x = new IntVar[n];
+      for (int i = 0; i < n; i++) {
+        x[i] = new IntVar(store, "x" + i, 0, 5);
+      }
+      List<int[]> neq = new ArrayList<>();
+      for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+          if (rnd.nextInt(3) == 0) {
+            neq.add(new int[] {i, j});
+            store.impose(new XneqY(x[i], x[j]));
+          }
+        }
+      }
+      int[] w = new int[n + 1];
+      for (int i = 0; i < n; i++) {
+        w[i] = rnd.nextInt(11) - 3;
+      }
+      w[n] = -1;
+      int best = Integer.MAX_VALUE;
+      int[] v = new int[n];
+      for (int code = 0; code < 46656; code++) {
+        int c = code;
+        int sum = 0;
+        for (int i = 0; i < n; i++) {
+          v[i] = c % 6;
+          c /= 6;
+          sum += w[i] * v[i];
+        }
+        boolean ok = true;
+        for (int[] e : neq) {
+          ok &= v[e[0]] != v[e[1]];
+        }
+        if (ok) {
+          best = Math.min(best, sum);
+        }
+      }
+      IntVar cost = new IntVar(store, "cost", -1000, 1000);
+      IntVar[] terms = Arrays.copyOf(x, n + 1);
+      terms[n] = cost;
+      store.impose(new LinearInt(terms, w, "==", 0));
+      // stops at the given solution, or never (0)
+      for (int stopAt = 0; stopAt <= 3; stopAt++) {
+        store.setLevel(store.level + 1);
+        LcgSolver solver = new LcgSolver(store);
+        solver.setChecking(true);
+        solver.setLns(new AdaptiveLns(store, x, cost, new Random(k)), 4.0, 2);
+        int[] found = {0};
+        int at = stopAt;
+        solver.onSolution(
+            () -> {
+              if (++found[0] == at) {
+                solver.stop();
+              }
+            });
+        int status = assertTimeoutPreemptively(Duration.ofSeconds(20), () -> solver.minimize(cost));
+        if (found[0] < stopAt || stopAt == 0) {
+          assertThat(status).isEqualTo(CdclSolver.SAT);
+          assertThat(solver.value(cost)).isEqualTo(best);
+        } else {
+          assertThat(status).isNotEqualTo(CdclSolver.UNSAT);
+          assertThat(solver.value(cost)).isGreaterThanOrEqualTo(best);
+        }
+        store.removeLevel(store.level);
+        store.setLevel(store.level - 1);
+      }
+    }
+  }
 }
