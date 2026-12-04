@@ -1081,6 +1081,8 @@ public class LinearRelaxation extends Constraint
   private static final boolean RESTART_CUTS =
       !FALSE.equals(System.getProperty("org.jacop.lp.restartCuts"));
   private int rootLevel = -1;
+  // the root level before searchRoot raised it, or -1 while it is not raised
+  private int rootBeforeSearch = -1;
   private long rootObjective;
   private boolean restarting;
   private long[] rootLo;
@@ -3744,12 +3746,17 @@ public class LinearRelaxation extends Constraint
    * stays there until it ends, such as free search without learning after LCG gave way: that search
    * restarts to its own root, never to the level of the first solve, so with org.jacop.lp.rootRecut
    * the restart solves and their cuts over the root bounds go on at its root (unit-commitment L10
-   * of the MiniZinc Challenge 2023, -f 240 s: bound 1.621M to 1.662M, optimum 1,703,450).
+   * of the MiniZinc Challenge 2023, -f 240 s: bound 1.621M to 1.662M, optimum 1,703,450). When that
+   * level is removed the root level goes back to where it was: the levels above it are then
+   * decisions of the next search (lazy clause generation after a slice of free search).
    *
    * @param level the root level of the search, above the current root level
    */
   public void searchRoot(int level) {
     if (rootRecutOn && rootLevel >= 0 && level > rootLevel) {
+      if (rootBeforeSearch < 0) {
+        rootBeforeSearch = rootLevel;
+      }
       rootLevel = level;
       rootObjective = objectiveBound();
       restartPeriod = 1;
@@ -7882,6 +7889,13 @@ public class LinearRelaxation extends Constraint
   public void removeLevel(int level) {
     if (tightFrom >= 0 && level <= rootLevel) {
       tightLost = true;
+    }
+    if (rootBeforeSearch >= 0 && level <= rootLevel) {
+      // the search that raised the root level ended: the levels above the root below it are
+      // decisions of another search (lazy clause generation after a slice of free search), whose
+      // bounds a restart solve and its cuts must not take as the root's
+      rootLevel = rootBeforeSearch;
+      rootBeforeSearch = -1;
     }
     while (rootBoundsSize > 0 && rootBoundsLevel[rootBoundsSize - 1] >= level) {
       rootBoundsSize--;

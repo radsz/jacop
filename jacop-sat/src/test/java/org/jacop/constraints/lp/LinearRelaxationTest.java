@@ -3714,4 +3714,96 @@ class LinearRelaxationTest {
     }
     assertThat(consistent).isFalse();
   }
+
+  /**
+   * The root level that a search starting above the first solve gives the relaxation (free search
+   * in a slice lent by LCG) goes back down when that search ends: lazy clause generation then takes
+   * decisions at the levels above its root, and with org.jacop.lp.rootRecut a restart solve there
+   * cut over the bounds of those decisions, so that clauses learnt from the cuts lost the optimum
+   * (UNSAT instead of -10 here).
+   */
+  @Test
+  void aSearchRootIsDroppedWhenItsLevelIsRemoved() {
+    int[] upper = {2, 4, 6, 3, 4, 2, 3, 3};
+    int[][] weights = {
+      {0, 0, -3, 0, 3, -1, 0, 4}, {3, 0, 0, 7, 0, -3, 0, -2}, {0, 0, 0, 4, 6, 2, 0, 6}
+    };
+    int[] relations = {LinearForm.EQ, LinearForm.EQ, LinearForm.GE};
+    int[] rhs = {4, 0, 1};
+    int[] cost = {-2, 8, 3, 5, 4, -1, -4, 2};
+    // the optimum by enumeration
+    long expected = Long.MAX_VALUE;
+    int[] point = new int[upper.length];
+    for (boolean more = true; more; ) {
+      boolean holds = true;
+      for (int r = 0; r < weights.length; r++) {
+        long sum = 0;
+        for (int i = 0; i < point.length; i++) {
+          sum += (long) weights[r][i] * point[i];
+        }
+        holds &= relations[r] == LinearForm.EQ ? sum == rhs[r] : sum >= rhs[r];
+      }
+      if (holds) {
+        long value = 0;
+        for (int i = 0; i < point.length; i++) {
+          value += (long) cost[i] * point[i];
+        }
+        expected = Math.min(expected, value);
+      }
+      int i = 0;
+      while (i < point.length && point[i] == upper[i]) {
+        point[i++] = 0;
+      }
+      more = i < point.length;
+      if (more) {
+        point[i]++;
+      }
+    }
+    assertThat(expected).isEqualTo(-10);
+    boolean was = LinearRelaxation.restartSolvesOn;
+    boolean bounds = LinearRelaxation.restartBoundsOn;
+    boolean recut = LinearRelaxation.rootRecutOn;
+    try {
+      LinearRelaxation.restartSolvesOn = true;
+      LinearRelaxation.restartBoundsOn = true;
+      LinearRelaxation.rootRecutOn = true;
+      Store store = new Store();
+      IntVar[] x = new IntVar[upper.length];
+      for (int i = 0; i < x.length; i++) {
+        x[i] = new IntVar(store, "x" + i, 0, upper[i]);
+      }
+      List<LinearForm> rows = new ArrayList<>();
+      for (int r = 0; r < weights.length; r++) {
+        String relation = relations[r] == LinearForm.EQ ? "==" : ">=";
+        store.impose(new LinearInt(x, weights[r], relation, rhs[r]));
+        long[] w = Arrays.stream(weights[r]).asLongStream().toArray();
+        rows.add(new LinearForm(x, w, rhs[r], relations[r]));
+      }
+      IntVar objective = new IntVar(store, "obj", -1000, 1000);
+      IntVar[] vars = Arrays.copyOf(x, x.length + 1);
+      vars[x.length] = objective;
+      int[] w = Arrays.copyOf(cost, cost.length + 1);
+      w[cost.length] = -1;
+      store.impose(new LinearInt(vars, w, "==", 0));
+      rows.add(new LinearForm(vars, Arrays.stream(w).asLongStream().toArray(), 0, LinearForm.EQ));
+      LinearRelaxation relaxation = new LinearRelaxation(rows, objective, false);
+      store.impose(relaxation);
+      assertThat(store.consistency()).isTrue();
+      // a search above the root, such as a slice of free search, which then ends
+      store.setLevel(1);
+      store.setLevel(2);
+      relaxation.searchRoot(2);
+      store.removeLevel(2);
+      store.setLevel(1);
+      store.removeLevel(1);
+      store.setLevel(0);
+      LcgSolver solver = new LcgSolver(store);
+      assertThat(solver.minimize(objective)).isEqualTo(CdclSolver.SAT);
+      assertThat(solver.value(objective)).isEqualTo(-10);
+    } finally {
+      LinearRelaxation.restartSolvesOn = was;
+      LinearRelaxation.restartBoundsOn = bounds;
+      LinearRelaxation.rootRecutOn = recut;
+    }
+  }
 }
