@@ -222,9 +222,15 @@ public class ChanceSum extends Constraint
     if (c.max() < 0) {
       throw Store.failException;
     }
-    int cap = c.max();
-    ensureCap(cap);
     int n = x.length;
+    // a load above the largest one the domains allow never happens: the capacity beyond it,
+    // such as the default domain of an unbounded c, keeps every probability and every pruning
+    long largest = 0;
+    for (int i = 0; i < n && largest < c.max(); i++) {
+      largest += (long) x[i].max() * w[i].max();
+    }
+    int cap = (int) Math.min(c.max(), largest);
+    ensureCap(cap);
     long[] m = new long[n];
     load.clear();
     for (int i = 0; i < n; i++) {

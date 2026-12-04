@@ -1747,4 +1747,31 @@ class ProbTest {
     assertThat(unsat).isPositive();
     assertThat(own).isGreaterThan(generic);
   }
+
+  // ChanceSum kept its loads over 0..max(c) and threw for a capacity of 2^24 or more, so an
+  // unbounded c (var int in FlatZinc) stopped the run; loads above the largest possible one are
+  // left out
+  @Test
+  void testChanceSumWithAnUnboundedCapacity() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 3);
+    IntVar c = new IntVar(store, "c", 0, org.jacop.core.IntDomain.MAX_INT);
+    Dist coin = new Dist(new int[] {1, 2}, new long[] {1, 1}, 2);
+    store.impose(new ChanceSum(new IntVar[] {x}, new Dist[] {coin}, c, 1, 2));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isEqualTo(3);
+    assertThat(c.min()).isZero();
+    store.setLevel(1);
+    x.domain.in(1, x, 3, 3);
+    assertThat(store.consistency()).isTrue();
+    // Pr(3 W <= c) >= 1/2 needs c >= 3
+    assertThat(c.min()).isEqualTo(3);
+    assertThat(c.max()).isEqualTo(org.jacop.core.IntDomain.MAX_INT);
+    store.removeLevel(1);
+    store.setLevel(1);
+    // c <= 2 lets x take at most 2: Pr(2 W <= 2) = 1/2, Pr(3 W <= 2) = 0
+    c.domain.in(1, c, 0, 2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isEqualTo(2);
+  }
 }
