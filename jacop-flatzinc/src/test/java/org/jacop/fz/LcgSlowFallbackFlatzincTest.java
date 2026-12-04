@@ -1300,6 +1300,58 @@ class LcgSlowFallbackFlatzincTest {
     return fzn.append("solve minimize m;\n").toString();
   }
 
+  /**
+   * Under the virtual clock the searches of the side components (--components) took their budget,
+   * jacop.components.budget (2000 ms), on the wall clock: 29 queens beside a two-variable objective
+   * at -t 5000 were solved in 1.1 s in one run and timed out in a run on a loaded processor, which
+   * then printed other queens. Here the budget is 1 ms, which the search of 8 queens takes on the
+   * wall clock but not in propagations: both runs must solve them, and print the same.
+   */
+  @Test
+  void virtualClockComponentsCountPropagations() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("components.fzn");
+    Files.writeString(fzn, queensBesideObjective(8), StandardCharsets.UTF_8);
+    List<String> outs = new ArrayList<>();
+    for (String earlier : List.of("0", "1500")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true", "-Djacop.components.budget=1"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "2000",
+                  fzn.toString()));
+      assertTrue(out.contains("%%%mzn-stat: componentsSolved=1"), out);
+      Matcher m = Pattern.compile("(?m)^q\\d+ = \\d+;$").matcher(out);
+      StringBuilder queens = new StringBuilder();
+      while (m.find()) {
+        queens.append(m.group()).append('\n');
+      }
+      outs.add(queens.toString());
+    }
+    assertEquals(outs.get(0), outs.get(1));
+  }
+
+  // n queens, a component of their own, beside an objective over two other variables
+  private static String queensBesideObjective(int n) {
+    StringBuilder fzn = new StringBuilder();
+    for (int i = 1; i <= n; i++) {
+      fzn.append("var 1..").append(n).append(": q").append(i).append(" :: output_var;\n");
+    }
+    fzn.append("var 0..10: x :: output_var;\nvar 0..3: y :: output_var;\n");
+    for (int i = 1; i <= n; i++) {
+      for (int j = i + 1; j <= n; j++) {
+        fzn.append("constraint int_ne(q%d,q%d);\n".formatted(i, j));
+        fzn.append("constraint int_lin_ne([1,-1],[q%d,q%d],%d);\n".formatted(i, j, j - i));
+        fzn.append("constraint int_lin_ne([1,-1],[q%d,q%d],%d);\n".formatted(i, j, i - j));
+      }
+    }
+    return fzn.append("constraint int_lin_le([-1,-1],[x,y],-5);\nsolve minimize x;\n").toString();
+  }
+
   // clauses of three literals over n Boolean variables, minimising how many are true
   private static String randomMaxSat(int n, int clauses, long seed) {
     java.util.Random r = new java.util.Random(seed);
