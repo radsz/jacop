@@ -934,4 +934,27 @@ class XcspReaderTest {
                   && (op.equals("le") ? t[0] >= 0 : t[0] > 0));
     }
   }
+
+  /**
+   * A binPacking with one condition per bin puts the load of bin b under the b-th condition: the
+   * reader looked only for a single condition and stopped on a NullPointerException.
+   */
+  @Test
+  void binPackingWithAConditionPerBin() throws IOException {
+    int[] sizes = {2, 1, 1};
+    check(
+        vars(3, 0, 2),
+        "<binPacking><list> x[] </list><sizes> 2 1 1 </sizes>"
+            + "<conditions> (le,2) (in,1..2) </conditions></binPacking>",
+        3,
+        0,
+        2,
+        t -> {
+          int[] load = new int[3];
+          for (int i = 0; i < 3; i++) {
+            load[t[i]] += sizes[i];
+          }
+          return load[2] == 0 && load[0] <= 2 && load[1] >= 1 && load[1] <= 2;
+        });
+  }
 }
