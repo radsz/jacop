@@ -13435,4 +13435,24 @@ class FlatzincFrontEndTest {
       assertEquals(0, lastStatus);
     }
   }
+
+  /**
+   * A time-out while a constraint was posted (here the propagation of three linear rows that creep
+   * through domains of a billion values) printed "problem detected" for the constraint on stderr,
+   * as for an error in it; a thread of a portfolio stopped there printed it too. The run answers as
+   * at a time-out elsewhere: UNKNOWN and the time-out line, without it.
+   */
+  @Test
+  void aTimeOutWhilePostingAConstraintIsNoProblemOfTheConstraint() throws IOException {
+    String model =
+        "var -500000000..500000000: x :: output_var;\n"
+            + "var -500000000..500000000: y :: output_var;\n"
+            + "var -500000000..500000000: z :: output_var;\n"
+            + "constraint int_lin_le([2,-2],[x,y],-1);\nconstraint int_lin_le([2,-2],[y,z],-1);\n"
+            + "constraint int_lin_le([2,-2],[z,x],-1);\nsolve satisfy;\n";
+    String[] out = run(model, "-t", "500");
+    assertEquals("=====UNKNOWN=====\n%% =====TIME-OUT=====\n", out[0], out[0] + out[1]);
+    assertFalse(out[1].contains("problem detected"), out[1]);
+    assertEquals(0, lastStatus);
+  }
 }
