@@ -32,7 +32,7 @@ package org.jacop.prob.constraints;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -93,7 +93,10 @@ public class ChanceSum extends Constraint
   // the loads are kept as arrays over 0..max(c)
   private static final int CAP_LIMIT = 1 << 24;
 
-  /** The variables, distinct; the weights of a repeated variable are added up. */
+  /**
+   * The variables, distinct unless the sum of the weights of a repeated variable needs a
+   * denominator beyond a long; the weights of a repeated variable are added up.
+   */
   final IntVar[] x;
 
   /** The random weight of each variable. */
@@ -142,7 +145,9 @@ public class ChanceSum extends Constraint
     if (alphaDen <= 0) {
       throw new IllegalArgumentException("ChanceSum needs a positive denominator of alpha");
     }
-    Map<IntVar, Dist> merged = new LinkedHashMap<>();
+    List<IntVar> vars = new ArrayList<>();
+    List<Dist> dists = new ArrayList<>();
+    Map<IntVar, Integer> at = new IdentityHashMap<>();
     for (int i = 0; i < x.length; i++) {
       if (x[i].min() < 0) {
         throw new IllegalArgumentException("ChanceSum needs variables of at least 0: " + x[i]);
@@ -153,10 +158,24 @@ public class ChanceSum extends Constraint
       if (x[i] == c) {
         throw new IllegalArgumentException("ChanceSum has the capacity among x: " + c);
       }
-      merged.merge(x[i], w[i], Dist::plus);
+      Integer k = at.get(x[i]);
+      if (k != null) {
+        try {
+          Dist sum = dists.get(k).plus(w[i]);
+          sum.meanNumerator();
+          dists.set(k, sum);
+          continue;
+        } catch (ArithmeticException _) {
+          // the product of the denominators, or the mean over it, passes a long: the variable is
+          // kept twice, each propagated with the other at its minimum, which is sound but weaker
+        }
+      }
+      at.put(x[i], vars.size());
+      vars.add(x[i]);
+      dists.add(w[i]);
     }
-    this.x = merged.keySet().toArray(new IntVar[0]);
-    this.w = merged.values().toArray(new Dist[0]);
+    this.x = vars.toArray(new IntVar[0]);
+    this.w = dists.toArray(new Dist[0]);
     this.c = c;
     this.alphaNum = alphaNum;
     this.alphaDen = alphaDen;

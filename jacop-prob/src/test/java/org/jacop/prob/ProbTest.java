@@ -1774,4 +1774,32 @@ class ProbTest {
     assertThat(store.consistency()).isTrue();
     assertThat(x.max()).isEqualTo(2);
   }
+
+  // a variable repeated in ChanceSum had its weights added up over the product of their
+  // denominators, which threw an ArithmeticException beyond a long (three coins over 2^30, or the
+  // mean of two coins of value 8 over 2^60)
+  @Test
+  void testChanceSumRepeatedVariableWithLargeDenominators() {
+    for (int v : new int[] {1, 8}) {
+      for (long den : new long[] {2, 1L << 30}) {
+        Store store = new Store();
+        IntVar y = new IntVar(store, "y", 0, 5);
+        IntVar c = new IntVar(store, "c", 0, 50);
+        Dist coin = new Dist(new int[] {0, v}, new long[] {den / 2, den / 2}, den);
+        store.impose(
+            new ChanceSum(new IntVar[] {y, y, y}, new Dist[] {coin, coin, coin}, c, den / 2, den));
+        // Pr(B v y <= c) >= 1/2 for B ~ Binomial(3, 1/2) holds exactly when v y <= c
+        int expected = 0;
+        for (int a = 0; a <= 5; a++) {
+          for (int b = 0; b <= 50; b++) {
+            expected += v * a <= b ? 1 : 0;
+          }
+        }
+        assertThat(store.consistency()).isTrue();
+        assertThat(countSolutions(store, new IntVar[] {y, c}))
+            .as("value " + v + " den " + den)
+            .isEqualTo(expected);
+      }
+    }
+  }
 }
