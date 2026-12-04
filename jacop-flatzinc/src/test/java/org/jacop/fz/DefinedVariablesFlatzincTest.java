@@ -109,20 +109,55 @@ class DefinedVariablesFlatzincTest {
         var 0..3: x :: output_var;
         var 0..3: y :: output_var;
         var bool: e :: is_defined_var :: output_var;
+        var bool: f :: is_defined_var :: output_var;
         var bool: n :: is_defined_var :: output_var;
+        var bool: m :: is_defined_var :: output_var;
         var bool: r :: is_defined_var :: output_var;
         constraint int_eq_reif(x, 1, e) :: defines_var(e);
+        constraint int_eq_reif(x, 2, f) :: defines_var(f);
         constraint int_ne_reif(0, y, n) :: defines_var(n);
+        constraint int_eq_reif(y, 3, m) :: defines_var(m);
         constraint int_eq_reif(x, y, r) :: defines_var(r);
         solve :: int_search([x,y], input_order, indomain_min, complete) satisfy;
         """);
     Tables tables = load(model);
     Var e = tables.getVariable("e");
+    Var f = tables.getVariable("f");
     Var n = tables.getVariable("n");
+    Var m = tables.getVariable("m");
     Var r = tables.getVariable("r");
-    assertThat(tables.definedVariables).contains(e, n, r);
-    assertThat(tables.valueLiterals).containsExactly(e, n);
+    assertThat(tables.definedVariables).contains(e, f, n, m, r);
+    assertThat(tables.valueLiterals).containsExactly(e, f, n, m);
     assertThat(tables.definedLastVariables()).containsExactly(r);
+  }
+
+  // XCSP 2024 RotatingWorkforce2-100-00: the lone literal x = 0 of each shift variable stays last
+  // (12 s, 74 s with the 700 literals first); XCSP 2023 Slant-07: the literals i = 0 and i = 1 of a
+  // 0/1 integer i stay last (no answer in 240 s with them first)
+  @Test
+  void loneLiteralsAndLiteralsOfZeroOneVariablesStayLast() throws IOException {
+    Path model = dir.resolve("literals-last.fzn");
+    Files.writeString(
+        model,
+        """
+        var 0..3: x :: output_var;
+        var bool: b :: output_var;
+        var 0..1: i :: is_defined_var;
+        var bool: e :: is_defined_var :: output_var;
+        var bool: z :: is_defined_var :: output_var;
+        var bool: o :: is_defined_var :: output_var;
+        constraint int_eq_reif(x, 0, e) :: defines_var(e);
+        constraint bool2int(b, i) :: defines_var(i);
+        constraint int_eq_reif(i, 0, z) :: defines_var(z);
+        constraint int_eq_reif(i, 1, o) :: defines_var(o);
+        solve satisfy;
+        """);
+    Tables tables = load(model);
+    Var e = tables.getVariable("e");
+    Var z = tables.getVariable("z");
+    Var o = tables.getVariable("o");
+    assertThat(tables.valueLiterals).containsExactly(e, z, o);
+    assertThat(tables.definedLastVariables()).contains(e, z, o);
   }
 
   // MiniZinc Challenge 2026 atp-stage2: under a search annotation the b of int_eq_imp are value

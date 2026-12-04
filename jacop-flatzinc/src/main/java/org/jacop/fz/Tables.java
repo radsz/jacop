@@ -149,6 +149,8 @@ public class Tables {
   // the variables of definedVariables that are value literals b <-> x = c or b <-> x != c, which
   // free search branches on with the variables of the first part (see definedLastVariables)
   final ArrayList<Var> valueLiterals = new ArrayList<>();
+  // the variable x of each value literal, at the same position as the literal in valueLiterals
+  final ArrayList<Var> valueLiteralVariables = new ArrayList<>();
   // org.jacop.fz.valueLiteralsFirst=false puts the value literals with the other defined variables
   static final boolean VALUE_LITERALS_FIRST =
       !"false".equals(System.getProperty("org.jacop.fz.valueLiteralsFirst"));
@@ -1110,6 +1112,7 @@ public class Tables {
     t.definedVariables.addAll(map.get(definedVariables));
     t.halfDefinedVariables.addAll(map.get(halfDefinedVariables));
     t.valueLiterals.addAll(map.get(valueLiterals));
+    t.valueLiteralVariables.addAll(map.get(valueLiteralVariables));
     t.introducedFloatVariables.addAll(map.get(introducedFloatVariables));
     t.unusedVariables.addAll(map.get(unusedVariables));
     t.auxiliaryVariables.addAll(map.get(auxiliaryVariables));
@@ -1787,9 +1790,11 @@ public class Tables {
    * x = c or b &lt;-&gt; x != c (int_eq_reif, int_ne_reif): branching on it is branching on x.
    *
    * @param v the defined Boolean, recorded as defined too
+   * @param x the variable whose value it tells
    */
-  public void addValueLiteral(Var v) {
+  public void addValueLiteral(Var v, Var x) {
     valueLiterals.add(v);
+    valueLiteralVariables.add(x);
   }
 
   /**
@@ -1810,10 +1815,20 @@ public class Tables {
    * != 0), and free search without learning on the 80 cell numbers alone took 250,000 nodes and 4.5
    * s on 2012-03-29 where it took 4,000 nodes and 0.9 s with the literals.
    *
+   * <p>Only the literals of a variable of more than two values with two or more literals are such
+   * decisions. A literal of a 0/1 variable is that variable or its negation: XCSP 2023 Slant (800
+   * literals b &lt;-&gt; i = 0 and b &lt;-&gt; i = 1 of the 400 integers i = bool2int(e) of its
+   * cells) took 28-87 s on Slant-07 with them last and gave no answer in 240 s with them first. A
+   * lone literal of a variable marks one of its values and splits it no better than the variable
+   * itself: on XCSP 2024 RotatingWorkforce2-100-00 (700 literals x = 0, one for each shift
+   * variable) the search took 74 s with them first and 12 s with them last. The 80 cells of amaze
+   * 2012-03-29 have 224 of its 236 literals, two to seven each.
+   *
    * @return the variables
    */
   public List<Var> definedLastVariables() {
-    boolean values = VALUE_LITERALS_FIRST && !valueLiterals.isEmpty();
+    List<Var> literals = VALUE_LITERALS_FIRST ? firstValueLiterals() : List.of();
+    boolean values = !literals.isEmpty();
     if ((searchAnnotated || halfDefinedVariables.isEmpty()) && !values) {
       return definedVariables;
     }
@@ -1822,7 +1837,7 @@ public class Tables {
       half.addAll(halfDefinedVariables);
     }
     if (values) {
-      half.addAll(valueLiterals);
+      half.addAll(literals);
     }
     List<Var> vars = new ArrayList<>();
     for (Var v : definedVariables) {
@@ -1831,6 +1846,26 @@ public class Tables {
       }
     }
     return vars;
+  }
+
+  // the value literals that free search branches on with the variables of the first part: those
+  // of a variable of more than two values with at least two literals
+  private List<Var> firstValueLiterals() {
+    if (valueLiterals.isEmpty()) {
+      return List.of();
+    }
+    Map<Var, Integer> count = new IdentityHashMap<>();
+    for (Var x : valueLiteralVariables) {
+      count.merge(x, 1, Integer::sum);
+    }
+    List<Var> literals = new ArrayList<>();
+    for (int i = 0; i < valueLiterals.size(); i++) {
+      Var x = valueLiteralVariables.get(i);
+      if (x.getSize() > 2 && count.get(x) >= 2) {
+        literals.add(valueLiterals.get(i));
+      }
+    }
+    return literals;
   }
 
   /**

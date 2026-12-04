@@ -795,8 +795,9 @@ public class Support implements ParserTreeConstants {
             dictionary.addHalfDefinedVar(v);
           } else {
             dictionary.addDefinedVar(v);
-            if (valueLiteral(constraintWithAnnotations)) {
-              dictionary.addValueLiteral(v);
+            Var x = valueLiteralVariable(constraintWithAnnotations, v);
+            if (x != null) {
+              dictionary.addValueLiteral(v, x);
             }
             if (options != null && options.getAll()) {
               dictionary.addDefinition(v, argumentVariables(constraintWithAnnotations, v));
@@ -840,15 +841,19 @@ public class Support implements ParserTreeConstants {
         && c.getName().endsWith("_imp");
   }
 
-  // whether the constraint is int_eq_reif or int_ne_reif of a variable and an integer: its
-  // Boolean is a value literal of the variable
-  private static boolean valueLiteral(SimpleNode constraintWithAnnotations) {
+  // the variable x when the constraint is int_eq_reif or int_ne_reif of x and an integer, whose
+  // Boolean is then a value literal of x, or null
+  private Var valueLiteralVariable(SimpleNode constraintWithAnnotations, Var literal) {
     if (!(constraintWithAnnotations.jjtGetChild(0) instanceof ASTConstElem c)
         || !("int_eq_reif".equals(c.getName()) || "int_ne_reif".equals(c.getName()))
-        || c.jjtGetNumChildren() != 3) {
-      return false;
+        || c.jjtGetNumChildren() != 3
+        || integer(c.jjtGetChild(0)) == integer(c.jjtGetChild(1))) {
+      return null;
     }
-    return integer(c.jjtGetChild(0)) != integer(c.jjtGetChild(1));
+    List<Var> vars = new ArrayList<>();
+    collectVariables((SimpleNode) c.jjtGetChild(integer(c.jjtGetChild(0)) ? 1 : 0), vars);
+    vars.removeIf(x -> x == literal);
+    return vars.size() == 1 ? vars.get(0) : null;
   }
 
   private static boolean integer(Node n) {
