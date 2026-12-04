@@ -13270,4 +13270,24 @@ class FlatzincFrontEndTest {
     assertTrue(out.endsWith("=====UNKNOWN=====\n"), out);
     assertEquals(0, lastStatus);
   }
+
+  /**
+   * Each thread of a portfolio read the options again and repeated every message about them on
+   * stderr: a wrong option was reported once per thread and once more by the run.
+   */
+  @Test
+  void aPortfolioReportsAWrongOptionOnce() throws IOException {
+    String model = "var 1..3: x :: output_var;\nconstraint int_ne(x, 2);\nsolve minimize x;\n";
+    for (String threads : new String[] {"2", "4"}) {
+      String[] out = run(model, "-p", threads, "--symmetry", "xx", "--presolve-rounds", "0");
+      assertTrue(out[0].contains("x = 1;\n----------\n=========="), out[0]);
+      for (String message :
+          new String[] {
+            "%% Symmetry mode xx not known; ignored",
+            "%% Presolve rounds must be at least 1; 0 ignored"
+          }) {
+        assertEquals(1, out[1].split(Pattern.quote(message), -1).length - 1, out[1]);
+      }
+    }
+  }
 }

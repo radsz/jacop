@@ -292,6 +292,15 @@ final class Portfolio {
     return !(CAPTURE.get() instanceof StatusCapture c) || c.errors == null || c.errors.add(line);
   }
 
+  /**
+   * Whether the calling thread is a thread of a portfolio.
+   *
+   * @return true in a thread of a portfolio
+   */
+  static boolean inThread() {
+    return CAPTURE.get() != null;
+  }
+
   // the solve item is the last item of the model; a comment after it is not, and a comment that
   // mentions solve made a satisfaction model with -a look like an optimisation, of which the
   // portfolio printed the first solution only
