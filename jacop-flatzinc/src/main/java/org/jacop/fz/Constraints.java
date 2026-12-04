@@ -208,7 +208,7 @@ public class Constraints implements ParserTreeConstants {
     ObjectiveScaling.apply(support, astTree);
     if (dictionary.domainsClamped()) {
       if (dictionary.boundedDomainsClamped()) {
-        System.err.println(dictionary.clampedDomainsWarning());
+        FzConsole.printlnWarningErr(dictionary.clampedDomainsWarning());
       }
       dictionary.recordDeclaredDomains();
       dictionary.setSaturationCandidates(

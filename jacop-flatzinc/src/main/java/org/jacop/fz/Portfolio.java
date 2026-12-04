@@ -320,6 +320,24 @@ final class Portfolio {
     return true;
   }
 
+  /**
+   * Prints a warning about the search in a thread of a portfolio, as {@link #warning(String,
+   * boolean)} does on stderr, unless the thread searches with settings of its own next to a thread
+   * with the options given.
+   *
+   * @param line the warning
+   * @return false outside a portfolio, where the caller prints the warning itself
+   */
+  static boolean searchWarning(String line) {
+    if (!(CAPTURE.get() instanceof StatusCapture c) || c.portfolio == null) {
+      return false;
+    }
+    if (!c.ownSearch) {
+      c.portfolio.warning(c, line, true);
+    }
+    return true;
+  }
+
   private void warning(StatusCapture c, String line, boolean err) {
     synchronized (lock) {
       int times = c.warnings.merge(line, 1, Integer::sum);
@@ -508,6 +526,7 @@ final class Portfolio {
       running = workers.size();
     }
     for (Worker w : workers) {
+      w.ownSearch = split < threads && w != workers.getFirst();
       Thread t = new Thread(() -> w.run(file, model), "jacop-portfolio-" + w.name);
       t.setDaemon(true);
       w.thread = t;
@@ -1033,6 +1052,8 @@ final class Portfolio {
     // what the thread printed, set before the thread starts
     private final StatusCapture capture = new StatusCapture();
     private volatile boolean ended;
+    // the thread searches with settings of its own next to the thread with the options given
+    private boolean ownSearch;
 
     Worker(String name, List<String> args) {
       this.name = name;
@@ -1042,6 +1063,7 @@ final class Portfolio {
     private void run(String file, SimpleNode model) {
       capture.errors = errors;
       capture.portfolio = Portfolio.this;
+      capture.ownSearch = ownSearch;
       CAPTURE.set(capture);
       boolean ran = false;
       try {
@@ -1384,6 +1406,8 @@ final class Portfolio {
     Set<String> errors;
     // the portfolio of the thread, which prints its warnings
     Portfolio portfolio;
+    // the thread searches with settings of its own next to the thread with the options given
+    boolean ownSearch;
     // how many times the thread printed each warning, read under the portfolio's lock
     final Map<String, Integer> warnings = new HashMap<>();
 

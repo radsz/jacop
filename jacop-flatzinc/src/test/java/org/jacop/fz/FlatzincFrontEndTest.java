@@ -13316,4 +13316,29 @@ class FlatzincFrontEndTest {
       assertEquals(problem + "=====UNSATISFIABLE=====\n", out, out);
     }
   }
+
+  /**
+   * Each thread of a portfolio printed its warnings about the model on stderr: a domain narrowed to
+   * JaCoP's range and an unsupported search annotation were reported once per thread, where one
+   * thread reports them once.
+   */
+  @Test
+  void aPortfolioPrintsTheWarningsAboutTheModelOnStderrOnce() throws IOException {
+    String narrowed =
+        "var 1..3: x :: output_var;\nvar 0..2000000000: y :: output_var;\n"
+            + "constraint int_lin_le([1,1],[x,y],1500000000);\nsolve maximize x;\n";
+    String clamped = "%% Warning: 1 variable domain reaches beyond JaCoP's integer range";
+    String search =
+        "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\nconstraint int_lt(x,y);\n"
+            + "solve :: bogus_search([x,y]) minimize y;\n";
+    String ignored = "%% Warning: Not supported search annotation: \"bogus_search\"; ignored";
+    for (String threads : new String[] {"1", "2", "4"}) {
+      String[] out = run(narrowed, "-p", threads);
+      assertTrue(out[0].contains("x = 3;"), out[0]);
+      assertEquals(1, out[1].split(Pattern.quote(clamped), -1).length - 1, out[1]);
+      out = run(search, "-p", threads);
+      assertTrue(out[0].endsWith("y = 2;\n----------\n==========\n"), out[0]);
+      assertEquals(1, out[1].split(Pattern.quote(ignored), -1).length - 1, out[1]);
+    }
+  }
 }

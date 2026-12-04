@@ -289,7 +289,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         ASTAnnotation expr3 = (ASTAnnotation) ann.jjtGetChild(3);
         explorationType(expr3);
         if (!COMPLETE.equals(explore)) {
-          System.err.println(WARNING_EXPLORATION_USE_COMPLETE);
+          FzConsole.printlnSearchWarningErr(WARNING_EXPLORATION_USE_COMPLETE);
         }
       }
       case "restart_none" -> {
@@ -527,7 +527,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
       return;
     }
     explore = COMPLETE;
-    System.err.println(WARNING_EXPLORATION_USE_COMPLETE);
+    FzConsole.printlnSearchWarningErr(WARNING_EXPLORATION_USE_COMPLETE);
   }
 
   private void parseCreditValue(ASTAnnotation expr4) {
@@ -572,7 +572,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
       return;
     }
     explore = COMPLETE;
-    System.err.println(WARNING_EXPLORATION_USE_COMPLETE);
+    FzConsole.printlnSearchWarningErr(WARNING_EXPLORATION_USE_COMPLETE);
   }
 
   private boolean parseLdsValue(ASTAnnotation expr4) {
@@ -856,7 +856,8 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case INDOMAIN_MAX, OUTDOMAIN_MAX -> new IndomainSetMax<>();
         case "indomain_random" -> new IndomainSetRandom<>();
         default -> {
-          System.err.println(WARNING_INDOMAIN_USED_MIN + indomain + "\"; used indomain_min");
+          FzConsole.printlnSearchWarningErr(
+              WARNING_INDOMAIN_USED_MIN + indomain + "\"; used indomain_min");
           yield new IndomainSetMin<>();
         }
       };
@@ -880,7 +881,8 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case "indomain_median" -> new IndomainMedian<>();
         case "indomain_random" -> new IndomainRandom<>();
         default -> {
-          System.err.println(WARNING_INDOMAIN_USED_MIN + indomain + "\"; used indomain_min");
+          FzConsole.printlnSearchWarningErr(
+              WARNING_INDOMAIN_USED_MIN + indomain + "\"; used indomain_min");
           yield new IndomainMin<>();
         }
       };
@@ -961,7 +963,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
             // does not follow flatzinc standard (JaCoP specific) ;)
             new ComparatorsVar<>(new ActivityMinDeg<>(store));
         default -> {
-          System.err.println(
+          FzConsole.printlnSearchWarningErr(
               WARNING_VAR_HEURISTIC_PREFIX + varSelectionHeuristic + WARNING_VAR_HEURISTIC_SUFFIX);
 
           yield new ComparatorsVar<>(null);
@@ -1021,7 +1023,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         // afc*_deg and activity*_deg cannot be used
         case RANDOM -> new ComparatorsVar<>(new RandomVar<>());
         default -> {
-          System.err.println(
+          FzConsole.printlnSearchWarningErr(
               WARNING_VAR_HEURISTIC_PREFIX + varSelectionHeuristic + WARNING_VAR_HEURISTIC_SUFFIX);
 
           yield new ComparatorsVar<>(null);
@@ -1081,7 +1083,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case LARGEST -> new ComparatorsVar<>(new LargestUnknownElement<>());
         case RANDOM -> new ComparatorsVar<>(new RandomVar<>());
         default -> {
-          System.err.println(
+          FzConsole.printlnSearchWarningErr(
               WARNING_VAR_HEURISTIC_PREFIX + varSelectionHeuristic + WARNING_VAR_HEURISTIC_SUFFIX);
 
           yield new ComparatorsVar<>(null);
@@ -1426,7 +1428,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
             .getIdent();
     applyTieBreakTieBreaking();
     if (count > 2) {
-      System.err.println(
+      FzConsole.printlnSearchWarningErr(
           "% Warning: tiebreak annotation uses only two variable selection methods, the rest is ignored");
     }
     return varSel1;

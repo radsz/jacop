@@ -2676,7 +2676,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if ("$expr".equals(searchType)) {
       warnType = ((ASTScalarFlatExpr) node.jjtGetChild(0).jjtGetChild(0).jjtGetChild(0)).getIdent();
     }
-    System.err.println(
+    FzConsole.printlnSearchWarningErr(
         "%% Warning: Not supported search annotation: \"" + warnType + "\"; ignored");
     run_single_search(solveKind, kind, null);
   }
@@ -2692,7 +2692,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
     for (SearchItem<T> s : searchSeq) {
       if (!handleSearchAnnotation(s, ns)) {
-        System.err.println(
+        FzConsole.printlnSearchWarningErr(
             "%% Warning: Not supported search annotation: " + s.searchType + "; ignored.");
       }
     }
