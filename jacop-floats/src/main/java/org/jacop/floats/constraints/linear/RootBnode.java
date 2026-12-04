@@ -38,6 +38,10 @@ public class RootBnode extends Bnode {
 
   // right hand value
   double val;
+  // the interval the weighted sum is compared with: val itself, or for a row of decimal constants
+  // the doubles around the decimal sum
+  double low;
+  double high;
   // relation
   byte rel;
 
@@ -118,32 +122,32 @@ public class RootBnode extends Bnode {
   private void checkRelationConsistency(double min, double max) {
     switch (rel) {
       case Linear.EQ:
-        if (min > val || max < val) {
+        if (min > high || max < low) {
           throw Store.failException;
         }
         break;
       case Linear.LT:
-        if (min >= val) {
+        if (min >= high) {
           throw Store.failException;
         }
         break;
       case Linear.LE:
-        if (min > val) {
+        if (min > high) {
           throw Store.failException;
         }
         break;
       case Linear.GT:
-        if (max <= val) {
+        if (max <= low) {
           throw Store.failException;
         }
         break;
       case Linear.GE:
-        if (max < val) {
+        if (max < low) {
           throw Store.failException;
         }
         break;
       case Linear.NE:
-        if (min == max && min == val) {
+        if (low == high && min == max && min == val) {
           throw Store.failException;
         }
         break;
@@ -191,17 +195,19 @@ public class RootBnode extends Bnode {
   private double[] computePrunedMinMax(double min, double max) {
     switch (rel) {
       case Linear.EQ:
-        return new double[] {val, val};
+        return new double[] {low, high};
       case Linear.LT:
-        return new double[] {min, stepDown(val)};
+        return new double[] {min, stepDown(high)};
       case Linear.LE:
-        return new double[] {min, val};
+        return new double[] {min, high};
       case Linear.NE:
-        return computePrunedMinMaxNe(min, max);
+        // a widened disequality removes no value: a sum within the widening may differ from the
+        // decimal right-hand side
+        return low == high ? computePrunedMinMaxNe(min, max) : new double[] {min, max};
       case Linear.GT:
-        return new double[] {stepUp(val), max};
+        return new double[] {stepUp(low), max};
       case Linear.GE:
-        return new double[] {val, max};
+        return new double[] {low, max};
       default:
         throw new RuntimeException("Internal error in " + getClass().getName());
     }

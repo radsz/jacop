@@ -43,6 +43,7 @@ import java.util.Random;
 import java.util.function.BiFunction;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
+import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.IfThen;
 import org.jacop.constraints.Implies;
@@ -53,6 +54,7 @@ import org.jacop.constraints.XeqC;
 import org.jacop.core.FailException;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
+import org.jacop.core.Var;
 import org.jacop.floats.constraints.AbsPeqR;
 import org.jacop.floats.constraints.AcosPeqR;
 import org.jacop.floats.constraints.AsinPeqR;
@@ -1404,6 +1406,52 @@ class SingleConstraintTest {
     store.setLevel(1);
     x.domain.in(1, x, -1e150, -1e150);
     y.domain.in(1, y, 2.1267642861956253e37, 2.1267642861956253e37);
+    assertThat(store.consistency()).isFalse();
+  }
+
+  // a row of decimal constants holds on x = y = 1 for 0.1 x + 0.2 y rel 0.3 as in decimals,
+  // although 0.1 + 0.2 != 0.3 in doubles; its copy is widened too, and a row of doubles is not
+  @Test
+  void aRowOfDecimalConstantsDecidesTheDecimalRelation() {
+    String[] relations = {"==", "<=", ">=", "<", ">", "!="};
+    boolean[] holds = {true, true, true, false, false, false};
+    for (int copy = 0; copy < 2; copy++) {
+      for (int r = 0; r < relations.length; r++) {
+        Store store = new Store();
+        FloatVar x = new FloatVar(store, "x", -2, 2);
+        FloatVar y = new FloatVar(store, "y", -2, 2);
+        LinearFloat row =
+            new LinearFloat(
+                new FloatVar[] {x, y}, new double[] {0.1, 0.2}, relations[r], 0.3, true);
+        if (copy == 1) {
+          row =
+              row.copy(
+                  new VarMap() {
+                    @Override
+                    public Store target() {
+                      return store;
+                    }
+
+                    @Override
+                    public <V extends Var> V get(V v) {
+                      return v;
+                    }
+                  });
+        }
+        store.impose(row);
+        assertThat(store.consistency()).isTrue();
+        store.setLevel(1);
+        x.domain.in(1, x, 1, 1);
+        y.domain.in(1, y, 1, 1);
+        assertThat(store.consistency()).as(relations[r] + " copy " + copy).isEqualTo(holds[r]);
+      }
+    }
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 1, 1);
+    FloatVar y = new FloatVar(store, "y", -2, 2);
+    store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {0.1, 0.2}, "==", 0.3));
+    store.setLevel(1);
+    y.domain.in(1, y, 1, 1);
     assertThat(store.consistency()).isFalse();
   }
 }

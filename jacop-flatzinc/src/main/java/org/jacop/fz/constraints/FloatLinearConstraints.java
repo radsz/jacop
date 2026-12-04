@@ -136,16 +136,16 @@ class FloatLinearConstraints implements ParserTreeConstants {
       int operation, double[] p1, FloatVar[] p2, double p3, IntVar p4) {
     switch (operation) {
       case Support.EQ:
-        support.pose(new Reified(new LinearFloat(p2, p1, "==", p3), p4));
+        support.pose(new Reified(new LinearFloat(p2, p1, "==", p3, true), p4));
         break;
       case Support.NE:
-        support.pose(new Reified(new LinearFloat(p2, p1, "!=", p3), p4));
+        support.pose(new Reified(new LinearFloat(p2, p1, "!=", p3, true), p4));
         break;
       case Support.LT:
-        support.pose(new Reified(new LinearFloat(p2, p1, "<", p3), p4));
+        support.pose(new Reified(new LinearFloat(p2, p1, "<", p3, true), p4));
         break;
       case Support.LE:
-        support.pose(new Reified(new LinearFloat(p2, p1, "<=", p3), p4));
+        support.pose(new Reified(new LinearFloat(p2, p1, "<=", p3, true), p4));
         break;
       default:
         throw new IllegalArgumentException(
@@ -159,7 +159,7 @@ class FloatLinearConstraints implements ParserTreeConstants {
         poseFloatLinEq(p1, p2, p3);
         break;
       case Support.NE:
-        support.pose(new LinearFloat(p2, p1, "!=", p3));
+        support.pose(new LinearFloat(p2, p1, "!=", p3, true));
         break;
       case Support.LT:
         poseFloatLinLt(p1, p2, p3);
@@ -189,7 +189,7 @@ class FloatLinearConstraints implements ParserTreeConstants {
     } else if (p1.length == 2 && p1[0] == 1 && p1[1] == 1) {
       support.pose(new PplusQeqR(p2[0], p2[1], new FloatVar(store, p3, p3)));
     } else {
-      support.pose(new LinearFloat(p2, p1, "==", p3));
+      support.pose(new LinearFloat(p2, p1, "==", p3, true));
     }
   }
 
@@ -199,7 +199,7 @@ class FloatLinearConstraints implements ParserTreeConstants {
     } else if (p1.length == 2 && p1[0] == -1 && p1[1] == 1 && p3 == 0) {
       support.pose(new PltQ(p2[1], p2[0]));
     } else {
-      support.pose(new LinearFloat(p2, p1, "<", p3));
+      support.pose(new LinearFloat(p2, p1, "<", p3, true));
     }
   }
 
@@ -209,7 +209,7 @@ class FloatLinearConstraints implements ParserTreeConstants {
     } else if (p1.length == 2 && p1[0] == -1 && p1[1] == 1 && p3 == 0) {
       support.pose(new PlteqQ(p2[1], p2[0]));
     } else {
-      support.pose(new LinearFloat(p2, p1, "<=", p3));
+      support.pose(new LinearFloat(p2, p1, "<=", p3, true));
     }
   }
 }

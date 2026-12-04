@@ -147,6 +147,26 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
   private boolean mayOverflow;
 
   /**
+   * For a row of decimal constants (see {@link #Linear(Store, FloatVar[], double[], String, double,
+   * boolean)}): the decimal each weight stands for, by position in {@link #list}, or null when the
+   * weights and the sum are exactly the decimals they stand for (the row is then as written).
+   */
+  protected BigDecimal[] decimalWeights;
+
+  /** The decimal the sum stands for, with the fixed variables moved into it exactly. */
+  protected BigDecimal decimalSum;
+
+  /** The doubles around the decimal of each weight, by position in list. */
+  private double[] weightLow;
+
+  private double[] weightHigh;
+
+  /** The doubles around the decimal of the sum. */
+  private double sumLow;
+
+  private double sumHigh;
+
+  /**
    * Constructs a Linear constraint with a constant sum.
    *
    * @param store current store
@@ -157,7 +177,71 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
    * @param sum the sum of weighted variables.
    */
   public Linear(Store store, FloatVar[] list, double[] weights, String rel, double sum) {
-    commonInitialization(store, list, weights, rel, sum);
+    commonInitialization(store, list, weights, rel, sum, null, null);
+  }
+
+  /**
+   * Constructs a Linear constraint with a constant sum whose weights and sum stand for decimal
+   * constants, as written in a FlatZinc model: each double stands for the shortest decimal that
+   * reads back as it ({@link Double#toString(double)}), so 0.1 stands for 1/10 and not for the
+   * binary value 0.1000000000000000055... When a weight or the sum is not exactly its decimal, the
+   * row is widened by its rounding error: the weight and the sum become the interval of the two
+   * doubles around their decimal, so the bounds of the row enclose the decimal row and it keeps the
+   * solutions of the decimal relation: 0.1 x + 0.2 y == 0.3 keeps x = y = 1, although 0.1 + 0.2 !=
+   * 0.3 in doubles. The widening is one unit in the last place of each weight and of the sum. A
+   * disequality prunes no value within the widening and fails on a sum that meets the widened sum
+   * within the precision, like == accepts it; a strict inequality is decided on the decimals once
+   * all variables are fixed. Rows whose weights and sum are their decimals (integers, short binary
+   * fractions) are the same as with {@link #Linear(Store, FloatVar[], double[], String, double)}.
+   *
+   * @param store current store
+   * @param list variables which are being multiplied by weights.
+   * @param weights weight for each variable.
+   * @param rel the relation, one of "==", "{@literal <}", "{@literal >}", "{@literal <=}",
+   *     "{@literal >=}", "{@literal !=}"
+   * @param sum the sum of weighted variables.
+   * @param decimal whether the weights and the sum stand for decimal constants.
+   */
+  public Linear(
+      Store store, FloatVar[] list, double[] weights, String rel, double sum, boolean decimal) {
+    BigDecimal[] decimals = null;
+    if (decimal && weights != null) {
+      decimals = new BigDecimal[weights.length];
+      for (int i = 0; i < weights.length; i++) {
+        decimals[i] = Double.isFinite(weights[i]) ? decimalOf(weights[i]) : BigDecimal.ZERO;
+      }
+    }
+    commonInitialization(
+        store,
+        list,
+        weights,
+        rel,
+        sum,
+        decimals,
+        decimal && Double.isFinite(sum) ? decimalOf(sum) : null);
+  }
+
+  /**
+   * Constructs a Linear constraint with a constant sum and given decimals of its weights and sum,
+   * for a copy of a row of decimal constants.
+   *
+   * @param store current store
+   * @param list variables which are being multiplied by weights.
+   * @param weights weight for each variable.
+   * @param rel the relation.
+   * @param sum the sum of weighted variables.
+   * @param decimalWeights the decimal each weight stands for, or null.
+   * @param decimalSum the decimal the sum stands for, or null.
+   */
+  protected Linear(
+      Store store,
+      FloatVar[] list,
+      double[] weights,
+      String rel,
+      double sum,
+      BigDecimal[] decimalWeights,
+      BigDecimal decimalSum) {
+    commonInitialization(store, list, weights, rel, sum, decimalWeights, decimalSum);
   }
 
   /**
@@ -181,7 +265,9 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
         Stream.concat(Arrays.stream(list), Stream.of(sum)).toArray(FloatVar[]::new),
         DoubleStream.concat(Arrays.stream(weights), DoubleStream.of(-1)).toArray(),
         rel,
-        0);
+        0,
+        null,
+        null);
   }
 
   /**
@@ -208,11 +294,19 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
         variables.toArray(new FloatVar[0]),
         weights.stream().mapToDouble(i -> i).toArray(),
         rel,
-        sum);
+        sum,
+        null,
+        null);
   }
 
   private void commonInitialization(
-      Store store, FloatVar[] list, double[] weights, String rel, double sum) {
+      Store store,
+      FloatVar[] list,
+      double[] weights,
+      String rel,
+      double sum,
+      BigDecimal[] decimals,
+      BigDecimal decimalOfSum) {
 
     this.relationType = relation(rel);
     this.store = store;
@@ -237,12 +331,20 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
           "Constraint Linear has sum " + sum + " that is not finite.");
     }
 
+    if (decimals != null && (decimals.length != weights.length || decimalOfSum == null)) {
+      throw new IllegalArgumentException(
+          "Constraint Linear has decimals that do not match its weights and sum.");
+    }
+
     numberId = idNumber.incrementAndGet();
     this.sum = sum;
+    this.decimalSum = decimals == null ? null : decimalOfSum;
     imposed = new TimeStamp<>(store, false);
 
-    Map<FloatVar, Double> parameters = buildParametersMap(list, weights);
-    installListAndWeights(parameters);
+    Map<FloatVar, BigDecimal> decimalParameters = decimals == null ? null : new LinkedHashMap<>();
+    Map<FloatVar, Double> parameters =
+        buildParametersMap(list, weights, decimals, decimalParameters);
+    installListAndWeights(parameters, decimalParameters);
 
     if (this.list.length == 0) {
       installEmptyListFallback(store);
@@ -250,6 +352,16 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     if (this.list.length == 1) {
       installSingleVariableFallback(store);
     }
+
+    double magnitude = Math.abs(this.sum);
+    for (int i = 0; i < this.list.length; i++) {
+      magnitude +=
+          Math.abs(this.weights[i])
+              * Math.max(Math.abs(this.list[i].min()), Math.abs(this.list[i].max()));
+    }
+    mayOverflow = !(magnitude < 0x1.0p1020);
+
+    installDecimalBounds();
 
     VariableNode[] leafNodes = new VariableNode[this.list.length];
     nodes = new VariableNode[this.list.length];
@@ -264,7 +376,11 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
 
     for (int i = 0; i < this.list.length; i++) {
 
-      if (this.weights[i] == 1) {
+      if (weightLow != null
+          && (weightLow[i] != this.weights[i] || weightHigh[i] != this.weights[i])) {
+        leafNodes[i] =
+            new VarWeightNode(store, this.list[i], this.weights[i], weightLow[i], weightHigh[i]);
+      } else if (this.weights[i] == 1) {
         leafNodes[i] = new VarNode(store, this.list[i]);
       } else {
         leafNodes[i] = new VarWeightNode(store, this.list[i], this.weights[i]);
@@ -287,28 +403,79 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     linearTree = new Btree(root);
 
     setScope(this.list);
-
-    double magnitude = Math.abs(this.sum);
-    for (int i = 0; i < this.list.length; i++) {
-      magnitude +=
-          Math.abs(this.weights[i])
-              * Math.max(Math.abs(this.list[i].min()), Math.abs(this.list[i].max()));
-    }
-    mayOverflow = !(magnitude < 0x1.0p1020);
   }
 
-  private Map<FloatVar, Double> buildParametersMap(FloatVar[] list, double[] weights) {
+  /**
+   * Bounds each decimal weight and the decimal sum of a row of decimal constants by the doubles
+   * around it, which the tree then uses in place of the weights and the sum. The row is exact
+   * (decimalWeights null) when every weight and the sum are their decimals, or when the sum may
+   * overflow.
+   */
+  private void installDecimalBounds() {
+    if (decimalWeights == null) {
+      return;
+    }
+    boolean exact = true;
+    weightLow = new double[list.length];
+    weightHigh = new double[list.length];
+    for (int i = 0; i < list.length; i++) {
+      double[] around = doublesAround(decimalWeights[i]);
+      weightLow[i] = around[0];
+      weightHigh[i] = around[1];
+      exact &= around[0] == weights[i] && around[1] == weights[i];
+    }
+    double[] around = doublesAround(decimalSum);
+    sumLow = around[0];
+    sumHigh = around[1];
+    exact &= sumLow == sum && sumHigh == sum;
+    if (exact || mayOverflow) {
+      decimalWeights = null;
+      decimalSum = null;
+      weightLow = null;
+      weightHigh = null;
+    }
+  }
+
+  /** The largest double not above the decimal and the smallest double not below it. */
+  private static double[] doublesAround(BigDecimal decimal) {
+    double d = decimal.doubleValue();
+    int cmp = exactValue(d).compareTo(decimal);
+    return cmp == 0
+        ? new double[] {d, d}
+        : cmp > 0 ? new double[] {Math.nextDown(d), d} : new double[] {d, Math.nextUp(d)};
+  }
+
+  /** The shortest decimal that reads back as the double. */
+  private static BigDecimal decimalOf(double value) {
+    return new BigDecimal(Double.toString(value));
+  }
+
+  private Map<FloatVar, Double> buildParametersMap(
+      FloatVar[] list,
+      double[] weights,
+      BigDecimal[] decimals,
+      Map<FloatVar, BigDecimal> decimalParameters) {
     Map<FloatVar, Double> parameters = new LinkedHashMap<>();
     for (int i = 0; i < list.length; i++) {
-      if (weights[i] != 0) {
+      // a weight that is zero only in doubles stays: its decimal is not
+      if (weights[i] != 0 || decimals != null && decimals[i].signum() != 0) {
         if (list[i].min() == list[i].max() && foldsExactly(list[i].value(), weights[i])) {
           this.sum -= list[i].value() * weights[i];
+          if (decimals != null) {
+            decimalSum = decimalSum.subtract(decimals[i].multiply(exactValue(list[i].value())));
+          }
         } else if (parameters.get(list[i]) != null) {
           Double coeff = parameters.get(list[i]);
           Double sumOfCoeff = coeff + weights[i];
           parameters.put(list[i], sumOfCoeff);
+          if (decimals != null) {
+            decimalParameters.put(list[i], decimalParameters.get(list[i]).add(decimals[i]));
+          }
         } else {
           parameters.put(list[i], weights[i]);
+          if (decimals != null) {
+            decimalParameters.put(list[i], decimals[i]);
+          }
         }
       }
     }
@@ -338,13 +505,18 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     return Double.isFinite(s) && (this.sum - av) + (-product - bv) == 0;
   }
 
-  private void installListAndWeights(Map<FloatVar, Double> parameters) {
+  private void installListAndWeights(
+      Map<FloatVar, Double> parameters, Map<FloatVar, BigDecimal> decimalParameters) {
     this.list = new FloatVar[parameters.size()];
     this.weights = new double[parameters.size()];
+    this.decimalWeights = decimalParameters == null ? null : new BigDecimal[parameters.size()];
     int k = 0;
     for (Map.Entry<FloatVar, Double> e : parameters.entrySet()) {
       this.list[k] = e.getKey();
       this.weights[k] = e.getValue();
+      if (decimalWeights != null) {
+        decimalWeights[k] = decimalParameters.get(e.getKey());
+      }
       k++;
     }
   }
@@ -356,6 +528,9 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     this.weights[0] = 1;
     this.list[1] = new FloatVar(store, 0, 0);
     this.weights[1] = 1;
+    if (decimalWeights != null) {
+      decimalWeights = new BigDecimal[] {BigDecimal.ONE, BigDecimal.ONE};
+    }
     if (Math.abs(this.sum) < FloatDomain.precision()) {
       this.sum = 0;
     }
@@ -370,6 +545,9 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     this.weights[0] = w;
     this.list[1] = new FloatVar(store, 0, 0);
     this.weights[1] = 1;
+    if (decimalWeights != null) {
+      decimalWeights = new BigDecimal[] {decimalWeights[0], BigDecimal.ONE};
+    }
   }
 
   RootBnode buildBinaryTree(BinaryNode[] nodes) {
@@ -408,6 +586,8 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     } else {
       // root node
       ((RootBnode) nodes[0]).val = this.sum;
+      ((RootBnode) nodes[0]).low = decimalWeights == null ? this.sum : sumLow;
+      ((RootBnode) nodes[0]).high = decimalWeights == null ? this.sum : sumHigh;
       ((RootBnode) nodes[0]).rel = relationType;
 
       return (RootBnode) nodes[0];
@@ -456,6 +636,16 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
    * @param rel the relation that must hold.
    */
   private void checkStrictRelationWhenGround(byte rel) {
+
+    if (decimalWeights != null) {
+      if (rel == NE && entailed(EQ)) {
+        throw Store.failException;
+      }
+      if ((rel == LT || rel == GT) && !holdsOnDecimalsWhenGround(rel)) {
+        throw Store.failException;
+      }
+      return;
+    }
 
     // the equality holds on a sum within the precision of sum (satisfied() of == and notSatisfied()
     // of !=), so the disequality fails there: under a reification rewritten to the disequality it
@@ -550,6 +740,31 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
       total = total.add(exactValue(value).multiply(exactValue(weights[i])));
     }
     return total.compareTo(exactValue(sum));
+  }
+
+  /**
+   * Compares the weighted sum of the decimals with the decimal sum when all variables are fixed.
+   *
+   * @return the sign of the decimal weighted sum minus the decimal sum, or null if a variable is
+   *     not fixed.
+   */
+  private Integer compareDecimalsWhenGround() {
+
+    BigDecimal total = BigDecimal.ZERO;
+    for (int i = 0; i < list.length; i++) {
+      double value = list[i].min();
+      if (value != list[i].max() || !Double.isFinite(value)) {
+        return null;
+      }
+      total = total.add(exactValue(value).multiply(decimalWeights[i]));
+    }
+    return total.compareTo(decimalSum);
+  }
+
+  /** Whether the strict relation holds on the decimals, or some variable is not fixed. */
+  private boolean holdsOnDecimalsWhenGround(byte rel) {
+    Integer comparison = compareDecimalsWhenGround();
+    return comparison == null || (rel == LT ? comparison < 0 : comparison > 0);
   }
 
   /**
@@ -676,6 +891,16 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
    */
   private boolean checkReifiedEntailment(byte rel) {
 
+    if (decimalWeights != null) {
+      if (rel == LT || rel == GT) {
+        Integer comparison = compareDecimalsWhenGround();
+        if (comparison != null) {
+          return rel == LT ? comparison < 0 : comparison > 0;
+        }
+      }
+      return entailed(rel);
+    }
+
     if (rel == LT || rel == GT || rel == NE) {
       Integer comparison = compareWhenGround();
       if (comparison != null) {
@@ -713,47 +938,56 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     double lb = 0;
     double ub = 0;
     for (int i = 0; i < list.length; i++) {
-      FloatDomain term =
-          FloatDomain.mulBounds(list[i].min(), list[i].max(), weights[i], weights[i]);
+      double wMin = weightLow == null ? weights[i] : weightLow[i];
+      double wMax = weightHigh == null ? weights[i] : weightHigh[i];
+      FloatDomain term = FloatDomain.mulBounds(list[i].min(), list[i].max(), wMin, wMax);
       FloatDomain total = FloatDomain.addBounds(lb, ub, term.min(), term.max());
       lb = total.min();
       ub = total.max();
     }
-    return entailed(rel, lb, ub);
+    if (decimalWeights == null) {
+      return entailed(rel, lb, ub, sum, sum);
+    }
+    return entailed(rel, lb, ub, sumLow, sumHigh);
   }
 
-  private boolean entailed(byte rel, double lb, double ub) {
+  /**
+   * Whether the relation holds for every weighted sum in lb..ub and every sum in low..high (the
+   * sum, or the doubles around the decimal sum of a row of decimal constants); an equality holds on
+   * a weighted sum within the precision that meets low..high.
+   */
+  private boolean entailed(byte rel, double lb, double ub, double low, double high) {
 
     switch (rel) {
       case EQ:
         FloatInterval rootInterval = new FloatInterval(lb, ub);
 
-        if (rootInterval.singleton() && lb <= sum && sum <= ub) {
+        if (rootInterval.singleton() && lb <= high && low <= ub) {
           return true;
         }
         break;
       case LT:
-        if (ub < sum) {
+        if (ub < low) {
           return true;
         }
         break;
       case LE:
-        if (ub <= sum) {
+        if (ub <= low) {
           return true;
         }
         break;
       case NE:
-        if (lb > sum || ub < sum) {
+        if (lb > high || ub < low) {
           return true;
         }
         break;
       case GT:
-        if (lb > sum) {
+        if (lb > high) {
           return true;
         }
         break;
       case GE:
-        if (lb >= sum) {
+        if (lb >= high) {
           return true;
         }
         break;

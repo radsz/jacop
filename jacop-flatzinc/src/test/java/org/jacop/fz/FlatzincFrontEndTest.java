@@ -49,6 +49,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -13339,6 +13340,70 @@ class FlatzincFrontEndTest {
       out = run(search, "-p", threads);
       assertTrue(out[0].endsWith("y = 2;\n----------\n==========\n"), out[0]);
       assertEquals(1, out[1].split(Pattern.quote(ignored), -1).length - 1, out[1]);
+    }
+  }
+
+  // float_lin rows of decimal constants over integers lost solutions: 0.1 a + 0.2 b = 0.3 lost
+  // a = b = 1 since 0.1 + 0.2 != 0.3 in doubles; the rows are now widened by their rounding error,
+  // and every relation and reification counts the solutions of the decimal relation
+  @Test
+  void aFloatRowOfDecimalConstantsKeepsTheSolutionsOfTheDecimalRelation()
+      throws IOException, ParseException {
+    String[][] rows = {
+      {"0.1", "0.2", "1", "1"},
+      {"0.3", "-0.7", "2", "-1"},
+      {"1.1", "0.123", "-2", "2"},
+      {"-0.1", "0.3", "1", "-2"},
+      {"0.7", "0.7", "-1", "2"},
+      {"3.3", "-1e-3", "2", "2"}
+    };
+    String[] relations = {"eq", "le", "lt", "ne"};
+    for (String[] row : rows) {
+      BigDecimal c1 = new BigDecimal(row[0]);
+      BigDecimal c2 = new BigDecimal(row[1]);
+      BigDecimal rhs = c1.multiply(new BigDecimal(row[2])).add(c2.multiply(new BigDecimal(row[3])));
+      String head =
+          """
+          var -2..2: a :: output_var;
+          var -2..2: b :: output_var;
+          var bool: r :: output_var;
+          var float: x;
+          var float: y;
+          constraint int2float(a,x);
+          constraint int2float(b,y);
+          """;
+      String args = "[%s,%s],[x,y],%s".formatted(row[0], row[1], rhs.toPlainString());
+      for (String rel : relations) {
+        int expected = 0;
+        for (int a = -2; a <= 2; a++) {
+          for (int b = -2; b <= 2; b++) {
+            int cmp =
+                c1.multiply(BigDecimal.valueOf(a))
+                    .add(c2.multiply(BigDecimal.valueOf(b)))
+                    .compareTo(rhs);
+            boolean holds =
+                switch (rel) {
+                  case "eq" -> cmp == 0;
+                  case "le" -> cmp <= 0;
+                  case "lt" -> cmp < 0;
+                  default -> cmp != 0;
+                };
+            expected += holds ? 1 : 0;
+          }
+        }
+        String plain = head + "constraint bool_eq(r,true);\nconstraint float_lin_%s(%s);\n";
+        String reified = head + "constraint float_lin_%s_reif(%s,r);\nconstraint bool_eq(r,%s);\n";
+        String what = rel + " " + args;
+        assertEquals(expected, allSolutions(plain.formatted(rel, args) + "solve satisfy;\n"), what);
+        assertEquals(
+            expected,
+            allSolutions(reified.formatted(rel, args, "true") + "solve satisfy;\n"),
+            what + " reified true");
+        assertEquals(
+            25 - expected,
+            allSolutions(reified.formatted(rel, args, "false") + "solve satisfy;\n"),
+            what + " reified false");
+      }
     }
   }
 }
