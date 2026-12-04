@@ -2084,6 +2084,10 @@ public final class XcspReader {
       case "lt" -> cap = m.intAtom(ExprCompiler.diff(ec.lin(cond.operand), Lin.constant(1)));
       default -> throw new XcspException("cumulative with condition " + cond.op);
     }
+    // the load is 0 at a time no task covers, so the condition holds for 0: a capacity of at least
+    // 0
+    m.post(
+        "ge", ExprCompiler.diff(ec.lin(cond.operand), Lin.constant(cond.op.equals("lt") ? 1 : 0)));
     m.constraint(
         "jacop_cumulative(" + array(s) + "," + array(d) + "," + array(h) + "," + cap + ")");
   }

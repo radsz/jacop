@@ -906,4 +906,32 @@ class XcspReaderTest {
     out = competitionOutput(beyond);
     assertTrue(out.contains("s SATISFIABLE") && !out.contains("OPTIMUM"), out);
   }
+
+  /**
+   * The load of a cumulative is 0 at a time no task covers, so its condition holds for 0: a task of
+   * height 0 took no resource and a capacity below 0 (or 0 with lt) was accepted.
+   */
+  @Test
+  void aCumulativeHasACapacityOfAtLeastZero() throws IOException {
+    String variables = vars(2, 0, 2) + "<var id=\"c\"> -2..1 </var>";
+    String[] ops = {"le", "lt"};
+    for (String op : ops) {
+      check(
+          variables,
+          "<cumulative><origins> x[] </origins><lengths> 2 1 </lengths><heights> 0 0 </heights>"
+              + "<condition> ("
+              + op
+              + ",c) </condition></cumulative>",
+          3,
+          -2,
+          2,
+          // c is printed before the array x
+          t ->
+              t[0] >= -2
+                  && t[0] <= 1
+                  && t[1] >= 0
+                  && t[2] >= 0
+                  && (op.equals("le") ? t[0] >= 0 : t[0] > 0));
+    }
+  }
 }
