@@ -1511,6 +1511,83 @@ class LcgSlowFallbackFlatzincTest {
   }
 
   /**
+   * Under the virtual clock the sweeps of the cost function network bound stopped at
+   * org.jacop.cfn.rootMs on the wall clock: a random network of 600 tables over 30 values made 3
+   * sweeps at rootMs 50 in a run alone and none in a run on a loaded processor, which then started
+   * from another root bound. Here the time of the sweeps counts their work, at a rate so high that
+   * one millisecond lets them run until they stop raising the bound, in two runs alike.
+   */
+  @Test
+  void virtualClockCostNetworkSweepsCountWork() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("wcsp.fzn");
+    Files.writeString(fzn, randomCostNetwork(30, 20, 200, 3), StandardCharsets.UTF_8);
+    List<String> sweeps = new ArrayList<>();
+    for (String earlier : List.of("0", "5000")) {
+      String out =
+          runInJvm(
+              List.of(
+                  "-Djacop.virtualClock=true",
+                  "-Djacop.virtualClock.cfnWorkPerMs=1000000000000",
+                  "-Dorg.jacop.cfn.rootMs=1"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "1000",
+                  fzn.toString()));
+      Matcher m = Pattern.compile("%%%mzn-stat: cfnSweeps=(\\d+)").matcher(out);
+      assertTrue(m.find(), out);
+      assertTrue(Integer.parseInt(m.group(1)) > 10, out);
+      sweeps.add(m.group());
+    }
+    assertEquals(sweeps.get(0), sweeps.get(1));
+  }
+
+  // a random binary cost function network: n variables over d values, m tables (x, y, cost) and
+  // the sum of the costs minimised
+  private static String randomCostNetwork(int n, int d, int m, long seed) {
+    java.util.Random r = new java.util.Random(seed);
+    StringBuilder vars = new StringBuilder();
+    StringBuilder cons = new StringBuilder();
+    StringBuilder ones = new StringBuilder();
+    StringBuilder ts = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      vars.append("var 0..").append(d - 1).append(": x").append(i).append(" :: output_var;\n");
+    }
+    Set<Long> pairs = new java.util.TreeSet<>();
+    while (pairs.size() < m) {
+      int i = r.nextInt(n);
+      int j = r.nextInt(n);
+      if (i < j) {
+        pairs.add((long) i * n + j);
+      }
+    }
+    int k = 0;
+    for (long pair : pairs) {
+      vars.append("var 0..99: t").append(k).append(" :: var_is_introduced;\n");
+      StringBuilder tuples = new StringBuilder();
+      for (int a = 0; a < d; a++) {
+        for (int b = 0; b < d; b++) {
+          tuples.append(tuples.isEmpty() ? "" : ",").append(a).append(',').append(b);
+          tuples.append(',').append(r.nextInt(100));
+        }
+      }
+      cons.append(
+          "constraint jacop_table_int([x%d,x%d,t%d],[%s]);\n"
+              .formatted(pair / n, pair % n, k, tuples));
+      ones.append(k == 0 ? "" : ",").append('1');
+      ts.append(k == 0 ? "" : ",").append('t').append(k);
+      k++;
+    }
+    vars.append("var 0..").append(100 * m).append(": obj :: output_var;\n");
+    cons.append(
+        "constraint int_lin_eq([%s,-1],[%s,obj],0);\nsolve minimize obj;\n".formatted(ones, ts));
+    return vars.toString() + cons;
+  }
+
+  /**
    * Runs a model as Fz2jacop does, in a JVM of its own, as if reading it had taken longer: the
    * first argument is the milliseconds by which the run started earlier, the others are the options
    * and the model.
