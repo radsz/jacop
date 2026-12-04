@@ -1,0 +1,682 @@
+/*
+ * FirstRunAboveRootTest.java
+ * <p>
+ * This file is part of JaCoP.
+ * <p>
+ * JaCoP is a Java Constraint Programming solver.
+ * <p>
+ * Copyright (C) 2000-2026 Krzysztof Kuchcinski and Radoslaw Szymanek
+ * <p>
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ * <p>
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ * <p>
+ * Notwithstanding any other provision of this License, the copyright
+ * owners of this work supplement the terms of this License with terms
+ * prohibiting misrepresentation of the origin of this work and requiring
+ * that modified versions of this work be marked in reasonable ways as
+ * different from the original version. This supplement of the license
+ * terms is in accordance with Section 7 of GNU Affero General Public
+ * License version 3.
+ * <p>
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see http://www.gnu.org/licenses/.
+ */
+
+package org.jacop;
+
+import static org.assertj.core.api.Assertions.fail;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
+import org.jacop.core.FailException;
+import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
+import org.jacop.core.Store;
+import org.jacop.core.Var;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+/**
+ * Constraints whose first consistency runs under decisions that a backtrack then undoes.
+ *
+ * <p>A constraint imposed at the root may first be propagated at a deeper level, after decisions
+ * made without propagation (through the API, or by a search that raises the level first). When that
+ * level is removed, the store owes the constraint its first run again; the constraint must not keep
+ * what it derived from the removed decisions (values taken as absent for good, terms or supports
+ * activated then) nor lose the changes it had queued before. Each walk imposes the constraint of a
+ * case at the root (or above it, and backtracks below its imposition, then imposes a fresh one),
+ * makes random decisions on levels above without propagation, propagates, takes a few propagated
+ * steps deeper, and backtracks below the level of the first run, several times. After every
+ * consistency no solution within the decisions may be lost, and at the end a full search at the
+ * current level and at the root must find exactly the brute-force solutions within the decisions.
+ *
+ * <p>Cases: those of {@link ImposeGroundingTest} (with {@link GlobalConstraintBruteForceTest}) and
+ * of {@link ConsistencyChecker}.
+ *
+ * <pre>
+ * mvn -Pmin -Pnocs -pl jacop-core -am test -Dtest=FirstRunAboveRootTest \
+ *     -Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.rerunFailingTestsCount=0 \
+ *     -Dabove.cases=ConjunctionSum,Table -Dabove.trials=2000
+ * </pre>
+ */
+class FirstRunAboveRootTest {
+
+  /** Random instances per case; each instance is walked {@link #WALKS} times. */
+  private static final int TRIALS = Integer.getInteger("above.trials", 24);
+
+  private static final int WALKS = 4;
+
+  /** Comma-separated parts of case names to run, e.g. {@code -Dabove.cases=Table,GCC}. */
+  private static final String FILTER = System.getProperty("above.cases", "");
+
+  /** Nodes of one full search before it is given up. */
+  private static final int SEARCH_NODES = 3000;
+
+  /** Cases left out: a NoGood stays imposed at all levels once added (documented). */
+  private static final List<String> EXCLUDED = List.of("NoGood");
+
+  /** One instance: a store whose constraint is not imposed yet, and its relation. */
+  private record Instance(
+      Store store,
+      IntVar[] x,
+      int[][] domains,
+      Predicate<int[]> relation,
+      Runnable post,
+      boolean canPostAgain,
+      String description) {}
+
+  static Stream<Arguments> cases() {
+    List<Arguments> cases = new ArrayList<>();
+    ImposeGroundingTest.cases()
+        .forEach(
+            a -> {
+              @SuppressWarnings("unchecked")
+              Function<Random, ImposeGroundingHarness.Case> generator =
+                  (Function<Random, ImposeGroundingHarness.Case>) a.get()[1];
+              Function<Long, Instance> make = seed -> grounding(generator.apply(new Random(seed)));
+              cases.add(Arguments.of("grounding " + a.get()[0], make));
+            });
+    for (ConsistencyChecker.Case c : ConsistencyChecker.cases()) {
+      Function<Long, Instance> make = seed -> checker(c, seed);
+      cases.add(Arguments.of("checker " + c.name(), make));
+    }
+    return cases.stream()
+        .filter(a -> EXCLUDED.stream().noneMatch(e -> a.get()[0].toString().contains(e)))
+        .filter(
+            a ->
+                FILTER.isEmpty()
+                    || Arrays.stream(FILTER.split(","))
+                        .anyMatch(part -> a.get()[0].toString().contains(part)));
+  }
+
+  private static Instance grounding(ImposeGroundingHarness.Case c) {
+    Store store = new Store();
+    int[][] d = c.domains();
+    IntVar[] x = new IntVar[d.length];
+    for (int i = 0; i < d.length; i++) {
+      x[i] = new IntVar(store, "x" + i, domain(d[i], -1L));
+    }
+    return new Instance(
+        store, x, d, c.semantics(), () -> c.impose().accept(store, x), true, c.description());
+  }
+
+  // the generator may impose other constraints at the root, so the instance is posted once only
+  private static Instance checker(ConsistencyChecker.Case c, long seed) {
+    Store store = new Store();
+    ConsistencyChecker.Model m = c.generator().apply(store, new Random(seed));
+    if (m.repeats()) {
+      return null;
+    }
+    IntVar[] x = m.vars();
+    int[][] d = new int[x.length][];
+    for (int i = 0; i < x.length; i++) {
+      if (x[i].getSize() > 60) {
+        return null;
+      }
+      d[i] = x[i].dom().toIntArray();
+    }
+    return new Instance(
+        store, x, d, m.relation(), () -> m.post(store), false, String.valueOf(m.constraint()));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cases")
+  void firstRunAboveTheRootIsUndoneByTheBacktrack(String name, Function<Long, Instance> make) {
+    Random random = new Random(name.hashCode());
+    for (int trial = 0; trial < TRIALS; trial++) {
+      long seed = random.nextLong();
+      Instance probe;
+      try {
+        probe = make.apply(seed);
+      } catch (IllegalArgumentException e) {
+        continue;
+      }
+      if (probe == null) {
+        continue;
+      }
+      List<int[]> solutions = bruteForce(probe.domains(), probe.relation());
+      if (solutions == null) {
+        continue;
+      }
+      List<int[]> all = bruteForce(probe.domains(), t -> true);
+      for (int w = 0; w < WALKS; w++) {
+        long walkSeed = random.nextLong();
+        Instance instance = w == 0 ? probe : make.apply(seed);
+        Walk walk = new Walk(instance, solutions, all, new Random(walkSeed), name);
+        String failure = walk.run();
+        if (failure != null) {
+          fail(
+              "%s instance %d walk %d: %s%n  trace: %s%n  case: %s domains=%s",
+              name,
+              seed,
+              walkSeed,
+              failure,
+              walk.trace,
+              instance.description(),
+              Arrays.deepToString(instance.domains()));
+        }
+      }
+    }
+  }
+
+  /** The value indices of the tuples that satisfy the relation, or null for a large box. */
+  private static List<int[]> bruteForce(int[][] d, Predicate<int[]> relation) {
+    long size = 1;
+    for (int[] v : d) {
+      size *= v.length;
+      if (v.length == 0 || v.length > 60) {
+        return null;
+      }
+    }
+    if (size > 40000) {
+      return null;
+    }
+    List<int[]> out = new ArrayList<>();
+    int n = d.length;
+    int[] index = new int[n];
+    int[] value = new int[n];
+    while (true) {
+      for (int i = 0; i < n; i++) {
+        value[i] = d[i][index[i]];
+      }
+      if (relation.test(value.clone())) {
+        out.add(index.clone());
+      }
+      int k = n - 1;
+      while (k >= 0 && ++index[k] == d[k].length) {
+        index[k] = 0;
+        k--;
+      }
+      if (k < 0) {
+        return out;
+      }
+    }
+  }
+
+  private static IntervalDomain domain(int[] values, long mask) {
+    IntervalDomain d = new IntervalDomain();
+    for (int j = 0; j < values.length; j++) {
+      if ((mask >> j & 1) != 0) {
+        d.unionAdapt(values[j], values[j]);
+      }
+    }
+    return d;
+  }
+
+  private static long maskOf(int[] values, IntVar x) {
+    long m = 0;
+    for (int j = 0; j < values.length; j++) {
+      if (x.domain.contains(values[j])) {
+        m |= 1L << j;
+      }
+    }
+    return m;
+  }
+
+  /** Thrown to end a walk with a failure. */
+  private static final class Found extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    Found(String message) {
+      super(message, null, false, false);
+    }
+  }
+
+  /** One random walk over one instance. */
+  private static final class Walk {
+    private final Instance in;
+    private final Store s;
+    private final IntVar[] x;
+    private final int[][] d;
+    private final int n;
+    private final List<int[]> solutions;
+    private final List<int[]> all;
+    private final Random r;
+    private final boolean redundant;
+    private final StringBuilder trace = new StringBuilder();
+    // the values each level's decisions allow, per variable
+    private final List<long[]> decided = new ArrayList<>();
+    private boolean active;
+    private int imposeLevel;
+    // the level of the first consistency since the impose or the last backtrack below it; -1 when
+    // the store owes the constraint its first run
+    private int firstRunLevel = -1;
+    private boolean dirty;
+    private int nodes;
+
+    Walk(Instance in, List<int[]> solutions, List<int[]> all, Random r, String name) {
+      this.in = in;
+      this.s = in.store();
+      this.x = in.x();
+      this.d = in.domains();
+      this.n = d.length;
+      this.solutions = solutions;
+      this.all = all;
+      this.r = r;
+      // redundant constraints that do not check a complete assignment by design
+      this.redundant = name.contains("DifferenceCycles") || name.contains("EnergyPrecedence");
+    }
+
+    /** Returns null when the walk passed, or what went wrong. */
+    String run() {
+      long[] full = new long[n];
+      Arrays.fill(full, -1L);
+      decided.add(full);
+      try {
+        walk();
+        return null;
+      } catch (Found e) {
+        return e.getMessage();
+      } catch (IllegalStateException e) {
+        // constraints that must be imposed at the root say so
+        if (String.valueOf(e.getMessage()).contains("level 0")) {
+          return null;
+        }
+        return "exception " + e;
+      } catch (FailException e) {
+        return "FailException out of a call that does not fail";
+      } catch (RuntimeException e) {
+        String at = Arrays.toString(e.getStackTrace());
+        return "exception " + e + " at " + at.substring(0, Math.min(300, at.length()));
+      }
+    }
+
+    private void walk() {
+      if (r.nextInt(4) == 0 && !decide(1 + r.nextInt(2))) {
+        return;
+      }
+      // above the root: the constraint goes with its level and a fresh one is imposed later
+      if (in.canPostAgain() && r.nextInt(4) == 0) {
+        for (int l = 1 + r.nextInt(2); l > 0; l--) {
+          push();
+          if (!decide(r.nextInt(3))) {
+            return;
+          }
+        }
+      }
+      if (!impose() || (r.nextInt(3) == 0 && !decide(1 + r.nextInt(2)))) {
+        return;
+      }
+      boolean failed = false;
+      int rounds = 1 + r.nextInt(3);
+      for (int round = 0; round < rounds; round++) {
+        if (!active) {
+          if (in.canPostAgain() && r.nextBoolean()) {
+            if (!impose()) {
+              return;
+            }
+          } else {
+            failed = !consistency("gone");
+            break;
+          }
+        }
+        if (firstRunLevel < 0 && r.nextInt(4) != 0) {
+          failed = !firstRunAbove();
+        } else {
+          failed = !consistency("");
+        }
+        // propagated steps
+        for (int k = failed ? 0 : r.nextInt(4); k > 0 && !failed; k--) {
+          push();
+          failed = !decide(1 + r.nextInt(2)) || !consistency("");
+        }
+        if (!failed && r.nextInt(3) == 0) {
+          search();
+        }
+        if (s.level == 0) {
+          break;
+        }
+        backtrack();
+        failed = false;
+        if (round == rounds - 1 && r.nextBoolean()) {
+          failed =
+              active && firstRunLevel < 0 && r.nextBoolean()
+                  ? !firstRunAbove()
+                  : !consistency("after backtrack");
+        }
+      }
+      if (!failed && (dirty || (active && firstRunLevel < 0)) && !consistency("end")) {
+        failed = true;
+      }
+      if (!failed) {
+        search();
+      }
+      if (s.level > 0) {
+        backTo(0);
+        if (active && imposeLevel > 0) {
+          active = false;
+        } else if (active && firstRunLevel > 0) {
+          firstRunLevel = -1;
+        }
+      }
+      if (consistency("root")) {
+        search();
+      }
+    }
+
+    private void t(String m) {
+      trace.append(m).append(';');
+    }
+
+    private void push() {
+      s.setLevel(s.level + 1);
+      decided.add(decided.get(decided.size() - 1).clone());
+      t("level " + s.level);
+    }
+
+    private void backTo(int target) {
+      for (int l = s.level; l > target; l--) {
+        s.removeLevel(l);
+        s.setLevel(l - 1);
+      }
+      while (decided.size() > target + 1) {
+        decided.remove(decided.size() - 1);
+      }
+    }
+
+    private boolean impose() {
+      t("impose at " + s.level);
+      active = true;
+      imposeLevel = s.level;
+      firstRunLevel = -1;
+      long runs = s.consistencyRuns();
+      try {
+        in.post().run();
+      } catch (FailException e) {
+        t("fail");
+        checkFailure();
+        return false;
+      }
+      // an impose that propagates runs the first calls of the store at this level
+      if (s.consistencyRuns() != runs) {
+        firstRunLevel = s.level;
+      }
+      return true;
+    }
+
+    /** Decisions on levels above without propagation, then the first consistency. */
+    private boolean firstRunAbove() {
+      int depth = 1 + r.nextInt(3);
+      for (int l = 0; l < depth; l++) {
+        push();
+        if (!decide(l == depth - 1 ? 1 + r.nextInt(2) : r.nextInt(3))) {
+          return false;
+        }
+      }
+      return consistency("first");
+    }
+
+    private void backtrack() {
+      int target = r.nextInt(3) == 0 ? 0 : r.nextInt(s.level);
+      t("back to " + target);
+      backTo(target);
+      dirty = false;
+      if (active && target < imposeLevel) {
+        active = false;
+        t("gone");
+      } else if (active && target < firstRunLevel) {
+        firstRunLevel = -1;
+      }
+    }
+
+    /** Random decisions at the current level; false when one fails. */
+    private boolean decide(int count) {
+      for (int c = 0; c < count; c++) {
+        List<Integer> open = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+          if (!x[i].singleton()) {
+            open.add(i);
+          }
+        }
+        if (open.isEmpty()) {
+          return true;
+        }
+        int i = open.get(r.nextInt(open.size()));
+        long current = maskOf(d[i], x[i]);
+        int[] bits = new int[Long.bitCount(current)];
+        for (int j = 0, k = 0; j < 64; j++) {
+          if ((current >> j & 1) != 0) {
+            bits[k++] = j;
+          }
+        }
+        long sub = 0;
+        int split = 1 + r.nextInt(bits.length - 1);
+        switch (r.nextInt(4)) {
+          case 0 -> sub = 1L << bits[r.nextInt(bits.length)];
+          case 1 -> sub = current & ~(1L << bits[r.nextInt(bits.length)]);
+          case 2 -> {
+            for (int j = split; j < bits.length; j++) {
+              sub |= 1L << bits[j];
+            }
+          }
+          default -> {
+            for (int j = 0; j < split; j++) {
+              sub |= 1L << bits[j];
+            }
+          }
+        }
+        t("x" + i + " in " + domain(d[i], sub));
+        decided.get(s.level)[i] &= sub;
+        dirty = true;
+        try {
+          x[i].domain.in(s.level, x[i], domain(d[i], sub));
+        } catch (FailException e) {
+          t("fail");
+          checkFailure();
+          return false;
+        }
+      }
+      return true;
+    }
+
+    private boolean consistency(String why) {
+      int level = s.level;
+      t("consistency at " + level + (why.isEmpty() ? "" : " (" + why + ")"));
+      boolean ok = s.consistency();
+      if (s.level != level) {
+        // the store raised the root before the consistency (after Alldistinct and others)
+        decided.add(decided.get(decided.size() - 1).clone());
+        t("raised to " + s.level);
+      }
+      dirty = false;
+      if (active && firstRunLevel < 0) {
+        firstRunLevel = s.level;
+      }
+      if (!ok) {
+        t("fail");
+        checkFailure();
+      } else {
+        checkPruning();
+      }
+      return ok;
+    }
+
+    private List<int[]> expected() {
+      long[] masks = decided.get(s.level);
+      List<int[]> out = new ArrayList<>();
+      for (int[] t : active ? solutions : all) {
+        boolean in = true;
+        for (int i = 0; i < n && in; i++) {
+          in = (masks[i] >> t[i] & 1) != 0;
+        }
+        if (in) {
+          out.add(t);
+        }
+      }
+      return out;
+    }
+
+    private String values(int[] t) {
+      int[] v = new int[n];
+      for (int i = 0; i < n; i++) {
+        v[i] = d[i][t[i]];
+      }
+      return Arrays.toString(v);
+    }
+
+    private void checkFailure() {
+      List<int[]> e = expected();
+      if (!e.isEmpty()) {
+        throw new Found("failed with solution " + values(e.get(0)) + " within the decisions");
+      }
+    }
+
+    private void checkPruning() {
+      for (int[] t : expected()) {
+        for (int i = 0; i < n; i++) {
+          if (!x[i].domain.contains(d[i][t[i]])) {
+            throw new Found("lost solution " + values(t) + ": x" + i + " is " + x[i].dom());
+          }
+        }
+      }
+    }
+
+    /** All solutions below the current level against brute force. */
+    private void search() {
+      t("search at " + s.level);
+      nodes = 0;
+      Set<String> found = new HashSet<>();
+      int base = s.level;
+      boolean complete = label(found);
+      backTo(base);
+      if (!complete) {
+        return;
+      }
+      Set<String> want = new HashSet<>();
+      for (int[] t : expected()) {
+        want.add(values(t));
+      }
+      for (String w : want) {
+        if (!found.contains(w)) {
+          throw new Found("search lost solution " + w);
+        }
+      }
+      for (String f : found) {
+        if (!redundant && !want.contains(f)) {
+          throw new Found("search accepted non-solution " + f);
+        }
+      }
+    }
+
+    private boolean label(Set<String> found) {
+      if (++nodes > SEARCH_NODES) {
+        return false;
+      }
+      if (!s.consistency()) {
+        return true;
+      }
+      int pick = -1;
+      for (int i = 0; i < n && pick < 0; i++) {
+        if (!x[i].singleton()) {
+          pick = i;
+        }
+      }
+      if (pick < 0) {
+        int[] v = new int[n];
+        for (int i = 0; i < n; i++) {
+          v[i] = x[i].value();
+        }
+        if (!active || in.relation().test(v.clone()) || completes()) {
+          found.add(Arrays.toString(v));
+        }
+        return true;
+      }
+      for (int value : x[pick].dom().toIntArray()) {
+        int level = s.level + 1;
+        s.setLevel(level);
+        boolean complete = true;
+        try {
+          x[pick].domain.in(level, x[pick], value, value);
+          complete = label(found);
+        } catch (FailException e) {
+          // the value fails
+        }
+        backTo(level - 1);
+        if (!complete) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /** Whether the other variables of the store (auxiliary ones) have a consistent completion. */
+    private boolean completes() {
+      List<IntVar> rest = new ArrayList<>();
+      for (int i = 0; i < s.size(); i++) {
+        Var v = s.vars[i];
+        if (v instanceof IntVar iv && !iv.singleton()) {
+          rest.add(iv);
+        }
+      }
+      int base = s.level;
+      boolean result = rest.isEmpty() || complete(rest, 0, new int[] {0});
+      backTo(base);
+      return result;
+    }
+
+    private boolean complete(List<IntVar> rest, int k, int[] count) {
+      if (++count[0] > 2000) {
+        return false;
+      }
+      int next = k;
+      while (next < rest.size() && rest.get(next).singleton()) {
+        next++;
+      }
+      if (next == rest.size()) {
+        return true;
+      }
+      IntVar v = rest.get(next);
+      for (int value : v.dom().toIntArray()) {
+        int level = s.level + 1;
+        s.setLevel(level);
+        boolean ok;
+        try {
+          v.domain.in(level, v, value, value);
+          ok = s.consistency() && complete(rest, next + 1, count);
+        } catch (FailException e) {
+          ok = false;
+        }
+        backTo(level - 1);
+        if (ok) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+}
