@@ -77,6 +77,11 @@ final class PairCliques {
   // the most conflicts read from rows of three or more variables, over all of them
   private static final int MAX_ROW_CONFLICTS = 200_000;
 
+  // whether the rows of the conflicts read from longer rows are further rows, tried by the LP at
+  // its first solve, rather than rows of the relaxation (org.jacop.lp.rowConflictsTried)
+  private static final boolean READ_TRIED =
+      !"false".equals(System.getProperty("org.jacop.lp.rowConflictsTried"));
+
   /** The rows, with the clique rows in place of the pair rows they cover. */
   final List<LinearForm> rows;
 
@@ -161,6 +166,7 @@ final class PairCliques {
     // the LP had left out (1,546 further rows) merge into 1,429 clique rows that it solved at
     // every node, 5 s to more than 120 s
     LongSet readCovered = new LongSet();
+    int fromRows = found.size();
     if (!read.isEmpty()) {
       int[][] neighbours = neighbours(literals, Arrays.asList(pair), read);
       cover(read, neighbours, new Conflicts(neighbours, all), readCovered, covered, found, entries);
@@ -176,12 +182,18 @@ final class PairCliques {
         (i < given.size() ? rows : further).add(forms.get(i));
       }
     }
-    for (int[] clique : found) {
-      rows.add(row(clique, vars));
+    // the rows of the conflicts read are further rows: the LP tries them at its first solve and
+    // keeps them for the bound they raise, on probation in search (2014 mqueens n11: 68 such rows
+    // raise the root bound from 0 to 1.2 of the optimum 5 and made every solve dearer, so that
+    // free search left lazy clause generation for search without learning at its speed check,
+    // 8 s to 40 s)
+    List<LinearForm> readRows = READ_TRIED ? further : rows;
+    for (int k = 0; k < found.size(); k++) {
+      (k < fromRows ? rows : readRows).add(row(found.get(k), vars));
     }
     for (int[] p : read) {
       if (!covered.contains(key(p[0], p[1])) && !readCovered.contains(key(p[0], p[1]))) {
-        rows.add(row(p, vars));
+        readRows.add(row(p, vars));
       }
     }
     return new PairCliques(rows, further, found.size());
