@@ -116,7 +116,18 @@ public class SetMirror extends Constraint implements SatisfiedPresent, Explainab
     Var[] scope = Arrays.copyOf(mirror, mirror.length + 1, Var[].class);
     scope[mirror.length] = set;
     setScope(scope);
+    SetMirror previous = set.lcgMirror();
     set.setMirror(this);
+    if (store.level > 0) {
+      // made above the root, the mirror holds the domains of that level: removing the level takes
+      // it off the set again, or later changes of the set would still reach its variables
+      store.recordChange(
+          level -> {
+            if (set.lcgMirror() == this) {
+              set.setMirror(previous);
+            }
+          });
+    }
   }
 
   // the elements of the least upper bound that are not in the greatest lower bound

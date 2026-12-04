@@ -1501,4 +1501,25 @@ class SingleConstraintTest {
           .isInstanceOf(FailException.class);
     }
   }
+
+  /**
+   * A mirror made under a decision that fixed its set stayed attached to the set after the decision
+   * was undone, with the cardinality of that level: the empty set then failed.
+   */
+  @Test
+  void setMirrorMadeUnderADecisionLeavesTheSetWhenTheDecisionIsUndone() {
+    Store store = new Store();
+    SetVar s =
+        new SetVar(store, "s", new BoundSetDomain(new IntervalDomain(), new IntervalDomain(3, 5)));
+    store.setLevel(1);
+    s.domain.in(1, s, new IntervalDomain(3, 3), new IntervalDomain(3, 3));
+    store.impose(new SetMirror(s));
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.setLevel(1);
+    s.domain.in(1, s, new IntervalDomain(), new IntervalDomain());
+    assertThat(store.consistency()).isTrue();
+    assertThat(s.singleton()).isTrue();
+  }
 }
