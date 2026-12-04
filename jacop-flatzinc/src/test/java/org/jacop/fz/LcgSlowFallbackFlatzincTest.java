@@ -1588,6 +1588,80 @@ class LcgSlowFallbackFlatzincTest {
   }
 
   /**
+   * Under the virtual clock the time budgets of the linear relaxation (the extra rounds of root
+   * cuts, the root solves of the sparse simplex, the shares of the restart solves and of the trial
+   * of extra rows) ran on the wall clock: a multi-dimensional knapsack of 300 items made 6 rounds
+   * of cuts at cutExtraSeconds 0.000001 and 10 at the default 1 s. Here they count the work of the
+   * simplex, at a rate so high that a microsecond lets the solves and the rounds go on as far as a
+   * second does.
+   */
+  @Test
+  void virtualClockLinearRelaxationCountsWork() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("knapsack.fzn");
+    Files.writeString(fzn, randomKnapsack(300, 60, 3, 2), StandardCharsets.UTF_8);
+    List<String> cuts = new ArrayList<>();
+    for (String extra : List.of("0.000001", "1")) {
+      String out =
+          runInJvm(
+              List.of(
+                  "-Djacop.virtualClock=true",
+                  "-Djacop.virtualClock.lpWorkPerMs=1000000000000",
+                  "-Dorg.jacop.lp.sparseRows=1",
+                  "-Dorg.jacop.lp.sparseRootSeconds=" + extra,
+                  "-Dorg.jacop.lp.cutExtraSeconds=" + extra),
+              List.of(
+                  LateStart.class.getName(),
+                  "0",
+                  "-s",
+                  "-f",
+                  "--search-statistics",
+                  "-t",
+                  "3000",
+                  fzn.toString()));
+      Matcher m = Pattern.compile("%%%mzn-stat: lpCutBound=.*").matcher(out);
+      assertTrue(m.find(), out);
+      Matcher r = Pattern.compile("%%%mzn-stat: lpRootBound=.*").matcher(out);
+      assertTrue(r.find(), out);
+      cuts.add(m.group() + " " + r.group() + " " + searchCounts(out));
+    }
+    assertEquals(cuts.get(0), cuts.get(1));
+  }
+
+  // a multi-dimensional knapsack: n items of 0..u, m rows each filled to a third, the profit
+  // maximised
+  private static String randomKnapsack(int n, int m, int u, long seed) {
+    java.util.Random r = new java.util.Random(seed);
+    StringBuilder fzn = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      fzn.append("var 0..").append(u).append(": x").append(i).append(" :: output_var;\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+    }
+    StringBuilder cons = new StringBuilder();
+    for (int k = 0; k < m; k++) {
+      StringBuilder w = new StringBuilder();
+      int sum = 0;
+      for (int i = 0; i < n; i++) {
+        int wi = 1 + r.nextInt(100);
+        sum += wi;
+        w.append(i == 0 ? "" : ",").append(wi);
+      }
+      cons.append("constraint int_lin_le([%s],[%s],%d);\n".formatted(w, xs, sum * u / 3));
+    }
+    StringBuilder p = new StringBuilder();
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+      int pi = 10 + r.nextInt(191);
+      total += pi;
+      p.append(i == 0 ? "" : ",").append(pi);
+    }
+    fzn.append("var 0..").append(total * u).append(": obj :: output_var;\n");
+    fzn.append(cons);
+    fzn.append("constraint int_lin_eq([%s,-1],[%s,obj],0);\n".formatted(p, xs));
+    return fzn.append("solve maximize obj;\n").toString();
+  }
+
+  /**
    * Runs a model as Fz2jacop does, in a JVM of its own, as if reading it had taken longer: the
    * first argument is the milliseconds by which the run started earlier, the others are the options
    * and the model.

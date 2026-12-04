@@ -843,6 +843,7 @@ final class DualSimplex implements LpSolver {
     }
     pivots++;
     totalPivots++;
+    LpClock.add((long) m * cols);
   }
 
   /**
