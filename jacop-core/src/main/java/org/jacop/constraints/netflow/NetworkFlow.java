@@ -365,7 +365,7 @@ public class NetworkFlow extends Constraint
 
   private boolean explanationBuilt;
 
-  private NetworkFlowExplanation explanation() {
+  private NetworkFlowExplanation explanation(AtomicTrail trail) {
     if (!explanationBuilt) {
       explanationBuilt = true;
       if (definition != null && copies.isEmpty()) {
@@ -375,6 +375,7 @@ public class NetworkFlow extends Constraint
         }
         explanation =
             NetworkFlowExplanation.of(
+                trail,
                 definition.balances,
                 definition.arcs,
                 definition.flows,
@@ -388,13 +389,13 @@ public class NetworkFlow extends Constraint
 
   @Override
   public boolean explain(AtomicTrail trail, int entry, EntryList out) {
-    NetworkFlowExplanation e = explanation();
+    NetworkFlowExplanation e = explanation(trail);
     return e != null && e.explain(trail, entry, out);
   }
 
   @Override
   public boolean explainFailure(AtomicTrail trail, EntryList out) {
-    NetworkFlowExplanation e = explanation();
+    NetworkFlowExplanation e = explanation(trail);
     return e != null && e.explainFailure(trail, out);
   }
 
