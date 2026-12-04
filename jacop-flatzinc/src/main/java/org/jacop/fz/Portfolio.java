@@ -222,6 +222,8 @@ final class Portfolio {
   private boolean rejected;
   // the error lines the threads printed, each printed once for all of them
   private final Set<String> errors = ConcurrentHashMap.newKeySet();
+  // a thread ran out of memory: with no answer the portfolio says so, as one thread does
+  private volatile boolean outOfMemory;
   // the factor the threads divided the objective by (ObjectiveScaling)
   private long objectiveScale = 1;
 
@@ -690,6 +692,9 @@ final class Portfolio {
     } else if (complete) {
       s.append(UNSATISFIABLE).append('\n');
     } else {
+      if (outOfMemory) {
+        s.append(OUT_OF_MEMORY).append('\n');
+      }
       s.append("=====UNKNOWN=====\n");
       if (timedOut) {
         s.append("%% =====TIME-OUT=====\n");
@@ -1155,6 +1160,14 @@ final class Portfolio {
         return "complete";
       }
       return stopped ? "stopped" : "done";
+    }
+
+    /**
+     * Records that the thread ran out of memory, which the portfolio prints when it has no answer;
+     * the thread's own output is not printed.
+     */
+    void outOfMemory() {
+      Portfolio.this.outOfMemory = true;
     }
 
     /**

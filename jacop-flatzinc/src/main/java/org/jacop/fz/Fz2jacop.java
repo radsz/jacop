@@ -355,6 +355,9 @@ public class Fz2jacop {
       // as a stack overflow: the run ended before it was complete; the reserve gives the answer
       // the memory to be printed
       memoryReserve = null;
+      if (opt.portfolioWorker() != null) {
+        opt.portfolioWorker().outOfMemory();
+      }
       print(
           opt,
           () ->
