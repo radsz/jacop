@@ -143,6 +143,10 @@ final class Portfolio {
   // what one thread prints when it runs out of memory
   static final String OUT_OF_MEMORY = "%% Out of memory error; consider option -Xmx... for JVM";
 
+  // what one thread prints when its stack overflows
+  static final String STACK_OVERFLOW =
+      "%% Stack overflow exception error; consider option -Xss... for JVM";
+
   /** How long after the time-out the portfolio answers when a thread has not stopped yet. */
   private static final long STOP_MARGIN_MILLIS = 300;
 
@@ -224,6 +228,8 @@ final class Portfolio {
   private final Set<String> errors = ConcurrentHashMap.newKeySet();
   // a thread ran out of memory: with no answer the portfolio says so, as one thread does
   private volatile boolean outOfMemory;
+  // a thread's stack overflowed: with no answer the portfolio says so, as one thread does
+  private volatile boolean stackOverflow;
   // the factor the threads divided the objective by (ObjectiveScaling)
   private long objectiveScale = 1;
 
@@ -694,6 +700,9 @@ final class Portfolio {
     } else {
       if (outOfMemory) {
         s.append(OUT_OF_MEMORY).append('\n');
+      }
+      if (stackOverflow) {
+        s.append(STACK_OVERFLOW).append('\n');
       }
       s.append("=====UNKNOWN=====\n");
       if (timedOut) {
@@ -1168,6 +1177,14 @@ final class Portfolio {
      */
     void outOfMemory() {
       Portfolio.this.outOfMemory = true;
+    }
+
+    /**
+     * Records that the stack of the thread overflowed, which the portfolio prints when it has no
+     * answer; the thread's own output is not printed.
+     */
+    void stackOverflow() {
+      Portfolio.this.stackOverflow = true;
     }
 
     /**
