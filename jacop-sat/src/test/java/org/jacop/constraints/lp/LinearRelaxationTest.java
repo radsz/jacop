@@ -3636,4 +3636,82 @@ class LinearRelaxationTest {
     }
     assertThat(consistent).isFalse();
   }
+
+  /**
+   * The copy that an explanation checker makes fails an assignment that breaks a row over value
+   * columns. The relaxation leaves such rows to its solves, which back off when they find nothing
+   * and fail only with an integer certificate: the copy of a relaxation with the rows of an
+   * alldifferent accepted x0 = 1, x1 = x2 = x3 = 3, and the checker reported right explanations of
+   * a minimisation with --lcg on --lp on as wrong (the reason [obj <= 72] of [x1_6 <= 1], by a
+   * solution that broke the alldifferent constraints).
+   */
+  @Test
+  void checkerCopyFailsAnAssignmentBreakingValueColumnRows() {
+    Store store = new Store();
+    int n = 4;
+    IntVar[] x = new IntVar[n];
+    IntVar[] vars = new IntVar[n + 1];
+    for (int i = 0; i < n; i++) {
+      x[i] = new IntVar(store, "x" + i, 1, n);
+      vars[i] = new IntVar(store, "c" + i, 0, 10);
+      store.impose(new ElementInteger(x[i], new int[] {1, 10, 10, 10}, vars[i], 0));
+    }
+    store.impose(new Alldiff(x));
+    IntVar cost = new IntVar(store, "cost", 0, 100);
+    vars[n] = cost;
+    store.impose(new LinearInt(vars, new int[] {1, 1, 1, 1, -1}, "==", 0));
+    LinearRelaxation r = LinearRelaxation.of(store, cost, false);
+    store.impose(r);
+    assertThat(store.consistency()).isTrue();
+
+    Store target = new Store();
+    Map<Var, Var> copies = new HashMap<>();
+    VarMap map =
+        new VarMap() {
+          @Override
+          public Store target() {
+            return target;
+          }
+
+          @Override
+          @SuppressWarnings("unchecked")
+          public <V extends Var> V get(V v) {
+            return (V)
+                copies.computeIfAbsent(
+                    v, u -> new IntVar(target, u.id(), ((IntVar) u).dom().cloneLight()));
+          }
+        };
+    LinearRelaxation c = r.copyWithCuts(map);
+    target.impose(c);
+    assertThat(target.consistency()).isTrue();
+    // nodes that prune nothing: the solves back off
+    IntVar co = map.get(cost);
+    int top = target.level;
+    for (int node = 0; node < 100; node++) {
+      target.setLevel(top + 1);
+      co.domain.in(target.level, co, 31, 99);
+      target.addChanged(c);
+      assertThat(target.consistency()).isTrue();
+      target.removeLevel(top + 1);
+      target.setLevel(top);
+    }
+    // x = 1 3 3 3 holds every row over x and the costs, but not the rows of the values
+    int[] xs = {1, 3, 3, 3};
+    target.setLevel(top + 1);
+    boolean consistent;
+    try {
+      for (int i = 0; i < n; i++) {
+        IntVar cx = map.get(x[i]);
+        IntVar cc = map.get(vars[i]);
+        cx.domain.in(target.level, cx, xs[i], xs[i]);
+        cc.domain.in(target.level, cc, xs[i] == 1 ? 1 : 10, xs[i] == 1 ? 1 : 10);
+      }
+      co.domain.in(target.level, co, 31, 31);
+      target.addChanged(c);
+      consistent = target.consistency();
+    } catch (FailException e) {
+      consistent = false;
+    }
+    assertThat(consistent).isFalse();
+  }
 }

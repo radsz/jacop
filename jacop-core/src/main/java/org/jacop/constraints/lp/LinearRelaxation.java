@@ -672,6 +672,10 @@ public class LinearRelaxation extends Constraint
 
   // made by refutation(): solved once at the root, then removed
   private boolean refutation;
+  // a copy made by copyWithCuts for a checker: checkGround also checks the rows over auxiliary
+  // columns that its variables fix, which the relaxation leaves to its solves (they back off, and
+  // an infeasible solve fails only with an integer certificate)
+  private boolean checkingCopy;
   // a refutation whose objective is a free column of the longest inequality of the model
   private boolean pseudoObjective;
   private int refutationStatus = -1;
@@ -3949,13 +3953,15 @@ public class LinearRelaxation extends Constraint
     for (int i = 0; i < checked; i++) {
       int[] cs = rowColumns[i];
       long[] ws = rowWeights[i];
-      if (anyLpOnly && overLpOnly(cs)) {
+      if (anyLpOnly && overLpOnly(cs) && !(checkingCopy && lpOnlyFixed(cs))) {
         continue; // the auxiliary columns have no value; the certificates check such rows
       }
       long sum = 0;
       try {
         for (int k = 0; k < cs.length; k++) {
-          sum = Math.addExact(sum, Math.multiplyExact(ws[k], x[cs[k]].value()));
+          int j = cs[k];
+          int value = lpOnly[j] ? ((LpColumn) x[j]).lower() : x[j].value();
+          sum = Math.addExact(sum, Math.multiplyExact(ws[k], value));
         }
       } catch (ArithmeticException _) {
         continue;
@@ -3992,6 +3998,17 @@ public class LinearRelaxation extends Constraint
     } else {
       solver.setBounds(j, x[j].min(), x[j].max());
     }
+  }
+
+  // whether the auxiliary columns of a row are fixed by their variables: a value column [x = v]
+  // once x is fixed, an arc column whose value left the domain
+  private boolean lpOnlyFixed(int[] cs) {
+    for (int j : cs) {
+      if (lpOnly[j] && ((LpColumn) x[j]).lower() != ((LpColumn) x[j]).upper()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private boolean overLpOnly(int[] cs) {
@@ -7969,8 +7986,9 @@ public class LinearRelaxation extends Constraint
    * the whole search; an explanation that cites a cut is implied by the constraint, but the rows of
    * {@link #copy(VarMap)} alone, whose auxiliary columns are free to take fractional values in its
    * relaxation, need not imply it. The rows of the other constraints that the relaxation kept are
-   * rows of the copy too, which its search never drops. A checker of explanations copies the
-   * constraint with this.
+   * rows of the copy too, which its search never drops. An assignment of the copy's variables also
+   * fails on a row over the value columns that it breaks, which the relaxation leaves to its
+   * solves. A checker of explanations copies the constraint with this.
    *
    * @param map the copies of the variables
    * @return the copy, with the cuts as rows
@@ -8031,6 +8049,7 @@ public class LinearRelaxation extends Constraint
     c.extraBinds = extraBinds;
     c.searchProbation = searchProbation;
     c.refutation = refutation;
+    c.checkingCopy = withCuts;
     for (CapacityCuts cc : capacity) {
       c.capacity.add(cc.copy(map));
     }
