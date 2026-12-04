@@ -618,6 +618,9 @@ public final class CdclSolver {
   /** Number of restarts so far. */
   public long restarts;
 
+  /** Number of restarts that began at the assumption level (only with an external propagator). */
+  long restartsAtAssumptionLevel;
+
   /**
    * Statistics: the decision levels of the conflicts that were analysed, summed. Divided by the
    * conflicts, the mean depth of a conflict.
@@ -4459,8 +4462,13 @@ public final class CdclSolver {
     }
     // a restart at the assumption level undoes nothing, but is still due: a search whose every
     // conflict backjumps there (each learnt clause a unit) otherwise never restarts, and its
-    // mode switches and the turns of the branchings at restarts never come
-    if (!restartsOn || decisionLevel < assumptionLevels) {
+    // mode switches and the turns of the branchings at restarts never come. Only a search with an
+    // external propagator (LCG) restarts there: a pure SAT search keeps the restart for its next
+    // check above the assumption level, as a restart at the root would reset the LBD window and
+    // spend a step of the restart schedule on nothing
+    if (!restartsOn
+        || decisionLevel < assumptionLevels
+        || decisionLevel == assumptionLevels && external == null) {
       return false;
     }
     if (conflicts >= modeSwitchAt || conflicts >= nextRephase) {
@@ -4481,6 +4489,9 @@ public final class CdclSolver {
 
   private void restart() {
     restarts++;
+    if (decisionLevel <= assumptionLevels) {
+      restartsAtAssumptionLevel++;
+    }
     // vivification and elimination work at the root; other restarts keep the assumption level
     boolean root =
         forcedRestart || vivifyDue || conflicts >= nextElimination && elimination && !externalUsed;

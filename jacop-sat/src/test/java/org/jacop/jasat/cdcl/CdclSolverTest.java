@@ -1603,4 +1603,38 @@ class CdclSolverTest {
     assertEquals(0, s.eliminationNanos);
     assertEquals(0, s.substitutionNanos);
   }
+
+  /**
+   * A pure SAT search keeps a due restart for its next check above the root: a restart at the root
+   * resets the LBD window and spends a step of the restart schedule on nothing, which changed every
+   * JaSAT run once it was allowed for LCG's unit conflicts (stedman-triples 85ba26d7 went from SAT
+   * in 23 s to unknown at 240 s).
+   */
+  @Test
+  void pureSatSearchDoesNotRestartAtTheRoot() {
+    // not x or a, not x or not a: each decision of x (the initial phase) is refuted by the unit not
+    // x, so every conflict backjumps to the root, where the rephase and mode switch restarts fall
+    // due
+    int gadgets = 5000;
+    CdclSolver s = new CdclSolver();
+    s.setProbing(false);
+    s.setSweeping(false);
+    s.setElimination(false);
+    s.setSubstitution(false);
+    s.setVivification(false);
+    s.setLucky(false);
+    s.setWalk(false);
+    s.setJumpShare(0);
+    s.setInitialPhase(true);
+    s.ensureVars(2 * gadgets);
+    for (int g = 0; g < gadgets; g++) {
+      int x = 2 * g + 1;
+      s.addClause(-x, x + 1);
+      s.addClause(-x, -(x + 1));
+    }
+    assertEquals(CdclSolver.SAT, s.solve());
+    assertTrue(s.conflicts > 1000, "the search learnt units");
+    assertTrue(s.restarts > 0, "restarts fell due");
+    assertEquals(0, s.restartsAtAssumptionLevel, "restarts at the root of a pure SAT search");
+  }
 }
