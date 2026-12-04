@@ -7968,7 +7968,9 @@ public class LinearRelaxation extends Constraint
    * the bounds of the first solve and the integrality of the auxiliary columns, so they hold over
    * the whole search; an explanation that cites a cut is implied by the constraint, but the rows of
    * {@link #copy(VarMap)} alone, whose auxiliary columns are free to take fractional values in its
-   * relaxation, need not imply it. A checker of explanations copies the constraint with this.
+   * relaxation, need not imply it. The rows of the other constraints that the relaxation kept are
+   * rows of the copy too, which its search never drops. A checker of explanations copies the
+   * constraint with this.
    *
    * @param map the copies of the variables
    * @return the copy, with the cuts as rows
@@ -8007,10 +8009,13 @@ public class LinearRelaxation extends Constraint
     for (LinearForm f : firstSolveLost ? List.<LinearForm>of() : capacityForms) {
       copies.add(new LinearForm(copied(f.vars(), map, columns), f.weights(), f.c(), f.relation()));
     }
+    // the copy of a checker holds the kept rows of the other constraints as its own rows: its
+    // search must not judge and drop them, as the explanations it checks may cite them
+    boolean keptAsRows = withCuts && !keptExtraForms.isEmpty();
     List<LinearForm> extraCopies = new ArrayList<>();
     for (LinearForm f : keptExtraForms.isEmpty() ? extraForms : keptExtraForms) {
-      extraCopies.add(
-          new LinearForm(copied(f.vars(), map, columns), f.weights(), f.c(), f.relation()));
+      (keptAsRows ? copies : extraCopies)
+          .add(new LinearForm(copied(f.vars(), map, columns), f.weights(), f.c(), f.relation()));
     }
     LinearRelaxation c =
         new LinearRelaxation(

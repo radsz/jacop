@@ -3559,4 +3559,81 @@ class LinearRelaxationTest {
       default -> sum != f.c();
     };
   }
+
+  /**
+   * The copy that an explanation checker makes keeps the rows of the other constraints that the
+   * relaxation kept, whatever its own search: its explanations may cite them, also after the
+   * relaxation dropped them. A copy that judged them by its own gap and dropped them accepted a
+   * solution that breaks them, and the checker reported a right explanation of a maximisation with
+   * --lp on as wrong (the reason [obj >= 140] of [b27 <= 0] by its int_eq_reif and clause rows).
+   */
+  @Test
+  void checkerCopyKeepsTheRowsOfTheOtherConstraints() {
+    Store store = new Store();
+    IntVar o = new IntVar(store, "o", 0, 100);
+    IntVar x = new IntVar(store, "x", 0, 50);
+    IntVar z = new IntVar(store, "z", 0, 50);
+    List<LinearForm> forms = new ArrayList<>();
+    // o >= x + z: bound 0
+    forms.add(new LinearForm(new IntVar[] {o, x, z}, new long[] {1, -1, -1}, 0, LinearForm.GE));
+    // x + z >= 1: bound 1
+    List<LinearForm> extra = new ArrayList<>();
+    extra.add(new LinearForm(new IntVar[] {x, z}, new long[] {1, 1}, 1, LinearForm.GE));
+    LinearRelaxation r =
+        new LinearRelaxation(forms, extra, o, false, LinearRelaxation.Simplex.DENSE);
+    store.impose(r);
+    assertThat(store.consistency()).isTrue();
+    assertThat(r.extraRows).isEqualTo(1);
+
+    Store target = new Store();
+    Map<Var, Var> copies = new HashMap<>();
+    VarMap map =
+        new VarMap() {
+          @Override
+          public Store target() {
+            return target;
+          }
+
+          @Override
+          @SuppressWarnings("unchecked")
+          public <V extends Var> V get(V v) {
+            return (V)
+                copies.computeIfAbsent(
+                    v, u -> new IntVar(target, u.id(), ((IntVar) u).dom().cloneLight()));
+          }
+        };
+    LinearRelaxation c = r.copyWithCuts(map);
+    IntVar co = map.get(o);
+    IntVar cx = map.get(x);
+    IntVar cz = map.get(z);
+    target.impose(c);
+    assertThat(target.consistency()).isTrue();
+    // a far best solution (gap 40, raise 1), and a search long enough to end the probation
+    target.setLevel(target.level + 1);
+    co.domain.in(target.level, co, 0, 40);
+    int top = target.level;
+    Random random = new Random(47);
+    for (int node = 0; node < 300; node++) {
+      target.setLevel(top + 1);
+      int v = random.nextInt(3);
+      cx.domain.in(target.level, cx, v, v);
+      target.addChanged(c);
+      assertThat(target.consistency()).isTrue();
+      target.removeLevel(top + 1);
+      target.setLevel(top);
+    }
+    assertThat(c.extraDropped).isFalse();
+    // x = z = 0 breaks x + z >= 1
+    target.setLevel(top + 1);
+    boolean consistent;
+    try {
+      cx.domain.in(target.level, cx, 0, 0);
+      cz.domain.in(target.level, cz, 0, 0);
+      target.addChanged(c);
+      consistent = target.consistency();
+    } catch (FailException e) {
+      consistent = false;
+    }
+    assertThat(consistent).isFalse();
+  }
 }
