@@ -2028,6 +2028,33 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void aLookaheadDoesNotKeepTheLaterTokens() throws ReflectiveOperationException, ParseException {
+    // a syntactic lookahead (here the annotation of x0) left jj_scanpos on its first token, which
+    // through Token.next kept every later token alive: all 7 million tokens of slow_convergence
+    // 1000 (340 MB) stayed reachable through the parse and the translation
+    StringBuilder model = new StringBuilder("var 0..9: x0 :: output_var;\n");
+    for (int i = 1; i < 2000; i++) {
+      model.append("var 0..9: x").append(i).append(";\n");
+    }
+    for (int i = 1; i < 2000; i++) {
+      model.append("constraint int_le(x").append(i - 1).append(", x").append(i).append(");\n");
+    }
+    model.append("solve satisfy;\n");
+    Parser parser = new Parser(new java.io.StringReader(model.toString()));
+    parser.setOptions(new Options(new String[] {"model.fzn"}));
+    parser.parseModel();
+    int reachable = 0;
+    for (String field : new String[] {"jj_scanpos", "jj_lastpos"}) {
+      Field f = Parser.class.getDeclaredField(field);
+      f.setAccessible(true);
+      for (Token t = (Token) f.get(parser); t != null; t = t.next) {
+        reachable++;
+      }
+    }
+    assertTrue(reachable < 100, reachable + " tokens reachable from the lookahead");
+  }
+
+  @Test
   void readingTheModelStopsAtTheTimeOut() throws IOException, ParseException {
     // the time-out was checked only while the constraints were posted, after the whole file was
     // read: rcpsp-wet-diverse j90_48_4 (470 MB) read for a minute and ended 18 s after -t 60 s

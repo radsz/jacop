@@ -115,6 +115,12 @@ public class Parser {
     // reading a model with millions of items takes a minute (rcpsp-wet-diverse j90_48_4, 470 MB):
     // the time-out is checked after each item
     private void checkTimeOut() {
+	// a syntactic lookahead leaves jj_scanpos and jj_lastpos on the token where it started, and
+	// through Token.next that token keeps every later one alive until the next lookahead: the 7
+	// million tokens of slow_convergence 1000 (340 MB with their 2.5 million strings) stayed
+	// reachable through the whole parse and the translation, and every young collection copied them
+	jj_scanpos = null;
+	jj_lastpos = null;
 	if (options != null && options.timeOutPassed()) {
 	    throw new ModelTimeOut();
 	}
