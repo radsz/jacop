@@ -30,6 +30,7 @@
 
 package org.jacop.prob.constraints;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
@@ -249,6 +250,10 @@ public class ChanceSum extends Constraint
       largest += (long) x[i].max() * w[i].max();
     }
     int cap = (int) Math.min(c.max(), largest);
+    if (cap >= CAP_LIMIT) {
+      sparseConsistency(store, cap);
+      return;
+    }
     ensureCap(cap);
     long[] m = new long[n];
     load.clear();
@@ -306,6 +311,118 @@ public class ChanceSum extends Constraint
       if (m[j] > 0) {
         load.cumulative(cumLo, cumHi);
       }
+    }
+  }
+
+  /**
+   * The capacity and the largest load both reach the limit of the arrays: the distributions are
+   * kept exactly over the loads they can take, a sparse form of the same propagation.
+   */
+  private void sparseConsistency(Store store, int cap) {
+    int n = x.length;
+    long[] m = new long[n];
+    for (int i = 0; i < n; i++) {
+      m[i] = x[i].min();
+    }
+    SparseLoad load = new SparseLoad(m, cap);
+    // the capacity: the smallest load t with Pr(L <= t) >= alpha, at most cap
+    int q = load.quantile();
+    if (q < 0) {
+      throw Store.failException;
+    }
+    if (q > c.min()) {
+      c.domain.inMin(store.level, c, q);
+    }
+    for (int j = 0; j < n; j++) {
+      IntVar v = x[j];
+      if (v.singleton()) {
+        continue;
+      }
+      SparseLoad rest = load;
+      if (m[j] > 0) {
+        long saved = m[j];
+        m[j] = 0;
+        rest = new SparseLoad(m, cap);
+        m[j] = saved;
+      }
+      long good = v.min();
+      long bad = (long) v.max() + 1;
+      while (bad - good > 1) {
+        long mid = (good + bad) >>> 1;
+        if (rest.holdsWith(w[j], mid, cap)) {
+          good = mid;
+        } else {
+          bad = mid;
+        }
+      }
+      if (bad <= v.max()) {
+        v.domain.inMax(store.level, v, (int) good);
+      }
+    }
+  }
+
+  /** The exact distribution of a load on the loads it can take up to the capacity. */
+  private final class SparseLoad {
+
+    // the loads in increasing order and the numerators of Pr(L <= loads[k]) over total
+    final long[] loads;
+    final BigInteger[] cumulative;
+    final BigInteger total;
+
+    SparseLoad(long[] m, int cap) {
+      BigInteger t = BigInteger.ONE;
+      for (int i = 0; i < m.length; i++) {
+        if (m[i] > 0) {
+          t = t.multiply(BigInteger.valueOf(w[i].den()));
+        }
+      }
+      total = t;
+      Map<Long, BigInteger> mass = LoadDistribution.exactMasses(w, m, m.length, cap);
+      loads = new long[mass.size()];
+      cumulative = new BigInteger[mass.size()];
+      BigInteger sum = BigInteger.ZERO;
+      int k = 0;
+      for (Map.Entry<Long, BigInteger> e : mass.entrySet()) {
+        sum = sum.add(e.getValue());
+        loads[k] = e.getKey();
+        cumulative[k++] = sum;
+      }
+    }
+
+    // the numerator over total of Pr(L <= t)
+    BigInteger atMost(long t) {
+      int k = Arrays.binarySearch(loads, t);
+      if (k < 0) {
+        k = -k - 2;
+      }
+      return k < 0 ? BigInteger.ZERO : cumulative[k];
+    }
+
+    // the smallest load t with Pr(L <= t) >= alpha, or -1 when there is none up to the capacity
+    int quantile() {
+      BigInteger need = total.multiply(BigInteger.valueOf(alphaNum));
+      BigInteger scale = BigInteger.valueOf(alphaDen);
+      for (int k = 0; k < loads.length; k++) {
+        if (cumulative[k].multiply(scale).compareTo(need) >= 0) {
+          return (int) loads[k];
+        }
+      }
+      return -1;
+    }
+
+    // whether Pr(L + W * value <= cap) >= alpha for this load L without the weight W
+    boolean holdsWith(Dist d, long value, int cap) {
+      BigInteger sum = BigInteger.ZERO;
+      for (int k = 0; k < d.size(); k++) {
+        long rest = cap - value * d.value(k);
+        if (rest < 0) {
+          break;
+        }
+        sum = sum.add(atMost(rest).multiply(BigInteger.valueOf(d.weight(k))));
+      }
+      BigInteger need =
+          total.multiply(BigInteger.valueOf(d.den())).multiply(BigInteger.valueOf(alphaNum));
+      return sum.multiply(BigInteger.valueOf(alphaDen)).compareTo(need) >= 0;
     }
   }
 

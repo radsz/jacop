@@ -32,6 +32,8 @@ package org.jacop.prob.constraints;
 
 import java.math.BigInteger;
 import java.util.Arrays;
+import java.util.Map;
+import java.util.TreeMap;
 import org.jacop.prob.dist.Dist;
 import org.jacop.prob.num.ProbArith;
 
@@ -189,6 +191,25 @@ final class LoadDistribution {
       return Long.signum(-num);
     }
     int bound = (int) Math.min(t, Integer.MAX_VALUE - 1L);
+    long largest = 0;
+    for (int i = 0; i < count && largest <= bound; i++) {
+      largest += m[i] * w[i].max();
+    }
+    if (Math.min(largest, bound) >= DENSE_LIMIT) {
+      // an array over the loads would not fit: the loads that have a probability, sparse
+      BigInteger total = BigInteger.ONE;
+      for (int i = 0; i < count; i++) {
+        if (m[i] > 0) {
+          total = total.multiply(BigInteger.valueOf(w[i].den()));
+        }
+      }
+      BigInteger sum = BigInteger.ZERO;
+      for (BigInteger p : exactMasses(w, m, count, t).values()) {
+        sum = sum.add(p);
+      }
+      return sum.multiply(BigInteger.valueOf(den))
+          .compareTo(total.multiply(BigInteger.valueOf(num)));
+    }
     BigInteger[] mass = new BigInteger[] {BigInteger.ONE};
     BigInteger total = BigInteger.ONE;
     for (int i = 0; i < count; i++) {
@@ -220,5 +241,45 @@ final class LoadDistribution {
     }
     // sum / total against num / den
     return sum.multiply(BigInteger.valueOf(den)).compareTo(total.multiply(BigInteger.valueOf(num)));
+  }
+
+  // the largest load range kept in an array by exactAtMost
+  static final int DENSE_LIMIT = 1 << 24;
+
+  /**
+   * Returns the exact distribution of {@code sum(i, m[i] * W[i])} on the loads at most t, as the
+   * numerators over the product of the denominators of the terms with {@code m[i] > 0}, keyed by
+   * the loads that have a positive probability.
+   *
+   * @param w the distributions, of non-negative values
+   * @param m the multipliers, at least 0, of the same length
+   * @param count the number of terms used, from the start of w and m
+   * @param t the load bound
+   * @return the numerators of the loads 0..t that can occur
+   */
+  static TreeMap<Long, BigInteger> exactMasses(Dist[] w, long[] m, int count, long t) {
+    TreeMap<Long, BigInteger> mass = new TreeMap<>();
+    if (t < 0) {
+      return mass;
+    }
+    mass.put(0L, BigInteger.ONE);
+    for (int i = 0; i < count; i++) {
+      if (m[i] == 0) {
+        continue;
+      }
+      Dist d = w[i];
+      TreeMap<Long, BigInteger> next = new TreeMap<>();
+      for (Map.Entry<Long, BigInteger> e : mass.entrySet()) {
+        for (int k = 0; k < d.size(); k++) {
+          long s = e.getKey() + m[i] * d.value(k);
+          if (s > t) {
+            break;
+          }
+          next.merge(s, e.getValue().multiply(BigInteger.valueOf(d.weight(k))), BigInteger::add);
+        }
+      }
+      mass = next;
+    }
+    return mass;
   }
 }

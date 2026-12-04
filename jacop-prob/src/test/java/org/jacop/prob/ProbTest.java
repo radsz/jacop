@@ -1802,4 +1802,41 @@ class ProbTest {
       }
     }
   }
+
+  // ChanceSum kept its loads in arrays over 0..min(max(c), largest load) and threw an
+  // IllegalArgumentException when both reached 2^24 (chance_sum with weights of 2 * 10^7); such a
+  // load is now kept exactly over the loads it can take, and prunes as the loads divided by 10^6
+  @Test
+  void testChanceSumWithLoadsAndCapacityAbove2To24() {
+    for (int k = 20; k <= 80; k += 5) {
+      for (int fixed = -1; fixed < 8; fixed++) {
+        String small = chanceSumOutcome(1, k, fixed);
+        assertThat(chanceSumOutcome(1_000_000, k, fixed))
+            .as("capacity " + k + " fixed " + fixed)
+            .isEqualTo(small);
+      }
+    }
+  }
+
+  // x in 0..1 (fixed to the bits of fixed unless it is -1), loads 20, 20, 30 times scale, c in
+  // 0..k * scale, alpha 1/2: the consistency, the maxima of x and c.min / scale (rounded up)
+  private static String chanceSumOutcome(int scale, int k, int fixed) {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < 3; i++) {
+      int v = fixed < 0 ? -1 : fixed >> i & 1;
+      x[i] = new IntVar(store, "x" + i, Math.max(v, 0), v < 0 ? 1 : v);
+    }
+    IntVar c = new IntVar(store, "c", 0, k * scale);
+    Dist[] w = {
+      new Dist(new int[] {0, 20 * scale}, new long[] {1, 1}, 2),
+      new Dist(new int[] {0, 20 * scale}, new long[] {2, 1}, 3),
+      new Dist(new int[] {0, 30 * scale}, new long[] {1, 3}, 4)
+    };
+    store.impose(new ChanceSum(x, w, c, 1, 2));
+    if (!store.consistency()) {
+      return "fail";
+    }
+    return x[0].max() + " " + x[1].max() + " " + x[2].max() + " " + -Math.floorDiv(-c.min(), scale);
+  }
 }
