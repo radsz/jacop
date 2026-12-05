@@ -53,6 +53,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -16076,5 +16077,63 @@ class SingleConstraintTest extends TestHelper {
     store.removeLevel(3);
     store.setLevel(2);
     assertThat(store.consistency()).isFalse();
+  }
+
+  // A constraint removed at the root, the root narrowed while it was detached, and the same object
+  // imposed again at the given level: its solutions must be those of a fresh copy over the domains
+  private static void assertReimposedAsFresh(
+      int level, int[][] doms, Function<IntVar[], Constraint> make, Consumer<IntVar[]> narrow) {
+    Store store = new Store();
+    IntVar[] v = new IntVar[doms.length];
+    for (int i = 0; i < v.length; i++) {
+      v[i] = new IntVar(store, "v" + i, doms[i][0], doms[i][1]);
+    }
+    Constraint c = make.apply(v);
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    c.removeConstraint();
+    narrow.accept(v);
+    assertThat(store.consistency()).isTrue();
+    Store fresh = new Store();
+    IntVar[] w = new IntVar[v.length];
+    for (int i = 0; i < v.length; i++) {
+      w[i] = new IntVar(fresh, "w" + i, v[i].dom().cloneLight());
+    }
+    fresh.impose(make.apply(w));
+    if (level > 0) {
+      store.setLevel(level);
+    }
+    store.impose(c);
+    assertThat(countAllSolutions(store, v)).isEqualTo(countAllSolutions(fresh, w));
+  }
+
+  private static int countAllSolutions(Store store, IntVar[] v) {
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    search.getSolutionListener().searchAll(true);
+    search.labeling(store, new SimpleSelect<>(v, null, new IndomainMin<>()));
+    return search.getSolutionListener().solutionsNo();
+  }
+
+  // ArcTimes checked every node only at its first consistency call, also when imposed again after
+  // a removal at the root, so a lag violated by fixings made while it was detached went unnoticed
+  @Test
+  void arcTimesImposedAgainChecksEveryNode() {
+    long none = ArcTimes.NO_LAG;
+    assertReimposedAsFresh(
+        0,
+        new int[][] {{1, 2}, {1, 2}, {0, 4}, {0, 4}},
+        v ->
+            new ArcTimes(
+                new IntVar[] {v[0], v[1]},
+                1,
+                new IntVar[] {v[2], v[3]},
+                new long[][] {{none, 2}, null}),
+        v -> {
+          v[0].domain.in(0, v[0], 2, 2);
+          v[2].domain.in(0, v[2], 3, 3);
+          v[3].domain.in(0, v[3], 3, 3);
+        });
   }
 }
