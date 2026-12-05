@@ -156,6 +156,7 @@ import org.jacop.constraints.OrBoolVector;
 import org.jacop.constraints.OverlappingAlldiff;
 import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.constraints.Reified;
+import org.jacop.constraints.Routes;
 import org.jacop.constraints.Same;
 import org.jacop.constraints.SeqPrecedeChain;
 import org.jacop.constraints.Sequence;
@@ -16135,5 +16136,24 @@ class SingleConstraintTest extends TestHelper {
           v[2].domain.in(0, v[2], 3, 3);
           v[3].domain.in(0, v[3], 3, 3);
         });
+  }
+
+  // Routes set up its paths and the demands of its nodes only at its first consistency call, while
+  // impose made a fresh path state, so the same object imposed again after a removal at the root
+  // started from no paths and missed arcs fixed while it was detached
+  @Test
+  void routesImposedAgainBuildsItsPaths() {
+    int[][] doms = new int[7][];
+    Arrays.fill(doms, new int[] {0, 1});
+    for (int level = 0; level < 2; level++) {
+      assertReimposedAsFresh(
+          level,
+          doms,
+          v -> new Routes(new int[] {0, 0, 1, 1, 2, 2, 2}, new int[] {1, 2, 1, 2, 0, 1, 2}, v),
+          v -> {
+            v[2].domain.in(0, v[2], 0, 0);
+            v[3].domain.in(0, v[3], 0, 0);
+          });
+    }
   }
 }
