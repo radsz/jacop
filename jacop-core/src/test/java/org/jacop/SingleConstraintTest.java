@@ -15878,4 +15878,29 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isTrue();
     assertThat(countSolutions(store, x, new Random(1))).isEqualTo(1);
   }
+
+  @Test
+  void mddSupportSearchImposedAgainLowerSizesItsArraysForTheNewGraph() {
+    // first imposed at level 2 with x = 0 (a graph of one value), imposed again at the root (a
+    // graph of three values): the support search kept the arrays of the first graph and threw
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -1, 3);
+    x.domain.inComplement(0, x, 1);
+    x.domain.inComplement(0, x, 2);
+    ExtensionalSupportMdd mdd =
+        new ExtensionalSupportMdd(new IntVar[] {x}, new int[][] {{3}, {2}, {0}, {-1}});
+    mdd.setPropagation(ExtensionalSupportMdd.Propagation.SUPPORT_SEARCH);
+    store.setLevel(1);
+    store.setLevel(2);
+    x.domain.in(2, x, 0, 0);
+    store.impose(mdd);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(mdd);
+    assertThat(store.consistency()).isTrue();
+    assertThat(countSolutions(store, new IntVar[] {x}, new Random(1))).isEqualTo(3);
+  }
 }

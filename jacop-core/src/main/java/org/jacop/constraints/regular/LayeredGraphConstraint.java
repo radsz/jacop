@@ -2411,6 +2411,8 @@ public abstract class LayeredGraphConstraint extends Constraint
     // a second imposition prunes its new graph to the domains at its first consistency call
     init = new InitOnce();
     buildLayeredGraph(store);
+    // the arrays of the support search are sized for the graph they were made for
+    releaseSearchArrays();
 
     mapping = Var.positionMapping(list, true, this.getClass());
     int min = Integer.MAX_VALUE;
