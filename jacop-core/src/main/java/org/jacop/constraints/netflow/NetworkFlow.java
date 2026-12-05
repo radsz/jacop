@@ -431,6 +431,7 @@ public class NetworkFlow extends Constraint
     }
 
     network.initialize(store);
+    network.restoreAll();
 
     // register with store
     queueIndex = QUEUE_INDEX;

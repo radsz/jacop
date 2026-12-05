@@ -15840,4 +15840,42 @@ class SingleConstraintTest extends TestHelper {
     store.setLevel(1);
     assertThat(store.consistency()).isFalse();
   }
+
+  @Test
+  void networkFlowImposedAgainLowerTakesTheDomainsThere() {
+    // imposed at level 1 after x2 = 1 and x3 <= 1 there, first run (failing) at level 2: removing
+    // level 2 set the arcs back to the domains of level 1, and the same object imposed again at the
+    // root kept those capacities, so the root failed although x = (0, 0, 2, 0, 4), the only
+    // solution, is one
+    Store store = new Store();
+    IntVar[] x = {
+      new IntVar(store, "x0", 0, 3),
+      new IntVar(store, "x1", 0, 3),
+      new IntVar(store, "x2", 1, 2),
+      new IntVar(store, "x3", 0, 2),
+      new IntVar(store, "cost", 0, 14)
+    };
+    NetworkBuilder net = new NetworkBuilder();
+    Node[] sources = {net.addNode("s0", 0), net.addNode("s1", 2)};
+    Node[] sinks = {net.addNode("t0", -2), net.addNode("t1", 0)};
+    int[] weight = {0, 1, 2, 0};
+    for (int k = 0; k < 4; k++) {
+      net.addArc(sources[k / 2], sinks[k % 2], weight[k], x[k]);
+    }
+    net.setCostVariable(x[4]);
+    NetworkFlow flow = net.build();
+    store.setLevel(1);
+    x[2].domain.in(1, x[2], 1, 1);
+    x[3].domain.in(1, x[3], 0, 1);
+    store.impose(flow);
+    store.setLevel(2);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(flow);
+    assertThat(store.consistency()).isTrue();
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(1);
+  }
 }
