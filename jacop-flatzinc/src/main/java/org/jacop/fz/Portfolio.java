@@ -221,6 +221,8 @@ final class Portfolio {
   private boolean complete;
   // the answer has been printed, by run() or at shutdown
   private boolean printed;
+  // run() has returned: no warning of a thread is printed any more
+  private boolean returned;
   // every thread rejected the model (an error in it, or one JaCoP does not support): the run ends
   // as one thread does, with no status and exit status 1
   private boolean rejected;
@@ -341,7 +343,10 @@ final class Portfolio {
   private void warning(StatusCapture c, String line, boolean err) {
     synchronized (lock) {
       int times = c.warnings.merge(line, 1, Integer::sum);
-      if (printed || times <= warnings.getOrDefault(line, 0)) {
+      // a warning on stderr is still printed after the answer, until run() returns: the thread
+      // with the options given prints its warnings about the search once it starts it, which can
+      // be after another thread has answered
+      if ((printed && (!err || returned)) || times <= warnings.getOrDefault(line, 0)) {
         return;
       }
       warnings.put(line, times);
@@ -448,6 +453,7 @@ final class Portfolio {
         w.closeOutput();
       }
       synchronized (lock) {
+        returned = true;
         // a thread still running would print its own status lines into stdout
         restorePending = running > 0;
         if (!restorePending) {
@@ -539,8 +545,18 @@ final class Portfolio {
       Runtime.getRuntime().addShutdownHook(atShutdown);
     }
     boolean timedOut = await(timeOutAt);
+    // the warnings about the search come from the thread with the options given, as it starts its
+    // search: when another thread has answered first, that thread still reads the model up to its
+    // search before it is stopped, or the warnings of one thread would be missing
+    Worker givenWorker = split < threads ? workers.getFirst() : null;
     for (Worker w : workers) {
-      w.stop();
+      if (w != givenWorker || timedOut) {
+        w.stop();
+      }
+    }
+    if (givenWorker != null && !timedOut) {
+      awaitSearch(givenWorker, timeOutAt);
+      givenWorker.stop();
     }
     printResult(out, timedOut, start);
     if (hook) {
@@ -658,6 +674,34 @@ final class Portfolio {
       }
       finished = true;
       return !complete && timeOutAt > 0 && System.currentTimeMillis() >= timeOutAt;
+    }
+  }
+
+  /**
+   * Waits until a thread has started its search (and so printed its warnings about the search) or
+   * ended, or until the time-out, but no longer than a join of the threads.
+   *
+   * @param w the thread
+   * @param timeOutAt when the time-out passes (System.currentTimeMillis()), 0 without one
+   */
+  private void awaitSearch(Worker w, long timeOutAt) {
+    long deadline = System.currentTimeMillis() + JOIN_MILLIS;
+    if (timeOutAt > 0) {
+      deadline = Math.min(deadline, timeOutAt);
+    }
+    synchronized (lock) {
+      while (!w.searching && !w.ended) {
+        long wait = deadline - System.currentTimeMillis();
+        if (wait <= 0) {
+          return;
+        }
+        try {
+          lock.wait(wait);
+        } catch (InterruptedException _) {
+          Thread.currentThread().interrupt();
+          return;
+        }
+      }
     }
   }
 
@@ -1057,6 +1101,8 @@ final class Portfolio {
     // what the thread printed, set before the thread starts
     private final StatusCapture capture = new StatusCapture();
     private volatile boolean ended;
+    // the thread has read the model up to its search
+    private volatile boolean searching;
     // the thread searches with settings of its own next to the thread with the options given
     private boolean ownSearch;
 
@@ -1236,6 +1282,14 @@ final class Portfolio {
      */
     boolean stopped() {
       return stopped;
+    }
+
+    /** Tells the portfolio that the thread has read the model and starts its search. */
+    void searchStarts() {
+      synchronized (lock) {
+        searching = true;
+        lock.notifyAll();
+      }
     }
 
     /**

@@ -13799,4 +13799,20 @@ class FlatzincFrontEndTest {
         """;
     assertEquals(2, allSolutions(model), model);
   }
+
+  // the warnings about the search come from the portfolio thread with the options given, as it
+  // starts its search; another thread that answered first stopped it while it read the model, and
+  // the warning was missing in about one run of nine
+  @Test
+  void aPortfolioPrintsTheWarningsAboutTheSearchWhenAnotherThreadAnswersFirst() throws IOException {
+    String search =
+        "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\nconstraint int_lt(x,y);\n"
+            + "solve :: bogus_search([x,y]) minimize y;\n";
+    String ignored = "%% Warning: Not supported search annotation: \"bogus_search\"; ignored";
+    for (int k = 0; k < 40; k++) {
+      String[] out = run(search, "-p", k % 2 == 0 ? "4" : "2");
+      assertTrue(out[0].endsWith("y = 2;\n----------\n==========\n"), out[0]);
+      assertEquals(1, out[1].split(Pattern.quote(ignored), -1).length - 1, k + ": " + out[1]);
+    }
+  }
 }

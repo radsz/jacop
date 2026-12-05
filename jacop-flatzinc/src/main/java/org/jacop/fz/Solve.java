@@ -949,6 +949,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
     solveKind = -1;
 
+    if (opt.portfolioWorker() != null) {
+      opt.portfolioWorker().searchStarts();
+    }
+
     int count = node.jjtGetNumChildren();
     if (count == 1) {
       searchCountOne(node);
