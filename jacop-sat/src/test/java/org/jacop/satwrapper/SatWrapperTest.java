@@ -32,6 +32,8 @@
 package org.jacop.satwrapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -183,5 +185,38 @@ class SatWrapperTest {
       assertEquals(expected, countWithWrapper(max, clauses, pairs, false, 0), "run " + run);
       assertEquals(expected, countWithWrapper(max, clauses, pairs, true, run), "random run " + run);
     }
+  }
+
+  @Test
+  void decisionsOfALevelBelowTheFirstPropagationStayAfterItsBacktrack() {
+    // a, b fixed at level 1 and first propagated at level 2: the wrapper asserted them on SAT
+    // levels
+    // that it undid with level 2, so c = 1 then made the clause not(a and b and c) false unseen
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 1);
+    IntVar b = new IntVar(store, "b", 0, 1);
+    IntVar c = new IntVar(store, "c", 0, 1);
+    SatWrapper wrapper = new SatWrapper();
+    store.impose(wrapper);
+    for (IntVar v : new IntVar[] {a, b, c}) {
+      wrapper.register(v);
+    }
+    wrapper.addModelClause(
+        new int[] {
+          -wrapper.cpVarToBoolVar(a, 1, true),
+          -wrapper.cpVarToBoolVar(b, 1, true),
+          -wrapper.cpVarToBoolVar(c, 1, true)
+        });
+    store.setLevel(1);
+    a.domain.in(1, a, 1, 1);
+    b.domain.in(1, b, 1, 1);
+    store.setLevel(2);
+    assertTrue(store.consistency());
+    assertEquals(0, c.value());
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.setLevel(2);
+    c.domain.in(2, c, 1, 1);
+    assertFalse(store.consistency());
   }
 }
