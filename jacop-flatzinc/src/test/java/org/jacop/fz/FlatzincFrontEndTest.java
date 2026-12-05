@@ -13500,4 +13500,63 @@ class FlatzincFrontEndTest {
     assertTrue(nodes.find(), out[0]);
     assertTrue(Integer.parseInt(nodes.group(1)) < 10, out[0]);
   }
+
+  // float_plus and float_times by a decimal constant, and float_lin_eq of two terms of weights +-1,
+  // were posted as PplusCeqR, PmulCeqR and PplusQeqR on the double of the constant: a + 0.1 is
+  // not a + 1/10, so 10 (a + 0.1) <= 1 lost a = 0, and x - y = -2.9699997 failed while the model
+  // was read; they are rows widened by the rounding error now, like the other float_lin rows
+  @Test
+  void aFloatSumOrProductByADecimalConstantKeepsTheSolutionsOfTheDecimalRelation()
+      throws IOException, ParseException {
+    // the definition of y from x, and y as a decimal function of a
+    String[][] definitions = {
+      {"float_plus(x,0.1,y)", "1", "0.1"},
+      {"float_plus(0.9,x,y)", "1", "0.9"},
+      {"float_times(x,0.1,y)", "0.1", "0"},
+      {"float_times(-1.1,x,y)", "-1.1", "0"},
+      {"float_times(x,0.7,y)", "0.7", "0"},
+      {"float_lin_eq([1.0,-1.0],[y,x],0.3)", "1", "0.3"},
+      {"float_lin_eq([-1.0,1.0],[x,y],3.3)", "1", "3.3"},
+      {"float_lin_eq([1.0,1.0],[y,x],2.1)", "-1", "2.1"},
+      {"float_lin_eq([1.0,1.0],[x,y],-0.7)", "-1", "-0.7"}
+    };
+    // the ties of a strict relation are left out: y is then an interval of one ulp around the
+    // decimal, and a strict row on it is decided within the precision
+    String[] relations = {"eq", "le", "ge"};
+    for (String[] definition : definitions) {
+      BigDecimal slope = new BigDecimal(definition[1]);
+      BigDecimal offset = new BigDecimal(definition[2]);
+      for (int at = -3; at <= 3; at++) {
+        // 10 y = k, with k the integer 10 y takes at a = at
+        BigDecimal k = BigDecimal.TEN.multiply(slope.multiply(BigDecimal.valueOf(at)).add(offset));
+        for (String rel : relations) {
+          int expected = 0;
+          for (int a = -3; a <= 3; a++) {
+            int cmp =
+                BigDecimal.TEN
+                    .multiply(slope.multiply(BigDecimal.valueOf(a)).add(offset))
+                    .compareTo(k);
+            expected +=
+                (rel.equals("eq") ? cmp == 0 : rel.equals("le") ? cmp <= 0 : cmp >= 0) ? 1 : 0;
+          }
+          String row =
+              rel.equals("ge")
+                  ? "float_lin_le([-10.0],[y],%s)".formatted(k.negate().toPlainString())
+                  : "float_lin_%s([10.0],[y],%s)".formatted(rel, k.toPlainString());
+          String model =
+              """
+              var -3..3: a :: output_var;
+              var float: x;
+              var float: y;
+              constraint int2float(a,x);
+              constraint %s;
+              constraint %s;
+              solve satisfy;
+              """
+                  .formatted(definition[0], row);
+          assertEquals(expected, allSolutions(model), model);
+        }
+      }
+    }
+  }
 }

@@ -174,7 +174,10 @@ class FloatLinearConstraints implements ParserTreeConstants {
   }
 
   private void poseFloatLinEq(double[] p1, FloatVar[] p2, double p3) {
-    if (p1.length == 2 && p1[0] == 1 && p1[1] == -1) {
+    if (!Support.isExactDecimal(p3)) {
+      // PplusCeqR and PplusQeqR are not widened by the rounding error of the constant
+      support.pose(new LinearFloat(p2, p1, "==", p3, true));
+    } else if (p1.length == 2 && p1[0] == 1 && p1[1] == -1) {
       if (p3 != 0) {
         support.pose(new PplusCeqR(p2[1], p3, p2[0]));
       } else {

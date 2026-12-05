@@ -30,6 +30,7 @@
 
 package org.jacop.fz.constraints;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -452,6 +453,20 @@ public class Support implements ParserTreeConstants {
     } else {
       throw new IllegalArgumentException("Wrong parameter in set " + child);
     }
+  }
+
+  /**
+   * Tells whether a double is exactly the decimal constant it stands for in a FlatZinc model, the
+   * shortest decimal that reads back as it ({@link Double#toString(double)}): 0.5 and 3.0 are, 0.1
+   * is not. A float row with a constant that is not must be widened by its rounding error
+   * (LinearFloat with decimal constants), or it loses solutions of the decimal relation.
+   *
+   * @param value the constant
+   * @return true if the double is its decimal, or not finite
+   */
+  static boolean isExactDecimal(double value) {
+    return !Double.isFinite(value)
+        || new BigDecimal(value).compareTo(new BigDecimal(Double.toString(value))) == 0;
   }
 
   /**

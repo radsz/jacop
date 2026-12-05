@@ -37,6 +37,7 @@ import org.jacop.floats.constraints.CosPeqR;
 import org.jacop.floats.constraints.ExpPeqR;
 import org.jacop.floats.constraints.FloorPeqX;
 import org.jacop.floats.constraints.HyperbolicPeqR;
+import org.jacop.floats.constraints.LinearFloat;
 import org.jacop.floats.constraints.LnPeqR;
 import org.jacop.floats.constraints.Max;
 import org.jacop.floats.constraints.Min;
@@ -243,13 +244,9 @@ class FloatOperationConstraints implements ParserTreeConstants {
     ASTScalarFlatExpr p3 = (ASTScalarFlatExpr) node.jjtGetChild(2);
 
     if (p1.getType() == 5) { // p1 int
-      support.pose(
-          new PplusCeqR(
-              support.getFloatVariable(p2), support.getFloat(p1), support.getFloatVariable(p3)));
+      posePlusConstant(support.getFloatVariable(p2), support.getFloat(p1), p3);
     } else if (p2.getType() == 5) { // p2 int
-      support.pose(
-          new PplusCeqR(
-              support.getFloatVariable(p1), support.getFloat(p2), support.getFloatVariable(p3)));
+      posePlusConstant(support.getFloatVariable(p1), support.getFloat(p2), p3);
     } else {
       support.pose(
           new PplusQeqR(
@@ -259,19 +256,38 @@ class FloatOperationConstraints implements ParserTreeConstants {
     }
   }
 
+  // x + c = z; a constant that is not its decimal (0.1) gives the row x - z = -c widened by its
+  // rounding error, as float_lin_eq does: PplusCeqR would lose the solutions of the decimal
+  // relation
+  private void posePlusConstant(FloatVar x, double c, ASTScalarFlatExpr p3) {
+    FloatVar z = support.getFloatVariable(p3);
+    if (Support.isExactDecimal(c)) {
+      support.pose(new PplusCeqR(x, c, z));
+    } else {
+      support.pose(new LinearFloat(new FloatVar[] {x, z}, new double[] {1, -1}, "==", -c, true));
+    }
+  }
+
+  // x * c = z; a constant that is not its decimal gives the row c x - z = 0 widened by its rounding
+  // error, as float_lin_eq does
+  private void poseTimesConstant(FloatVar x, double c, ASTScalarFlatExpr p3) {
+    FloatVar z = support.getFloatVariable(p3);
+    if (Support.isExactDecimal(c)) {
+      support.pose(new PmulCeqR(x, c, z));
+    } else {
+      support.pose(new LinearFloat(new FloatVar[] {x, z}, new double[] {c, -1}, "==", 0, true));
+    }
+  }
+
   void gen_float_times(SimpleNode node) {
     ASTScalarFlatExpr p1 = (ASTScalarFlatExpr) node.jjtGetChild(0);
     ASTScalarFlatExpr p2 = (ASTScalarFlatExpr) node.jjtGetChild(1);
     ASTScalarFlatExpr p3 = (ASTScalarFlatExpr) node.jjtGetChild(2);
 
     if (p1.getType() == 5) { // p1 float
-      support.pose(
-          new PmulCeqR(
-              support.getFloatVariable(p2), support.getFloat(p1), support.getFloatVariable(p3)));
+      poseTimesConstant(support.getFloatVariable(p2), support.getFloat(p1), p3);
     } else if (p2.getType() == 5) { // p2 float
-      support.pose(
-          new PmulCeqR(
-              support.getFloatVariable(p1), support.getFloat(p2), support.getFloatVariable(p3)));
+      poseTimesConstant(support.getFloatVariable(p1), support.getFloat(p2), p3);
     } else {
       support.pose(
           new PmulQeqR(
