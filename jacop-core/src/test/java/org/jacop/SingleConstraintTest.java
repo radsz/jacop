@@ -230,6 +230,7 @@ import org.jacop.constraints.graph.Reachable;
 import org.jacop.constraints.knapsack.Knapsack;
 import org.jacop.constraints.knapsack.KnapsackDP;
 import org.jacop.constraints.lp.TreeCuts;
+import org.jacop.constraints.netflow.Arithmetic;
 import org.jacop.constraints.netflow.NetworkBuilder;
 import org.jacop.constraints.netflow.NetworkFlow;
 import org.jacop.constraints.netflow.simplex.Node;
@@ -15715,5 +15716,91 @@ class SingleConstraintTest extends TestHelper {
     store.setLevel(1);
     assertThat(store.consistency()).isTrue();
     assertThat(s.min()).isEqualTo(2);
+  }
+
+  /**
+   * A network flow imposed at the root and first propagated under two levels of decisions: the
+   * first try fails in another constraint before the network runs, and the removal of that level
+   * dropped the level of the changes still queued for it. The run that followed took the change of
+   * level 1 as one of level 2, so the arcs it modified were not restored below level 1 and the root
+   * lost solutions.
+   */
+  @Test
+  void networkFlowKeepsTheLevelOfChangesQueuedBeforeAFailureAboveThem() {
+    Store store = new Store();
+    IntVar[] x = softGccAfterFailureModel(store);
+    IntVar p = (IntVar) store.findVariable("p");
+    IntVar q = (IntVar) store.findVariable("q");
+    store.setLevel(1);
+    x[4].domain.inComplement(1, x[4], 0);
+    x[0].domain.in(1, x[0], 2, 2);
+    store.setLevel(2);
+    store.setLevel(3);
+    p.domain.in(3, p, 0, 0);
+    q.domain.in(3, q, 0, 0);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(3);
+    store.setLevel(2);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+
+    Store fresh = new Store();
+    IntVar[] y = softGccAfterFailureModel(fresh);
+    assertThat(countSolutions(store, x, new Random(1)))
+        .isEqualTo(countSolutions(fresh, y, new Random(1)))
+        .isEqualTo(107);
+  }
+
+  private static IntVar[] softGccAfterFailureModel(Store store) {
+    int[][] d = {
+      {0, 1, 2}, {0, 2}, {1, 2, 3}, {0, 1, 2, 3}, {0, 1, 3}, {0, 2, 3}, {0, 1, 3}, {0, 1, 3, 4, 6}
+    };
+    IntVar[] x = new IntVar[d.length];
+    // a constraint that runs before the network and fails at level 3
+    store.impose(new XneqY(new IntVar(store, "p", 0, 1), new IntVar(store, "q", 0, 1)));
+    for (int i = 0; i < d.length; i++) {
+      IntervalDomain dom = new IntervalDomain();
+      for (int v : d[i]) {
+        dom.unionAdapt(v, v);
+      }
+      x[i] = new IntVar(store, "x" + i, dom);
+    }
+    store.imposeDecomposition(
+        new SoftGCC(
+            new IntVar[] {x[0], x[1], x[2]},
+            new IntVar[] {x[3], x[4]},
+            new int[] {2, 3},
+            new IntVar[] {x[5], x[6]},
+            x[7],
+            ViolationMeasure.VALUE_BASED));
+    return x;
+  }
+
+  @Test
+  void arithmeticFlowKeepsTheConstantTermOfAnEquation() {
+    // x + y - z + 2 = 0: the network gave its equation node the balance of - 2 and its source the
+    // balance of - 2, so the flow had no solution
+    Store store = new Store();
+    IntVar[] x = arithmeticWithConstantModel(store, false);
+    int expected = bruteForce(x, t -> t[0] + t[1] - t[2] + 2 == 0).size();
+    assertThat(expected).isEqualTo(10);
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(expected);
+  }
+
+  private static IntVar[] arithmeticWithConstantModel(Store store, boolean primitive) {
+    IntVar[] x = {
+      new IntVar(store, "x", 0, 3), new IntVar(store, "y", 0, 3), new IntVar(store, "z", 0, 5)
+    };
+    Arithmetic arithmetic = new Arithmetic();
+    arithmetic.addEquation(x, new int[] {1, 1, -1}, 2);
+    if (primitive) {
+      arithmetic.primitiveDecomposition(store).forEach(store::impose);
+    } else {
+      store.imposeDecomposition(arithmetic);
+    }
+    return x;
   }
 }
