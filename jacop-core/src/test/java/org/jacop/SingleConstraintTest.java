@@ -16176,4 +16176,21 @@ class SingleConstraintTest extends TestHelper {
           });
     }
   }
+
+  // DiffnK skipped the boxes fixed below the current level once it had pruned, also when the same
+  // object was imposed again after a removal at the root, so two boxes fixed to overlap while it
+  // was detached were never checked
+  @Test
+  void diffnKImposedAgainChecksTheFixedBoxes() {
+    for (boolean strict : new boolean[] {true, false}) {
+      assertReimposedAsFresh(
+          1,
+          new int[][] {{0, 2}, {2, 2}, {0, 2}, {2, 2}},
+          v -> new DiffnK(new IntVar[][] {{v[0]}, {v[2]}}, new IntVar[][] {{v[1]}, {v[3]}}, strict),
+          v -> {
+            v[0].domain.in(0, v[0], 0, 0);
+            v[2].domain.in(0, v[2], 1, 1);
+          });
+    }
+  }
 }
