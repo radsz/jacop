@@ -1609,4 +1609,28 @@ class SingleConstraintTest {
     a.domain.inGlb(1, a, 1);
     assertThat(store.consistency()).isFalse();
   }
+
+  /**
+   * A set variable kept a constraint attached on the GLB, LUB or CARDINALITY event after its
+   * removal, since the removal only looked at the GROUND, BOUND and ANY events: a in b, removed at
+   * the root, still put 3 in b once a became {3}.
+   */
+  @Test
+  void setConstraintRemovedFromAGlbLubOrCardinalityEventIsDetached() {
+    for (int event :
+        new int[] {SetDomain.GLB_EVENT, SetDomain.LUB_EVENT, SetDomain.CARDINALITY_EVENT}) {
+      Store store = new Store();
+      SetVar a = new SetVar(store, "a", 1, 5);
+      SetVar b = new SetVar(store, "b", 1, 5);
+      AinB c = new AinB(a, b);
+      c.setConsistencyPruningEvent(a, event);
+      store.impose(c);
+      assertThat(store.consistency()).isTrue();
+      c.removeConstraint();
+      assertThat(a.sizeConstraints()).as("event " + event).isZero();
+      a.domain.in(0, a, new IntervalDomain(3, 3), new IntervalDomain(3, 3));
+      assertThat(store.consistency()).isTrue();
+      assertThat(b.domain.glb().isEmpty()).as("event " + event).isTrue();
+    }
+  }
 }

@@ -607,15 +607,12 @@ public abstract class SetDomain extends Domain {
       return;
     }
 
-    if (removeConstraintFromPruningEvent(GROUND, constraint)) {
-      return;
+    // every event a constraint can be attached to, GLB, LUB and CARDINALITY included
+    for (int pruningEvent = 0; pruningEvent < modelConstraints.length; pruningEvent++) {
+      if (removeConstraintFromPruningEvent(pruningEvent, constraint)) {
+        return;
+      }
     }
-
-    if (removeConstraintFromPruningEvent(BOUND, constraint)) {
-      return;
-    }
-
-    removeConstraintFromPruningEvent(ANY, constraint);
   }
 
   /**
