@@ -1683,4 +1683,39 @@ class LcgSlowFallbackFlatzincTest {
       Runtime.getRuntime().halt(0);
     }
   }
+
+  /**
+   * Under the virtual clock the sampling dives of a float cost started once the wall time left
+   * reached 90 % of the time-out, and a batch of dives stopped after the wall time of the run of
+   * branch and bound before it: ex2_1_1 made 66,937 and 66,022 dives in two runs with the same
+   * flags. Both now count the work of the search, so a run that starts 5 s later makes the same
+   * dives and the same search.
+   */
+  @Test
+  void virtualClockFloatDivesCountWork() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("ex2_1_1.fzn");
+    try (java.io.InputStream in = getClass().getResourceAsStream("floats/ex2_1_1.fzn")) {
+      Files.copy(in, fzn);
+    }
+    List<String> runs = new ArrayList<>();
+    for (String earlier : List.of("0", "5000")) {
+      String out =
+          runInJvm(
+              List.of(
+                  "-Djacop.virtualClock=true", "-Dorg.jacop.fz.floatDiveStart=0.05", "-Xss100m"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "30000",
+                  fzn.toString()));
+      assertTrue(out.contains("=========="), out);
+      Matcher m = Pattern.compile("%%%mzn-stat: floatDives=[1-9]\\d*").matcher(out);
+      assertTrue(m.find(), out);
+      runs.add(m.group() + " " + searchCounts(out));
+    }
+    assertEquals(runs.get(0), runs.get(1));
+  }
 }

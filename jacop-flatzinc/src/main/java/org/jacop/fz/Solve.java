@@ -10654,6 +10654,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private static final double FLOAT_DIVE_START =
       Double.parseDouble(System.getProperty("org.jacop.fz.floatDiveStart", "0.1"));
 
+  // the work of the simplex of the float relaxation that counts as one millisecond under the
+  // virtual clock, as for the linear relaxation (jacop.virtualClock.lpWorkPerMs)
+  private static final long VIRTUAL_FLOAT_LP_WORK_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.lpWorkPerMs", 1_000_000L));
+
   // the node budget of the first run of branch and bound once the dives started; it doubles each
   // time a run uses it up
   private static final long FLOAT_DIVE_NODES = Long.getLong("org.jacop.fz.floatDiveNodes", 10_000);
@@ -10669,10 +10674,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * the dives reach the optimum -0.3525 in its corners, where interval bounds cannot lead a
    * depth-first search. A batch spends as many calls of consistency as the run before it, times a
    * share that halves after each batch that finds nothing; below 1/64 the dives stop and branch and
-   * bound runs to its end. A batch that finds a better solution runs again. Not from the start: a
-   * run from the root under the bound of a dive's solution near the optimum can take far longer
-   * than the branch and bound it replaces (ex6_1_2: 900 nodes in 25 s, against 21,000 nodes in 6 s
-   * for the whole proof), and so does a run that starts again after its node budget.
+   * bound runs to its end. A batch spends no more time than that run either: a call of consistency
+   * in a dive solves the linear relaxation far more often than one of branch and bound (ex2_1_1: an
+   * LP solve every 3.6 calls against every 96), and the dives took three times as long as the runs,
+   * 15 s of the 20 s of the proof. A batch that finds a better solution runs again. Not from the
+   * start: a run from the root under the bound of a dive's solution near the optimum can take far
+   * longer than the branch and bound it replaces (ex6_1_2: 900 nodes in 25 s, against 21,000 nodes
+   * in 6 s for the whole proof), and so does a run that starts again after its node budget.
    */
   private final class FloatDiveSchedule {
 
@@ -10702,6 +10710,18 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
     private long calls;
 
+    // the time of the last run of branch and bound, on clock()
+    private long runNanos;
+
+    private long runStart;
+
+    // clock() when the schedule started: under the virtual clock the cut for the dives comes once
+    // the search has done FLOAT_DIVE_START of the time-out in work from here
+    private final long begin;
+
+    // the consistency listener of the search before the cut of the virtual clock
+    private ConsistencyListener beforeCut;
+
     // the run is cut when the dives start
     private boolean cut;
 
@@ -10726,6 +10746,29 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       this.base = base;
       this.diveAt =
           options.getTimeOut() > 0 ? (long) (options.getTimeOut() * (1 - FLOAT_DIVE_START)) : 0;
+      this.begin = clock();
+    }
+
+    /**
+     * The clock of the cut and of the time of a batch: System.nanoTime(), or under the virtual
+     * clock the work of the search in nanoseconds, the calls of consistency at the rate free search
+     * counts them ({@link FreeSearch#VIRTUAL_PROPAGATIONS_PER_MS}) and the work of the simplex of
+     * the float relaxation at the rate the linear relaxation counts it ({@link
+     * #VIRTUAL_FLOAT_LP_WORK_PER_MS}): a call of consistency in a dive solves the relaxation far
+     * more often than one of branch and bound, which the calls alone do not see. The dives then
+     * start and stop at the same point whatever the load of the machine.
+     *
+     * @return the time in nanoseconds
+     */
+    private long clock() {
+      if (!CdclSolver.VIRTUAL_CLOCK) {
+        return System.nanoTime();
+      }
+      long t = store.numberConsistencyCalls * 1_000_000L / FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
+      if (floatRelaxation != null) {
+        t += (long) (floatRelaxation.work() * 1e6 / VIRTUAL_FLOAT_LP_WORK_PER_MS);
+      }
+      return t;
     }
 
     /**
@@ -10739,7 +10782,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         return 0;
       }
       double limit = best == Double.MAX_VALUE ? Double.MAX_VALUE : best - gap(best);
-      if (probe(limit, Math.max(1, (long) (share * runCalls)))) {
+      if (probe(limit, Math.max(1, (long) (share * runCalls)), (long) (share * runNanos))) {
         share = 1;
         return 1;
       }
@@ -10759,14 +10802,54 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     void startRun(boolean budget) {
       run = diving && !budget;
       calls = store.numberConsistencyCalls;
+      runStart = clock();
       if (run) {
         label.setNodesOut(label.getNodes() + nodes);
+      }
+      if (CdclSolver.VIRTUAL_CLOCK) {
+        // the share of the time-out counts the work of the search, not the wall time left
+        long cutAt = begin + (long) (FLOAT_DIVE_START * options.getTimeOut()) * 1_000_000L;
+        cut = !diving && share == 1 && diveAt > 0 && runStart < cutAt;
+        if (cut) {
+          cutAt(cutAt);
+        }
+        return;
       }
       long left = options.getRemainingTimeOut();
       cut = !diving && share == 1 && diveAt > 0 && left > diveAt;
       if (cut) {
         label.setTimeOutMilliseconds(left - diveAt);
       }
+    }
+
+    // under the virtual clock: the run stops at the first node after clock() reaches the cut
+    private void cutAt(long cutAt) {
+      ConsistencyListener previous = label.getConsistencyListener();
+      beforeCut = previous;
+      label.setConsistencyListener(
+          new ConsistencyListener() {
+            @Override
+            public boolean executeAfterConsistency(boolean consistent) {
+              boolean c =
+                  previous == null ? consistent : previous.executeAfterConsistency(consistent);
+              if (clock() >= cutAt) {
+                // a time-out of 0 stops the run only once the wall clock has moved on by a
+                // millisecond; -1 stops it at the next node
+                label.setTimeOutMilliseconds(-1);
+              }
+              return c;
+            }
+
+            @Override
+            public void setChildrenListeners(ConsistencyListener[] children) {
+              // no children
+            }
+
+            @Override
+            public void setChildrenListeners(ConsistencyListener child) {
+              // no children
+            }
+          });
     }
 
     /**
@@ -10776,7 +10859,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
      */
     boolean endRun() {
       runCalls = store.numberConsistencyCalls - calls;
+      runNanos = clock() - runStart;
       if (cut) {
+        if (CdclSolver.VIRTUAL_CLOCK) {
+          label.setConsistencyListener(beforeCut);
+        }
         setSearchTimeout(label);
         diving = resume();
         return diving;
@@ -10802,11 +10889,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
     /**
      * Dives under a bound on the cost until one finds a better solution, the dives have spent the
-     * calls of consistency or the bound fails at the root.
+     * calls of consistency or the time, or the bound fails at the root.
      *
+     * @param limit the bound on the cost
+     * @param budget the calls of consistency the dives may spend
+     * @param nanos the time the dives may spend, in nanoseconds
      * @return true when a dive found a better solution
      */
-    private boolean probe(double limit, long budget) {
+    private boolean probe(double limit, long budget, long nanos) {
       if (floatDive == null) {
         floatDive =
             new FloatDive(
@@ -10817,6 +10907,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       }
       double before = label.getCostValueFloat();
       long end = store.numberConsistencyCalls + budget;
+      long endTime = clock() + nanos;
       boolean better = false;
       boolean more = true;
       while (more) {
@@ -10831,7 +10922,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           floatDive.failed();
         }
         more =
-            !better && !rootFailed && !label.timeOutOccured && store.numberConsistencyCalls < end;
+            !better
+                && !rootFailed
+                && !label.timeOutOccured
+                && store.numberConsistencyCalls < end
+                && clock() - endTime < 0;
       }
       return better;
     }
