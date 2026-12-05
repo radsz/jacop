@@ -16105,7 +16105,10 @@ class SingleConstraintTest extends TestHelper {
       store.setLevel(level);
     }
     store.impose(c);
-    assertThat(countAllSolutions(store, v)).isEqualTo(countAllSolutions(fresh, w));
+    // the first call at the level of the imposition, as search makes it when the level is not
+    // raised before consistency
+    int found = store.consistency() ? countAllSolutions(store, v) : 0;
+    assertThat(found).isEqualTo(countAllSolutions(fresh, w));
   }
 
   private static int countAllSolutions(Store store, IntVar[] v) {
@@ -16152,6 +16155,23 @@ class SingleConstraintTest extends TestHelper {
           v -> new Routes(new int[] {0, 0, 1, 1, 2, 2, 2}, new int[] {1, 2, 1, 2, 0, 1, 2}, v),
           v -> {
             v[2].domain.in(0, v[2], 0, 0);
+            v[3].domain.in(0, v[3], 0, 0);
+          });
+    }
+  }
+
+  // Assignment scanned the domains in full only at its first consistency call, so the same object
+  // imposed again after a removal at the root missed x1 = 1 and d1 = 0 fixed while it was detached
+  @Test
+  void assignmentImposedAgainScansItsDomains() {
+    for (int level = 0; level < 2; level++) {
+      assertReimposedAsFresh(
+          level,
+          new int[][] {{0, 1}, {0, 1}, {0, 1}, {0, 1}},
+          v -> new Assignment(new IntVar[] {v[0], v[1]}, new IntVar[] {v[2], v[3]}),
+          v -> {
+            v[1].domain.in(0, v[1], 1, 1);
+            v[2].domain.in(0, v[2], 1, 1);
             v[3].domain.in(0, v[3], 0, 0);
           });
     }
