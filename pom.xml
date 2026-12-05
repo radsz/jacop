@@ -208,6 +208,7 @@ setup to run configuration. -->
                                 <unary.transition.trials>100</unary.transition.trials>
                                 <grounding.trials>10</grounding.trials>
                                 <above.trials>6</above.trials>
+                                <reimpose.trials>3</reimpose.trials>
                                 <set.above.trials>12</set.above.trials>
                                 <float.above.trials>6</float.above.trials>
                                 <setfuzz.trials>100</setfuzz.trials>
@@ -375,6 +376,7 @@ setup to run configuration. -->
                                 <include>**/GeostLexVolumeTest.java</include>
                                 <include>**/ImposeGroundingTest.java</include>
                                 <include>**/FirstRunAboveRootTest.java</include>
+                                <include>**/ReimposeTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
                                 <include>**/FloatFirstRunAboveRootTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
@@ -579,6 +581,7 @@ setup to run configuration. -->
                                 <floats.fuzz.opt.trials>8</floats.fuzz.opt.trials>
                                 <grounding.trials>20</grounding.trials>
                                 <above.trials>12</above.trials>
+                                <reimpose.trials>12</reimpose.trials>
                                 <rootRefutation.fuzz.trials>1000</rootRefutation.fuzz.trials>
                                 <lcg.scheduling.instances>200</lcg.scheduling.instances>
                                 <disjunctiveCliques.trials>200</disjunctiveCliques.trials>
@@ -721,6 +724,7 @@ setup to run configuration. -->
                                 <include>**/GeostLexVolumeTest.java</include>
                                 <include>**/ImposeGroundingTest.java</include>
                                 <include>**/FirstRunAboveRootTest.java</include>
+                                <include>**/ReimposeTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
                                 <include>**/FloatFirstRunAboveRootTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
@@ -1043,6 +1047,7 @@ setup to run configuration. -->
                                 <include>**/GeostLexVolumeTest.java</include>
                                 <include>**/ImposeGroundingTest.java</include>
                                 <include>**/FirstRunAboveRootTest.java</include>
+                                <include>**/ReimposeTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
                                 <include>**/FloatFirstRunAboveRootTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
@@ -1362,6 +1367,7 @@ setup to run configuration. -->
                                 <include>**/SequenceStretchTest.java</include>
                                 <include>**/ImposeGroundingTest.java</include>
                                 <include>**/FirstRunAboveRootTest.java</include>
+                                <include>**/ReimposeTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
                                 <include>**/FloatFirstRunAboveRootTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
