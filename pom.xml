@@ -209,6 +209,7 @@ setup to run configuration. -->
                                 <grounding.trials>10</grounding.trials>
                                 <above.trials>6</above.trials>
                                 <reimpose.trials>3</reimpose.trials>
+                                <set.reimpose.trials>40</set.reimpose.trials>
                                 <set.above.trials>12</set.above.trials>
                                 <float.above.trials>6</float.above.trials>
                                 <setfuzz.trials>100</setfuzz.trials>
@@ -317,6 +318,7 @@ setup to run configuration. -->
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
                                 <include>**/SetFirstRunAboveRootTest.java</include>
+                                <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
@@ -664,6 +666,7 @@ setup to run configuration. -->
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
                                 <include>**/SetFirstRunAboveRootTest.java</include>
+                                <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
@@ -987,6 +990,7 @@ setup to run configuration. -->
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
                                 <include>**/SetFirstRunAboveRootTest.java</include>
+                                <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
@@ -1309,6 +1313,7 @@ setup to run configuration. -->
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
                                 <include>**/SetFirstRunAboveRootTest.java</include>
+                                <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>

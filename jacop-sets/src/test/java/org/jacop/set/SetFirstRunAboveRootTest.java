@@ -101,7 +101,7 @@ class SetFirstRunAboveRootTest {
   private static final int SEARCH_NODES = 3000;
 
   /** One instance: a store whose constraint is not imposed yet, and its relation on indices. */
-  private record Instance(
+  record Instance(
       Store store,
       Var[] x,
       List<Object>[] values,
@@ -146,7 +146,7 @@ class SetFirstRunAboveRootTest {
   }
 
   @SuppressWarnings("unchecked")
-  private static Instance grounding(SetImposeGroundingHarness.Case c) {
+  static Instance grounding(SetImposeGroundingHarness.Case c) {
     Store store = new CaptureStore();
     int n = c.vars().length;
     Var[] x = new Var[n];
@@ -179,7 +179,7 @@ class SetFirstRunAboveRootTest {
   }
 
   @SuppressWarnings("unchecked")
-  private static Instance primitive(SetPrimitiveGroundingHarness.Case c) {
+  static Instance primitive(SetPrimitiveGroundingHarness.Case c) {
     Store store = new CaptureStore();
     int n = c.specs().length;
     Var[] x = new Var[n];
@@ -449,7 +449,7 @@ class SetFirstRunAboveRootTest {
     }
   }
 
-  private static String show(List<Object>[] values) {
+  static String show(List<Object>[] values) {
     StringBuilder b = new StringBuilder();
     for (List<Object> v : values) {
       b.append('[');
@@ -461,12 +461,12 @@ class SetFirstRunAboveRootTest {
     return b.toString();
   }
 
-  private static String show(Object value) {
+  static String show(Object value) {
     return value instanceof int[] a ? Arrays.toString(a) : String.valueOf(value);
   }
 
   /** The value indices of the tuples that satisfy the relation, or null for a large box. */
-  private static List<int[]> bruteForce(List<Object>[] d, Predicate<int[]> relation) {
+  static List<int[]> bruteForce(List<Object>[] d, Predicate<int[]> relation) {
     long size = 1;
     for (List<Object> v : d) {
       size *= v.size();
@@ -495,7 +495,7 @@ class SetFirstRunAboveRootTest {
     }
   }
 
-  private static boolean allows(Var v, Object value) {
+  static boolean allows(Var v, Object value) {
     if (v instanceof IntVar iv) {
       return iv.domain.contains((Integer) value);
     }
@@ -506,7 +506,7 @@ class SetFirstRunAboveRootTest {
     return sd.contains(d.glb()) && d.lub().contains(sd) && d.card().contains(s.length);
   }
 
-  private static void fix(int level, Var v, Object value) {
+  static void fix(int level, Var v, Object value) {
     if (v instanceof IntVar iv) {
       iv.domain.in(level, iv, (Integer) value, (Integer) value);
     } else {
