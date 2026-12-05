@@ -470,6 +470,18 @@ public class Support implements ParserTreeConstants {
   }
 
   /**
+   * The constant of a float row that is not exactly its decimal, as the variable of the doubles
+   * next to it: the decimal lies between them, so the dedicated constraints on it keep the
+   * solutions of the decimal relation, as a widened LinearFloat row does.
+   *
+   * @param value the double of the decimal constant
+   * @return a float variable from the double below the value to the double above it
+   */
+  FloatVar decimalConstant(double value) {
+    return new FloatVar(store, Math.nextDown(value), Math.nextUp(value));
+  }
+
+  /**
    * Retrieves a float value from a scalar flat expression node.
    *
    * @param node the scalar flat expression node

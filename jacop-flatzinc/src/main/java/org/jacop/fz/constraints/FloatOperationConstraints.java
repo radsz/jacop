@@ -37,7 +37,6 @@ import org.jacop.floats.constraints.CosPeqR;
 import org.jacop.floats.constraints.ExpPeqR;
 import org.jacop.floats.constraints.FloorPeqX;
 import org.jacop.floats.constraints.HyperbolicPeqR;
-import org.jacop.floats.constraints.LinearFloat;
 import org.jacop.floats.constraints.LnPeqR;
 import org.jacop.floats.constraints.Max;
 import org.jacop.floats.constraints.Min;
@@ -256,26 +255,25 @@ class FloatOperationConstraints implements ParserTreeConstants {
     }
   }
 
-  // x + c = z; a constant that is not its decimal (0.1) gives the row x - z = -c widened by its
-  // rounding error, as float_lin_eq does: PplusCeqR would lose the solutions of the decimal
+  // x + c = z; a constant that is not its decimal (0.1) is the interval of the doubles next to it,
+  // which holds the decimal: PplusCeqR on the double would lose the solutions of the decimal
   // relation
   private void posePlusConstant(FloatVar x, double c, ASTScalarFlatExpr p3) {
     FloatVar z = support.getFloatVariable(p3);
     if (Support.isExactDecimal(c)) {
       support.pose(new PplusCeqR(x, c, z));
     } else {
-      support.pose(new LinearFloat(new FloatVar[] {x, z}, new double[] {1, -1}, "==", -c, true));
+      support.pose(new PplusQeqR(x, support.decimalConstant(c), z));
     }
   }
 
-  // x * c = z; a constant that is not its decimal gives the row c x - z = 0 widened by its rounding
-  // error, as float_lin_eq does
+  // x * c = z; a constant that is not its decimal is the interval of the doubles next to it
   private void poseTimesConstant(FloatVar x, double c, ASTScalarFlatExpr p3) {
     FloatVar z = support.getFloatVariable(p3);
     if (Support.isExactDecimal(c)) {
       support.pose(new PmulCeqR(x, c, z));
     } else {
-      support.pose(new LinearFloat(new FloatVar[] {x, z}, new double[] {c, -1}, "==", 0, true));
+      support.pose(new PmulQeqR(x, support.decimalConstant(c), z));
     }
   }
 

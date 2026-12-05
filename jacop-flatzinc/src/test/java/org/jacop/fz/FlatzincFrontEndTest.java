@@ -13612,4 +13612,81 @@ class FlatzincFrontEndTest {
             "var 0..1: a :: output_var;\nconstraint int_eq(a,1);\n"
                 + "constraint float_lin_eq([1.0,0.05],[-0.7,2.5],-0.575);\nsolve satisfy;\n"));
   }
+
+  /**
+   * float_lin_eq rows x + y = 2.3 of a constant that is not its decimal were posted as LinearFloat
+   * rows widened by the rounding error, beside the PplusQeqR of the rows of an exact constant: the
+   * mix converged in three times as many consistency calls as PplusQeqR alone (numerica_p24, 6.7
+   * million against 2.1 million in the same 143 nodes). The constant is now the interval of the
+   * doubles next to it in PplusQeqR.
+   */
+  @Test
+  void floatRowsOfTwoUnitWeightsAndAnInexactConstantPropagateAsPlusConstraints()
+      throws IOException {
+    String model =
+        """
+        array [1..2] of float: X12 = [1.0,1.0];
+        var float: X0;
+        var float: X1;
+        var float: X2;
+        var float: X3;
+        var float: X4;
+        var float: X5;
+        var float: X6 ::var_is_introduced :: is_defined_var;
+        var float: X7 ::var_is_introduced :: is_defined_var;
+        var float: X8 ::var_is_introduced :: is_defined_var;
+        var float: X9 ::var_is_introduced :: is_defined_var;
+        var float: X10 ::var_is_introduced :: is_defined_var;
+        var float: X11 ::var_is_introduced :: is_defined_var;
+        var float: X14 ::var_is_introduced :: is_defined_var;
+        var float: X15 ::var_is_introduced :: is_defined_var;
+        var float: X16 ::var_is_introduced :: is_defined_var;
+        var float: X17 ::var_is_introduced :: is_defined_var;
+        var float: X18 ::var_is_introduced :: is_defined_var;
+        var float: X20 ::var_is_introduced :: is_defined_var;
+        var float: X21 ::var_is_introduced :: is_defined_var;
+        var float: X23 ::var_is_introduced :: is_defined_var;
+        var float: X24 ::var_is_introduced :: is_defined_var;
+        var float: X25 ::var_is_introduced :: is_defined_var;
+        var float: X26 ::var_is_introduced :: is_defined_var;
+        var float: X28 ::var_is_introduced :: is_defined_var;
+        var float: X29 ::var_is_introduced :: is_defined_var;
+        var float: X31 ::var_is_introduced :: is_defined_var;
+        var float: X32 ::var_is_introduced :: is_defined_var;
+        array [1..6] of var float: x:: output_array([1..6]) = [X0,X1,X2,X3,X4,X5];
+        constraint float_lin_eq(X12,[X11,X8],2.3);
+        constraint float_lin_eq(X12,[X18,X16],3.1);
+        constraint float_lin_eq(X12,[X21,X20],4.3);
+        constraint float_lin_eq(X12,[X26,X23],5.1);
+        constraint float_lin_eq(X12,[X29,X28],1.0);
+        constraint float_lin_eq(X12,[X32,X31],1.0);
+        constraint float_times(X5,X1,X6):: defines_var(X6);
+        constraint float_times(X6,X1,X7):: defines_var(X7);
+        constraint float_times(X7,X3,X8):: defines_var(X8);
+        constraint float_times(X4,X0,X9):: defines_var(X9);
+        constraint float_times(X9,X0,X10):: defines_var(X10);
+        constraint float_times(X10,X2,X11):: defines_var(X11);
+        constraint float_times(X5,X3,X14):: defines_var(X14);
+        constraint float_times(X14,X3,X15):: defines_var(X15);
+        constraint float_times(X15,X1,X16):: defines_var(X16);
+        constraint float_times(X9,X2,X17):: defines_var(X17);
+        constraint float_times(X17,X2,X18):: defines_var(X18);
+        constraint float_times(X7,X1,X20):: defines_var(X20);
+        constraint float_times(X10,X0,X21):: defines_var(X21);
+        constraint float_times(X15,X3,X23):: defines_var(X23);
+        constraint float_times(X4,X2,X24):: defines_var(X24);
+        constraint float_times(X24,X2,X25):: defines_var(X25);
+        constraint float_times(X25,X2,X26):: defines_var(X26);
+        constraint float_times(X3,X3,X28):: defines_var(X28);
+        constraint float_times(X1,X1,X29):: defines_var(X29);
+        constraint float_times(X2,X2,X31):: defines_var(X31);
+        constraint float_times(X0,X0,X32):: defines_var(X32);
+        solve :: float_search(x,0.001,input_order,indomain_split,complete) satisfy;
+        """;
+    String[] out = run(model, "-s");
+    assertTrue(out[0].startsWith("x = array1d(1..6, [-0.841372509868991, "), out[0]);
+    Matcher propagations = Pattern.compile("%%%mzn-stat: propagations=(\\d+)").matcher(out[0]);
+    assertTrue(propagations.find(), out[0]);
+    assertTrue(Long.parseLong(propagations.group(1)) < 4_000_000, out[0]);
+  }
 }
