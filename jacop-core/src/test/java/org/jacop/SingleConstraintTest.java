@@ -15947,4 +15947,40 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isTrue();
     assertThat(countSolutions(store, x, new Random(1))).isEqualTo(8);
   }
+
+  @Test
+  void geostImposedAgainLowerBuildsFramesForShapesOpenThere() {
+    // imposed at level 1, where the shape of object 1 is fixed, and again at the root, where it is
+    // open: the non-overlapping constraint kept the frame of a fixed shape made at level 1 for
+    // object 1, which lost solutions (20 by brute force)
+    Store store = new Store();
+    List<Shape> shapes =
+        List.of(
+            new Shape(0, new int[] {0, 0}, new int[] {1, 2}),
+            new Shape(1, new int[] {0, 0}, new int[] {2, 1}));
+    IntVar[] x = new IntVar[6];
+    for (int i = 0; i < 6; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, i == 3 ? 2 : 1);
+    }
+    IntVar[] s = {
+      new IntVar(store, "s0", 0, 0), new IntVar(store, "s1", 0, 1), new IntVar(store, "s2", 0, 0)
+    };
+    Geost geost = geostOfUnitObjects(store, x, s, shapes);
+    store.setLevel(1);
+    s[1].domain.in(1, s[1], 0, 0);
+    store.impose(geost);
+    store.setLevel(2);
+    x[4].domain.in(2, x[4], 0, 0);
+    store.setLevel(3);
+    assertThat(store.consistency()).isTrue();
+    for (int level = 3; level > 0; level--) {
+      store.removeLevel(level);
+      store.setLevel(level - 1);
+    }
+    store.impose(geost);
+    assertThat(store.consistency()).isTrue();
+    IntVar[] all = Arrays.copyOf(x, 7);
+    all[6] = s[1];
+    assertThat(countSolutions(store, all, new Random(1))).isEqualTo(20);
+  }
 }

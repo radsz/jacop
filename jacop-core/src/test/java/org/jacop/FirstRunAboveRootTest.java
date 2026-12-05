@@ -108,9 +108,6 @@ class FirstRunAboveRootTest {
   /** Cases left out: a NoGood stays imposed at all levels once added (documented). */
   private static final List<String> EXCLUDED = List.of("NoGood");
 
-  /** Cases left out of the walks that impose the same object again: Geost loses solutions there. */
-  private static final List<String> EXCLUDED_AGAIN = List.of("Geost");
-
   /** One instance: a store whose constraint is not imposed yet, and its relation. */
   private record Instance(
       Store store,
@@ -430,9 +427,6 @@ class FirstRunAboveRootTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("cases")
   void sameObjectImposedAgainLower(String name, Function<Long, Instance> make) {
-    if (EXCLUDED_AGAIN.stream().anyMatch(name::contains)) {
-      return;
-    }
     Function<Long, Instance> same =
         seed -> {
           Instance in = make.apply(seed);
