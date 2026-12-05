@@ -42,9 +42,11 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
+import org.jacop.ImposeGroundingHarness.Case;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.regular.LayeredGraphConstraint;
 import org.jacop.core.FailException;
+import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
@@ -64,8 +66,10 @@ import org.junit.jupiter.params.provider.MethodSource;
  * three times on a level above the root that is then removed (as it lends one). A constraint
  * imposed again must act as a fresh one: what it remembered of its first imposition (an
  * initialisation done once, values checked once, contributions evaluated once) must not let a
- * search accept a non-solution or lose a solution. After every imposition a full search over all
- * variables of the store must find exactly the brute-force solutions within the current domains.
+ * search accept a non-solution or lose a solution. Constraints that never prune stay on every
+ * variable for every pruning event, so that a removed constraint has others imposed beside it on
+ * its variables. After every imposition a full search over all variables of the store must find
+ * exactly the brute-force solutions within the current domains.
  *
  * <pre>
  * mvn -Pmin -Pnocs -pl jacop-core -am test -Dtest=ReimposeTest \
@@ -125,6 +129,27 @@ class ReimposeTest {
               Function<Long, Instance> make = seed -> grounding(generator.apply(new Random(seed)));
               cases.add(Arguments.of("grounding " + a.get()[0], make));
             });
+    // constraints that neither imposes, from FirstRunAboveRootTest
+    List<Arguments> extras =
+        List.of(
+            Arguments.of(
+                "RestartNogoodStore",
+                (Function<Random, Case>) FirstRunAboveRootTest::restartNoGoods),
+            Arguments.of(
+                "LinearRelaxation",
+                (Function<Random, Case>) FirstRunAboveRootTest::linearRelaxation),
+            Arguments.of(
+                "ArithmeticFlow",
+                (Function<Random, Case>) r -> FirstRunAboveRootTest.arithmetic(r, false)),
+            Arguments.of(
+                "ArithmeticPrimitive",
+                (Function<Random, Case>) r -> FirstRunAboveRootTest.arithmetic(r, true)));
+    for (Arguments a : extras) {
+      @SuppressWarnings("unchecked")
+      Function<Random, Case> generator = (Function<Random, Case>) a.get()[1];
+      Function<Long, Instance> make = seed -> grounding(generator.apply(new Random(seed)));
+      cases.add(Arguments.of("extra " + a.get()[0], make));
+    }
     for (ConsistencyChecker.Case c : ConsistencyChecker.cases()) {
       Function<Long, Instance> make =
           seed -> {
@@ -153,7 +178,7 @@ class ReimposeTest {
         .filter(a -> ROOT_ONLY.stream().noneMatch(e -> a.get()[0].toString().contains(e)));
   }
 
-  private static Instance grounding(ImposeGroundingHarness.Case c) {
+  private static Instance grounding(Case c) {
     RecordingStore store = new RecordingStore();
     int[][] d = c.domains();
     IntVar[] x = new IntVar[d.length];
@@ -202,11 +227,47 @@ class ReimposeTest {
     }
   }
 
+  /** A constraint that never prunes, subscribed to one pruning event. */
+  private static final class Bystander extends Constraint {
+    private final int event;
+
+    Bystander(Var[] x, int event) {
+      this.event = event;
+      numberId = event;
+      setScope(x);
+    }
+
+    @Override
+    public void consistency(Store store) {
+      // never prunes
+    }
+
+    @Override
+    public int getConsistencyPruningEvent(Var var) {
+      return event;
+    }
+
+    @Override
+    public int getDefaultConsistencyPruningEvent() {
+      return IntDomain.ANY;
+    }
+
+    @Override
+    public String toString() {
+      return "Bystander" + event;
+    }
+  }
+
   /** Returns null when the trial passed, or what went wrong. */
   private static String trial(Instance in, Random r, boolean above) {
     Store s = in.store();
     StringBuilder trace = new StringBuilder();
     try {
+      // constraints that stay on every variable for each pruning event, so that a removed
+      // constraint is put past constraints that remain imposed on its variables
+      for (int event = 0; event <= IntDomain.ANY; event++) {
+        new Bystander(in.x(), event).impose(s);
+      }
       if (!s.consistency()) {
         return null;
       }

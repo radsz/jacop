@@ -177,7 +177,7 @@ class FirstRunAboveRootTest {
    * Nogoods of up to three literals of a {@link RestartNoGoods}, added at the root; none may hold
    * entirely (named so that the exclusion of NoGood leaves it in).
    */
-  private static Case restartNoGoods(Random random) {
+  static Case restartNoGoods(Random random) {
     int n = 3 + random.nextInt(2);
     int[][] d = ImposeGroundingCases.domains(random, n, 0, 2);
     int k = 1 + random.nextInt(5);
@@ -222,7 +222,7 @@ class FirstRunAboveRootTest {
    * Linear rows over x0..x(n-1) and cost = sum c x (last variable), with the linear relaxation of
    * the store, minimizing or maximizing the cost or without an objective.
    */
-  private static Case linearRelaxation(Random random) {
+  static Case linearRelaxation(Random random) {
     int n = 2 + random.nextInt(2);
     int rows = 1 + random.nextInt(2);
     int[][] w = new int[rows][n];
@@ -302,7 +302,7 @@ class FirstRunAboveRootTest {
   }
 
   /** Equations sum a x + c = 0 of the network-flow arithmetic, or of its primitive rows. */
-  private static Case arithmetic(Random random, boolean primitive) {
+  static Case arithmetic(Random random, boolean primitive) {
     int n = 2 + random.nextInt(3);
     int m = 1 + random.nextInt(2);
     int[][] a = new int[m][n];
