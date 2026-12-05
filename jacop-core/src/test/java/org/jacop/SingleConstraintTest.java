@@ -16248,4 +16248,31 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  // Var.removeConstraint of a search constraint above the level of the variable's domain installed
+  // a domain without it and then removed the model constraint from the old domain, which installed
+  // another domain over the first one, so the search constraint stayed attached and pruned x
+  @Test
+  void searchConstraintRemovedAboveTheDomainLevelIsDetached() {
+    for (Supplier<IntDomain> domain :
+        List.<Supplier<IntDomain>>of(
+            () -> new IntervalDomain(0, 3), () -> new SmallDenseDomain(0, 3))) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", domain.get());
+      IntVar y = new IntVar(store, "y", 2, 2);
+      XneqY c = new XneqY(x, y);
+      store.setLevel(1);
+      x.putSearchConstraint(c);
+      store.setLevel(2);
+      x.removeConstraint(c);
+      x.domain.in(2, x, 1, 3);
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.domain.contains(2)).as(x.domain.getClass().toString()).isTrue();
+      store.removeLevel(2);
+      store.setLevel(1);
+      x.domain.in(1, x, 1, 3);
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.domain.contains(2)).isFalse();
+    }
+  }
 }
