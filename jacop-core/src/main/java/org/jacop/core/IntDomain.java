@@ -1625,7 +1625,9 @@ public abstract class IntDomain extends Domain {
         return;
       }
 
-      if (searchConstraints.size() == searchConstraintsToEvaluate) {
+      // a list not cloned is shared with the domains below, whose constraints a later removal
+      // would move if it grew here
+      if (searchConstraintsCloned && searchConstraints.size() == searchConstraintsToEvaluate) {
         searchConstraints.add(c);
       } else {
         // Exchange the first satisfied constraint with just added

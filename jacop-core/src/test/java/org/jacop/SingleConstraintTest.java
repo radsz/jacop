@@ -16275,4 +16275,31 @@ class SingleConstraintTest extends TestHelper {
       assertThat(x.domain.contains(2)).isFalse();
     }
   }
+
+  // A search constraint put on a domain of a deeper level that shared its list with the domain
+  // below grew that list in place, and a removal then swapped the new constraint into the part the
+  // domain below evaluates: after the backtrack x != y was detached and x = y = 2 accepted
+  @Test
+  void searchConstraintsOfTheLevelBelowSurviveAPutAndARemovalAbove() {
+    for (Supplier<IntDomain> domain :
+        List.<Supplier<IntDomain>>of(
+            () -> new IntervalDomain(0, 3), () -> new SmallDenseDomain(0, 3))) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", domain.get());
+      IntVar y = new IntVar(store, "y", 2, 2);
+      IntVar z = new IntVar(store, "z", -5, -5);
+      XneqY first = new XneqY(x, y);
+      XneqY second = new XneqY(x, z);
+      store.setLevel(1);
+      x.putSearchConstraint(first);
+      store.setLevel(2);
+      x.domain.in(2, x, 0, 2);
+      x.putSearchConstraint(second);
+      x.removeConstraint(first);
+      store.removeLevel(2);
+      store.setLevel(1);
+      x.domain.in(1, x, 2, 2);
+      assertThat(store.consistency()).as(x.domain.getClass().toString()).isFalse();
+    }
+  }
 }

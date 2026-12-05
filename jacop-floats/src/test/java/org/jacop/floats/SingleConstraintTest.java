@@ -1532,4 +1532,29 @@ class SingleConstraintTest {
       assertThat(store.consistency()).as("backtrack " + backtrack).isFalse();
     }
   }
+
+  /**
+   * A search constraint put on a domain of a deeper level that shared its list with the domain
+   * below grew that list in place, and a removal then swapped the new constraint into the part the
+   * domain below evaluates: after the backtrack x = y was detached and x = 2 accepted with y = 1.
+   */
+  @Test
+  void searchConstraintsOfTheLevelBelowSurviveAPutAndARemovalAbove() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 4);
+    FloatVar y = new FloatVar(store, "y", 1, 1);
+    FloatVar z = new FloatVar(store, "z", -10, 10);
+    PeqQ first = new PeqQ(x, y);
+    PeqQ second = new PeqQ(x, z);
+    store.setLevel(1);
+    x.putSearchConstraint(first);
+    store.setLevel(2);
+    x.domain.in(2, x, 0, 3);
+    x.putSearchConstraint(second);
+    x.removeConstraint(first);
+    store.removeLevel(2);
+    store.setLevel(1);
+    x.domain.in(1, x, 2, 2);
+    assertThat(store.consistency()).isFalse();
+  }
 }

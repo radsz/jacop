@@ -1582,4 +1582,31 @@ class SingleConstraintTest {
       assertThat(store.consistency()).as("backtrack " + backtrack).isFalse();
     }
   }
+
+  /**
+   * A search constraint put on a domain of a deeper level that shared its list with the domain
+   * below grew that list in place, and a removal then swapped the new constraint into the part the
+   * domain below evaluates: after the backtrack a disjoint from b was detached.
+   */
+  @Test
+  void searchConstraintsOfTheLevelBelowSurviveAPutAndARemovalAbove() {
+    Store store = new Store();
+    SetVar a = new SetVar(store, "a", 1, 3);
+    SetVar b =
+        new SetVar(
+            store, "b", new BoundSetDomain(new IntervalDomain(1, 1), new IntervalDomain(1, 1)));
+    SetVar c = new SetVar(store, "c", 5, 6);
+    AdisjointB first = new AdisjointB(a, b);
+    AdisjointB second = new AdisjointB(a, c);
+    store.setLevel(1);
+    a.putSearchConstraint(first);
+    store.setLevel(2);
+    a.domain.inLubComplement(2, a, 3);
+    a.putSearchConstraint(second);
+    a.removeConstraint(first);
+    store.removeLevel(2);
+    store.setLevel(1);
+    a.domain.inGlb(1, a, 1);
+    assertThat(store.consistency()).isFalse();
+  }
 }
