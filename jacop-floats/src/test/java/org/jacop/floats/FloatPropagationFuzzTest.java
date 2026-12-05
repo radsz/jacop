@@ -431,7 +431,7 @@ class FloatPropagationFuzzTest {
   // one trial
 
   /** The variables of one trial and the witnesses, with the wrapping applied. */
-  private static final class Trial {
+  static final class Trial {
     final Case c;
     final Wrap wrap;
     final Store store = new Store();
@@ -563,7 +563,7 @@ class FloatPropagationFuzzTest {
     return dive(t, random, where);
   }
 
-  private static Constraint[] wrapped(Trial t) {
+  static Constraint[] wrapped(Trial t) {
     int n = t.c.isFloat().length;
     Constraint[] inner = t.c.build().apply(Arrays.copyOf(t.vars, n));
     return switch (t.wrap) {
@@ -575,7 +575,7 @@ class FloatPropagationFuzzTest {
   }
 
   /** A witness of the wrapping, drawn from the ranges of the case. */
-  private static Witness seedPoint(Trial t, Random random) {
+  static Witness seedPoint(Trial t, Random random) {
     Case c = t.c;
     int n = c.isFloat().length;
     for (int attempt = 0; attempt < 200; attempt++) {
@@ -604,7 +604,7 @@ class FloatPropagationFuzzTest {
   }
 
   /** Creates the variables over random intervals around the seed witness. */
-  private static void buildBox(Trial t, Witness seed, Random random) {
+  static void buildBox(Trial t, Witness seed, Random random) {
     int n = t.arity();
     t.vars = new Var[n];
     t.lo = new double[n];
@@ -660,7 +660,7 @@ class FloatPropagationFuzzTest {
   }
 
   /** The seed witness and the witnesses of points sampled in the box. */
-  private static void sampleWitnesses(Trial t, Witness seed, Random random) {
+  static void sampleWitnesses(Trial t, Witness seed, Random random) {
     if (inDomains(t, seed)) {
       t.witnesses.add(seed);
     }
@@ -982,7 +982,7 @@ class FloatPropagationFuzzTest {
    * The slack of a relation over float variables: the precision, or a few ulps of the largest
    * magnitude among the float variables, at which the relation is decided in doubles.
    */
-  private static double slack(Trial t) {
+  static double slack(Trial t) {
     double largest = 0;
     for (Var v : t.vars) {
       if (v instanceof FloatVar f) {

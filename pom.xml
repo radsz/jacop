@@ -208,6 +208,8 @@ setup to run configuration. -->
                                 <unary.transition.trials>100</unary.transition.trials>
                                 <grounding.trials>10</grounding.trials>
                                 <above.trials>6</above.trials>
+                                <set.above.trials>12</set.above.trials>
+                                <float.above.trials>6</float.above.trials>
                                 <setfuzz.trials>100</setfuzz.trials>
                                 <setfixpoint.instances>100</setfixpoint.instances>
                                 <rootRefutation.fuzz.trials>1000</rootRefutation.fuzz.trials>
@@ -313,6 +315,7 @@ setup to run configuration. -->
                                 <include>**/TspKOptTest.java</include>
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
+                                <include>**/SetFirstRunAboveRootTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
@@ -373,6 +376,7 @@ setup to run configuration. -->
                                 <include>**/ImposeGroundingTest.java</include>
                                 <include>**/FirstRunAboveRootTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
+                                <include>**/FloatFirstRunAboveRootTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
                                 <include>**/FloatCidTest.java</include>
                                 <include>**/FloatDiveTest.java</include>
@@ -656,6 +660,7 @@ setup to run configuration. -->
                                 <include>**/TspKOptTest.java</include>
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
+                                <include>**/SetFirstRunAboveRootTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
@@ -717,6 +722,7 @@ setup to run configuration. -->
                                 <include>**/ImposeGroundingTest.java</include>
                                 <include>**/FirstRunAboveRootTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
+                                <include>**/FloatFirstRunAboveRootTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
                                 <include>**/FloatCidTest.java</include>
                                 <include>**/FloatDiveTest.java</include>
@@ -976,6 +982,7 @@ setup to run configuration. -->
                                 <include>**/TspKOptTest.java</include>
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
+                                <include>**/SetFirstRunAboveRootTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
@@ -1037,6 +1044,7 @@ setup to run configuration. -->
                                 <include>**/ImposeGroundingTest.java</include>
                                 <include>**/FirstRunAboveRootTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
+                                <include>**/FloatFirstRunAboveRootTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
                                 <include>**/FloatCidTest.java</include>
                                 <include>**/FloatDiveTest.java</include>
@@ -1295,6 +1303,7 @@ setup to run configuration. -->
                                 <include>**/TspKOptTest.java</include>
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
+                                <include>**/SetFirstRunAboveRootTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
@@ -1354,6 +1363,7 @@ setup to run configuration. -->
                                 <include>**/ImposeGroundingTest.java</include>
                                 <include>**/FirstRunAboveRootTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
+                                <include>**/FloatFirstRunAboveRootTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
                                 <include>**/FloatCidTest.java</include>
                                 <include>**/FloatDiveTest.java</include>
