@@ -25,10 +25,12 @@
 
 package org.jacop.fz.constraints;
 
+import java.math.BigDecimal;
 import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.constraints.Reified;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
+import org.jacop.floats.constraints.LinearFloat;
 import org.jacop.floats.constraints.PeqC;
 import org.jacop.floats.constraints.PeqQ;
 import org.jacop.floats.constraints.PgtC;
@@ -126,6 +128,14 @@ class FloatComparisonConstraints implements ParserTreeConstants {
    */
   private PrimitiveConstraint floatComparisonReifiedConstraint(
       int operation, ASTScalarFlatExpr p1, ASTScalarFlatExpr p2, IntVar v3) {
+    // a constant that is not its decimal: the row x rel c of the decimal, widened by its rounding
+    // error as float_lin rows are
+    if (p2.getType() == 5 && !Support.isExactDecimal(support.getFloat(p2))) {
+      return decimalComparison(operation, support.getFloatVariable(p1), 1, support.getFloat(p2));
+    }
+    if (p1.getType() == 5 && !Support.isExactDecimal(support.getFloat(p1))) {
+      return decimalComparison(operation, support.getFloatVariable(p2), -1, -support.getFloat(p1));
+    }
     if (p2.getType() == 5) {
       FloatVar v1 = support.getFloatVariable(p1);
       double i2 = support.getFloat(p2);
@@ -145,6 +155,27 @@ class FloatComparisonConstraints implements ParserTreeConstants {
       case Support.LE -> new PlteqQ(v1, v2);
       default -> throw new RuntimeException("Internal error in " + getClass().getName());
     };
+  }
+
+  // w * v rel c as a float_lin row of decimal constants
+  private static PrimitiveConstraint decimalComparison(
+      int operation, FloatVar v, double w, double c) {
+    String rel =
+        switch (operation) {
+          case Support.EQ -> "==";
+          case Support.NE -> "!=";
+          case Support.LT -> "<";
+          case Support.LE -> "<=";
+          default -> throw new IllegalArgumentException("Internal error in float comparison");
+        };
+    return new LinearFloat(new FloatVar[] {v}, new double[] {w}, rel, c, true);
+  }
+
+  // the sign of the double c minus the decimal it stands for (0 when c is its decimal)
+  private static int aboveDecimal(double c) {
+    return Double.isFinite(c)
+        ? new BigDecimal(c).compareTo(new BigDecimal(Double.toString(c))) // NOSONAR exact value
+        : 0;
   }
 
   /** Returns the constraint to reify, or null if already fully handled. */
@@ -340,19 +371,29 @@ class FloatComparisonConstraints implements ParserTreeConstants {
     }
   }
 
+  // a constant that is not its decimal (0.1) stands for the decimal: equal to it are the doubles
+  // next to it, which hold the decimal (and print as it), and a bound moves to the double on the
+  // other side of the decimal when the double of the constant is on the wrong side of it
   private void floatComparisonNonReifiedFloatVar(int operation, double i1, FloatVar v2) {
+    int above = aboveDecimal(i1);
     switch (operation) {
       case Support.EQ:
-        v2.domain.in(store.level, v2, i1, i1);
+        if (above != 0) {
+          v2.domain.in(store.level, v2, Math.nextDown(i1), Math.nextUp(i1));
+        } else {
+          v2.domain.in(store.level, v2, i1, i1);
+        }
         break;
       case Support.NE:
         v2.domain.inComplement(store.level, v2, i1);
         break;
       case Support.LT:
-        v2.domain.in(store.level, v2, FloatDomain.next(i1), VariablesParameters.MAX_FLOAT);
+        v2.domain.in(
+            store.level, v2, above > 0 ? i1 : FloatDomain.next(i1), VariablesParameters.MAX_FLOAT);
         break;
       case Support.LE:
-        v2.domain.in(store.level, v2, i1, VariablesParameters.MAX_FLOAT);
+        v2.domain.in(
+            store.level, v2, above > 0 ? Math.nextDown(i1) : i1, VariablesParameters.MAX_FLOAT);
         break;
       default:
         throw new RuntimeException("Internal error in " + getClass().getName());
@@ -360,18 +401,28 @@ class FloatComparisonConstraints implements ParserTreeConstants {
   }
 
   private void floatComparisonNonReifiedVarFloat(int operation, FloatVar v1, double i2) {
+    int above = aboveDecimal(i2);
     switch (operation) {
       case Support.EQ:
-        v1.domain.in(store.level, v1, i2, i2);
+        if (above != 0) {
+          v1.domain.in(store.level, v1, Math.nextDown(i2), Math.nextUp(i2));
+        } else {
+          v1.domain.in(store.level, v1, i2, i2);
+        }
         break;
       case Support.NE:
         v1.domain.inComplement(store.level, v1, i2);
         break;
       case Support.LT:
-        v1.domain.in(store.level, v1, VariablesParameters.MIN_FLOAT, FloatDomain.previous(i2));
+        v1.domain.in(
+            store.level,
+            v1,
+            VariablesParameters.MIN_FLOAT,
+            above < 0 ? i2 : FloatDomain.previous(i2));
         break;
       case Support.LE:
-        v1.domain.in(store.level, v1, VariablesParameters.MIN_FLOAT, i2);
+        v1.domain.in(
+            store.level, v1, VariablesParameters.MIN_FLOAT, above < 0 ? Math.nextUp(i2) : i2);
         break;
       default:
         throw new RuntimeException("Internal error in " + getClass().getName());

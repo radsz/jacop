@@ -13194,7 +13194,10 @@ class FlatzincFrontEndTest {
             solve satisfy;
             """)[
             0];
-    assertTrue(out.contains("x = 1.0E100;"), out);
+    // 1.0e100 is not its double: x is one of the doubles next to the decimal
+    Matcher x = Pattern.compile("x = ([^;]*);").matcher(out);
+    assertTrue(x.find(), out);
+    assertEquals(1.0e100, Double.parseDouble(x.group(1)), 1.0e85, out);
     assertTrue(out.contains("----------"), out);
   }
 
@@ -13714,6 +13717,39 @@ class FlatzincFrontEndTest {
                 + "constraint %s;\nsolve satisfy;\n".formatted(sum.formatted(c[2], c[1]));
         assertEquals(1, allSolutions(model), model);
       }
+    }
+  }
+
+  /**
+   * A comparison of a float variable with a constant that is not its decimal compared with the
+   * double: float_eq(y, 2.1) fixed y to the double 2.1, above the decimal 2.1 = x + 0.1, so x = 2
+   * was lost, and 2.0 - 0.1 = 1.9 lost 1.9 &lt;= y, float_le_reif(1.999997, y, true) with y = 2 -
+   * 0.000003 and y = -20.8 in 7 * 2 + 0.5 * y = 3.6 the same way. The constant is now the decimal:
+   * equal to it are the doubles next to it, a bound is the double on the outer side of it and a
+   * reified comparison is a float_lin row of decimal constants.
+   */
+  @Test
+  void aFloatComparisonWithAnInexactConstantComparesWithItsDecimal()
+      throws IOException, ParseException {
+    String[][] cases = {
+      {"float_plus(x,0.1,y)", "float_eq(y,2.1)", "1"},
+      {"float_plus(x,0.1,y)", "float_eq(2.1,y)", "1"},
+      {"float_plus(x,0.1,y)", "float_eq_reif(y,2.1,true)", "1"},
+      {"float_plus(x,0.1,y)", "float_ne_reif(2.1,y,false)", "1"},
+      {"float_plus(x,-0.1,y)", "float_le(1.9,y)", "2"},
+      {"float_plus(x,-0.1,y)", "float_le(y,1.9)", "1"},
+      {"float_plus(x,-0.1,y)", "float_le_reif(1.9,y,true)", "2"},
+      {"float_plus(x,-0.000003,y)", "float_le_reif(1.999997,y,true)", "2"},
+      {"float_plus(x,-0.000003,y)", "float_lt_reif(y,1.999997,false)", "2"},
+      {"float_lin_eq([7.0,0.5],[x,y],3.6)", "float_eq(y,-20.8)", "1"},
+      {"float_lin_eq([7.0,0.5],[x,y],3.6)", "float_le(y,-20.8)", "2"},
+      {"float_lin_eq([7.0,0.5],[x,y],3.6)", "float_lt(-20.80001,y)", "1"}
+    };
+    for (String[] c : cases) {
+      String model =
+          "var 2..3: i :: output_var;\nvar float: x;\nvar float: y;\nconstraint int2float(i,x);\n"
+              + "constraint %s;\nconstraint %s;\nsolve satisfy;\n".formatted(c[0], c[1]);
+      assertEquals(Integer.parseInt(c[2]), allSolutions(model), model);
     }
   }
 }
