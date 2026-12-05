@@ -15983,4 +15983,40 @@ class SingleConstraintTest extends TestHelper {
     all[6] = s[1];
     assertThat(countSolutions(store, all, new Random(1))).isEqualTo(20);
   }
+
+  @Test
+  void constraintImposedAgainGetsItsFirstRunAfterAFailureAbove() {
+    // count(2, [x0, x1]) = c, imposed and run at level 1, then imposed again at the root after
+    // level
+    // 1 was removed. A failure at level 3 dropped the queue before the count ran; removing level 3
+    // must owe it its first run, but its first call still read as undone from the first imposition,
+    // so it was not owed and x0 = 1, x1 = 3, c = 2 was accepted
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", 0, 3);
+    IntVar x1 = new IntVar(store, "x1", 0, 3);
+    IntVar c = new IntVar(store, "c", 1, 2);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar z = new IntVar(store, "z", 0, 1);
+    Count count = new Count(new IntVar[] {x0, x1}, c, 2);
+    store.setLevel(1);
+    c.domain.in(1, c, 1, 1);
+    store.impose(count);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(new XneqY(y, z));
+    store.impose(count);
+    store.setLevel(1);
+    x1.domain.in(1, x1, 3, 3);
+    c.domain.in(1, c, 2, 2);
+    store.setLevel(2);
+    x0.domain.in(2, x0, 1, 1);
+    store.setLevel(3);
+    y.domain.in(3, y, 1, 1);
+    z.domain.in(3, z, 1, 1);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(3);
+    store.setLevel(2);
+    assertThat(store.consistency()).isFalse();
+  }
 }

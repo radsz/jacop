@@ -1889,6 +1889,11 @@ public class Store {
 
   private void rec(Constraint c) {
     c.setImposedAt(level);
+    // imposed again after the level of its first call was removed with the first imposition: the
+    // call it gets now is the first of this imposition, owed again if a failure drops it
+    if (c.firstRunAt() == Constraint.RUN_UNDONE) {
+      c.setFirstRunAt(Constraint.NOT_RUN);
+    }
     if (imposedSinceRemovalSize == imposedSinceRemoval.length) {
       imposedSinceRemoval = Arrays.copyOf(imposedSinceRemoval, 2 * imposedSinceRemovalSize);
     }
