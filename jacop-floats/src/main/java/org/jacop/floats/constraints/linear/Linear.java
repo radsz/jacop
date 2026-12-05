@@ -784,7 +784,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
    * @return true if the constraint is not imposed at the current level.
    */
   private boolean reified() {
-    return !imposed.value();
+    return imposed.pointer4Last < 0 || !imposed.value();
   }
 
   private void resyncWhenReified() {
@@ -871,7 +871,13 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
   @Override
   public void impose(Store store) {
 
-    imposed.update(true);
+    if (imposed.pointer4Last < 0) {
+      // made above the root, and that level removed: the flag lost its first value with it, and a
+      // flag made now is false again once this level is removed
+      imposed = new TimeStamp<>(store, true);
+    } else {
+      imposed.update(true);
+    }
     super.impose(store);
   }
 

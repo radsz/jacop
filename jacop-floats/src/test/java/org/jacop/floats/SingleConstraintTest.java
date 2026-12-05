@@ -1454,4 +1454,26 @@ class SingleConstraintTest {
     y.domain.in(1, y, 1, 1);
     assertThat(store.consistency()).isFalse();
   }
+
+  @Test
+  void linearFloatMadeAboveTheRootIsImposedAfterThatLevelIsRemoved() {
+    // made at level 1 (its trailed imposed flag got its first value there) and imposed at the root
+    // once level 1 was removed: the flag had no value left and the impose threw
+    // ArrayIndexOutOfBoundsException
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 4);
+    FloatVar y = new FloatVar(store, "y", 0, 4);
+    store.setLevel(1);
+    LinearFloat c = new LinearFloat(new FloatVar[] {x, y}, new double[] {1, 2}, "==", 4);
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.max()).isEqualTo(2, offset(1e-9));
+    store.setLevel(1);
+    x.domain.in(1, x, 2, 2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isEqualTo(1, offset(1e-9));
+    assertThat(y.max()).isEqualTo(1, offset(1e-9));
+  }
 }
