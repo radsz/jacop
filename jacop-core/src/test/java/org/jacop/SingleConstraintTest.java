@@ -15903,4 +15903,48 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isTrue();
     assertThat(countSolutions(store, new IntVar[] {x}, new Random(1))).isEqualTo(3);
   }
+
+  /** Objects of shapes ids s (a range) at (x[2i], x[2i + 1]) that must not overlap. */
+  private static Geost geostOfUnitObjects(Store store, IntVar[] x, IntVar[] s, List<Shape> shapes) {
+    List<GeostObject> objects = new ArrayList<>();
+    for (int i = 0; i < s.length; i++) {
+      objects.add(
+          new GeostObject(
+              i,
+              new IntVar[] {x[2 * i], x[2 * i + 1]},
+              s[i],
+              new IntVar(store, "t" + i, 0, 0),
+              new IntVar(store, "d" + i, 1, 1),
+              new IntVar(store, "e" + i, 1, 1)));
+    }
+    return new Geost(objects, List.of(new NonOverlapping(objects, new int[] {0, 1})), shapes);
+  }
+
+  @Test
+  void geostImposedAgainLowerForgetsTheVariablesGroundedAboveItsFirstImposition() {
+    // imposed at level 1, where object 1 is fixed at (0, 0), propagated at level 3, removed with
+    // level 1 and imposed again at the root: object 1 still counted its variables as grounded and
+    // was taken as fixed, which lost the solutions with a1 = 1 (8 by brute force)
+    Store store = new Store();
+    List<Shape> shapes = List.of(new Shape(0, new int[] {0, 0}, new int[] {1, 2}));
+    IntVar[] x = new IntVar[4];
+    for (int i = 0; i < 4; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 1);
+    }
+    IntVar[] s = {new IntVar(store, "s0", 0, 0), new IntVar(store, "s1", 0, 0)};
+    Geost geost = geostOfUnitObjects(store, x, s, shapes);
+    store.setLevel(1);
+    x[3].domain.in(1, x[3], 0, 0);
+    x[2].domain.in(1, x[2], 0, 0);
+    store.impose(geost);
+    store.setLevel(3);
+    assertThat(store.consistency()).isTrue();
+    for (int level = 3; level > 0; level--) {
+      store.removeLevel(level);
+      store.setLevel(level - 1);
+    }
+    store.impose(geost);
+    assertThat(store.consistency()).isTrue();
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(8);
+  }
 }
