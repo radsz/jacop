@@ -102,7 +102,7 @@ class FloatFirstRunAboveRootTest {
   private static final int DESCENTS = 6;
 
   /** A box of doubles that contains a real solution. */
-  private record Box(double[] lo, double[] hi) {
+  record Box(double[] lo, double[] hi) {
     @Override
     public String toString() {
       StringBuilder b = new StringBuilder("[");
@@ -117,7 +117,7 @@ class FloatFirstRunAboveRootTest {
   }
 
   /** One instance: a store whose constraints are not imposed yet, and its witnesses. */
-  private record Instance(
+  record Instance(
       Store store,
       Var[] x,
       List<Box> witnesses,
