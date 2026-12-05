@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.jacop.ImposeGroundingHarness.Case;
@@ -76,7 +77,9 @@ import org.junit.jupiter.params.provider.MethodSource;
  * <p>Cases: those of {@link ImposeGroundingTest} (with {@link GlobalConstraintBruteForceTest}) and
  * of {@link ConsistencyChecker}, and constraints that neither imposes ({@link RestartNoGoods},
  * {@link LinearRelaxation}, {@link Arithmetic}). A third walk imposes the same constraint object
- * above the root, removes its level and imposes it again lower.
+ * above the root, removes its level and imposes it again lower. A fourth builds the constraint
+ * objects at a level above the root (constructors, and decompose() of decompositions, over the root
+ * domains of the scope), removes that level and imposes the objects lower, also at the root.
  *
  * <pre>
  * mvn -Pmin -Pnocs -pl jacop-core -am test -Dtest=FirstRunAboveRootTest \
@@ -96,6 +99,9 @@ class FirstRunAboveRootTest {
 
   /** Random instances per case in the walks that impose the same object again lower. */
   private static final int AGAIN_TRIALS = Integer.getInteger("above.againTrials", TRIALS);
+
+  /** Random instances per case in the walks that build the constraint objects above the root. */
+  private static final int BUILT_TRIALS = Integer.getInteger("above.builtTrials", (TRIALS + 1) / 2);
 
   /** Prints per case how many instances were walked, e.g. {@code -Dabove.report=true}. */
   private static final boolean REPORT = Boolean.getBoolean("above.report");
@@ -117,7 +123,8 @@ class FirstRunAboveRootTest {
       Predicate<int[]> relation,
       Runnable post,
       boolean canPostAgain,
-      String description) {}
+      String description,
+      IntFunction<Instance> above) {}
 
   static Stream<Arguments> cases() {
     List<Arguments> cases = new ArrayList<>();
@@ -131,7 +138,7 @@ class FirstRunAboveRootTest {
               cases.add(Arguments.of("grounding " + a.get()[0], make));
             });
     for (ConsistencyChecker.Case c : ConsistencyChecker.cases()) {
-      Function<Long, Instance> make = seed -> checker(c, seed);
+      Function<Long, Instance> make = seed -> checker(c, seed, 0);
       cases.add(Arguments.of("checker " + c.name(), make));
     }
     cases.add(extra("RestartNogoodStore", FirstRunAboveRootTest::restartNoGoods, false));
@@ -154,7 +161,14 @@ class FirstRunAboveRootTest {
           return again
               ? i
               : new Instance(
-                  i.store(), i.x(), i.domains(), i.relation(), i.post(), false, i.description());
+                  i.store(),
+                  i.x(),
+                  i.domains(),
+                  i.relation(),
+                  i.post(),
+                  false,
+                  i.description(),
+                  null);
         };
     return Arguments.of("extra " + name, make);
   }
@@ -371,24 +385,178 @@ class FirstRunAboveRootTest {
         in.relation(),
         () -> store.impose(c),
         true,
-        in.description() + " (same object)");
+        in.description() + " (same object)",
+        null);
+  }
+
+  /**
+   * The instance whose post builds its constraint objects (constructors, and decompose() of the
+   * decompositions) at level k above the root, after decisions on a variable outside the scope, and
+   * imposes those objects at every post on a lower level once level k is gone; null when the post
+   * imposes a constraint without the store. The variables of the scope keep their root domains at
+   * level k: a constructor that folds fixed variables (LinearInt) would otherwise build a
+   * constraint that is only right below the decisions.
+   */
+  private static Instance builtAbove(Instance in, int k) {
+    if (!(in.store() instanceof CaptureStore store) || store.numberConstraints() != 0) {
+      return null;
+    }
+    List<Posted> posted = buildAt(store, k, in.post());
+    if (posted == null) {
+      return null;
+    }
+    return new Instance(
+        store,
+        in.x(),
+        in.domains(),
+        in.relation(),
+        () -> posted.forEach(p -> p.impose(store)),
+        true,
+        in.description() + " (built at level " + k + ")",
+        null);
+  }
+
+  /**
+   * Runs a post at level k with the store capturing, then removes the levels: the constraints it
+   * posted, built at level k and not imposed, or null.
+   */
+  static List<Posted> buildAt(CaptureStore store, int k, Runnable post) {
+    IntVar pad = new IntVar(store, "pad" + store.size(), 0, k);
+    int constraints = store.numberConstraints();
+    List<Posted> posted = new ArrayList<>();
+    for (int l = 1; l <= k; l++) {
+      store.setLevel(l);
+      pad.domain.in(l, pad, 0, k - l);
+    }
+    store.capture(posted);
+    try {
+      post.run();
+    } catch (FailException e) {
+      return null;
+    } catch (IllegalStateException e) {
+      // constraints that must be imposed at the root say so
+      if (String.valueOf(e.getMessage()).contains("level 0")) {
+        return null;
+      }
+      throw e;
+    } finally {
+      store.capture(null);
+      for (int l = k; l > 0; l--) {
+        store.removeLevel(l);
+        store.setLevel(l - 1);
+      }
+    }
+    // a constraint imposed without the store went with level k
+    return posted.isEmpty() || store.numberConstraints() != constraints ? null : posted;
+  }
+
+  /** A constraint posted through a store, with its queue or -1 for its own. */
+  record Posted(Constraint c, int queue) {
+    void impose(Store store) {
+      if (queue < 0) {
+        store.impose(c);
+      } else {
+        store.impose(c, queue);
+      }
+    }
+  }
+
+  /**
+   * A store that, while capturing, records the constraints posted through it instead of imposing
+   * them (decompositions decompose and post their constraints, which are recorded).
+   */
+  static final class CaptureStore extends Store {
+    private List<Posted> captured;
+
+    void capture(List<Posted> into) {
+      captured = into;
+    }
+
+    @Override
+    public void impose(Constraint c) {
+      if (captured != null) {
+        captured.add(new Posted(c, -1));
+      } else {
+        super.impose(c);
+      }
+    }
+
+    @Override
+    public void impose(Constraint c, int queueIndex) {
+      if (captured != null) {
+        captured.add(new Posted(c, queueIndex));
+      } else {
+        super.impose(c, queueIndex);
+      }
+    }
+
+    @Override
+    public void imposeWithConsistency(Constraint c) {
+      if (captured != null) {
+        captured.add(new Posted(c, -1));
+      } else {
+        super.imposeWithConsistency(c);
+      }
+    }
+
+    @Override
+    public void imposeWithConsistency(Constraint c, int queueIndex) {
+      if (captured != null) {
+        captured.add(new Posted(c, queueIndex));
+      } else {
+        super.imposeWithConsistency(c, queueIndex);
+      }
+    }
   }
 
   private static Instance grounding(ImposeGroundingHarness.Case c) {
-    Store store = new Store();
+    Store store = new CaptureStore();
     int[][] d = c.domains();
     IntVar[] x = new IntVar[d.length];
     for (int i = 0; i < d.length; i++) {
       x[i] = new IntVar(store, "x" + i, domain(d[i], -1L));
     }
-    return new Instance(
-        store, x, d, c.semantics(), () -> c.impose().accept(store, x), true, c.description());
+    Instance[] self = new Instance[1];
+    self[0] =
+        new Instance(
+            store,
+            x,
+            d,
+            c.semantics(),
+            () -> c.impose().accept(store, x),
+            true,
+            c.description(),
+            k -> builtAbove(self[0], k));
+    return self[0];
   }
 
-  // the generator may impose other constraints at the root, so the instance is posted once only
-  private static Instance checker(ConsistencyChecker.Case c, long seed) {
-    Store store = new Store();
-    ConsistencyChecker.Model m = c.generator().apply(store, new Random(seed));
+  /**
+   * The instance of a checker case; the generator may impose other constraints at the root, so it
+   * is posted once only. With k above 0 the generator runs at level k (as {@link #buildAt}) and
+   * every post imposes the objects it built.
+   */
+  private static Instance checker(ConsistencyChecker.Case c, long seed, int k) {
+    CaptureStore store = new CaptureStore();
+    ConsistencyChecker.Model[] made = new ConsistencyChecker.Model[1];
+    List<Posted> posted = null;
+    if (k == 0) {
+      made[0] = c.generator().apply(store, new Random(seed));
+    } else {
+      posted =
+          buildAt(
+              store,
+              k,
+              () -> {
+                made[0] = c.generator().apply(store, new Random(seed));
+                if (!made[0].repeats()) {
+                  made[0].post(store);
+                }
+              });
+      if (posted == null) {
+        return null;
+      }
+    }
+    ConsistencyChecker.Model m = made[0];
     if (m.repeats()) {
       return null;
     }
@@ -400,8 +568,27 @@ class FirstRunAboveRootTest {
       }
       d[i] = x[i].dom().toIntArray();
     }
+    if (k > 0) {
+      List<Posted> built = posted;
+      return new Instance(
+          store,
+          x,
+          d,
+          m.relation(),
+          () -> built.forEach(p -> p.impose(store)),
+          true,
+          m.constraint() + " (built at level " + k + ")",
+          null);
+    }
     return new Instance(
-        store, x, d, m.relation(), () -> m.post(store), false, String.valueOf(m.constraint()));
+        store,
+        x,
+        d,
+        m.relation(),
+        () -> m.post(store),
+        false,
+        String.valueOf(m.constraint()),
+        level -> checker(c, seed, level));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -435,6 +622,23 @@ class FirstRunAboveRootTest {
           return in == null || (name.startsWith("extra") && !in.canPostAgain()) ? null : again(in);
         };
     walkAll(name + " (again)", same, false, true, AGAIN_TRIALS);
+  }
+
+  /**
+   * The constraint objects are built above the root (the constructors and decompositions run at a
+   * level that is then removed), and imposed lower, at the root or above it, several times.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cases")
+  void builtAboveImposedLower(String name, Function<Long, Instance> make) {
+    Function<Long, Instance> built =
+        seed -> {
+          Instance in = make.apply(seed);
+          return in == null || in.above() == null
+              ? null
+              : in.above().apply(1 + (int) Math.floorMod(seed, 3L));
+        };
+    walkAll(name + " (built above)", built, false, true, BUILT_TRIALS);
   }
 
   private static void walkAll(

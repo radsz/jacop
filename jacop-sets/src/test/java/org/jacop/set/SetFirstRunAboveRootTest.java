@@ -69,9 +69,10 @@ import org.junit.jupiter.params.provider.MethodSource;
  * takes propagated steps deeper and backtracks below the level of the first run, several times.
  * After every consistency no solution within the decisions may be lost, and a full search at the
  * current level and at the root must find exactly the brute-force solutions within the decisions.
- * Three walks: plain, with some consistency calls cut short by another constraint that fails after
- * a few runs, and with the same constraint object imposed above the root, removed with its level
- * and imposed again lower.
+ * Four walks: plain, with some consistency calls cut short by another constraint that fails after a
+ * few runs, and with the same constraint object imposed above the root, removed with its level and
+ * imposed again lower; a fourth builds the constraint objects above the root, removes that level
+ * and imposes them lower.
  *
  * <pre>
  * mvn -Pmin -Pnocs -pl jacop-sets -am test -Dtest=SetFirstRunAboveRootTest \
@@ -83,6 +84,10 @@ class SetFirstRunAboveRootTest {
 
   /** Random instances per case; each instance is walked {@link #WALKS} times. */
   private static final int TRIALS = Integer.getInteger("set.above.trials", 40);
+
+  /** Random instances per case in the walks that build the constraint objects above the root. */
+  private static final int BUILT_TRIALS =
+      Integer.getInteger("set.above.builtTrials", (TRIALS + 1) / 2);
 
   private static final int WALKS = 4;
 
@@ -142,7 +147,7 @@ class SetFirstRunAboveRootTest {
 
   @SuppressWarnings("unchecked")
   private static Instance grounding(SetImposeGroundingHarness.Case c) {
-    Store store = new Store();
+    Store store = new CaptureStore();
     int n = c.vars().length;
     Var[] x = new Var[n];
     List<Object>[] values = new List[n];
@@ -175,7 +180,7 @@ class SetFirstRunAboveRootTest {
 
   @SuppressWarnings("unchecked")
   private static Instance primitive(SetPrimitiveGroundingHarness.Case c) {
-    Store store = new Store();
+    Store store = new CaptureStore();
     int n = c.specs().length;
     Var[] x = new Var[n];
     List<Object>[] values = new List[n];
@@ -266,6 +271,89 @@ class SetFirstRunAboveRootTest {
         in.description() + " (same object)");
   }
 
+  /**
+   * The instance whose post builds its constraint objects (constructors, and decompose() of the
+   * decompositions) at level k above the root, after decisions on a variable outside the scope, and
+   * imposes those objects at every post on a lower level once level k is gone; null when the post
+   * imposes a constraint without the store. The variables of the scope keep their root domains at
+   * level k, so a constructor that reads them builds the constraint of the root.
+   */
+  private static Instance builtAbove(Instance in, int k) {
+    if (!(in.store() instanceof CaptureStore store) || store.numberConstraints() != 0) {
+      return null;
+    }
+    IntVar pad = new IntVar(store, "pad", 0, k);
+    int constraints = store.numberConstraints();
+    List<Constraint> posted = new ArrayList<>();
+    for (int l = 1; l <= k; l++) {
+      store.setLevel(l);
+      pad.domain.in(l, pad, 0, k - l);
+    }
+    store.captured = posted;
+    try {
+      in.post().run();
+    } catch (FailException e) {
+      return null;
+    } catch (IllegalStateException e) {
+      if (String.valueOf(e.getMessage()).contains("level 0")) {
+        return null;
+      }
+      throw e;
+    } finally {
+      store.captured = null;
+      for (int l = k; l > 0; l--) {
+        store.removeLevel(l);
+        store.setLevel(l - 1);
+      }
+    }
+    // a constraint imposed without the store went with level k
+    if (posted.isEmpty() || store.numberConstraints() != constraints) {
+      return null;
+    }
+    return new Instance(
+        store,
+        in.x(),
+        in.values(),
+        in.relation(),
+        () -> posted.forEach(store::impose),
+        in.description() + " (built at level " + k + ")");
+  }
+
+  /**
+   * A store that, while capturing, records the constraints posted through it instead of imposing
+   * them (decompositions decompose and post their constraints, which are recorded).
+   */
+  private static final class CaptureStore extends Store {
+    private List<Constraint> captured;
+
+    @Override
+    public void impose(Constraint c) {
+      if (captured != null) {
+        captured.add(c);
+      } else {
+        super.impose(c);
+      }
+    }
+
+    @Override
+    public void impose(Constraint c, int queueIndex) {
+      if (captured != null) {
+        captured.add(c);
+      } else {
+        super.impose(c, queueIndex);
+      }
+    }
+
+    @Override
+    public void imposeWithConsistency(Constraint c) {
+      if (captured != null) {
+        captured.add(c);
+      } else {
+        super.imposeWithConsistency(c);
+      }
+    }
+  }
+
   @ParameterizedTest(name = "{0}")
   @MethodSource("cases")
   void firstRunAboveTheRootIsUndoneByTheBacktrack(String name, Function<Long, Instance> make) {
@@ -293,11 +381,34 @@ class SetFirstRunAboveRootTest {
         true);
   }
 
+  /**
+   * The constraint objects are built above the root (the constructors and decompositions run at a
+   * level that is then removed), and imposed lower, at the root or above it, several times.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cases")
+  void builtAboveImposedLower(String name, Function<Long, Instance> make) {
+    walkAll(
+        name + " (built above)",
+        seed -> {
+          Instance in = make.apply(seed);
+          return in == null ? null : builtAbove(in, 1 + (int) Math.floorMod(seed, 3L));
+        },
+        false,
+        true,
+        BUILT_TRIALS);
+  }
+
   private static void walkAll(
       String name, Function<Long, Instance> make, boolean trip, boolean again) {
+    walkAll(name, make, trip, again, TRIALS);
+  }
+
+  private static void walkAll(
+      String name, Function<Long, Instance> make, boolean trip, boolean again, int trials) {
     Random random = new Random(name.hashCode());
     int walked = 0;
-    for (int trial = 0; trial < TRIALS; trial++) {
+    for (int trial = 0; trial < trials; trial++) {
       long seed = random.nextLong();
       Instance probe;
       try {

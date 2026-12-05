@@ -38,6 +38,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.stream.Stream;
 import org.jacop.constraints.Constraint;
 import org.jacop.core.FailException;
@@ -65,10 +66,11 @@ import org.junit.jupiter.params.provider.MethodSource;
  * deeper and backtracks below the level of the first run, several times. After every consistency
  * every alive witness must still meet every domain (within the precision), a failure must have no
  * alive witness, and a descent into an alive witness box (widened by the precision) must not fail.
- * There is no exact comparison: a float constraint may keep points that are no solution. Three
+ * There is no exact comparison: a float constraint may keep points that are no solution. Four
  * walks: plain, with some consistency calls cut short by another constraint that fails after a few
  * runs, and with the same constraint object imposed above the root, removed with its level and
- * imposed again lower.
+ * imposed again lower; a fourth builds the constraint objects above the root, removes that level
+ * and imposes them lower.
  *
  * <pre>
  * mvn -Pmin -Pnocs -pl jacop-floats -am test -Dtest=FloatFirstRunAboveRootTest \
@@ -80,6 +82,10 @@ class FloatFirstRunAboveRootTest {
 
   /** Random instances per case; each instance is walked {@link #WALKS} times. */
   private static final int TRIALS = Integer.getInteger("float.above.trials", 16);
+
+  /** Random instances per case in the walks that build the constraint objects above the root. */
+  private static final int BUILT_TRIALS =
+      Integer.getInteger("float.above.builtTrials", (TRIALS + 1) / 2);
 
   private static final int WALKS = 4;
 
@@ -112,7 +118,12 @@ class FloatFirstRunAboveRootTest {
 
   /** One instance: a store whose constraints are not imposed yet, and its witnesses. */
   private record Instance(
-      Store store, Var[] x, List<Box> witnesses, Runnable post, String description) {}
+      Store store,
+      Var[] x,
+      List<Box> witnesses,
+      Runnable post,
+      String description,
+      IntFunction<Instance> above) {}
 
   static Stream<Arguments> cases() {
     List<Arguments> cases = new ArrayList<>();
@@ -129,7 +140,7 @@ class FloatFirstRunAboveRootTest {
         .forEach(
             a -> {
               FloatPropagationFuzzTest.Case c = (FloatPropagationFuzzTest.Case) a.get()[1];
-              Function<Long, Instance> make = seed -> sampled(c, seed);
+              Function<Long, Instance> make = seed -> sampled(c, seed, 0);
               cases.add(Arguments.of("sampled " + a.get()[0], make));
             });
     return cases.stream()
@@ -142,7 +153,7 @@ class FloatFirstRunAboveRootTest {
 
   /** A case of the grid harness: its grid solutions are the witnesses, as points. */
   private static Instance grid(FloatImposeGroundingHarness.Case c) {
-    Store store = new Store();
+    Store store = new CaptureStore();
     FloatImposeGroundingHarness.Spec[] specs = c.vars();
     int n = specs.length;
     Var[] x = new Var[n];
@@ -189,12 +200,20 @@ class FloatFirstRunAboveRootTest {
         break;
       }
     }
-    return new Instance(
-        store, x, spread(witnesses), () -> store.impose(c.build().apply(x)), c.description());
+    Instance[] self = new Instance[1];
+    self[0] =
+        new Instance(
+            store,
+            x,
+            spread(witnesses),
+            () -> store.impose(c.build().apply(x)),
+            c.description(),
+            k -> builtAbove(self[0], k));
+    return self[0];
   }
 
   /** A case of the propagation fuzz test, with the witnesses it samples in its box. */
-  private static Instance sampled(FloatPropagationFuzzTest.Case c, long seed) {
+  private static Instance sampled(FloatPropagationFuzzTest.Case c, long seed, int k) {
     Random random = new Random(seed);
     FloatPropagationFuzzTest.Trial t =
         new FloatPropagationFuzzTest.Trial(c, FloatPropagationFuzzTest.Wrap.PLAIN);
@@ -208,10 +227,15 @@ class FloatFirstRunAboveRootTest {
       return null;
     }
     Constraint[] constraints;
+    IntVar pad = k > 0 ? raise(t.store, k) : null;
     try {
       constraints = FloatPropagationFuzzTest.wrapped(t);
     } catch (IllegalArgumentException e) {
       return null;
+    } finally {
+      if (pad != null) {
+        lower(t.store, k);
+      }
     }
     List<Box> witnesses = new ArrayList<>();
     for (FloatPropagationFuzzTest.Witness w : t.witnesses) {
@@ -223,11 +247,12 @@ class FloatFirstRunAboveRootTest {
         t.vars,
         spread(witnesses),
         () -> {
-          for (Constraint k : constraints) {
-            store.impose(k);
+          for (Constraint built : constraints) {
+            store.impose(built);
           }
         },
-        Arrays.toString(constraints));
+        Arrays.toString(constraints) + (k > 0 ? " (built at level " + k + ")" : ""),
+        k > 0 ? null : level -> sampled(c, seed, level));
   }
 
   private static List<Box> spread(List<Box> all) {
@@ -275,7 +300,95 @@ class FloatFirstRunAboveRootTest {
     }
     Constraint c = imposed.get(0);
     return new Instance(
-        store, in.x(), in.witnesses(), () -> store.impose(c), in.description() + " (same object)");
+        store,
+        in.x(),
+        in.witnesses(),
+        () -> store.impose(c),
+        in.description() + " (same object)",
+        null);
+  }
+
+  /**
+   * Raises the store to level k with decisions on a new variable outside every scope: the variables
+   * of the instance keep their root domains, so a constructor that reads them builds the constraint
+   * of the root.
+   */
+  private static IntVar raise(Store store, int k) {
+    IntVar pad = new IntVar(store, "pad" + store.size(), 0, k);
+    for (int l = 1; l <= k; l++) {
+      store.setLevel(l);
+      pad.domain.in(l, pad, 0, k - l);
+    }
+    return pad;
+  }
+
+  private static void lower(Store store, int k) {
+    for (int l = k; l > 0; l--) {
+      store.removeLevel(l);
+      store.setLevel(l - 1);
+    }
+  }
+
+  /**
+   * The instance whose post builds its constraint objects at level k above the root (see {@link
+   * #raise}) and imposes those objects at every post on a lower level once level k is gone; null
+   * when the post imposes a constraint without the store.
+   */
+  private static Instance builtAbove(Instance in, int k) {
+    if (!(in.store() instanceof CaptureStore store) || store.numberConstraints() != 0) {
+      return null;
+    }
+    raise(store, k);
+    int constraints = store.numberConstraints();
+    List<Constraint> posted = new ArrayList<>();
+    store.captured = posted;
+    try {
+      in.post().run();
+    } catch (FailException e) {
+      return null;
+    } catch (IllegalStateException e) {
+      if (String.valueOf(e.getMessage()).contains("level 0")) {
+        return null;
+      }
+      throw e;
+    } finally {
+      store.captured = null;
+      lower(store, k);
+    }
+    // a constraint imposed without the store went with level k
+    if (posted.isEmpty() || store.numberConstraints() != constraints) {
+      return null;
+    }
+    return new Instance(
+        store,
+        in.x(),
+        in.witnesses(),
+        () -> posted.forEach(store::impose),
+        in.description() + " (built at level " + k + ")",
+        null);
+  }
+
+  /** A store that, while capturing, records the constraints posted through it, not imposed. */
+  private static final class CaptureStore extends Store {
+    private List<Constraint> captured;
+
+    @Override
+    public void impose(Constraint c) {
+      if (captured != null) {
+        captured.add(c);
+      } else {
+        super.impose(c);
+      }
+    }
+
+    @Override
+    public void impose(Constraint c, int queueIndex) {
+      if (captured != null) {
+        captured.add(c);
+      } else {
+        super.impose(c, queueIndex);
+      }
+    }
   }
 
   @ParameterizedTest(name = "{0}")
@@ -309,11 +422,36 @@ class FloatFirstRunAboveRootTest {
         true);
   }
 
+  /**
+   * The constraint objects are built above the root (the constructors run at a level that is then
+   * removed), and imposed lower, at the root or above it, several times.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cases")
+  void builtAboveImposedLower(String name, Function<Long, Instance> make) {
+    walkAll(
+        name + " (built above)",
+        seed -> {
+          Instance in = make.apply(seed);
+          return in == null || in.above() == null
+              ? null
+              : in.above().apply(1 + (int) Math.floorMod(seed, 3L));
+        },
+        false,
+        true,
+        BUILT_TRIALS);
+  }
+
   private static void walkAll(
       String name, Function<Long, Instance> make, boolean trip, boolean again) {
+    walkAll(name, make, trip, again, TRIALS);
+  }
+
+  private static void walkAll(
+      String name, Function<Long, Instance> make, boolean trip, boolean again, int trials) {
     Random random = new Random(name.hashCode());
     int walked = 0;
-    for (int trial = 0; trial < TRIALS; trial++) {
+    for (int trial = 0; trial < trials; trial++) {
       long seed = random.nextLong();
       Instance probe;
       try {
