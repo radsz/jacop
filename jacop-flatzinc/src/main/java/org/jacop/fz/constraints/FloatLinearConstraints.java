@@ -154,6 +154,22 @@ class FloatLinearConstraints implements ParserTreeConstants {
   }
 
   private void floatLinRelationNonReified(int operation, double[] p1, FloatVar[] p2, double p3) {
+    if (hasInexactConstant(p2)) {
+      // a literal among the variables that is not its decimal (0.98): LinearFloat of decimal
+      // constants moves it into the sum at its decimal, the dedicated constraints keep its double
+      String rel =
+          switch (operation) {
+            case Support.EQ -> "==";
+            case Support.NE -> "!=";
+            case Support.LT -> "<";
+            case Support.LE -> "<=";
+            default ->
+                throw new IllegalArgumentException(
+                    "%% ERROR: Constraint floating-point operation not supported.");
+          };
+      support.pose(new LinearFloat(p2, p1, rel, p3, true));
+      return;
+    }
     switch (operation) {
       case Support.EQ:
         poseFloatLinEq(p1, p2, p3);
@@ -171,6 +187,15 @@ class FloatLinearConstraints implements ParserTreeConstants {
         throw new IllegalArgumentException(
             "%% ERROR: Constraint floating-point operation not supported.");
     }
+  }
+
+  private static boolean hasInexactConstant(FloatVar[] p2) {
+    for (FloatVar v : p2) {
+      if (v.min() == v.max() && !Support.isExactDecimal(v.min())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private void poseFloatLinEq(double[] p1, FloatVar[] p2, double p3) {

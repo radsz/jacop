@@ -13752,4 +13752,30 @@ class FlatzincFrontEndTest {
       assertEquals(Integer.parseInt(c[2]), allSolutions(model), model);
     }
   }
+
+  /**
+   * A float_lin row of two variables, one of them a literal that is not its decimal, took the
+   * dedicated constraints at the double of the literal: x - 0.98 = 0.02 was PplusQeqR over the
+   * doubles next to 0.02 and the double 0.98, and 1 - 0.98 misses them, so x = 1 was lost (on
+   * develop through PplusCeqR too). Such a row is now LinearFloat of decimal constants, which moves
+   * the literal into its sum at its decimal.
+   */
+  @Test
+  void aTwoTermFloatRowWithAnInexactLiteralKeepsTheDecimalSolution()
+      throws IOException, ParseException {
+    String[][] cases = {
+      {"float_lin_eq([1.0,-1.0],[x,0.98],0.02)", "1"},
+      {"float_lin_eq([-1.0,1.0],[0.98,x],0.02)", "1"},
+      {"float_lin_eq([1.0,1.0],[x,-0.98],0.02)", "1"},
+      {"float_lin_eq([1.0,-1.0],[x,0.7],0.3)", "1"},
+      {"float_lin_le([-1.0,1.0],[x,1.3],0.3)", "2"},
+      {"float_lin_lt([1.0,-1.0],[x,0.98],0.02)", "1"}
+    };
+    for (String[] c : cases) {
+      String model =
+          "var 0..2: i :: output_var;\nvar float: x;\nconstraint int2float(i,x);\n"
+              + "constraint %s;\nsolve satisfy;\n".formatted(c[0]);
+      assertEquals(Integer.parseInt(c[1]), allSolutions(model), model);
+    }
+  }
 }
