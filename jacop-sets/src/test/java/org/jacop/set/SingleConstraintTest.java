@@ -1522,4 +1522,32 @@ class SingleConstraintTest {
     assertThat(store.consistency()).isTrue();
     assertThat(s.singleton()).isTrue();
   }
+
+  /**
+   * A constraint removed from a set variable and imposed again was not attached to it again while
+   * another constraint stayed on the variable: the removed one was still in the variable's array,
+   * past the constraints to evaluate, and counted as imposed, so later changes of the set did not
+   * wake it and the empty set was accepted with the total weight 2.
+   */
+  @Test
+  void setConstraintImposedAgainAfterItsRemovalIsWokenByTheSet() {
+    Store store = new Store();
+    SetVar a =
+        new SetVar(store, "a", new BoundSetDomain(new IntervalDomain(), new IntervalDomain(1, 3)));
+    IntVar total = new IntVar(store, "total", 2, 3);
+    total.addDom(6, 6);
+    total.addDom(10, 10);
+    SumWeightedSet sum = new SumWeightedSet(a, new int[] {2, 1}, new int[] {2, 2}, total);
+    store.impose(sum);
+    store.impose(new CardA(a, 0, 1));
+    assertThat(store.consistency()).isTrue();
+    assertThat(total.value()).isEqualTo(2);
+    sum.removeConstraint();
+    store.clearEntailed(sum);
+    sum.impose(store);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    a.domain.in(1, a, new IntervalDomain(), new IntervalDomain());
+    assertThat(store.consistency()).isFalse();
+  }
 }

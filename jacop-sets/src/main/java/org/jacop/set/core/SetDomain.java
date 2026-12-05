@@ -375,12 +375,12 @@ public abstract class SetDomain extends Domain {
 
       boolean alreadyImposed = false;
 
-      if (modelConstraintsToEvaluate[pruningEvent] > 0) {
-        for (int i = pruningEventConstraints.length - 1; i >= 0; i--) {
-          if (pruningEventConstraints[i] == constraint) {
-            alreadyImposed = true;
-            break;
-          }
+      // only the constraints to evaluate are imposed; the ones past them were removed or are
+      // satisfied, and a removed constraint imposed again must be attached again
+      for (int i = modelConstraintsToEvaluate[pruningEvent] - 1; i >= 0; i--) {
+        if (pruningEventConstraints[i] == constraint) {
+          alreadyImposed = true;
+          break;
         }
       }
 
