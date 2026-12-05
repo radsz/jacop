@@ -531,15 +531,21 @@ final class Portfolio {
     synchronized (lock) {
       running = workers.size();
     }
+    // a run killed before it answers (SIGTERM) prints the best solution, as one thread does. The
+    // hook and the threads are made before any thread starts, and the hook is no lambda: the main
+    // thread linked the hook's lambda once the threads had filled a small heap, and ended with an
+    // uncaught OutOfMemoryError or BootstrapMethodError in place of the answer out of memory
+    // (-Xmx12m, a model read just within the heap; 5 runs of 100 on one core)
+    Thread atShutdown = new Thread(new AtShutdown(out, start), "jacop-portfolio-exit");
     for (Worker w : workers) {
       w.ownSearch = split < threads && w != workers.getFirst();
       Thread t = new Thread(() -> w.run(file, model), "jacop-portfolio-" + w.name);
       t.setDaemon(true);
       w.thread = t;
-      t.start();
     }
-    // a run killed before it answers (SIGTERM) prints the best solution, as one thread does
-    Thread atShutdown = new Thread(() -> printAtShutdown(out, start), "jacop-portfolio-exit");
+    for (Worker w : workers) {
+      w.thread.start();
+    }
     boolean hook = options.getStatistics() || printsAtKill;
     if (hook) {
       Runtime.getRuntime().addShutdownHook(atShutdown);
@@ -1428,6 +1434,24 @@ final class Portfolio {
           }
         }
       }
+    }
+  }
+
+  /** What the shutdown hook runs: {@link #printAtShutdown}. */
+  private final class AtShutdown implements Runnable {
+
+    private final PrintStream out;
+
+    private final long start;
+
+    AtShutdown(PrintStream out, long start) {
+      this.out = out;
+      this.start = start;
+    }
+
+    @Override
+    public void run() {
+      printAtShutdown(out, start);
     }
   }
 
