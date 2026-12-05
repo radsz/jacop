@@ -250,6 +250,7 @@ import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
+import org.jacop.core.LazyBitSetDomain;
 import org.jacop.core.SmallDenseDomain;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
@@ -16210,6 +16211,41 @@ class SingleConstraintTest extends TestHelper {
             return new CostNetworkBound(v[2], false, new IntVar[] {v[0], v[1]}, network);
           },
           v -> v[0].domain.in(0, v[0], 1, 1));
+    }
+  }
+
+  // A search constraint removed from a variable and put on it again was not attached: the removed
+  // one stayed in the variable's list past the constraints to evaluate and counted as attached, so
+  // x = 2 was accepted with y = 2 under x != y (at the same level and after a backtrack)
+  @Test
+  void searchConstraintPutAgainAfterItsRemovalIsWokenByTheVariable() {
+    List<Supplier<IntDomain>> domains =
+        List.of(
+            () -> new IntervalDomain(0, 3),
+            () -> new SmallDenseDomain(0, 3),
+            () -> new LazyBitSetDomain(0, 3));
+    for (Supplier<IntDomain> domain : domains) {
+      for (boolean backtrack : new boolean[] {false, true}) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", domain.get());
+        IntVar y = new IntVar(store, "y", 2, 2);
+        XneqY c = new XneqY(x, y);
+        store.setLevel(1);
+        if (backtrack) {
+          x.domain.in(1, x, 1, 3);
+          store.setLevel(2);
+          x.domain.in(2, x, 2, 3);
+          x.putSearchConstraint(c);
+          store.removeLevel(2);
+          store.setLevel(1);
+        } else {
+          x.putSearchConstraint(c);
+          x.removeConstraint(c);
+        }
+        x.putSearchConstraint(c);
+        x.domain.in(1, x, 2, 2);
+        assertThat(store.consistency()).as(x.domain.getClass() + " " + backtrack).isFalse();
+      }
     }
   }
 }

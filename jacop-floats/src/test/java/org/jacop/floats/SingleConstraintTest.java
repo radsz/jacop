@@ -1502,4 +1502,34 @@ class SingleConstraintTest {
     assertThat(store.consistency()).isTrue();
     assertThat(y.max()).isEqualTo(1, offset(1e-9));
   }
+
+  /**
+   * A search constraint removed from a float variable and put on it again was not attached: the
+   * removed one stayed in the variable's list past the constraints to evaluate and counted as
+   * attached, so x = 2 was accepted with y = 1 under x = y.
+   */
+  @Test
+  void searchConstraintPutAgainAfterItsRemovalIsWokenByTheVariable() {
+    for (boolean backtrack : new boolean[] {false, true}) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 0, 4);
+      FloatVar y = new FloatVar(store, "y", 1, 1);
+      PeqQ c = new PeqQ(x, y);
+      store.setLevel(1);
+      if (backtrack) {
+        x.domain.in(1, x, 0, 3);
+        store.setLevel(2);
+        x.domain.in(2, x, 0, 2);
+        x.putSearchConstraint(c);
+        store.removeLevel(2);
+        store.setLevel(1);
+      } else {
+        x.putSearchConstraint(c);
+        x.removeConstraint(c);
+      }
+      x.putSearchConstraint(c);
+      x.domain.in(1, x, 2, 2);
+      assertThat(store.consistency()).as("backtrack " + backtrack).isFalse();
+    }
+  }
 }

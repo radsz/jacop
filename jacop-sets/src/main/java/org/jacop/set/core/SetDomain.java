@@ -435,7 +435,7 @@ public abstract class SetDomain extends Domain {
   @Override
   public void putSearchConstraint(int storeLevel, Var v, Constraint constraint) {
 
-    if (!searchConstraints.contains(constraint)) {
+    if (!isActiveSearchConstraint(constraint)) {
 
       if (stamp < storeLevel) {
         SetDomain result = cloneAndInstallForSearch(storeLevel, v);
@@ -452,8 +452,14 @@ public abstract class SetDomain extends Domain {
 
         if (searchConstraintsCloned) {
           Constraint firstSatisfied = searchConstraints.get(searchConstraintsToEvaluate);
+          // a constraint removed earlier is still in the tail: swap it in, not copy it
+          int removedAt = searchConstraints.lastIndexOf(constraint);
           searchConstraints.set(searchConstraintsToEvaluate, constraint);
-          searchConstraints.add(firstSatisfied);
+          if (removedAt > searchConstraintsToEvaluate) {
+            searchConstraints.set(removedAt, firstSatisfied);
+          } else if (removedAt < searchConstraintsToEvaluate) {
+            searchConstraints.add(firstSatisfied);
+          }
         } else {
           searchConstraints =
               new ArrayList<>(searchConstraints.subList(0, searchConstraintsToEvaluate));

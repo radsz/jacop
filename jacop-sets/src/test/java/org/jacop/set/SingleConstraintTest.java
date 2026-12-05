@@ -1550,4 +1550,36 @@ class SingleConstraintTest {
     a.domain.in(1, a, new IntervalDomain(), new IntervalDomain());
     assertThat(store.consistency()).isFalse();
   }
+
+  /**
+   * A search constraint removed from a set variable and put on it again was not attached: the
+   * removed one stayed in the variable's list past the constraints to evaluate and counted as
+   * attached, so 1 in a was accepted with b = {1} under a disjoint from b.
+   */
+  @Test
+  void searchConstraintPutAgainAfterItsRemovalIsWokenByTheSet() {
+    for (boolean backtrack : new boolean[] {false, true}) {
+      Store store = new Store();
+      SetVar a = new SetVar(store, "a", 1, 3);
+      SetVar b =
+          new SetVar(
+              store, "b", new BoundSetDomain(new IntervalDomain(1, 1), new IntervalDomain(1, 1)));
+      AdisjointB c = new AdisjointB(a, b);
+      store.setLevel(1);
+      if (backtrack) {
+        a.domain.inLubComplement(1, a, 3);
+        store.setLevel(2);
+        a.domain.inLubComplement(2, a, 2);
+        a.putSearchConstraint(c);
+        store.removeLevel(2);
+        store.setLevel(1);
+      } else {
+        a.putSearchConstraint(c);
+        a.removeConstraint(c);
+      }
+      a.putSearchConstraint(c);
+      a.domain.inGlb(1, a, 1);
+      assertThat(store.consistency()).as("backtrack " + backtrack).isFalse();
+    }
+  }
 }
