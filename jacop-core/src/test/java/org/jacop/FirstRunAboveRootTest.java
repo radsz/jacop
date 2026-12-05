@@ -54,6 +54,7 @@ import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.search.free.RestartNoGoods;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -1052,5 +1053,166 @@ class FirstRunAboveRootTest {
       }
       return false;
     }
+  }
+
+  /**
+   * The nogood store as FreeSearch uses it across calls: imposed and propagated at level 1 above a
+   * root that may narrow between calls, nogoods added there after dives (with and without
+   * propagation), then detached, level 1 removed, and reattached in the next call. Every search at
+   * level 1 must find exactly the root tuples that no nogood forbids (no nogood is deleted).
+   */
+  @Test
+  void restartNoGoodsDetachedAndReattachedKeepTheSolutions() {
+    Random random = new Random(89);
+    for (int run = 0; run < 25 * TRIALS; run++) {
+      long seed = random.nextLong();
+      String failure = reattachWalk(new Random(seed));
+      if (failure != null) {
+        fail("seed %d: %s", seed, failure);
+      }
+    }
+  }
+
+  private static String reattachWalk(Random r) {
+    int n = 3 + r.nextInt(3);
+    Store store = new Store();
+    IntVar[] x = new IntVar[n];
+    int[][] d = new int[n][];
+    for (int i = 0; i < n; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 2);
+      d[i] = new int[] {0, 1, 2};
+    }
+    int[] root = new int[n];
+    Arrays.fill(root, 7);
+    List<int[][]> goods = new ArrayList<>();
+    Predicate<int[]> relation =
+        t ->
+            goods.stream()
+                .noneMatch(g -> Arrays.equals(Arrays.stream(g[0]).map(i -> t[i]).toArray(), g[1]));
+    RestartNoGoods nogoods = new RestartNoGoods(store, 1000, 3);
+    StringBuilder trace = new StringBuilder();
+    for (int call = 0; call < 4; call++) {
+      if (r.nextInt(3) == 0) {
+        int i = r.nextInt(n);
+        int v = r.nextInt(3);
+        boolean fix = r.nextBoolean();
+        if (x[i].getSize() > 1 && x[i].domain.contains(v)) {
+          if (fix) {
+            x[i].domain.in(0, x[i], v, v);
+            root[i] &= 1 << v;
+          } else {
+            x[i].domain.inComplement(0, x[i], v);
+            root[i] &= ~(1 << v);
+          }
+          trace.append("root x").append(i).append(fix ? " = " : " != ").append(v).append(';');
+        }
+      }
+      store.setLevel(1);
+      store.impose(nogoods);
+      boolean failed = false;
+      if (call > 0) {
+        trace.append("reattach;");
+        try {
+          nogoods.reattach();
+        } catch (FailException e) {
+          failed = true;
+        }
+      }
+      for (int round = 0; round < 3 && !failed; round++) {
+        if (!store.consistency()) {
+          failed = true;
+          break;
+        }
+        for (int k = r.nextInt(4), level = 2; k > 0; k--, level++) {
+          store.setLevel(level);
+          int i = r.nextInt(n);
+          if (x[i].getSize() > 1) {
+            int v = x[i].dom().getElementAt(r.nextInt(x[i].getSize()));
+            trace
+                .append("level ")
+                .append(level)
+                .append(" x")
+                .append(i)
+                .append(" = ")
+                .append(v)
+                .append(';');
+            try {
+              x[i].domain.in(level, x[i], v, v);
+            } catch (FailException e) {
+              break;
+            }
+          }
+          if (r.nextInt(3) > 0 && !store.consistency()) {
+            break;
+          }
+        }
+        for (int l = store.level; l > 1; l--) {
+          store.removeLevel(l);
+          store.setLevel(l - 1);
+        }
+        for (int g = r.nextInt(3); g > 0 && !failed; g--) {
+          int length = 1 + r.nextInt(3);
+          int[] at = new int[length];
+          int[] values = new int[length];
+          IntVar[] v = new IntVar[length];
+          for (int j = 0; j < length; j++) {
+            at[j] = r.nextInt(n);
+            values[j] = r.nextInt(3);
+            v[j] = x[at[j]];
+          }
+          goods.add(new int[][] {at, values});
+          trace
+              .append("add ")
+              .append(Arrays.toString(at))
+              .append(Arrays.toString(values))
+              .append(';');
+          try {
+            nogoods.add(v, values, length);
+          } catch (FailException e) {
+            failed = true;
+          }
+        }
+      }
+      // the solutions within the root domains of level 0
+      int want = 0;
+      for (int[] t : bruteForce(d, relation)) {
+        boolean inRoot = true;
+        for (int i = 0; i < n && inRoot; i++) {
+          inRoot = (root[i] >> t[i] & 1) != 0;
+        }
+        want += inRoot ? 1 : 0;
+      }
+      int found = failed || !store.consistency() ? 0 : countAll(store, x, 0);
+      if (found != want) {
+        return "found " + found + " solutions, want " + want + "; trace: " + trace;
+      }
+      nogoods.detach();
+      store.removeLevel(1);
+      store.setLevel(0);
+      trace.append("detach;");
+    }
+    return null;
+  }
+
+  private static int countAll(Store store, IntVar[] x, int k) {
+    if (k == x.length) {
+      return 1;
+    }
+    int count = 0;
+    for (int v : x[k].dom().toIntArray()) {
+      int level = store.level + 1;
+      store.setLevel(level);
+      try {
+        x[k].domain.in(level, x[k], v, v);
+        if (store.consistency()) {
+          count += countAll(store, x, k + 1);
+        }
+      } catch (FailException e) {
+        // the value fails
+      }
+      store.removeLevel(level);
+      store.setLevel(level - 1);
+    }
+    return count;
   }
 }
