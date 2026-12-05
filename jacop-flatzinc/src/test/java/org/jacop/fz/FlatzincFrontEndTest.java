@@ -13559,4 +13559,57 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  // a constant among the variables of a float_lin row was moved into the right-hand side at its
+  // double, not at the decimal it stands for: 0.6 x + 1.1 = -1.3 lost x = -4 and 1.0 * -0.7 +
+  // 0.05 * 2.5 = -0.575 failed, since 0.7 and 1.1 are not their doubles
+  @Test
+  void aConstantInAFloatRowOfDecimalConstantsIsItsDecimal() throws IOException, ParseException {
+    // weight of x, weight of the constant, the constant
+    String[][] rows = {
+      {"0.6", "1.0", "1.1"},
+      {"0.3", "-0.3", "-0.7"},
+      {"1.0", "0.05", "2.5"},
+      {"-0.1", "0.7", "0.3"},
+      {"1.1", "1.0", "-0.7"}
+    };
+    String[] relations = {"eq", "le", "lt", "ne"};
+    for (String[] row : rows) {
+      BigDecimal w = new BigDecimal(row[0]);
+      BigDecimal v = new BigDecimal(row[1]).multiply(new BigDecimal(row[2]));
+      for (int at = -4; at <= 3; at += 7) {
+        BigDecimal rhs = w.multiply(BigDecimal.valueOf(at)).add(v);
+        String args = "[%s,%s],[x,%s],%s".formatted(row[0], row[1], row[2], rhs.toPlainString());
+        for (String rel : relations) {
+          int expected = 0;
+          for (int a = -4; a <= 3; a++) {
+            int cmp = w.multiply(BigDecimal.valueOf(a)).add(v).compareTo(rhs);
+            boolean holds =
+                switch (rel) {
+                  case "eq" -> cmp == 0;
+                  case "le" -> cmp <= 0;
+                  case "lt" -> cmp < 0;
+                  default -> cmp != 0;
+                };
+            expected += holds ? 1 : 0;
+          }
+          String model =
+              """
+              var -4..3: a :: output_var;
+              var float: x;
+              constraint int2float(a,x);
+              constraint float_lin_%s(%s);
+              solve satisfy;
+              """
+                  .formatted(rel, args);
+          assertEquals(expected, allSolutions(model), model);
+        }
+      }
+    }
+    assertEquals(
+        1,
+        allSolutions(
+            "var 0..1: a :: output_var;\nconstraint int_eq(a,1);\n"
+                + "constraint float_lin_eq([1.0,0.05],[-0.7,2.5],-0.575);\nsolve satisfy;\n"));
+  }
 }

@@ -459,11 +459,13 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     for (int i = 0; i < list.length; i++) {
       // a weight that is zero only in doubles stays: its decimal is not
       if (weights[i] != 0 || decimals != null && decimals[i].signum() != 0) {
-        if (list[i].min() == list[i].max() && foldsExactly(list[i].value(), weights[i])) {
+        if (decimals != null && list[i].min() == list[i].max() && Double.isFinite(list[i].min())) {
+          // a constant of a row of decimal constants is the decimal it stands for, like the
+          // weights (a literal 0.7 among the variables of a FlatZinc row): it moves into the
+          // decimal sum, and the sum is its double once all constants are in
+          decimalSum = decimalSum.subtract(decimals[i].multiply(decimalOf(list[i].value())));
+        } else if (list[i].min() == list[i].max() && foldsExactly(list[i].value(), weights[i])) {
           this.sum -= list[i].value() * weights[i];
-          if (decimals != null) {
-            decimalSum = decimalSum.subtract(decimals[i].multiply(exactValue(list[i].value())));
-          }
         } else if (parameters.get(list[i]) != null) {
           Double coeff = parameters.get(list[i]);
           Double sumOfCoeff = coeff + weights[i];
@@ -478,6 +480,9 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
           }
         }
       }
+    }
+    if (decimals != null) {
+      this.sum = decimalSum.doubleValue();
     }
     return parameters;
   }
