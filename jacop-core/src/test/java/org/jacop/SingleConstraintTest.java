@@ -270,6 +270,7 @@ import org.jacop.search.SimpleSelect;
 import org.jacop.search.SimpleSolutionListener;
 import org.jacop.search.SmallestDomain;
 import org.jacop.search.SplitSelect;
+import org.jacop.search.free.RestartNoGoods;
 import org.jacop.search.ls.LocalSearch;
 import org.jacop.search.restart.ConstantCalculator;
 import org.jacop.search.restart.RestartHook;
@@ -15812,5 +15813,31 @@ class SingleConstraintTest extends TestHelper {
     int expected = bruteForce(x, t -> t[0] + t[1] - t[2] + 2 == 0).size();
     assertThat(expected).isEqualTo(10);
     assertThat(countSolutions(store, x, new Random(1))).isEqualTo(expected);
+  }
+
+  @Test
+  void restartNogoodsKeepTheFixedVariablesOfAFailedFirstRun() {
+    // x and z fixed at level 1, y at level 2: the first propagation (at level 2) failed on y and
+    // dropped the entries of x and z, so back at level 1 the nogood x = 1 and z = 0 held unseen
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar z = new IntVar(store, "z", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar w = new IntVar(store, "w", 0, 1);
+    RestartNoGoods nogoods = new RestartNoGoods(store, 10, 3);
+    store.impose(nogoods);
+    nogoods.add(new IntVar[] {x, z}, new int[] {1, 0}, 2);
+    nogoods.add(new IntVar[] {y, w}, new int[] {1, 1}, 2);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    x.domain.in(1, x, 1, 1);
+    z.domain.in(1, z, 0, 0);
+    w.domain.in(1, w, 1, 1);
+    store.setLevel(2);
+    y.domain.in(2, y, 1, 1);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(2);
+    store.setLevel(1);
+    assertThat(store.consistency()).isFalse();
   }
 }
