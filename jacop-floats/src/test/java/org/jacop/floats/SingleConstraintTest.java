@@ -1476,4 +1476,30 @@ class SingleConstraintTest {
     assertThat(y.min()).isEqualTo(1, offset(1e-9));
     assertThat(y.max()).isEqualTo(1, offset(1e-9));
   }
+
+  /**
+   * A constraint removed from a float variable and imposed again was not attached to it again while
+   * another constraint stayed on the variable: the removed one was still in the variable's array,
+   * past the constraints to evaluate, and counted as imposed, so later changes of the variable did
+   * not wake it: x = 1 left y at 0..4.
+   */
+  @Test
+  void floatConstraintImposedAgainAfterItsRemovalIsWokenByTheVariable() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 4);
+    FloatVar y = new FloatVar(store, "y", 0, 4);
+    FloatVar z = new FloatVar(store, "z", 0, 4);
+    PeqQ equal = new PeqQ(x, y);
+    store.impose(equal);
+    store.impose(new PeqQ(x, z));
+    assertThat(store.consistency()).isTrue();
+    equal.removeConstraint();
+    store.clearEntailed(equal);
+    equal.impose(store);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    x.domain.in(1, x, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.max()).isEqualTo(1, offset(1e-9));
+  }
 }
