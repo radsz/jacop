@@ -755,6 +755,13 @@ public final class CostNetworkBound extends Constraint
   }
 
   @Override
+  public void impose(Store store) {
+    // imposed again after a removal: the variables fixed while it was detached were not told
+    evaluatedAll = false;
+    super.impose(store);
+  }
+
+  @Override
   public void consistency(Store store) {
     if (r == null) {
       reparametrise();

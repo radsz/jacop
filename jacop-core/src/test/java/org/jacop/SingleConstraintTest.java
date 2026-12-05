@@ -16193,4 +16193,23 @@ class SingleConstraintTest extends TestHelper {
           });
     }
   }
+
+  // CostNetworkBound evaluated every contribution only at its first consistency call and then only
+  // the variables it was told about, so the same object imposed again after a removal at the root
+  // kept the cost of x0 = 1, fixed while it was detached, at its value before
+  @Test
+  void costNetworkBoundImposedAgainEvaluatesAllContributions() {
+    for (int level = 0; level < 2; level++) {
+      assertReimposedAsFresh(
+          level,
+          new int[][] {{0, 1}, {0, 1}, {0, 20}},
+          v -> {
+            CostNetwork network = new CostNetwork(new int[][] {{0, 1}, {0, 1}});
+            network.addUnary(0, 1, 5);
+            network.addUnary(1, 1, 3);
+            return new CostNetworkBound(v[2], false, new IntVar[] {v[0], v[1]}, network);
+          },
+          v -> v[0].domain.in(0, v[0], 1, 1));
+    }
+  }
 }
