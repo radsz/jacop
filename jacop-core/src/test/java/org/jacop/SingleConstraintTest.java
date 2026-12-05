@@ -15803,4 +15803,14 @@ class SingleConstraintTest extends TestHelper {
     }
     return x;
   }
+
+  @Test
+  void arithmeticPrimitiveDecompositionKeepsTheConstantTermOfAnEquation() {
+    // the rows took the constant term for the weight of a variable without a store (an exception)
+    Store store = new Store();
+    IntVar[] x = arithmeticWithConstantModel(store, true);
+    int expected = bruteForce(x, t -> t[0] + t[1] - t[2] + 2 == 0).size();
+    assertThat(expected).isEqualTo(10);
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(expected);
+  }
 }

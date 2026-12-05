@@ -193,14 +193,15 @@ public class Arithmetic extends DecomposedConstraint<Constraint> {
     List<IntVar> variables = new ArrayList<>();
     List<Integer> weights = new ArrayList<>();
 
-    for (int i = 0; i < eqn.length; i++) {
+    // position 0 holds the constant term, not a variable
+    for (int i = 1; i < eqn.length; i++) {
       if (eqn[i] != 0) {
         variables.add(vars.get(i));
         weights.add(eqn[i]);
       }
     }
 
-    return new LinearInt(variables, weights, "==", 0);
+    return new LinearInt(variables, weights, "==", -eqn[0]);
   }
 
   /**
