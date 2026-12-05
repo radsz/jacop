@@ -42,7 +42,9 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
+import org.jacop.constraints.Constraint;
 import org.jacop.core.FailException;
+import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
@@ -80,6 +82,9 @@ class FirstRunAboveRootTest {
   private static final int TRIALS = Integer.getInteger("above.trials", 24);
 
   private static final int WALKS = 4;
+
+  /** Random instances per case in the walks whose propagation another constraint cuts short. */
+  private static final int TRIP_TRIALS = Integer.getInteger("above.tripTrials", TRIALS);
 
   /** Comma-separated parts of case names to run, e.g. {@code -Dabove.cases=Table,GCC}. */
   private static final String FILTER = System.getProperty("above.cases", "");
@@ -157,8 +162,24 @@ class FirstRunAboveRootTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("cases")
   void firstRunAboveTheRootIsUndoneByTheBacktrack(String name, Function<Long, Instance> make) {
+    walkAll(name, make, false, TRIALS);
+  }
+
+  /**
+   * The same walks, but some consistency calls above the root are cut short by another constraint
+   * that fails after a few runs: the changes still queued for the constraint are dropped with the
+   * queue, and the backtrack that follows must leave its incremental state consistent.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cases")
+  void failureMidPropagationIsUndoneByTheBacktrack(String name, Function<Long, Instance> make) {
+    walkAll(name + " (tripped)", make, true, TRIP_TRIALS);
+  }
+
+  private static void walkAll(
+      String name, Function<Long, Instance> make, boolean trip, int trials) {
     Random random = new Random(name.hashCode());
-    for (int trial = 0; trial < TRIALS; trial++) {
+    for (int trial = 0; trial < trials; trial++) {
       long seed = random.nextLong();
       Instance probe;
       try {
@@ -177,7 +198,7 @@ class FirstRunAboveRootTest {
       for (int w = 0; w < WALKS; w++) {
         long walkSeed = random.nextLong();
         Instance instance = w == 0 ? probe : make.apply(seed);
-        Walk walk = new Walk(instance, solutions, all, new Random(walkSeed), name);
+        Walk walk = new Walk(instance, solutions, all, new Random(walkSeed), name, trip);
         String failure = walk.run();
         if (failure != null) {
           fail(
@@ -248,6 +269,48 @@ class FirstRunAboveRootTest {
     return m;
   }
 
+  /**
+   * A constraint over the variables of an instance, run before the others, that fails at its given
+   * run once armed, as another constraint of a model failing in the middle of propagation would.
+   */
+  private static final class Tripwire extends Constraint {
+    private int countdown;
+    private boolean fired;
+
+    Tripwire(IntVar[] x) {
+      numberId = 0;
+      setScope(x);
+    }
+
+    void arm(int runs) {
+      countdown = runs;
+      fired = false;
+    }
+
+    void disarm() {
+      countdown = 0;
+      fired = false;
+    }
+
+    @Override
+    public void consistency(Store store) {
+      if (countdown > 0 && --countdown == 0) {
+        fired = true;
+        throw Store.failException;
+      }
+    }
+
+    @Override
+    public int getDefaultConsistencyPruningEvent() {
+      return IntDomain.ANY;
+    }
+
+    @Override
+    public String toString() {
+      return "Tripwire";
+    }
+  }
+
   /** Thrown to end a walk with a failure. */
   private static final class Found extends RuntimeException {
     private static final long serialVersionUID = 1L;
@@ -279,7 +342,16 @@ class FirstRunAboveRootTest {
     private boolean dirty;
     private int nodes;
 
-    Walk(Instance in, List<int[]> solutions, List<int[]> all, Random r, String name) {
+    // fails a consistency call of the store after a few runs, or null
+    private final Tripwire trip;
+
+    Walk(
+        Instance in,
+        List<int[]> solutions,
+        List<int[]> all,
+        Random r,
+        String name,
+        boolean tripped) {
       this.in = in;
       this.s = in.store();
       this.x = in.x();
@@ -290,6 +362,12 @@ class FirstRunAboveRootTest {
       this.r = r;
       // redundant constraints that do not check a complete assignment by design
       this.redundant = name.contains("DifferenceCycles") || name.contains("EnergyPrecedence");
+      if (tripped) {
+        trip = new Tripwire(x);
+        trip.impose(s, 0);
+      } else {
+        trip = null;
+      }
     }
 
     /** Returns null when the walk passed, or what went wrong. */
@@ -507,7 +585,24 @@ class FirstRunAboveRootTest {
     private boolean consistency(String why) {
       int level = s.level;
       t("consistency at " + level + (why.isEmpty() ? "" : " (" + why + ")"));
+      // above the root another constraint may fail after a few runs of the queue
+      boolean armed = trip != null && level > 0 && r.nextInt(3) == 0;
+      if (armed) {
+        trip.arm(1 + r.nextInt(4));
+      }
       boolean ok = s.consistency();
+      if (armed) {
+        boolean fired = trip.fired;
+        trip.disarm();
+        if (fired) {
+          t("tripped");
+          dirty = false;
+          if (active && firstRunLevel < 0) {
+            firstRunLevel = s.level;
+          }
+          return false;
+        }
+      }
       if (s.level != level) {
         // the store raised the root before the consistency (after Alldistinct and others)
         decided.add(decided.get(decided.size() - 1).clone());
