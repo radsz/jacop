@@ -13778,4 +13778,25 @@ class FlatzincFrontEndTest {
       assertEquals(Integer.parseInt(c[1]), allSolutions(model), model);
     }
   }
+
+  /**
+   * float_div by a literal that is not its decimal divided by its double: with y = -2 + 0.074 =
+   * -1.926 widened to hold the decimal, y / 0.009 lay below -214 and the declared bound -214.0 lost
+   * i = -2. The literal is now the interval of the doubles next to it, as in float_times.
+   */
+  @Test
+  void floatDivisionByAnInexactDecimalKeepsTheDecimalSolution() throws IOException, ParseException {
+    String model =
+        """
+        var -2..-1: i :: output_var;
+        var float: x;
+        var float: y;
+        var -214.0..0.0: z;
+        constraint int2float(i,x);
+        constraint float_plus(x,0.074,y);
+        constraint float_div(y,0.009,z);
+        solve satisfy;
+        """;
+    assertEquals(2, allSolutions(model), model);
+  }
 }

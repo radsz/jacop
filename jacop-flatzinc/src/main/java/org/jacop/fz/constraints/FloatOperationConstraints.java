@@ -379,11 +379,17 @@ class FloatOperationConstraints implements ParserTreeConstants {
     ASTScalarFlatExpr p2 = (ASTScalarFlatExpr) node.jjtGetChild(1);
     ASTScalarFlatExpr p3 = (ASTScalarFlatExpr) node.jjtGetChild(2);
 
-    support.pose(
-        new PdivQeqR(
-            support.getFloatVariable(p1),
-            support.getFloatVariable(p2),
-            support.getFloatVariable(p3)));
+    support.pose(new PdivQeqR(divArgument(p1), divArgument(p2), support.getFloatVariable(p3)));
+  }
+
+  // a literal that is not its decimal (0.009) is the interval of the doubles next to it, which
+  // holds the decimal, as for float_times: the double alone loses the solutions of the decimal
+  // relation, x / 0.009 = -214 with x = -1.926
+  private FloatVar divArgument(ASTScalarFlatExpr p) {
+    if (p.getType() == 5 && !Support.isExactDecimal(support.getFloat(p))) {
+      return support.decimalConstant(support.getFloat(p));
+    }
+    return support.getFloatVariable(p);
   }
 
   void gen_float_round(SimpleNode node) {
