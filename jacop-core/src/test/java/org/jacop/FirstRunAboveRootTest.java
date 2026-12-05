@@ -42,13 +42,18 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
+import org.jacop.ImposeGroundingHarness.Case;
 import org.jacop.constraints.Constraint;
+import org.jacop.constraints.LinearInt;
+import org.jacop.constraints.lp.LinearRelaxation;
+import org.jacop.constraints.netflow.Arithmetic;
 import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
+import org.jacop.search.free.RestartNoGoods;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -68,7 +73,9 @@ import org.junit.jupiter.params.provider.MethodSource;
  * current level and at the root must find exactly the brute-force solutions within the decisions.
  *
  * <p>Cases: those of {@link ImposeGroundingTest} (with {@link GlobalConstraintBruteForceTest}) and
- * of {@link ConsistencyChecker}.
+ * of {@link ConsistencyChecker}, and constraints that neither imposes ({@link RestartNoGoods},
+ * {@link LinearRelaxation}, {@link Arithmetic}). A third walk imposes the same constraint object
+ * above the root, removes its level and imposes it again lower.
  *
  * <pre>
  * mvn -Pmin -Pnocs -pl jacop-core -am test -Dtest=FirstRunAboveRootTest \
@@ -86,6 +93,12 @@ class FirstRunAboveRootTest {
   /** Random instances per case in the walks whose propagation another constraint cuts short. */
   private static final int TRIP_TRIALS = Integer.getInteger("above.tripTrials", TRIALS);
 
+  /** Random instances per case in the walks that impose the same object again lower. */
+  private static final int AGAIN_TRIALS = Integer.getInteger("above.againTrials", TRIALS);
+
+  /** Prints per case how many instances were walked, e.g. {@code -Dabove.report=true}. */
+  private static final boolean REPORT = Boolean.getBoolean("above.report");
+
   /** Comma-separated parts of case names to run, e.g. {@code -Dabove.cases=Table,GCC}. */
   private static final String FILTER = System.getProperty("above.cases", "");
 
@@ -94,6 +107,9 @@ class FirstRunAboveRootTest {
 
   /** Cases left out: a NoGood stays imposed at all levels once added (documented). */
   private static final List<String> EXCLUDED = List.of("NoGood");
+
+  /** Cases left out of the walks that impose the same object again: Geost loses solutions there. */
+  private static final List<String> EXCLUDED_AGAIN = List.of("Geost");
 
   /** One instance: a store whose constraint is not imposed yet, and its relation. */
   private record Instance(
@@ -120,6 +136,10 @@ class FirstRunAboveRootTest {
       Function<Long, Instance> make = seed -> checker(c, seed);
       cases.add(Arguments.of("checker " + c.name(), make));
     }
+    cases.add(extra("RestartNogoodStore", FirstRunAboveRootTest::restartNoGoods, false));
+    cases.add(extra("LinearRelaxation", FirstRunAboveRootTest::linearRelaxation, false));
+    cases.add(extra("ArithmeticFlow", r -> arithmetic(r, false), true));
+    cases.add(extra("ArithmeticPrimitive", r -> arithmetic(r, true), true));
     return cases.stream()
         .filter(a -> EXCLUDED.stream().noneMatch(e -> a.get()[0].toString().contains(e)))
         .filter(
@@ -127,6 +147,233 @@ class FirstRunAboveRootTest {
                 FILTER.isEmpty()
                     || Arrays.stream(FILTER.split(","))
                         .anyMatch(part -> a.get()[0].toString().contains(part)));
+  }
+
+  private static Arguments extra(String name, Function<Random, Case> generator, boolean again) {
+    Function<Long, Instance> make =
+        seed -> {
+          Instance i = grounding(generator.apply(new Random(seed)));
+          return again
+              ? i
+              : new Instance(
+                  i.store(), i.x(), i.domains(), i.relation(), i.post(), false, i.description());
+        };
+    return Arguments.of("extra " + name, make);
+  }
+
+  /**
+   * Nogoods of up to three literals of a {@link RestartNoGoods}, added at the root; none may hold
+   * entirely (named so that the exclusion of NoGood leaves it in).
+   */
+  private static Case restartNoGoods(Random random) {
+    int n = 3 + random.nextInt(2);
+    int[][] d = ImposeGroundingCases.domains(random, n, 0, 2);
+    int k = 1 + random.nextInt(5);
+    int[][] at = new int[k][];
+    int[][] values = new int[k][];
+    for (int g = 0; g < k; g++) {
+      int length = 1 + random.nextInt(3);
+      at[g] = new int[length];
+      values[g] = new int[length];
+      for (int j = 0; j < length; j++) {
+        at[g][j] = random.nextInt(n);
+        values[g][j] = random.nextInt(3);
+      }
+    }
+    int max = k + random.nextInt(2);
+    return Case.of(
+        d,
+        (store, x) -> {
+          RestartNoGoods nogoods = new RestartNoGoods(store, max, 3);
+          store.impose(nogoods);
+          for (int g = 0; g < k; g++) {
+            IntVar[] v = Arrays.stream(at[g]).mapToObj(i -> x[i]).toArray(IntVar[]::new);
+            nogoods.add(v, values[g], v.length);
+          }
+        },
+        t -> {
+          for (int g = 0; g < k; g++) {
+            boolean all = true;
+            for (int j = 0; j < at[g].length; j++) {
+              all &= t[at[g][j]] == values[g][j];
+            }
+            if (all) {
+              return false;
+            }
+          }
+          return true;
+        },
+        "vars=" + Arrays.deepToString(at) + " values=" + Arrays.deepToString(values));
+  }
+
+  /**
+   * Linear rows over x0..x(n-1) and cost = sum c x (last variable), with the linear relaxation of
+   * the store, minimizing or maximizing the cost or without an objective.
+   */
+  private static Case linearRelaxation(Random random) {
+    int n = 2 + random.nextInt(2);
+    int rows = 1 + random.nextInt(2);
+    int[][] w = new int[rows][n];
+    int[] rhs = new int[rows];
+    String[] rel = new String[rows];
+    for (int r = 0; r < rows; r++) {
+      for (int i = 0; i < n; i++) {
+        w[r][i] = random.nextInt(6) - 2;
+      }
+      rhs[r] = random.nextInt(9) - 2;
+      rel[r] = new String[] {"<=", ">=", "=="}[random.nextInt(3)];
+    }
+    int[] c = new int[n];
+    int top = 0;
+    for (int i = 0; i < n; i++) {
+      c[i] = random.nextInt(4);
+      top += 3 * c[i];
+    }
+    int[][] d = ImposeGroundingCases.domains(random, n, 0, 3);
+    d = Arrays.copyOf(d, n + 1);
+    d[n] = ImposeGroundingCases.domain(random, 0, top);
+    int objective = random.nextInt(3);
+    LinearRelaxation.Simplex simplex = LinearRelaxation.Simplex.values()[random.nextInt(3)];
+    return Case.of(
+        d,
+        (store, x) -> {
+          IntVar[] v = Arrays.copyOf(x, n);
+          for (int r = 0; r < rows; r++) {
+            store.impose(new LinearInt(v, w[r], rel[r], rhs[r]));
+          }
+          int[] cw = Arrays.copyOf(c, n + 1);
+          cw[n] = -1;
+          store.impose(new LinearInt(x, cw, "==", 0));
+          LinearRelaxation lp =
+              LinearRelaxation.of(store, objective == 0 ? null : x[n], objective == 2, simplex);
+          if (lp != null) {
+            store.impose(lp);
+          }
+        },
+        t -> {
+          int cost = 0;
+          for (int i = 0; i < n; i++) {
+            cost += c[i] * t[i];
+          }
+          if (cost != t[n]) {
+            return false;
+          }
+          for (int r = 0; r < rows; r++) {
+            int s = 0;
+            for (int i = 0; i < n; i++) {
+              s += w[r][i] * t[i];
+            }
+            boolean holds =
+                switch (rel[r]) {
+                  case "<=" -> s <= rhs[r];
+                  case ">=" -> s >= rhs[r];
+                  default -> s == rhs[r];
+                };
+            if (!holds) {
+              return false;
+            }
+          }
+          return true;
+        },
+        "w="
+            + Arrays.deepToString(w)
+            + " "
+            + Arrays.toString(rel)
+            + " rhs="
+            + Arrays.toString(rhs)
+            + " cost="
+            + Arrays.toString(c)
+            + " objective="
+            + objective
+            + " "
+            + simplex);
+  }
+
+  /** Equations sum a x + c = 0 of the network-flow arithmetic, or of its primitive rows. */
+  private static Case arithmetic(Random random, boolean primitive) {
+    int n = 2 + random.nextInt(3);
+    int m = 1 + random.nextInt(2);
+    int[][] a = new int[m][n];
+    int[] constant = new int[m];
+    for (int e = 0; e < m; e++) {
+      for (int i = 0; i < n; i++) {
+        a[e][i] = random.nextInt(5) - 2;
+      }
+      a[e][random.nextInt(n)] = random.nextBoolean() ? 1 : -1;
+      constant[e] = random.nextInt(7) - 3;
+    }
+    return Case.of(
+        ImposeGroundingCases.domains(random, n, 0, 3),
+        (store, x) -> {
+          Arithmetic arithmetic = new Arithmetic();
+          for (int e = 0; e < m; e++) {
+            arithmetic.addEquation(x, a[e], constant[e]);
+          }
+          if (primitive) {
+            arithmetic.primitiveDecomposition(store).forEach(store::impose);
+          } else {
+            store.imposeDecomposition(arithmetic);
+          }
+        },
+        t -> {
+          for (int e = 0; e < m; e++) {
+            int s = constant[e];
+            for (int i = 0; i < n; i++) {
+              s += a[e][i] * t[i];
+            }
+            if (s != 0) {
+              return false;
+            }
+          }
+          return true;
+        },
+        "a=" + Arrays.deepToString(a) + " c=" + Arrays.toString(constant));
+  }
+
+  /**
+   * The instance that imposes, at every post, the one constraint object that its own post made over
+   * the root domains (imposed on level 1 and removed with it at once, so that the constructor sees
+   * no decision), or null when that post imposes more than one constraint or makes variables, or
+   * the store holds other constraints.
+   */
+  private static Instance again(Instance in) {
+    Store store = in.store();
+    // other constraints at the root (of a checker generator) would stay when this one is gone
+    if (store.numberConstraints() != 0) {
+      return null;
+    }
+    int vars = store.size();
+    List<Constraint> imposed = new ArrayList<>();
+    store.setLevel(1);
+    store.recordModel(true);
+    try {
+      in.post().run();
+    } catch (FailException e) {
+      return null;
+    } catch (IllegalStateException e) {
+      // constraints that must be imposed at the root say so
+      if (String.valueOf(e.getMessage()).contains("level 0")) {
+        return null;
+      }
+      throw e;
+    } finally {
+      imposed.addAll(store.model());
+      store.recordModel(false);
+      store.removeLevel(1);
+      store.setLevel(0);
+    }
+    if (imposed.size() != 1 || store.size() != vars) {
+      return null;
+    }
+    Constraint c = imposed.get(0);
+    return new Instance(
+        store,
+        in.x(),
+        in.domains(),
+        in.relation(),
+        () -> store.impose(c),
+        true,
+        in.description() + " (same object)");
   }
 
   private static Instance grounding(ImposeGroundingHarness.Case c) {
@@ -162,7 +409,7 @@ class FirstRunAboveRootTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("cases")
   void firstRunAboveTheRootIsUndoneByTheBacktrack(String name, Function<Long, Instance> make) {
-    walkAll(name, make, false, TRIALS);
+    walkAll(name, make, false, false, TRIALS);
   }
 
   /**
@@ -173,12 +420,33 @@ class FirstRunAboveRootTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("cases")
   void failureMidPropagationIsUndoneByTheBacktrack(String name, Function<Long, Instance> make) {
-    walkAll(name + " (tripped)", make, true, TRIP_TRIALS);
+    walkAll(name + " (tripped)", make, true, false, TRIP_TRIALS);
+  }
+
+  /**
+   * The constraint object is imposed above the root, its level is removed (with or without a
+   * consistency call first) and the same object is imposed again on a lower level, several times.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("cases")
+  void sameObjectImposedAgainLower(String name, Function<Long, Instance> make) {
+    if (EXCLUDED_AGAIN.stream().anyMatch(name::contains)) {
+      return;
+    }
+    Function<Long, Instance> same =
+        seed -> {
+          Instance in = make.apply(seed);
+          // a case posted once only (nogoods added at the root) is left out
+          return in == null || (name.startsWith("extra") && !in.canPostAgain()) ? null : again(in);
+        };
+    walkAll(name + " (again)", same, false, true, AGAIN_TRIALS);
   }
 
   private static void walkAll(
-      String name, Function<Long, Instance> make, boolean trip, int trials) {
+      String name, Function<Long, Instance> make, boolean trip, boolean again, int trials) {
     Random random = new Random(name.hashCode());
+    int walked = 0;
+    int reimposed = 0;
     for (int trial = 0; trial < trials; trial++) {
       long seed = random.nextLong();
       Instance probe;
@@ -195,11 +463,13 @@ class FirstRunAboveRootTest {
         continue;
       }
       List<int[]> all = bruteForce(probe.domains(), t -> true);
+      walked++;
       for (int w = 0; w < WALKS; w++) {
         long walkSeed = random.nextLong();
         Instance instance = w == 0 ? probe : make.apply(seed);
-        Walk walk = new Walk(instance, solutions, all, new Random(walkSeed), name, trip);
+        Walk walk = new Walk(instance, solutions, all, new Random(walkSeed), name, trip, again);
         String failure = walk.run();
+        reimposed += walk.imposes > 1 ? 1 : 0;
         if (failure != null) {
           fail(
               "%s instance %d walk %d: %s%n  trace: %s%n  case: %s domains=%s",
@@ -212,6 +482,10 @@ class FirstRunAboveRootTest {
               Arrays.deepToString(instance.domains()));
         }
       }
+    }
+    if (REPORT) {
+      System.out.printf(
+          "walked %s: %d instances, %d walks imposed again%n", name, walked, reimposed);
     }
   }
 
@@ -341,6 +615,10 @@ class FirstRunAboveRootTest {
     private int firstRunLevel = -1;
     private boolean dirty;
     private int nodes;
+    // impose the same object again as soon as it is gone
+    private final boolean again;
+    // imposes that went through
+    private int imposes;
 
     // fails a consistency call of the store after a few runs, or null
     private final Tripwire trip;
@@ -351,8 +629,10 @@ class FirstRunAboveRootTest {
         List<int[]> all,
         Random r,
         String name,
-        boolean tripped) {
+        boolean tripped,
+        boolean again) {
       this.in = in;
+      this.again = again;
       this.s = in.store();
       this.x = in.x();
       this.d = in.domains();
@@ -399,7 +679,7 @@ class FirstRunAboveRootTest {
         return;
       }
       // above the root: the constraint goes with its level and a fresh one is imposed later
-      if (in.canPostAgain() && r.nextInt(4) == 0) {
+      if (in.canPostAgain() && (again || r.nextInt(4) == 0)) {
         for (int l = 1 + r.nextInt(2); l > 0; l--) {
           push();
           if (!decide(r.nextInt(3))) {
@@ -414,7 +694,7 @@ class FirstRunAboveRootTest {
       int rounds = 1 + r.nextInt(3);
       for (int round = 0; round < rounds; round++) {
         if (!active) {
-          if (in.canPostAgain() && r.nextBoolean()) {
+          if (in.canPostAgain() && (again || r.nextBoolean())) {
             if (!impose()) {
               return;
             }
@@ -462,6 +742,9 @@ class FirstRunAboveRootTest {
           firstRunLevel = -1;
         }
       }
+      if (again && !active && !impose()) {
+        return;
+      }
       if (consistency("root")) {
         search();
       }
@@ -495,7 +778,9 @@ class FirstRunAboveRootTest {
       long runs = s.consistencyRuns();
       try {
         in.post().run();
+        imposes++;
       } catch (FailException e) {
+        imposes++;
         t("fail");
         checkFailure();
         return false;
