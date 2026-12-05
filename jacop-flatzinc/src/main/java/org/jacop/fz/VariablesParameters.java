@@ -171,6 +171,38 @@ public class VariablesParameters implements ParserTreeConstants {
     }
   }
 
+  /**
+   * Widens the declared bounds of a float variable that are not exactly the decimals written, such
+   * as 2.1, to the doubles on the outer side of their decimals: the double 2.1 is above 2.1, so x +
+   * 0.1 = y with x = 2 and y declared in 2.1..3.0 lost its solution in float rows that keep the
+   * solutions of the decimal relation. A bound that is its decimal is kept, and so is a bound next
+   * to one, which stands for a strict bound (see {@link #widenComputedFloatBounds()}). A single
+   * value becomes the doubles next to it, which hold its decimal and print as it.
+   */
+  private void widenDecimalFloatBounds() {
+    if (lowFloatInterval == highFloatInterval) {
+      if (!isShortDecimal(lowFloatInterval) && Math.abs(lowFloatInterval) < MAX_FLOAT) {
+        lowFloatInterval = Math.nextDown(lowFloatInterval);
+        highFloatInterval = Math.nextUp(highFloatInterval);
+      }
+      return;
+    }
+    if (!isShortDecimal(lowFloatInterval)
+        && !isShortDecimal(Math.nextDown(lowFloatInterval))
+        && new BigDecimal(lowFloatInterval) // NOSONAR the exact binary value is intended
+                .compareTo(new BigDecimal(Double.toString(lowFloatInterval)))
+            > 0) {
+      lowFloatInterval = Math.max(MIN_FLOAT, Math.nextDown(lowFloatInterval));
+    }
+    if (!isShortDecimal(highFloatInterval)
+        && !isShortDecimal(Math.nextUp(highFloatInterval))
+        && new BigDecimal(highFloatInterval) // NOSONAR the exact binary value is intended
+                .compareTo(new BigDecimal(Double.toString(highFloatInterval)))
+            < 0) {
+      highFloatInterval = Math.min(MAX_FLOAT, Math.nextUp(highFloatInterval));
+    }
+  }
+
   private static boolean isShortDecimal(double d) {
     BigDecimal exact = new BigDecimal(d); // NOSONAR the exact binary value is intended
     return exact.compareTo(new BigDecimal(Double.toString(d))) == 0;
@@ -405,6 +437,8 @@ public class VariablesParameters implements ParserTreeConstants {
         validateFloatInterval(ident, "float variable");
         if (annotations.contains("is_defined_var") || annotations.contains("var_is_introduced")) {
           widenComputedFloatBounds();
+        } else {
+          widenDecimalFloatBounds();
         }
         varFloat = new FloatVar(store, ident, lowFloatInterval, highFloatInterval);
         initAndRegisterFloatVar(store, ident, varFloat, node, initChild, table, outputVar);
@@ -1004,6 +1038,7 @@ public class VariablesParameters implements ParserTreeConstants {
       boolean outputArray,
       OutputArrayAnnotation outArrayAnn) {
     validateFloatInterval(ident, "array float variable");
+    widenDecimalFloatBounds();
     int size = computeArraySize(node);
     FloatVar[] varArrayFloat;
     if (initChild < node.jjtGetNumChildren()) {

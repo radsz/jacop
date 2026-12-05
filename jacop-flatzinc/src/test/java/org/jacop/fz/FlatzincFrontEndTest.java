@@ -13689,4 +13689,31 @@ class FlatzincFrontEndTest {
     assertTrue(propagations.find(), out[0]);
     assertTrue(Long.parseLong(propagations.group(1)) < 4_000_000, out[0]);
   }
+
+  /**
+   * The declared bounds of a float variable were the doubles of the decimals written: 2.1 is above
+   * the double 2.1, so x + 0.1 = y with x = 2 and y declared in 2.1..3.0 lost x = 2 (and 3 - 0.1 =
+   * y with y in 2.0..2.9 lost x = 3) once the sum keeps the solutions of the decimal relation: y -
+   * x then misses the doubles next to 0.1. The bounds are widened to the doubles on the outer side
+   * of their decimals.
+   */
+  @Test
+  void aDeclaredFloatBoundIsTheDecimalWritten() throws IOException, ParseException {
+    String[][] cases = {
+      {"var 2.1..3.0: y;", "y", "0.1", "2"},
+      {"var 2.0..2.9: y;", "y", "-0.1", "3"},
+      {"array [1..2] of var 2.1..3.0: a;", "a[2]", "0.1", "2"},
+      {"array [1..2] of var 2.0..2.9: a;", "a[1]", "-0.1", "3"}
+    };
+    for (String[] c : cases) {
+      for (String sum :
+          new String[] {"float_plus(x,%s,%s)", "float_lin_eq([1.0,-1.0],[%2$s,x],%1$s)"}) {
+        String model =
+            "var %s..%s: i :: output_var;\nvar float: x;\n%s\nconstraint int2float(i,x);\n"
+                    .formatted(c[3], Integer.parseInt(c[3]) + 1, c[0])
+                + "constraint %s;\nsolve satisfy;\n".formatted(sum.formatted(c[2], c[1]));
+        assertEquals(1, allSolutions(model), model);
+      }
+    }
+  }
 }
