@@ -15985,6 +15985,64 @@ class SingleConstraintTest extends TestHelper {
   }
 
   @Test
+  void hybridTableImposedAgainLowerExpandsForTheDomainsThere() {
+    // y <= x as one tuple with a restriction between columns: imposed at level 1, where x is 0, the
+    // table replaced its tuples by their expansion for x = 0, and imposed again at the root it kept
+    // that expansion and lost the solutions with x > 0 (10 by brute force)
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x", 0, 3), new IntVar(store, "y", 0, 3)};
+    HybridTable table =
+        new HybridTable(
+            x,
+            new Restriction[][] {
+              {Restriction.any(), Restriction.column(Restriction.Relation.LE, 0)}
+            });
+    store.setLevel(1);
+    x[0].domain.in(1, x[0], 0, 0);
+    store.impose(table);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(table);
+    assertThat(store.consistency()).isTrue();
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(10);
+  }
+
+  @Test
+  void hybridTableImposedAgainLowerKeepsTheTuplesThatStayBetweenColumns() {
+    // y <= x - 10, x <= y - 10, (5, 5) and (6, 6): imposed at level 1, where x is 20..21, the first
+    // tuple is expanded and the second stays between columns at position 2; imposed again at the
+    // root, where x has too many values to expand, the third tuple is at position 2 and the table
+    // must not take it for one between columns
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x", 0, 69), new IntVar(store, "y", 0, 69)};
+    HybridTable table =
+        new HybridTable(
+            x,
+            new Restriction[][] {
+              {Restriction.any(), Restriction.column(Restriction.Relation.LE, 0, -10)},
+              {Restriction.column(Restriction.Relation.LE, 1, -10), Restriction.any()},
+              {Restriction.eq(5), Restriction.eq(5)},
+              {Restriction.eq(6), Restriction.eq(6)}
+            });
+    store.setLevel(1);
+    x[0].domain.in(1, x[0], 20, 21);
+    store.impose(table);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(table);
+    assertThat(store.consistency()).isTrue();
+    int expected = 0;
+    for (int a = 0; a < 70; a++) {
+      for (int b = 0; b < 70; b++) {
+        expected += b <= a - 10 || a <= b - 10 || (a == b && (a == 5 || a == 6)) ? 1 : 0;
+      }
+    }
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(expected);
+  }
+
+  @Test
   void constraintImposedAgainGetsItsFirstRunAfterAFailureAbove() {
     // count(2, [x0, x1]) = c, imposed and run at level 1, then imposed again at the root after
     // level
