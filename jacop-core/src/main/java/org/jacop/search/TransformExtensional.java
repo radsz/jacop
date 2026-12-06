@@ -77,6 +77,17 @@ public class TransformExtensional implements InitializeListener {
    */
   public void executedAtInitialize(Store store) {
 
+    transform(store);
+
+    if (initializeChildListeners != null) {
+      for (InitializeListener child : initializeChildListeners) {
+        child.executedAtInitialize(store);
+      }
+    }
+  }
+
+  private void transform(Store store) {
+
     if (variablesTransformationScope.isEmpty()) {
       // no constraint has all its variables in an empty scope
       return;

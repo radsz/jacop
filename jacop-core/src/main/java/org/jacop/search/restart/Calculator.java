@@ -49,7 +49,7 @@ public abstract class Calculator implements ConsistencyListener {
   // whether the current run was stopped by its fail limit
   boolean limitReached;
 
-  ConsistencyListener child;
+  ConsistencyListener[] children;
 
   /** It computes and sets a new fail limit for the restart strategy. */
   public abstract void newLimit();
@@ -79,8 +79,14 @@ public abstract class Calculator implements ConsistencyListener {
    */
   public boolean executeAfterConsistency(boolean consistent) {
 
-    // a node the child refuses (a shaving that failed the store, a credit cut) is not explored
-    boolean childCode = child == null || child.executeAfterConsistency(consistent);
+    // a node the children refuse (a shaving that failed the store, a credit cut) is not explored
+    boolean childCode = true;
+    if (children != null) {
+      childCode = false;
+      for (ConsistencyListener child : children) {
+        childCode |= child.executeAfterConsistency(consistent);
+      }
+    }
 
     if (numberFails > failLimit) {
       // only a node that would otherwise be explored is cut by the limit
@@ -109,7 +115,9 @@ public abstract class Calculator implements ConsistencyListener {
    *
    * @param children the array of consistency listeners to be set as children.
    */
-  public void setChildrenListeners(ConsistencyListener[] children) {}
+  public void setChildrenListeners(ConsistencyListener[] children) {
+    this.children = children;
+  }
 
   /**
    * Sets a single child consistency listener.
@@ -117,7 +125,7 @@ public abstract class Calculator implements ConsistencyListener {
    * @param child the consistency listener to be set as a child.
    */
   public void setChildrenListeners(ConsistencyListener child) {
-    this.child = child;
+    this.children = new ConsistencyListener[] {child};
   }
 
   /**

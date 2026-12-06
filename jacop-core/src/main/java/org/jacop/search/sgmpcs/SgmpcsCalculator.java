@@ -47,6 +47,8 @@ public class SgmpcsCalculator<T extends Var> implements ConsistencyListener {
 
   @Getter @Setter int failLimit;
 
+  private ConsistencyListener[] children;
+
   /**
    * Constructs an SGMPCS calculator with the specified fail limit.
    *
@@ -61,6 +63,14 @@ public class SgmpcsCalculator<T extends Var> implements ConsistencyListener {
    * the search should continue with or exit the current search node.
    */
   public boolean executeAfterConsistency(boolean consistent) {
+
+    if (children != null) {
+      boolean code = false;
+      for (ConsistencyListener child : children) {
+        code |= child.executeAfterConsistency(consistent);
+      }
+      consistent &= code;
+    }
 
     if (numberFails >= failLimit) {
       return false;
@@ -79,7 +89,7 @@ public class SgmpcsCalculator<T extends Var> implements ConsistencyListener {
    * @param children the array of consistency listeners to be set as children.
    */
   public void setChildrenListeners(ConsistencyListener[] children) {
-    // No-op: this calculator does not use child listeners.
+    this.children = children;
   }
 
   /**
@@ -88,6 +98,6 @@ public class SgmpcsCalculator<T extends Var> implements ConsistencyListener {
    * @param child the consistency listener to be set as a child.
    */
   public void setChildrenListeners(ConsistencyListener child) {
-    // No-op: this calculator does not use child listeners.
+    this.children = new ConsistencyListener[] {child};
   }
 }

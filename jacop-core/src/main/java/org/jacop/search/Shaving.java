@@ -129,6 +129,13 @@ public class Shaving<T extends IntVar> implements ExitChildListener<T>, Consiste
     leftChildWrongDecision = true;
     depth--;
 
+    if (exitChildListeners != null) {
+      boolean code = false;
+      for (ExitChildListener<T> child : exitChildListeners) {
+        code |= child.leftChild((T) v, value, status);
+      }
+      return code;
+    }
     return true;
   }
 
@@ -138,6 +145,14 @@ public class Shaving<T extends IntVar> implements ExitChildListener<T>, Consiste
     leftChild = false;
     leftChildWrongDecision = true;
     depth--;
+
+    if (exitChildListeners != null) {
+      boolean code = false;
+      for (ExitChildListener<T> child : exitChildListeners) {
+        code |= child.leftChild(choice, status);
+      }
+      return code;
+    }
     return true;
   }
 
@@ -166,6 +181,12 @@ public class Shaving<T extends IntVar> implements ExitChildListener<T>, Consiste
 
     depth--;
     leftChildWrongDecision = false;
+
+    if (exitChildListeners != null) {
+      for (ExitChildListener<T> child : exitChildListeners) {
+        child.rightChild((T) v, value, status);
+      }
+    }
   }
 
   /** {@inheritDoc} */
@@ -173,6 +194,12 @@ public class Shaving<T extends IntVar> implements ExitChildListener<T>, Consiste
     leftChild = false;
     depth--;
     leftChildWrongDecision = false;
+
+    if (exitChildListeners != null) {
+      for (ExitChildListener<T> child : exitChildListeners) {
+        child.rightChild(choice, status);
+      }
+    }
   }
 
   public void setChildrenListeners(ConsistencyListener[] children) {
@@ -211,6 +238,18 @@ public class Shaving<T extends IntVar> implements ExitChildListener<T>, Consiste
    * @return true if the store remains consistent after shaving, false otherwise.
    */
   public boolean executeAfterConsistency(boolean consistent) {
+    boolean result = shave(consistent);
+    if (consistencyListeners != null) {
+      boolean code = false;
+      for (ConsistencyListener child : consistencyListeners) {
+        code |= child.executeAfterConsistency(result);
+      }
+      result &= code;
+    }
+    return result;
+  }
+
+  private boolean shave(boolean consistent) {
 
     if (!consistent) {
       recentlyFailedConstraint = store.recentlyFailedConstraint;

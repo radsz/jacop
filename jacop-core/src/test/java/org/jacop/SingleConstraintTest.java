@@ -16684,4 +16684,127 @@ class SingleConstraintTest extends TestHelper {
       assertThat(xs).as("as child %s", asChild).containsExactly(1);
     }
   }
+
+  // Shaving, OneSolution, TransformExtensional, the restart calculators (with an array of children)
+  // and SgmpcsCalculator accepted child listeners and never called them. A counting child below
+  // each of them now sees the same calls as when it is the search's own listener.
+  @Test
+  void searchListenersCallTheChildListenersTheyAccept() {
+    int[] direct = listenerCalls(null);
+    assertThat(direct[0]).isPositive();
+    assertThat(direct[1]).isPositive();
+    assertThat(direct[2]).isPositive();
+    for (String wrapper :
+        List.of(
+            "Shaving", "OneSolution", "TransformExtensional", "Calculator", "SgmpcsCalculator")) {
+      assertThat(listenerCalls(wrapper)).as(wrapper).containsExactly(direct);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static int[] listenerCalls(String wrapper) {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 2);
+    }
+    store.impose(new XneqY(x[0], x[1]));
+    store.impose(new XplusYeqZ(x[0], x[1], x[2]));
+    CountingListener counter = new CountingListener();
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    search.setConsistencyListener(counter);
+    search.setExitChildListener(counter);
+    search.setInitializeListener(counter);
+    if ("Shaving".equals(wrapper)) {
+      org.jacop.search.Shaving<IntVar> shaving = new org.jacop.search.Shaving<>();
+      shaving.setStore(store);
+      shaving.setChildrenListeners((ConsistencyListener) counter);
+      shaving.setChildrenListeners((org.jacop.search.ExitChildListener<IntVar>) counter);
+      search.setConsistencyListener(shaving);
+      search.setExitChildListener(shaving);
+    } else if ("OneSolution".equals(wrapper)) {
+      org.jacop.search.OneSolution<IntVar> one = new org.jacop.search.OneSolution<>();
+      one.setChildrenListeners(new ConsistencyListener[] {counter});
+      one.setChildrenListeners(new org.jacop.search.InitializeListener[] {counter});
+      search.setConsistencyListener(one);
+      search.setInitializeListener(one);
+    } else if ("TransformExtensional".equals(wrapper)) {
+      org.jacop.search.TransformExtensional transform = new org.jacop.search.TransformExtensional();
+      transform.setChildrenListeners(counter);
+      search.setInitializeListener(transform);
+    } else if ("Calculator".equals(wrapper)) {
+      ConstantCalculator calculator = new ConstantCalculator(1000);
+      calculator.setChildrenListeners(new ConsistencyListener[] {counter});
+      search.setConsistencyListener(calculator);
+    } else if ("SgmpcsCalculator".equals(wrapper)) {
+      org.jacop.search.sgmpcs.SgmpcsCalculator<IntVar> calculator =
+          new org.jacop.search.sgmpcs.SgmpcsCalculator<>(1000);
+      calculator.setChildrenListeners(new ConsistencyListener[] {counter});
+      search.setConsistencyListener(calculator);
+    }
+    assertThat(search.labeling(store, new SimpleSelect<>(x, null, new IndomainMax<>()))).isTrue();
+    return new int[] {counter.consistency, counter.exits, counter.initialize};
+  }
+
+  private static final class CountingListener
+      implements ConsistencyListener,
+          org.jacop.search.ExitChildListener<IntVar>,
+          org.jacop.search.InitializeListener {
+    int consistency;
+    int exits;
+    int initialize;
+
+    @Override
+    public boolean executeAfterConsistency(boolean consistent) {
+      consistency++;
+      return consistent;
+    }
+
+    @Override
+    public boolean leftChild(IntVar v, int value, boolean status) {
+      exits++;
+      return true;
+    }
+
+    @Override
+    public boolean leftChild(org.jacop.constraints.PrimitiveConstraint choice, boolean status) {
+      exits++;
+      return true;
+    }
+
+    @Override
+    public void rightChild(IntVar v, int value, boolean status) {
+      exits++;
+    }
+
+    @Override
+    public void rightChild(org.jacop.constraints.PrimitiveConstraint choice, boolean status) {
+      exits++;
+    }
+
+    @Override
+    public void executedAtInitialize(Store store) {
+      initialize++;
+    }
+
+    @Override
+    public void setChildrenListeners(ConsistencyListener[] children) {}
+
+    @Override
+    public void setChildrenListeners(ConsistencyListener child) {}
+
+    @Override
+    public void setChildrenListeners(org.jacop.search.ExitChildListener<IntVar>[] children) {}
+
+    @Override
+    public void setChildrenListeners(org.jacop.search.ExitChildListener<IntVar> child) {}
+
+    @Override
+    public void setChildrenListeners(org.jacop.search.InitializeListener[] children) {}
+
+    @Override
+    public void setChildrenListeners(org.jacop.search.InitializeListener child) {}
+  }
 }
