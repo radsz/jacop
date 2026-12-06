@@ -17314,4 +17314,54 @@ class SingleConstraintTest extends TestHelper {
     search.labeling(store, select);
     return search.getSolutionListener().solutionsNo() - before;
   }
+
+  // A decision on a fixed variable has no right branch, but the search asked LDS whether to take it
+  // and then told it nothing: the discrepancy LDS counted for that right branch was never given
+  // back, so the search below x0 = 0 left x0 = 1 out (2 of the 3 leaves within one discrepancy).
+  @Test
+  void ldsGetsBackTheDiscrepancyOfADecisionOnAFixedVariable() {
+    Store store = new Store();
+    IntVar[] vars = {
+      new IntVar(store, "x0", 0, 1), new IntVar(store, "f", 5, 5), new IntVar(store, "x1", 0, 1)
+    };
+    // in input order, with fixed variables
+    SelectChoicePoint<IntVar> select =
+        new SelectChoicePoint<>() {
+          int position;
+
+          @Override
+          public IntVar getChoiceVariable(int index) {
+            position = index;
+            return index < vars.length ? vars[index] : null;
+          }
+
+          @Override
+          public int getChoiceValue() {
+            return vars[position].min();
+          }
+
+          @Override
+          public PrimitiveConstraint getChoiceConstraint(int index) {
+            return null;
+          }
+
+          @Override
+          public Map<IntVar, Integer> getVariablesMapping() {
+            return Map.of();
+          }
+
+          @Override
+          public int getIndex() {
+            return position + 1;
+          }
+        };
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    search.setExitChildListener(new Lds<>(1));
+    search.getSolutionListener().searchAll(true);
+    search.getSolutionListener().recordSolutions(false);
+    search.labeling(store, select);
+    assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(3);
+  }
 }

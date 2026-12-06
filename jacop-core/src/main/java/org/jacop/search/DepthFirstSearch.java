@@ -1051,15 +1051,27 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   private boolean doRightBranch(PrimitiveConstraint choice, T fdv, int val, int firstVariable) {
     if (choice != null) {
       if (decisionListener != null && !decisionListener.rightDecision(null, choice, depth)) {
+        // the exit child listeners, which allowed the right branch, close the node as after a
+        // right branch without a solution
+        if (exitChildListener != null) {
+          exitChildListener.rightChild(choice, false);
+        }
         return false;
       }
       return doRightBranchChoice(choice, firstVariable);
     }
     if (!fdv.dom().singleton()) {
       if (decisionListener != null && !decisionListener.rightDecision(fdv, null, depth)) {
+        if (exitChildListener != null) {
+          exitChildListener.rightChild(fdv, val, false);
+        }
         return false;
       }
       return doRightBranchVariable(fdv, val, firstVariable);
+    }
+    // a decision on a fixed variable has no right branch
+    if (exitChildListener != null) {
+      exitChildListener.rightChild(fdv, val, false);
     }
     return false;
   }
