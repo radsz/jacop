@@ -300,12 +300,19 @@ public class SgmpcsSearch {
 
       search.setTimeOut(restTimeOut);
       int bestCost = elite[bestCostSolution()][costPosition];
-      store.impose(new XltC(cost, bestCost));
+      // the bound holds for this search only, so the store is left as it was found
+      store.setLevel(store.level + 1);
+      try {
+        store.impose(new XltC(cost, bestCost));
 
-      if (rand.nextFloat() < p) {
-        tryImproveFromEmptySolution();
-      } else {
-        tryImproveFromEliteSolution(rand.nextInt(elite.length));
+        if (rand.nextFloat() < p) {
+          tryImproveFromEmptySolution();
+        } else {
+          tryImproveFromEliteSolution(rand.nextInt(elite.length));
+        }
+      } finally {
+        store.removeLevel(store.level);
+        store.setLevel(store.level - 1);
       }
     }
 

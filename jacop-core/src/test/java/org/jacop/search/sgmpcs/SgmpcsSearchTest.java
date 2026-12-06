@@ -293,6 +293,28 @@ class SgmpcsSearchTest {
     }
   }
 
+  /** The search leaves the store as it found it: its cost bounds are gone afterwards. */
+  @Test
+  void storeIsLeftAsFound() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 3);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    IntVar cost = new IntVar(store, "cost", 0, 20);
+    store.impose(new LinearInt(new IntVar[] {x, y, cost}, new int[] {1, 1, -1}, "==", 0));
+    int constraints = cost.sizeConstraints();
+    SgmpcsSearch search = new SgmpcsSearch(store, new IntVar[] {x, y}, cost);
+    search.setPrintInfo(false);
+    search.setTimeOut(5);
+    search.setEliteSolutions(new int[][] {{3, 3, 6}, {2, 3, 5}, {3, 2, 5}, {1, 3, 4}});
+    assertTrue(search.search());
+    assertEquals(0, search.lastCost());
+    assertEquals(0, store.level);
+    assertEquals(constraints, cost.sizeConstraints());
+    assertTrue(store.consistency());
+    assertEquals(0, cost.min());
+    assertEquals(6, cost.max());
+  }
+
   private static int cost(int[] x, int[] w, int[][] table) {
     int c = 0;
     for (int i = 0; i < x.length; i++) {
