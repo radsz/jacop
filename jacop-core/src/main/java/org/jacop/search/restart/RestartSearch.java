@@ -224,7 +224,9 @@ public class RestartSearch<T extends Var> {
    * Performs the restart search, iteratively restarting until a solution is found or limits are
    * reached.
    *
-   * @return true if a solution was found, false otherwise.
+   * @return true if the search ended without being stopped and found a solution; false if it found
+   *     none, and also when its solution limit or its time-out stopped it, whether or not it found
+   *     solutions before: {@link #atLeastOneSolution()} tells whether it found one.
    */
   public boolean labeling() {
 
