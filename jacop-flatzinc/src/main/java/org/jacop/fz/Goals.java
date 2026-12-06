@@ -170,7 +170,8 @@ final class Goals implements MultiObjective.Subsolver<String> {
     String model;
     try {
       String tail = tail(file);
-      if (!tail.contains(HIERARCHY) && !tail.contains(PARETO_ANNOTATION + "(")) {
+      // a space or a comment may stand between the name of the annotation and its parenthesis
+      if (!tail.contains(HIERARCHY) && !tail.contains(PARETO_ANNOTATION)) {
         return null;
       }
       model = Files.readString(file, StandardCharsets.ISO_8859_1);

@@ -361,4 +361,20 @@ class GoalsFlatzincTest {
         """;
     assertEquals("a = 1;\nX_JACOP_GOAL_0_ = 3;\n----------\n==========\n", run(model));
   }
+
+  // a space between pareto and its parenthesis, which the parser takes, hid the annotation from
+  // the look at the end of the model: it was solved as a plain satisfaction, one solution
+  @Test
+  void aSpaceBeforeTheParenthesisOfParetoKeepsTheFront() throws IOException {
+    String model =
+        """
+        var 1..3: x :: output_var;
+        var 1..3: y :: output_var;
+        constraint int_ne(x,y);
+        solve :: pareto ([min_goal(x), min_goal(y)]) satisfy;
+        """;
+    String front = "x = 1;\ny = 2;\n----------\nx = 2;\ny = 1;\n----------\n==========\n";
+    assertEquals(front, run(model.replace("pareto (", "pareto(")));
+    assertEquals(front, run(model));
+  }
 }
