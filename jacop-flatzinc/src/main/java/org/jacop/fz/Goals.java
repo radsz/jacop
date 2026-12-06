@@ -39,6 +39,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
@@ -141,6 +142,8 @@ final class Goals implements MultiObjective.Subsolver<String> {
   // the most solutions to print (option -n), and how many the listener printed
   private final int limit;
   private int printed;
+  // whether the output file of option -o was written
+  private boolean written;
 
   private Goals(
       Options options,
@@ -404,6 +407,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
             if (printed < limit) {
               printed++;
               print(solution);
+              toOutputFile(solution);
             }
           });
     }
@@ -422,6 +426,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
       case OPTIMAL -> {
         if (!pareto && !all) {
           s.append(best);
+          toOutputFile(best);
         }
         s.append(COMPLETE).append('\n');
       }
@@ -430,10 +435,14 @@ final class Goals implements MultiObjective.Subsolver<String> {
         // printed with -a
         if (best != null && (pareto || !all)) {
           s.append(best);
+          toOutputFile(best);
         }
         s.append(TIME_OUT).append('\n');
       }
-      case UNSATISFIABLE -> s.append(UNSATISFIABLE).append('\n');
+      case UNSATISFIABLE -> {
+        s.append(UNSATISFIABLE).append('\n');
+        toOutputFile(UNSATISFIABLE);
+      }
       case UNKNOWN -> s.append(UNKNOWN).append('\n').append(TIME_OUT).append('\n');
     }
     if (options.getStatistics()) {
@@ -459,6 +468,26 @@ final class Goals implements MultiObjective.Subsolver<String> {
   private void print(String s) {
     out.print(s);
     out.flush();
+  }
+
+  // option -o: the solutions printed go to the file as well, the first one replacing what it held,
+  // and an unsatisfiable model leaves its status there, as for one objective
+  private void toOutputFile(String text) {
+    String name = options.getOutputFilename();
+    if (name.isEmpty()) {
+      return;
+    }
+    try {
+      Files.writeString(
+          Path.of(name),
+          text,
+          StandardCharsets.ISO_8859_1,
+          StandardOpenOption.CREATE,
+          written ? StandardOpenOption.APPEND : StandardOpenOption.TRUNCATE_EXISTING);
+      written = true;
+    } catch (IOException e) {
+      FzConsole.printlnErr("%% Failed to write output to " + name + ": " + e.getMessage());
+    }
   }
 
   /**

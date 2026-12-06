@@ -462,4 +462,31 @@ class GoalsFlatzincTest {
     assertTrue(model.length() > 1 << 20);
     assertEquals("x = 3;\ny = 2;\n----------\n==========\n", run(model, "--lcg", "off"));
   }
+
+  // option -o was dropped for the subproblems and not applied to the goals: no file was written
+  @Test
+  void optionOWritesTheSolutionsToTheFile() throws IOException {
+    String model =
+        """
+        var 1..3: x :: output_var;
+        var 1..3: y :: output_var;
+        constraint int_ne(x,y);
+        solve :: int_search([x,y],input_order,indomain_min,complete) \
+        :: goal_hierarchy([max_goal(x), max_goal(y)]) satisfy;
+        """;
+    Path file = tmp.resolve("out.txt");
+    String best = "x = 3;\ny = 2;\n----------\n";
+    run(model, "-o", file.toString());
+    assertEquals(best, Files.readString(file));
+    // with -a every solution printed, as for one objective
+    String all = run(model, "-a", "-o", file.toString());
+    assertEquals(all.replace("==========\n", ""), Files.readString(file));
+    assertTrue(all.endsWith(best + "==========\n"), all);
+    String front = run(model.replace("goal_hierarchy", "pareto"), "-o", file.toString());
+    assertEquals(front.replace("==========\n", ""), Files.readString(file));
+    assertEquals(
+        "=====UNSATISFIABLE=====\n",
+        run(model.replace("int_ne(x,y)", "int_lt(x,1)"), "-o", file.toString()));
+    assertEquals("=====UNSATISFIABLE=====", Files.readString(file));
+  }
 }
