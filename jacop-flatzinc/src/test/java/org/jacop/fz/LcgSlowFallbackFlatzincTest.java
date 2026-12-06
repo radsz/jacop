@@ -1720,15 +1720,23 @@ class LcgSlowFallbackFlatzincTest {
   }
 
   // the counts of the search of a model of the upTo5sec set under the virtual clock, in a JVM
-  // that compiles as usual and in one that compiles with C1 only, which is slower
+  // that compiles as usual and in one that compiles with C1 only, which runs at another speed
   private static List<String> virtualClockRuns(String model, String... flags)
+      throws IOException, InterruptedException {
+    return virtualClockRuns(
+        Path.of("../jacop-benchmarks/src/test/fz/upTo5sec", model), List.of(), flags);
+  }
+
+  private static List<String> virtualClockRuns(Path model, List<String> properties, String... flags)
       throws IOException, InterruptedException {
     List<String> runs = new ArrayList<>();
     for (String jit : List.of("-XX:TieredStopAtLevel=4", "-XX:TieredStopAtLevel=1")) {
       List<String> command = new ArrayList<>(List.of(Fz2jacop.class.getName()));
       command.addAll(List.of(flags));
-      command.add(Path.of("../jacop-benchmarks/src/test/fz/upTo5sec", model).toString());
-      String out = runInJvm(List.of("-Djacop.virtualClock=true", "-Xss100m", jit), command);
+      command.add(model.toString());
+      List<String> jvm = new ArrayList<>(List.of("-Djacop.virtualClock=true", "-Xss100m", jit));
+      jvm.addAll(properties);
+      String out = runInJvm(jvm, command);
       assertTrue(out.contains("----------"), out);
       Matcher probes = Pattern.compile("%%%mzn-stat: probeProbes=\\d+").matcher(out);
       runs.add(searchCounts(out) + (probes.find() ? " " + probes.group() : ""));
@@ -1809,6 +1817,24 @@ class LcgSlowFallbackFlatzincTest {
       assertTrue(counts.toString().contains("probeProbes"), out);
       runs.add(counts.toString());
     }
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  /**
+   * Under the virtual clock the probes of the successor forest detector stopped at its time on the
+   * wall clock: prize-collecting 15-3-5-1 with a time of 30 ms found its forest (nodes=409) in a
+   * JVM that compiles with C1 only and none (nodes=434) in one that compiles as usual. The time now
+   * counts the calls of consistency of the probes.
+   */
+  @Test
+  void virtualClockSuccessorForestCountsWork() throws IOException, InterruptedException {
+    List<String> runs =
+        virtualClockRuns(
+            Path.of("../jacop-benchmarks/src/test/fz/upTo5sec/prize-collecting/15-3-5-1.fzn"),
+            List.of("-Dorg.jacop.fz.successorForest=true", "-Dorg.jacop.fz.successorForestMs=30"),
+            "-s",
+            "-t",
+            "30000");
     assertEquals(runs.get(0), runs.get(1));
   }
 }

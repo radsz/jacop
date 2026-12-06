@@ -62,6 +62,7 @@ import org.jacop.fz.ASTSolveKind;
 import org.jacop.fz.FzConsole;
 import org.jacop.fz.ParserTreeConstants;
 import org.jacop.fz.SimpleNode;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * It finds successor variables whose arcs are acyclic because positions grow along them, the
@@ -122,6 +123,9 @@ public class SuccessorForestDetector implements ParserTreeConstants {
   private boolean optimization;
   private long deadline;
 
+  // under the virtual clock the calls of consistency at which the time ends
+  private long deadlineCalls;
+
   /** Statistics: the forests posted. */
   public int forests;
 
@@ -170,6 +174,7 @@ public class SuccessorForestDetector implements ParserTreeConstants {
     }
     long start = System.nanoTime();
     deadline = start + TIME_MS * 1_000_000;
+    deadlineCalls = store.numberConsistencyCalls + TIME_MS * FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
     // under lazy clause generation the clauses of the model are kept for the SAT solver, outside
     // the store: the probes see them as constraints posted one level up
     List<IntVar[][]> clauses = support.sat.collectedClauses();
@@ -234,6 +239,15 @@ public class SuccessorForestDetector implements ParserTreeConstants {
     }
   }
 
+  // whether the time of the detector is over; under the virtual clock it counts the calls of
+  // consistency of its probes at the rate of free search, so that it finds the same pairs whatever
+  // the load of the machine
+  private boolean pastDeadline() {
+    return FreeSearch.VIRTUAL_CLOCK
+        ? store.numberConsistencyCalls > deadlineCalls
+        : System.nanoTime() > deadline;
+  }
+
   private List<Pair> pairs() {
     List<Pair> found = new ArrayList<>();
     Set<List<Object>> tried = new LinkedHashSet<>();
@@ -243,7 +257,7 @@ public class SuccessorForestDetector implements ParserTreeConstants {
         continue;
       }
       Pair best = null;
-      for (int c = 0; c < lists.size() && System.nanoTime() < deadline; c++) {
+      for (int c = 0; c < lists.size() && !pastDeadline(); c++) {
         IntVar[] pos = lists.get(c);
         if (pos.length != x.length || Arrays.equals(pos, x)) {
           continue;
@@ -342,7 +356,7 @@ public class SuccessorForestDetector implements ParserTreeConstants {
     int level = store.level;
     int probed = 0;
     for (int[] a : candidates) {
-      if (System.nanoTime() > deadline) {
+      if (pastDeadline()) {
         return null;
       }
       if (probed >= SCREEN && arcs.isEmpty()) {
