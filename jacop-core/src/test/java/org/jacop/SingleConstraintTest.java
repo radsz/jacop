@@ -16633,4 +16633,55 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(expected);
     }
   }
+
+  // The calculator of a restart search called the search's own consistency listener, and its child
+  // listener, and dropped what they returned: a node they refused (a shaving that failed the store)
+  // was explored anyway, and the search reported x = 0 although the listener excludes it.
+  @Test
+  void restartSearchKeepsTheNodesItsConsistencyListenersRefuse() {
+    for (boolean asChild : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 2);
+      store.impose(new XneqY(x, y));
+      ConsistencyListener refuseZero =
+          new ConsistencyListener() {
+            @Override
+            public boolean executeAfterConsistency(boolean consistent) {
+              return consistent && !(x.singleton() && x.value() == 0);
+            }
+
+            @Override
+            public void setChildrenListeners(ConsistencyListener[] children) {}
+
+            @Override
+            public void setChildrenListeners(ConsistencyListener child) {}
+          };
+      ConstantCalculator calculator = new ConstantCalculator(100);
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      if (asChild) {
+        calculator.setChildrenListeners(refuseZero);
+      } else {
+        search.setConsistencyListener(refuseZero);
+      }
+      List<Integer> xs = new ArrayList<>();
+      search.setSolutionListener(
+          new SimpleSolutionListener<IntVar>() {
+            @Override
+            public boolean executeAfterSolution(
+                Search<IntVar> s, SelectChoicePoint<IntVar> select) {
+              xs.add(x.value());
+              return super.executeAfterSolution(s, select);
+            }
+          });
+      RestartSearch<IntVar> restarts =
+          new RestartSearch<>(
+              store,
+              search,
+              new SimpleSelect<>(new IntVar[] {x, y}, null, new IndomainMin<>()),
+              calculator);
+      assertThat(restarts.labeling()).isTrue();
+      assertThat(xs).as("as child %s", asChild).containsExactly(1);
+    }
+  }
 }

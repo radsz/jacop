@@ -79,9 +79,8 @@ public abstract class Calculator implements ConsistencyListener {
    */
   public boolean executeAfterConsistency(boolean consistent) {
 
-    if (child != null) {
-      child.executeAfterConsistency(consistent);
-    }
+    // a node the child refuses (a shaving that failed the store, a credit cut) is not explored
+    boolean childCode = child == null || child.executeAfterConsistency(consistent);
 
     if (numberFails > failLimit) {
       // only a node that would otherwise be explored is cut by the limit
@@ -91,7 +90,7 @@ public abstract class Calculator implements ConsistencyListener {
       numberFails++;
     }
 
-    return consistent;
+    return consistent && childCode;
   }
 
   /**
@@ -137,8 +136,9 @@ public abstract class Calculator implements ConsistencyListener {
     return new ConsistencyListener() {
       @Override
       public boolean executeAfterConsistency(boolean consistent) {
-        listener.executeAfterConsistency(consistent);
-        return Calculator.this.executeAfterConsistency(consistent);
+        // a node the search's own listener refuses is not explored
+        boolean code = listener.executeAfterConsistency(consistent);
+        return Calculator.this.executeAfterConsistency(consistent) && code;
       }
 
       @Override
