@@ -220,7 +220,10 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
       try {
         search.get(2 * subSearch).labeling();
         branchesCut |= search.get(2 * subSearch).branchesCut;
-      } catch (SolutionsLimitReached _) {
+      } catch (SolutionsLimitReached e) {
+        if (e.owner != this) {
+          throw e;
+        }
         removeLevelsAbove(searchLevel);
         if (collectStatistics) {
           getStatistics();
@@ -264,7 +267,10 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
       try {
         result = search.get(2 * subSearch).labeling();
         branchesCut |= search.get(2 * subSearch).branchesCut;
-      } catch (SolutionsLimitReached _) {
+      } catch (SolutionsLimitReached e) {
+        if (e.owner != this) {
+          throw e;
+        }
         removeLevelsAbove(searchLevel);
         if (collectStatistics) {
           getStatistics();
@@ -748,7 +754,13 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
 
   static final class SolutionsLimitReached extends RuntimeException {
 
-    SolutionsLimitReached() {}
+    // the priority search whose solution limit was reached; a priority search nested in it passes
+    // the exception on, so that the search stops where the limit belongs
+    final transient PrioritySearch<?> owner;
+
+    SolutionsLimitReached(PrioritySearch<?> owner) {
+      this.owner = owner;
+    }
   }
 
   class LinkingSearch<T extends Var> extends DepthFirstSearch<T> {
@@ -914,7 +926,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
           // the solution is recorded before the limit stops the search, which assigns it
           master.solutionListener.executeAfterSolution(this, null);
           if (noSolutions >= solutionsLimit) {
-            throw new SolutionsLimitReached();
+            throw new SolutionsLimitReached(PrioritySearch.this);
           }
           visited.set(index, false);
           return Optional.of(Boolean.FALSE);
@@ -952,7 +964,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
           // the solution is recorded before the limit stops the search, which assigns it
           master.solutionListener.executeAfterSolution(this, null);
           if (noSolutions >= solutionsLimit) {
-            throw new SolutionsLimitReached();
+            throw new SolutionsLimitReached(PrioritySearch.this);
           }
           visited.set(index, false);
           return Optional.of(Boolean.FALSE);
@@ -965,7 +977,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
       // the solution is recorded before the limit stops the search, which assigns it
       master.solutionListener.executeAfterSolution(this, null);
       if (noSolutions >= solutionsLimit) {
-        throw new SolutionsLimitReached();
+        throw new SolutionsLimitReached(PrioritySearch.this);
       }
       visited.set(index, false);
       return false;
@@ -987,7 +999,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
       // the solution is recorded before the limit stops the search, which assigns it
       master.solutionListener.executeAfterSolution(this, null);
       if (noSolutions >= solutionsLimit) {
-        throw new SolutionsLimitReached();
+        throw new SolutionsLimitReached(PrioritySearch.this);
       }
       visited.set(index, false);
       return false;
@@ -997,7 +1009,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
       noSolutions++;
       master.solutionListener.executeAfterSolution(this, null);
       if (noSolutions >= solutionsLimit) {
-        throw new SolutionsLimitReached();
+        throw new SolutionsLimitReached(PrioritySearch.this);
       }
       visited.set(index, false);
       return false;

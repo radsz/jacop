@@ -14155,4 +14155,36 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("obj = -22;"), out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void aPrioritySearchNestedInAnotherLetsTheOuterSolutionLimitStopTheSearch() throws IOException {
+    // The nested priority search caught the solution limit of the outer one, which the first
+    // solution reached in its last sub-search, and the search went on with that sub-search marked
+    // as visited: the outer search then took a node with x0 open for a solution and threw
+    // "Variable is not grounded in the solution".
+    String model =
+        """
+        var {0,1,2,3}: x0 :: output_var;
+        var {0,1,2,3}: x1 :: output_var;
+        var {0,1,2,3}: x2 :: output_var;
+        var {0,1,2,3}: x3 :: output_var;
+        var {0,1,2,3}: x4 :: output_var;
+        var -12..9: obj :: output_var;
+        constraint int_ne(x0,x1);
+        constraint int_ne(x0,x3);
+        constraint int_ne(x2,x4);
+        constraint int_ne(x3,x4);
+        constraint int_le(x3,x1);
+        constraint int_lin_eq([2,1,-3,-1,0,-1],[x0,x1,x2,x3,x4,obj],0);
+        solve :: priority_search([x0,x2,x1],[int_search([x1,x3],input_order,indomain_max,complete),\
+        priority_search([x2,x4],[int_search([x2],input_order,indomain_min,complete),\
+        int_search([x4],input_order,indomain_min,complete)],input_order,complete),\
+        int_search([x0],input_order,indomain_min,complete)],input_order,complete) satisfy;
+        """;
+    String out = run(model, "--lcg", "off")[0];
+    assertEquals("x0 = 0;\nx1 = 3;\nx2 = 0;\nx3 = 3;\nx4 = 1;\nobj = 0;\n----------\n", out);
+    String three = run(model, "--lcg", "off", "-n", "3")[0];
+    assertEquals(3, three.split("----------", -1).length - 1, three);
+    assertTrue(three.contains("x0 = 2;"), three);
+  }
 }
