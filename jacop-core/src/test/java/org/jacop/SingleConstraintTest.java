@@ -17364,4 +17364,32 @@ class SingleConstraintTest extends TestHelper {
     search.labeling(store, select);
     assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(3);
   }
+
+  // A NoGoodsCollector whose search stopped at a limit before a solution kept its time-out flag:
+  // every later labeling with it refused all right branches, and after a node limit was lifted the
+  // search of a model with 8 solutions found 1.
+  @Test
+  void noGoodsCollectorLabelsAgainAfterANodeLimit() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 1);
+    }
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    org.jacop.search.NoGoodsCollector<IntVar> collector = new org.jacop.search.NoGoodsCollector<>();
+    search.setExitChildListener(collector);
+    search.setTimeOutListener(collector);
+    search.setExitListener(collector);
+    search.getSolutionListener().searchAll(true);
+    search.getSolutionListener().recordSolutions(false);
+    SelectChoicePoint<IntVar> select = new InputOrderSelect<>(store, x, new IndomainMin<>());
+    search.setNodesOut(1);
+    assertThat(search.labeling(store, select)).isFalse();
+    search.timeOutOccured = false;
+    search.setNodesOut(Long.MAX_VALUE);
+    search.labeling(store, select);
+    assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(8);
+  }
 }
