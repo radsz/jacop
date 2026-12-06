@@ -6565,13 +6565,27 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       return;
     }
     searches.add(label);
-    if (label.childSearches != null) {
-      for (Search<? extends Var> child : label.childSearches) {
-        if (child instanceof DepthFirstSearch<?> d) {
-          collectSearches(d, seen, searches);
-        }
+    for (Search<? extends Var> child : subSearches(label)) {
+      if (child instanceof DepthFirstSearch<?> d) {
+        collectSearches(d, seen, searches);
       }
     }
+  }
+
+  /**
+   * The searches a search runs below its nodes: its child searches and, for a priority search, the
+   * searches it chooses from (with the searches that link them back to it), which are not among its
+   * child searches.
+   */
+  private static List<Search<? extends Var>> subSearches(DepthFirstSearch<?> label) {
+    List<Search<? extends Var>> subs = new ArrayList<>();
+    if (label instanceof PrioritySearch<?> priority) {
+      subs.addAll(priority.getSearchSeq());
+    }
+    if (label.childSearches != null) {
+      subs.addAll(Arrays.asList(label.childSearches));
+    }
+    return subs;
   }
 
   // the time the annotation's search without learning ran before LCG (fixedSearchFirst), in
@@ -6725,13 +6739,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   private static void setLabelTimeOut(DepthFirstSearch<?> label, long millis) {
     label.setTimeOutMilliseconds(millis);
-    if (label.childSearches != null) {
-      for (Search<? extends Var> child : label.childSearches) {
-        if (child instanceof DepthFirstSearch<?> d) {
-          setLabelTimeOut(d, millis);
-        } else {
-          child.setTimeOutMilliseconds(millis);
-        }
+    for (Search<? extends Var> child : subSearches(label)) {
+      if (child instanceof DepthFirstSearch<?> d) {
+        setLabelTimeOut(d, millis);
+      } else {
+        child.setTimeOutMilliseconds(millis);
       }
     }
   }
@@ -6740,11 +6752,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (label.timeOutOccured) {
       return true;
     }
-    if (label.childSearches != null) {
-      for (Search<? extends Var> child : label.childSearches) {
-        if (child instanceof DepthFirstSearch<?> d && labelTimedOut(d)) {
-          return true;
-        }
+    for (Search<? extends Var> child : subSearches(label)) {
+      if (child instanceof DepthFirstSearch<?> d && labelTimedOut(d)) {
+        return true;
       }
     }
     return false;
@@ -6758,11 +6768,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   private static void clearTimeOut(DepthFirstSearch<?> label) {
     label.timeOutOccured = false;
-    if (label.childSearches != null) {
-      for (Search<? extends Var> child : label.childSearches) {
-        if (child instanceof DepthFirstSearch<?> d) {
-          clearTimeOut(d);
-        }
+    for (Search<? extends Var> child : subSearches(label)) {
+      if (child instanceof DepthFirstSearch<?> d) {
+        clearTimeOut(d);
       }
     }
   }
@@ -10066,10 +10074,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     if (search instanceof DepthFirstSearch<? extends Var> dfs) {
       dfs.setSharedBound(worker::sharedBound);
-      if (dfs.childSearches != null) {
-        for (Search<? extends Var> child : dfs.childSearches) {
-          importBoundInPortfolio(child, costVar);
-        }
+      for (Search<? extends Var> child : subSearches(dfs)) {
+        importBoundInPortfolio(child, costVar);
       }
     }
   }

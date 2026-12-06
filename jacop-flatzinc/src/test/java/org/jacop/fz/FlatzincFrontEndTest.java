@@ -14187,4 +14187,40 @@ class FlatzincFrontEndTest {
     assertEquals(3, three.split("----------", -1).length - 1, three);
     assertTrue(three.contains("x0 = 2;"), three);
   }
+
+  @Test
+  void fixedSearchFirstUnderPrioritySearchStopsAtItsSlice() throws IOException {
+    // The slice of the annotation's search that runs before LCG (fixedSearchFirst, 25 ms at -t 5 s)
+    // set its time-out on the priority search and its child searches only, not on the searches it
+    // chooses from, so the slice ran to the time-out with a poor solution (1547) and LCG never ran;
+    // LCG proves the optimum 6930 at once.
+    StringBuilder model = new StringBuilder();
+    StringBuilder vars = new StringBuilder();
+    StringBuilder volumes = new StringBuilder();
+    StringBuilder weights = new StringBuilder();
+    int volume = 0;
+    for (int i = 0; i < 50; i++) {
+      model.append("var 0..3: c").append(i).append(";\n");
+      String sep = i == 0 ? "" : ",";
+      vars.append(sep).append('c').append(i);
+      volumes.append(sep).append(10 + i * 53 % 90);
+      weights.append(sep).append(10 + i * 37 % 90);
+      volume += 10 + i * 53 % 90;
+    }
+    String[] c = vars.toString().split(",");
+    String first = String.join(",", Arrays.copyOfRange(c, 0, 25));
+    String second = String.join(",", Arrays.copyOfRange(c, 25, 50));
+    model
+        .append("var 0..1: p1;\nvar 0..1: p2;\nvar 0..100000: obj :: output_var;\n")
+        .append("constraint int_lin_le([%s],[%s],%d);\n".formatted(volumes, vars, volume * 3 / 2))
+        .append("constraint int_lin_eq([%s,-1],[%s,obj],0);\n".formatted(weights, vars))
+        .append(
+            "solve :: priority_search([p1,p2],[int_search([p1,%s],input_order,indomain_min,complete),"
+                .formatted(first))
+        .append(
+            "int_search([p2,%s],input_order,indomain_min,complete)],input_order,complete) maximize obj;\n"
+                .formatted(second));
+    String out = run(model.toString(), "--lcg", "on", "-t", "5000")[0];
+    assertTrue(out.endsWith("obj = 6930;\n----------\n==========\n"), out);
+  }
 }
