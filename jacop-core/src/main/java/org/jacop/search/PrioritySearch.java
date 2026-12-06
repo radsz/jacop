@@ -723,10 +723,14 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
   public String toString() {
     StringBuilder b = new StringBuilder();
 
-    b.append("PrioritySearch(")
-        .append(Arrays.asList(priority))
-        .append(", ")
-        .append(comparator.getClass().getName());
+    b.append("PrioritySearch(").append(Arrays.asList(priority));
+
+    // input order has no comparator
+    if (comparator == null) {
+      b.append(", null");
+    } else {
+      b.append(", ").append(comparator.getClass().getName());
+    }
 
     if (tieBreak == null) {
       b.append(", null");

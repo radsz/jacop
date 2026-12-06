@@ -14223,4 +14223,19 @@ class FlatzincFrontEndTest {
     String out = run(model.toString(), "--lcg", "on", "-t", "5000")[0];
     assertTrue(out.endsWith("obj = 6930;\n----------\n==========\n"), out);
   }
+
+  @Test
+  void debugPrintsAPrioritySearchInInputOrder() throws IOException {
+    // -debug prints the search, and PrioritySearch.toString threw a NullPointerException for the
+    // comparator of input_order, which is null.
+    String fzn =
+        """
+        var 1..2: a:: output_var;
+        var 1..2: b:: output_var;
+        solve :: priority_search([a,b],[int_search([a],input_order,indomain_min,complete),\
+        int_search([b],input_order,indomain_max,complete)],input_order,complete) satisfy;
+        """;
+    String out = run(fzn, "--lcg", "off", "-debug")[0];
+    assertTrue(out.contains("PrioritySearch(") && out.contains("a = 1;\nb = 2;\n----------"), out);
+  }
 }
