@@ -41,6 +41,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -442,5 +443,23 @@ class GoalsFlatzincTest {
     String five = front.substring(0, front.length() - "==========\n".length());
     assertEquals(five, run(model, "-n", "5"));
     assertEquals(five, run(model, "--num-solutions=5"));
+  }
+
+  // the goals were looked for in the last 1 MB of the model only: a search annotation of more
+  // than 1 MB after goal_hierarchy hid it, and the model was solved as a plain satisfaction
+  @Test
+  void aGoalAnnotationBeforeALongSearchAnnotationIsRead() throws IOException {
+    String v = "v".repeat(600);
+    String vars = String.join(",", Collections.nCopies(2000, v));
+    String model =
+        "var 0..1: "
+            + v
+            + ";\nvar 1..3: x :: output_var;\nvar 1..3: y :: output_var;\n"
+            + "constraint int_ne(x,y);\n"
+            + "solve :: goal_hierarchy([max_goal(x), max_goal(y)]) :: int_search(["
+            + vars
+            + "], input_order, indomain_min, complete) satisfy;\n";
+    assertTrue(model.length() > 1 << 20);
+    assertEquals("x = 3;\ny = 2;\n----------\n==========\n", run(model, "--lcg", "off"));
   }
 }

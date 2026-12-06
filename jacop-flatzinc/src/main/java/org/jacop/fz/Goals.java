@@ -110,8 +110,11 @@ final class Goals implements MultiObjective.Subsolver<String> {
   private static final String UNKNOWN = "=====UNKNOWN=====";
   private static final String TIME_OUT = "%% =====TIME-OUT=====";
 
-  /** How much of the end of the model is read to look for a goal annotation. */
+  /** How much of the end of the model is read first to look for a goal annotation. */
   private static final int TAIL = 1 << 20;
+
+  // the start of a solve item after the end of an item
+  private static final Pattern SOLVE_ITEM = Pattern.compile(";\\s*solve\\b");
 
   private static final Pattern GOAL = Pattern.compile("(\\w+)\\s*\\(([^()]*)\\)");
   private static final Pattern DECIMAL = Pattern.compile("\\d\\.\\d");
@@ -173,9 +176,8 @@ final class Goals implements MultiObjective.Subsolver<String> {
     Path file = Path.of(options.getFileName());
     String model;
     try {
-      String tail = tail(file);
       // a space or a comment may stand between the name of the annotation and its parenthesis
-      if (!tail.contains(HIERARCHY) && !tail.contains(PARETO_ANNOTATION)) {
+      if (!mayHaveGoals(file)) {
         return null;
       }
       model = Files.readString(file, StandardCharsets.ISO_8859_1);
@@ -186,10 +188,25 @@ final class Goals implements MultiObjective.Subsolver<String> {
     return parse(options, args, model);
   }
 
-  private static String tail(Path file) throws IOException {
+  // whether the solve item may hold a goal annotation: the end of the model is read back to the
+  // start of its solve item, which a long search annotation can put more than TAIL from the end
+  private static boolean mayHaveGoals(Path file) throws IOException {
+    long size = Files.size(file);
+    for (long length = TAIL; ; length *= 2) {
+      String tail = tail(file, length);
+      if (tail.contains(HIERARCHY) || tail.contains(PARETO_ANNOTATION)) {
+        return true;
+      }
+      if (length >= size || SOLVE_ITEM.matcher(tail).find()) {
+        return false;
+      }
+    }
+  }
+
+  private static String tail(Path file, long maxLength) throws IOException {
     try (SeekableByteChannel c = Files.newByteChannel(file)) {
       long size = c.size();
-      int length = (int) Math.min(size, TAIL);
+      int length = (int) Math.min(size, Math.min(maxLength, Integer.MAX_VALUE - 8));
       c.position(size - length);
       ByteBuffer b = ByteBuffer.allocate(length);
       while (b.hasRemaining() && c.read(b) >= 0) {
