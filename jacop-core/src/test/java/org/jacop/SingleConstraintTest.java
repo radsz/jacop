@@ -16327,4 +16327,42 @@ class SingleConstraintTest extends TestHelper {
     assertThat(x.max()).as("a removed constraint prunes nothing").isEqualTo(5);
     assertThat(y.min()).as("a removed constraint prunes nothing").isEqualTo(0);
   }
+
+  /**
+   * Limited discrepancy search with limit k explores the leaves reached with at most k right
+   * branches: it took a right branch only while fewer than k - 1 were on the path, so that lds(1)
+   * was a search without discrepancies and lds(0) the same.
+   */
+  @Test
+  public void ldsAllowsAsManyDiscrepanciesAsItsLimit() {
+    for (int k = 0; k <= 5; k++) {
+      int expected = 0;
+      for (int a = 0; a < 3; a++) {
+        for (int b = 0; b < 3; b++) {
+          for (int c = 0; c < 3; c++) {
+            if (a + b + c <= k) {
+              expected++;
+            }
+          }
+        }
+      }
+      org.jacop.search.Lds<IntVar> lds = new org.jacop.search.Lds<>(k);
+      for (int run = 0; run < 2; run++) {
+        Store store = new Store();
+        IntVar[] x = new IntVar[3];
+        for (int i = 0; i < 3; i++) {
+          x[i] = new IntVar(store, "x" + i, 0, 2);
+        }
+        DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+        search.setPrintInfo(false);
+        search.setExitChildListener(lds);
+        search.getSolutionListener().searchAll(true);
+        search.setAssignSolution(false);
+        search.labeling(store, new SimpleSelect<>(x, null, new IndomainMin<>()));
+        assertThat(search.getSolutionListener().solutionsNo())
+            .as("lds(%d), run %d", k, run)
+            .isEqualTo(expected);
+      }
+    }
+  }
 }

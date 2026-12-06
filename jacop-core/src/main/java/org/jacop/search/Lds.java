@@ -97,7 +97,7 @@ public class Lds<T extends Var> implements ExitChildListener<T> {
 
   private boolean handleLeftChildFailureVar(T v, int value) {
     noDiscrepancies++;
-    if (noDiscrepancies >= maxNoDiscrepancies) {
+    if (noDiscrepancies > maxNoDiscrepancies) {
       return whenMaxDiscrepanciesReachedVar(v, value);
     }
     if (exitChildListeners != null) {
@@ -133,7 +133,7 @@ public class Lds<T extends Var> implements ExitChildListener<T> {
 
   private boolean handleLeftChildFailureChoice(PrimitiveConstraint choice) {
     noDiscrepancies++;
-    if (noDiscrepancies >= maxNoDiscrepancies) {
+    if (noDiscrepancies > maxNoDiscrepancies) {
       return whenMaxDiscrepanciesReachedChoice(choice);
     }
     if (exitChildListeners != null) {
