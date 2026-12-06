@@ -14010,4 +14010,22 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  @Test
+  void floatVariablesWithACommentAfterVarAreSolvedInOneThread() throws IOException {
+    // the portfolio looked for float variables by "var" and a float type or range separated by
+    // white space only, so a comment between them let it run a float model in several threads
+    String model =
+        "var %% a comment\n float: x :: output_var;\n"
+            + "array [1..1] of var %% another\n -1.5..2.5: y :: output_array([1..1]);\n"
+            + "var 0..30: k :: output_var;\n"
+            + "constraint float_lin_le([1.0,1.0],[x,y[1]],2.0);\n"
+            + "constraint float_le(-2.0,x);\n"
+            + "constraint float_le(x,2.0);\n"
+            + "constraint int_le(k,3);\n"
+            + "solve maximize k;\n";
+    String out = run(model, "-p", "2", "--lcg", "off")[0];
+    assertTrue(out.contains("%% -p ignored: the model has float variables"), out);
+    assertTrue(out.contains("k = 3;"), out);
+  }
 }
