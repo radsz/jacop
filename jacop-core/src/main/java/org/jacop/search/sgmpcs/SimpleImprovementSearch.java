@@ -113,7 +113,7 @@ public class SimpleImprovementSearch<T extends IntVar> implements ImproveSolutio
     failCalculator = new SgmpcsCalculator<>(failLimit);
     label.setConsistencyListener(failCalculator);
     label.setPrintInfo(false);
-    label.setTimeOut(timeOut);
+    label.setTimeOutMilliseconds(timeOut);
 
     SelectChoicePoint<IntVar> select =
         new SimpleSelect<>(vars, new SmallestMin<>(), new IndomainMin<>());
@@ -152,7 +152,7 @@ public class SimpleImprovementSearch<T extends IntVar> implements ImproveSolutio
     failCalculator = new SgmpcsCalculator<>(failLimit);
     label.setConsistencyListener(failCalculator);
     label.setPrintInfo(false);
-    label.setTimeOut(timeOut);
+    label.setTimeOutMilliseconds(timeOut);
 
     SelectChoicePoint<IntVar> select =
         new RandomSelect<>(vars, new IndomainDefaultValue<>(mapping, new IndomainMin<>()));

@@ -356,4 +356,28 @@ class SgmpcsSearchTest {
     }
     return true;
   }
+
+  /** The time-out of an improvement search is in milliseconds, as its interface documents. */
+  @Test
+  void improvementSearchTimeOutIsInMilliseconds() {
+    // 13 pigeons in 12 holes: plain depth-first search needs minutes to show there is no solution
+    Store store = new Store();
+    IntVar[] x = new IntVar[13];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, x.length - 2);
+    }
+    for (int i = 0; i < x.length; i++) {
+      for (int j = i + 1; j < x.length; j++) {
+        store.impose(new XneqY(x[i], x[j]));
+      }
+    }
+    IntVar cost = new IntVar(store, "cost", 0, 1000);
+    store.impose(new SumInt(x, "==", cost));
+    SimpleImprovementSearch<IntVar> search = new SimpleImprovementSearch<>(store, x, cost);
+    search.setPrintInfo(false);
+    search.setTimeOut(200);
+    assertFalse(
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20), () -> search.searchFromEmptySolution(Integer.MAX_VALUE)));
+  }
 }

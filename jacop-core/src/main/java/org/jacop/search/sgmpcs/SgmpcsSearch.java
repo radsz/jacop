@@ -293,7 +293,8 @@ public class SgmpcsSearch {
 
     while (!terminationCriteria()) {
       long currentTime = System.currentTimeMillis();
-      long restTimeOut = (timeOut - (currentTime - searchStartTime)) / 1000;
+      // the rest of the time-out in milliseconds, as the improvement search takes it
+      long restTimeOut = timeOut - (currentTime - searchStartTime);
       if (restTimeOut <= 0) {
         break;
       }
