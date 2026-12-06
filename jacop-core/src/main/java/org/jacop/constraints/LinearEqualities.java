@@ -133,6 +133,9 @@ public final class LinearEqualities {
    * in the domain, which slows each later domain operation, and a few far apart values of a large
    * domain (a value or a big M) change the LP encodings and the search more than they prune.
    */
+  // prints every congruence applied to the error stream
+  private static final boolean DEBUG = false;
+
   private static final long MAX_HOLES_DOMAIN = 256;
 
   private final Store store;
@@ -484,7 +487,7 @@ public final class LinearEqualities {
 
   private void prune(IntVar x, long mod, long res) {
     int before = x.getSize();
-    if (Boolean.getBoolean("tmp.lattice")) {
+    if (DEBUG) {
       System.err.println("PRUNE " + x + " mod " + mod + " res " + res);
     }
     if (mod == 0) {
