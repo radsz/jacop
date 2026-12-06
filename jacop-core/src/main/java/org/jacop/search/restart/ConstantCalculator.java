@@ -52,6 +52,11 @@ public class ConstantCalculator extends Calculator {
     startRun(failLimit);
   }
 
+  @Override
+  public boolean grows() {
+    return false;
+  }
+
   /**
    * Returns a string representation of this constant calculator.
    *

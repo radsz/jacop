@@ -259,14 +259,14 @@ public class RestartSearch<T extends Var> {
   }
 
   /**
-   * Whether the run that just ended repeated an earlier one: a constant limit cut both without a
-   * solution after as many nodes and wrong decisions, with no solution and no growth of the limit
-   * between them. A search that takes the same decisions in each run, as one without weights or
-   * random values does, then never gets past the cut. A search with a state of its own that carries
-   * over from run to run, such as shaving, may take a few runs in turn and repeat them in a cycle,
-   * so every cut since the last solution or growth counts, not only the last one. A constant limit
-   * allows only finitely many such cuts, so the limit grows in the end also when the runs differ by
-   * random values or weights.
+   * Whether the run that just ended repeated an earlier one: a limit that does not grow (see {@link
+   * Calculator#grows()}) cut both without a solution after as many nodes and wrong decisions, with
+   * no solution and no growth of the limit between them. A search that takes the same decisions in
+   * each run, as one without weights or random values does, then never gets past the cut. A search
+   * with a state of its own that carries over from run to run, such as shaving, may take a few runs
+   * in turn and repeat them in a cycle, so every cut since the last solution or growth counts, not
+   * only the last one. A constant limit allows only finitely many such cuts, so the limit grows in
+   * the end also when the runs differ by random values or weights.
    *
    * @param solution whether the run found a solution.
    * @return true if the limit of the next run must grow.
@@ -278,7 +278,7 @@ public class RestartSearch<T extends Var> {
     if (solution
         || hook != null
         || rarVars != null
-        || !(calculator instanceof ConstantCalculator)
+        || calculator.grows()
         || !calculator.pointsExhausted()) {
       cuts.clear();
       return false;

@@ -55,6 +55,18 @@ public abstract class Calculator implements ConsistencyListener {
   public abstract void newLimit();
 
   /**
+   * Whether the fail limits of the runs grow without bound. A calculator whose limit stays the same
+   * or would shrink (a constant limit, a geometric base of at most 1, a scale of at most 0) keeps
+   * its last limit for the next run, so that a restart search can grow it when a search that takes
+   * the same decisions in every run would otherwise be cut at the same node for ever.
+   *
+   * @return true if the limits grow without bound.
+   */
+  public boolean grows() {
+    return true;
+  }
+
+  /**
    * Starts the sequence of fail limits again from its first value, for example after a solution.
    * The default keeps the current limit.
    */
