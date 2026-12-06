@@ -17229,4 +17229,38 @@ class SingleConstraintTest extends TestHelper {
     @Override
     public void setChildrenListeners(org.jacop.search.InitializeListener child) {}
   }
+
+  // A restart search over a search with alternative child searches watched the cost only in the
+  // first child: the solutions of the second child, the only one that finds the optimum here (the
+  // first is cut by LDS), did not reach the restart search, which reported the cost 3 of the first
+  // child's solution although it found a solution of cost 0.
+  @Test
+  @SuppressWarnings("unchecked")
+  void restartSearchKeepsTheCostOfASolutionOfAnAlternativeChildSearch() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    IntVar cost = new IntVar(store, "cost", 0, 20);
+    store.impose(new LinearInt(new IntVar[] {x, y, cost}, new int[] {10, 1, -1}, "==", 0));
+    DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+    first.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMax<>()));
+    first.setExitChildListener(new Lds<>(0));
+    DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+    second.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    master.setChildSearch(new Search[] {first, second});
+    for (DepthFirstSearch<IntVar> search : List.of(master, first, second)) {
+      search.setPrintInfo(false);
+    }
+    RestartSearch<IntVar> restart =
+        new RestartSearch<>(
+            store,
+            master,
+            new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMax<>()),
+            new ConstantCalculator(4),
+            cost);
+    assertThat(restart.labeling()).isTrue();
+    assertThat(restart.getIntCost()).isZero();
+    assertThat(store.level).isZero();
+  }
 }

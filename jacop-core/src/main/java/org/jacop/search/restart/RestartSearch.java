@@ -30,7 +30,12 @@
 
 package org.jacop.search.restart;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -103,7 +108,6 @@ public class RestartSearch<T extends Var> {
    * @param calculator the calculator for computing restart limits.
    * @param cost the cost variable for optimization, or null for satisfaction search.
    */
-  @SuppressWarnings("unchecked")
   public RestartSearch(
       Store store, DepthFirstSearch<T> s, SelectChoicePoint<T> sel, Calculator calculator, T cost) {
     this.search = s;
@@ -112,10 +116,7 @@ public class RestartSearch<T extends Var> {
     this.select = sel;
     this.store = store;
 
-    DepthFirstSearch<T> ns = search;
-    lastNotNullSearch = ns;
-
-    do {
+    for (DepthFirstSearch<T> ns : searches()) {
       if (ns instanceof PrioritySearch<T> prioritySearch) {
         prioritySearch.addRestartCalculator(prioritySearch, calculator);
       }
@@ -124,20 +125,62 @@ public class RestartSearch<T extends Var> {
       ns.setConsistencyListener(calculator.on(ns.getConsistencyListener()));
       ns.setAssignSolution(false);
       ns.setPrintInfo(false);
-      lastNotNullSearch = ns;
+    }
 
-      // find next search
-      if (ns.childSearches == null) {
-        ns = null;
-      } else {
-        ns = (DepthFirstSearch<T>) ns.childSearches[0];
-      }
-    } while (ns != null);
+    // the last search of the chain of first child searches
+    DepthFirstSearch<T> ns = search;
+    lastNotNullSearch = ns;
+    while (ns != null) {
+      lastNotNullSearch = ns;
+      ns = firstChild(ns);
+    }
 
     if (cost != null) {
       lastSolutionListener = lastNotNullSearch.getSolutionListener();
-      lastSolutionListener.setChildrenListeners(new CostListener<>());
+      // a solution is found by a search without child searches, which can be an alternative child
+      // search of a search (setChildSearch with several searches) and not only the last search of
+      // the chain of first children
+      for (DepthFirstSearch<T> s1 : searches()) {
+        if (s1.childSearches == null) {
+          s1.getSolutionListener().setChildrenListeners(new CostListener<>());
+        }
+      }
     }
+  }
+
+  /**
+   * The searches of the tree of child searches below the master search, each once, in preorder.
+   *
+   * @return the searches.
+   */
+  @SuppressWarnings("unchecked")
+  private List<DepthFirstSearch<T>> searches() {
+    List<DepthFirstSearch<T>> result = new ArrayList<>();
+    Set<DepthFirstSearch<T>> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    Deque<DepthFirstSearch<T>> stack = new ArrayDeque<>();
+    stack.push(search);
+    while (!stack.isEmpty()) {
+      DepthFirstSearch<T> ns = stack.pop();
+      if (!seen.add(ns)) {
+        continue;
+      }
+      result.add(ns);
+      if (ns.childSearches != null) {
+        for (int i = ns.childSearches.length - 1; i >= 0; i--) {
+          if (ns.childSearches[i] instanceof DepthFirstSearch<?> child) {
+            stack.push((DepthFirstSearch<T>) child);
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  @SuppressWarnings("unchecked")
+  private DepthFirstSearch<T> firstChild(DepthFirstSearch<T> ns) {
+    return ns.childSearches != null && ns.childSearches[0] instanceof DepthFirstSearch<?> child
+        ? (DepthFirstSearch<T>) child
+        : null;
   }
 
   /**
@@ -253,15 +296,12 @@ public class RestartSearch<T extends Var> {
   // the nodes and wrong decisions of the searches before the current run
   private long[] workBefore = new long[2];
 
-  @SuppressWarnings("unchecked")
   private long[] work() {
     long nodes = 0;
     long wrong = 0;
-    DepthFirstSearch<T> ns = search;
-    while (ns != null) {
+    for (DepthFirstSearch<T> ns : searches()) {
       nodes += ns.getNodes();
       wrong += ns.getWrongDecisions();
-      ns = ns.childSearches == null ? null : (DepthFirstSearch<T>) ns.childSearches[0];
     }
     return new long[] {nodes, wrong};
   }
@@ -365,14 +405,11 @@ public class RestartSearch<T extends Var> {
   private boolean stoppedIncomplete;
 
   /** Whether no search of the chain stopped at a time-out or skipped a branch in the last run. */
-  @SuppressWarnings("unchecked")
   private boolean runExploredCompletely() {
-    DepthFirstSearch<T> ns = search;
-    while (ns != null) {
+    for (DepthFirstSearch<T> ns : searches()) {
       if (!ns.exploredCompletely()) {
         return false;
       }
-      ns = ns.childSearches == null ? null : (DepthFirstSearch<T>) ns.childSearches[0];
     }
     return true;
   }
