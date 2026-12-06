@@ -1510,11 +1510,12 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
    */
   public boolean assignSolution() {
 
-    if (solutionListener.solutionsNo() != 0) {
-      return assignSolution(solutionListener.solutionsNo() - 1);
-    } else {
-      return assignSolution(0);
+    if (solutionListener.solutionsNo() == 0) {
+      // no solution to assign: a listener that knows its variables before the first solution
+      // holds no domains yet
+      return false;
     }
+    return assignSolution(solutionListener.solutionsNo() - 1);
   }
 
   /**

@@ -17594,4 +17594,27 @@ class SingleConstraintTest extends TestHelper {
         .isTrue();
     assertThat(master.getSolutionListener().solutionsNo()).isEqualTo(2);
   }
+
+  // assignSolution() after a labeling without a solution passed the empty record of a priority
+  // search, which knows its variables before the first solution, to the domains: a
+  // NullPointerException where a depth first search returns false.
+  @SuppressWarnings("unchecked")
+  @Test
+  void assignSolutionOfAPrioritySearchWithoutASolutionReturnsFalse() {
+    Store unsat = new Store();
+    IntVar[] v = {
+      new IntVar(unsat, "a", 0, 1), new IntVar(unsat, "b", 0, 1), new IntVar(unsat, "c", 0, 1)
+    };
+    unsat.impose(new XneqY(v[0], v[1]));
+    unsat.impose(new XneqY(v[1], v[2]));
+    unsat.impose(new XneqY(v[0], v[2]));
+    DepthFirstSearch<IntVar> sub = new DepthFirstSearch<>();
+    sub.setSelectChoicePoint(new SimpleSelect<>(v, null, new IndomainMin<>()));
+    sub.setPrintInfo(false);
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {v[0]}, null, new DepthFirstSearch[] {sub});
+    priority.setPrintInfo(false);
+    assertThat(priority.labeling(unsat)).isFalse();
+    assertThat(priority.assignSolution()).isFalse();
+  }
 }
