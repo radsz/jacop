@@ -13871,4 +13871,24 @@ class FlatzincFrontEndTest {
       assertEquals(Integer.parseInt(c[2]), allSolutions(model), model);
     }
   }
+
+  /**
+   * A float variable declared equal to a constant that is not its decimal was fixed to its double:
+   * y = -0.8 and z = -1.64 with y + -0.02 = w, -0.02 widened to hold its decimal, missed w + w = z
+   * (develop held it with the double of -0.02). Such a variable now lies between the doubles next
+   * to the constant, which hold its decimal and print as it.
+   */
+  @Test
+  void aFloatVariableDeclaredEqualToAnInexactConstantHoldsItsDecimal()
+      throws IOException, ParseException {
+    for (String z : new String[] {"var float: z", "var -2.0..0.0: z :: output_var"}) {
+      String model =
+          "var float: y = -0.8;\n%s = -1.64;\nvar float: w;\n".formatted(z)
+              + "constraint float_plus(y,-0.02,w);\nconstraint float_plus(w,w,z);\nsolve satisfy;\n";
+      assertEquals(1, allSolutions(model), model);
+    }
+    String model =
+        "var -2.0..0.0: z :: output_var = -1.64;\nconstraint float_le(z,0.0);\nsolve satisfy;\n";
+    assertTrue(run(model)[0].startsWith("z = -1.64;\n----------"), model);
+  }
 }

@@ -574,7 +574,13 @@ public class VariablesParameters implements ParserTreeConstants {
     if (initChild < node.jjtGetNumChildren()) {
       if (constant_float(node, initChild)) {
         double initValFloat = getScalarFlatExprFloat(node, initChild);
-        aVar.domain.in(store.level, aVar, initValFloat, initValFloat);
+        if (!Double.isFinite(initValFloat) || isShortDecimal(initValFloat)) {
+          aVar.domain.in(store.level, aVar, initValFloat, initValFloat);
+        } else {
+          // a value that is not its decimal (0.1) is the interval of the doubles next to it, which
+          // holds the decimal (and prints as it)
+          aVar.domain.in(store.level, aVar, Math.nextDown(initValFloat), Math.nextUp(initValFloat));
+        }
       } else {
         FloatVar initVarFloat = getScalarFlatExpr_varFloat(store, node, initChild);
         pose(store, new PeqQ(aVar, initVarFloat));
