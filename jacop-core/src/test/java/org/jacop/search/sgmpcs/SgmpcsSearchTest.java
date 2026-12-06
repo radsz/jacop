@@ -380,4 +380,29 @@ class SgmpcsSearchTest {
         assertTimeoutPreemptively(
             Duration.ofSeconds(20), () -> search.searchFromEmptySolution(Integer.MAX_VALUE)));
   }
+
+  /**
+   * An improvement search used on its own, without a time-out set, has no time-out: it set a
+   * time-out of 0 ms, so it stopped at once and returned false for a model with solutions.
+   */
+  @Test
+  void improvementSearchWithoutTimeOutHasNone() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[30];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, x.length - 1);
+    }
+    for (int i = 0; i < x.length; i++) {
+      for (int j = i + 1; j < x.length; j++) {
+        store.impose(new XneqY(x[i], x[j]));
+      }
+    }
+    IntVar cost = new IntVar(store, "cost", 0, 1000);
+    store.impose(new SumInt(x, "==", cost));
+    SimpleImprovementSearch<IntVar> search = new SimpleImprovementSearch<>(store, x, cost);
+    search.setPrintInfo(false);
+    assertTrue(search.searchFromEmptySolution(1000));
+    int[] elite = search.getSolution().clone();
+    assertTrue(search.searchFromEliteSolution(elite, 1000));
+  }
 }
