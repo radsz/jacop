@@ -14388,4 +14388,25 @@ class FlatzincFrontEndTest {
     String out = run(optimum, "--lcg", "off")[0];
     assertTrue(out.contains("c = 5;\n----------\n=========="), out);
   }
+
+  /**
+   * restart_none, which has no arguments, is read as an identifier: it was warned about as the
+   * ignored annotation "$expr", and alone as the solve annotation a second time as not supported,
+   * though no restarts is what the search without it does.
+   */
+  @Test
+  void restartNoneIsNoIgnoredAnnotation() throws IOException {
+    String[] annotations = {
+      "restart_none",
+      "int_search([x],input_order,indomain_max,complete) :: restart_none",
+      "seq_search([restart_none, int_search([x],input_order,indomain_max,complete)])"
+    };
+    for (int i = 0; i < annotations.length; i++) {
+      String model = "var 1..3: x :: output_var;\nsolve :: " + annotations[i] + " maximize x;\n";
+      String[] outErr = run(model, "--lcg", "off");
+      assertFalse(outErr[0].contains("Warning"), annotations[i] + ": " + outErr[0]);
+      assertFalse(outErr[1].contains("Warning"), annotations[i] + ": " + outErr[1]);
+      assertTrue(outErr[0].contains("x = 3;\n----------\n=========="), outErr[0]);
+    }
+  }
 }

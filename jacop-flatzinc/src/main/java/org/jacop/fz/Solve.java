@@ -2674,6 +2674,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private void runSearchForSingleAnnotation(
       Options opt, ASTSolveKind kind, int solveKind, SearchItem<T> si, SimpleNode node) {
     String searchType = si.type();
+    if ("restart_none".equals(searchType)) {
+      // no restarts is the search without an annotation
+      run_single_search(solveKind, kind, null);
+      return;
+    }
     if (opt.freeSearch()) {
       keepAnnotationPrecision(List.of(si));
       boolean onRestartRestarts =

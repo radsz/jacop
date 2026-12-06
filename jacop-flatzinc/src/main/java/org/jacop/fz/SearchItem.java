@@ -210,6 +210,10 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
 
     ASTAnnotation ann = (ASTAnnotation) node.jjtGetChild(n);
     searchType = ann.getAnnId();
+    if (ANN_EXPR.equals(searchType) && "restart_none".equals(annotationIdent(ann))) {
+      // restart_none has no arguments: it is read as an identifier, not as an annotation
+      searchType = "restart_none";
+    }
 
     switch (searchType) {
       case "int_search", "bool_search" -> {
@@ -313,6 +317,16 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     }
 
     // compilation aborted.");
+  }
+
+  // the identifier of an annotation written as a bare identifier, or null
+  private static String annotationIdent(ASTAnnotation ann) {
+    if (ann.jjtGetNumChildren() == 1
+        && ann.jjtGetChild(0).jjtGetNumChildren() == 1
+        && ann.jjtGetChild(0).jjtGetChild(0) instanceof ASTScalarFlatExpr e) {
+      return e.getIdent();
+    }
+    return null;
   }
 
   private void handleWarmStart(ASTAnnotation ann) {
