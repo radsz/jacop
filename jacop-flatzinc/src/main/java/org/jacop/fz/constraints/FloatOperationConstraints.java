@@ -25,6 +25,7 @@
 
 package org.jacop.fz.constraints;
 
+import java.math.BigDecimal;
 import org.jacop.constraints.And;
 import org.jacop.constraints.IfThenElse;
 import org.jacop.core.Store;
@@ -348,14 +349,30 @@ class FloatOperationConstraints implements ParserTreeConstants {
       return;
     }
     if (c > 0) {
-      support.pose(new PowPeqR(x, c, z));
+      support.pose(power(x, c, z));
       return;
     }
     // x^-n = 1 / x^n, undefined for x = 0 (z * x^n = 1 has no solution with x^n = 0); x^n
     // exceeds the 1e150 of the model's variables when z is small (x = 1e100, n = 2)
     FloatVar xn = new FloatVar(store, -Double.MAX_VALUE, Double.MAX_VALUE);
-    support.pose(new PowPeqR(x, -c, xn));
+    support.pose(power(x, -c, xn));
     support.pose(new PmulQeqR(z, xn, new FloatVar(store, 1.0, 1.0)));
+  }
+
+  // x^c = z for c > 0; a c that is not its decimal (0.3) is the interval from its double to the
+  // next double on the side of the decimal: x^c on the double alone is off by |ln x| times its
+  // rounding error, more than the ulp PowPeqR allows for x = 1e10 (1e10^0.3 = 1000)
+  private static PowPeqR power(FloatVar x, double c, FloatVar z) {
+    if (Support.isExactDecimal(c)) {
+      return new PowPeqR(x, c, z);
+    }
+    boolean above = new BigDecimal(Double.toString(c)).compareTo(new BigDecimal(c)) > 0;
+    double low = above ? c : Math.nextDown(c);
+    double high = above ? Math.nextUp(c) : c;
+    if (Math.floor(low) != Math.floor(high) || low == Math.rint(low)) {
+      return new PowPeqR(x, c, z);
+    }
+    return new PowPeqR(x, low, high, z);
   }
 
   /** Poses x^y = z as exp(y * ln(x)) = z, which needs x > 0. */

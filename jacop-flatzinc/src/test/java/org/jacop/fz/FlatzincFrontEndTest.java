@@ -13962,4 +13962,25 @@ class FlatzincFrontEndTest {
       assertEquals(1, allSolutions(model), model);
     }
   }
+
+  /**
+   * float_pow with a constant exponent that is not its decimal (0.3) took the double of the
+   * exponent, and x^c on it is off by |ln x| times its rounding error, more than the one ulp
+   * PowPeqR allows: (1e10 * i)^0.3 = y with y * y = 1e6 had no solution (develop too). The exponent
+   * is now the interval of the doubles next to the decimal.
+   */
+  @Test
+  void floatPowWithAnInexactConstantExponentHoldsThePowerOfTheDecimal()
+      throws IOException, ParseException {
+    String[][] cases = {{"0.3", "1.0e6"}, {"-0.3", "1.0e-6"}, {"p", "1.0e6"}, {"q[1]", "1.0e6"}};
+    for (String[] c : cases) {
+      String model =
+          "float: p = 0.3;\narray [1..1] of float: q = [0.3];\nvar 1..3: i :: output_var;\n"
+              + "var float: x;\nvar float: t;\nvar float: y;\nconstraint int2float(i,x);\n"
+              + "constraint float_times(x,1.0e10,t);\nconstraint float_pow(t,%s,y);\n"
+                  .formatted(c[0])
+              + "constraint float_times(y,y,%s);\nsolve satisfy;\n".formatted(c[1]);
+      assertEquals(1, allSolutions(model), model);
+    }
+  }
 }

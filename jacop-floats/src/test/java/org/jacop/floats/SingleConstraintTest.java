@@ -81,6 +81,7 @@ import org.jacop.floats.constraints.PmulCeqR;
 import org.jacop.floats.constraints.PmulQeqR;
 import org.jacop.floats.constraints.PneqC;
 import org.jacop.floats.constraints.PneqQ;
+import org.jacop.floats.constraints.PowPeqR;
 import org.jacop.floats.constraints.PplusCeqR;
 import org.jacop.floats.constraints.PplusQeqR;
 import org.jacop.floats.constraints.RoundPeqX;
@@ -1581,5 +1582,39 @@ class SingleConstraintTest {
     store.impose(new XeqP(x, y));
     assertThat(store.consistency()).isTrue();
     assertThat(x.singleton(1)).isTrue();
+  }
+
+  /**
+   * A decimal exponent such as 0.3 is no double, and x^c on its double is off by |ln x| times the
+   * rounding error, more than the one ulp PowPeqR allows: 1e10^0.3 = 1000 and 1e-100^0.1 = 1e-10
+   * were refused. With the exponent interval of the doubles next to the decimal both hold, in both
+   * directions, and an interval holding an integer is rejected.
+   */
+  @Test
+  void powPeqRWithAnExponentIntervalHoldsThePowerOfTheDecimal() {
+    double[][] cases = {
+      {1e10, 0.3, 1000}, {1e-100, 0.1, 1e-10}, {1e100, 0.3, 1e30}, {1024, 0.1, 2}
+    };
+    for (double[] c : cases) {
+      double low = Math.nextDown(c[1]);
+      double high = Math.nextUp(c[1]);
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", c[0], c[0]);
+      FloatVar r = new FloatVar(store, "r", c[2], c[2]);
+      store.impose(new PowPeqR(x, low, high, r));
+      assertThat(store.consistency()).as(c[0] + "^" + c[1]).isTrue();
+
+      store = new Store();
+      x = new FloatVar(store, "x", 0, 1e150);
+      r = new FloatVar(store, "r", c[2], c[2]);
+      store.impose(new PowPeqR(x, low, high, r));
+      assertThat(store.consistency()).as(c[0] + "^" + c[1]).isTrue();
+      assertThat(x.min() <= c[0] && c[0] <= x.max()).as(c[0] + "^" + c[1] + " " + x).isTrue();
+    }
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 10);
+    FloatVar r = new FloatVar(store, "r", 0, 10);
+    assertThatThrownBy(() -> new PowPeqR(x, 1.0, Math.nextUp(1.0), r))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 }
