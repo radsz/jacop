@@ -13917,4 +13917,31 @@ class FlatzincFrontEndTest {
       assertEquals(Integer.parseInt(c[1]), allSolutions(model), model);
     }
   }
+
+  @Test
+  void aStoreStoppedWhileTheModelIsPostedEndsAsATimeOut() {
+    // a portfolio stops a thread with Store.interrupt(): the propagation of a constraint posted
+    // after it fails, which is no problem of the constraint and no proof of unsatisfiability
+    Parser parser =
+        new Parser(
+            new java.io.StringReader(
+                """
+                var 0..9: x :: output_var;
+                var 0..9: y :: output_var;
+                constraint int_lin_eq([1,1],[x,y],5);
+                solve satisfy;
+                """));
+    parser.setOptions(new Options(new String[] {"-t", "3000", "model.fzn"}));
+    parser.getStore().interrupt();
+    PrintStream originalOut = System.out;
+    ByteArrayOutputStream printed = new ByteArrayOutputStream();
+    try (PrintStream capture = new PrintStream(printed, true, StandardCharsets.UTF_8)) {
+      System.setOut(capture);
+      assertThrows(ModelTimeOut.class, parser::model);
+    } finally {
+      System.setOut(originalOut);
+    }
+    assertFalse(
+        printed.toString(StandardCharsets.UTF_8).contains("problem detected"), printed::toString);
+  }
 }

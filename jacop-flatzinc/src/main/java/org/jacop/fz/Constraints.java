@@ -1098,6 +1098,10 @@ public class Constraints implements ParserTreeConstants {
           // the run answers as at a time-out elsewhere
           throw cause;
         }
+        if (cause instanceof FailException && store.isInterrupted()) {
+          // the propagation of a stopped thread of a portfolio fails at once: no proof either
+          throw new ModelTimeOut();
+        }
         if (cause instanceof FailException) {
           // the comment explains an unsatisfiable model; other errors go to stderr
           FzConsole.printlnWarning("%% problem detected for " + p);
