@@ -97,6 +97,13 @@ import org.jacop.floats.core.FloatVar;
 import org.jacop.floats.search.SplitSelectFloat;
 import org.jacop.search.ConsistencyListener;
 import org.jacop.search.DepthFirstSearch;
+import org.jacop.search.IndomainMax;
+import org.jacop.search.IndomainMin;
+import org.jacop.search.PrioritySearch;
+import org.jacop.search.Search;
+import org.jacop.search.SelectChoicePoint;
+import org.jacop.search.SimpleSelect;
+import org.jacop.search.SimpleSolutionListener;
 import org.junit.jupiter.api.Test;
 
 /** Tests of single float constraints. */
@@ -1664,5 +1671,48 @@ class SingleConstraintTest {
     } finally {
       FloatDomain.setPrecision(precision);
     }
+  }
+
+  /**
+   * A priority search with a search after it keeps the bound of a float cost between the runs of
+   * that search: the next value of the priority variable gave a worse solution than the best one
+   * found, which was then reported as the optimum.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void prioritySearchKeepsTheBoundOfAFloatCost() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    FloatVar fx = new FloatVar(store, "fx", -20, 20);
+    FloatVar fy = new FloatVar(store, "fy", -20, 20);
+    FloatVar cost = new FloatVar(store, "cost", -20, 20);
+    store.impose(new XeqP(x, fx));
+    store.impose(new XeqP(y, fy));
+    store.impose(
+        new LinearFloat(new FloatVar[] {cost, fx, fy}, new double[] {1, -1, -0.5}, "==", 0));
+    DepthFirstSearch<IntVar> sx = new DepthFirstSearch<>();
+    sx.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()));
+    PrioritySearch<IntVar> ps =
+        new PrioritySearch<>(new IntVar[] {x}, null, new DepthFirstSearch[] {sx});
+    DepthFirstSearch<IntVar> sy = new DepthFirstSearch<>();
+    sy.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMax<>()));
+    ps.addChildSearch(sy);
+    sx.setPrintInfo(false);
+    ps.setPrintInfo(false);
+    sy.setPrintInfo(false);
+    List<Double> costs = new ArrayList<>();
+    sy.setSolutionListener(
+        new SimpleSolutionListener<>() {
+          @Override
+          public boolean executeAfterSolution(
+              Search<IntVar> search, SelectChoicePoint<IntVar> select) {
+            costs.add(cost.min());
+            return super.executeAfterSolution(search, select);
+          }
+        });
+
+    assertThat(ps.labeling(store, cost)).isTrue();
+    assertThat(costs).containsExactly(1.5, 1.0, 0.5, 0.0);
   }
 }

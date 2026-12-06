@@ -779,7 +779,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
 
         for (int i = 0; i < n; i++) {
           DepthFirstSearch<T> ls = (DepthFirstSearch<T>) lastSearch(search.get(2 * i));
-          ls.costValueFloat = costHandler.getCostValue(search.get(2 * i).costVariable);
+          ls.costValueFloat = newCost;
           ls.cost = costHandler.createCostConstraint(search.get(2 * i).costVariable, newCost);
         }
       }
