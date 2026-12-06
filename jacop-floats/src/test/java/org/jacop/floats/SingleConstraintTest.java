@@ -88,6 +88,7 @@ import org.jacop.floats.constraints.SinPeqR;
 import org.jacop.floats.constraints.SqrtPeqR;
 import org.jacop.floats.constraints.SumFloat;
 import org.jacop.floats.constraints.TanPeqR;
+import org.jacop.floats.constraints.XeqP;
 import org.jacop.floats.core.FloatDomain;
 import org.jacop.floats.core.FloatIntervalDomain;
 import org.jacop.floats.core.FloatVar;
@@ -1556,5 +1557,29 @@ class SingleConstraintTest {
     store.setLevel(1);
     x.domain.in(1, x, 2, 2);
     assertThat(store.consistency()).isFalse();
+  }
+
+  /**
+   * XeqP took an interval of p without an integer (a point within the precision too) as the two
+   * integers around it and failed only once x was fixed: a float search at precision 0 on a p
+   * between -6.2e-7 and -6.1e-7, wide by a widened FlatZinc constant, split it down to its single
+   * doubles and timed out. Such an interval now fails at once.
+   */
+  @Test
+  void xEqPFailsOnAnIntervalWithoutAnInteger() {
+    double[][] intervals = {{0.2, 0.8}, {-6.2e-7, -6.1e-7}, {2.5, 2.5}};
+    for (double[] p : intervals) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", -2, 3);
+      FloatVar y = new FloatVar(store, "y", p[0], p[1]);
+      store.impose(new XeqP(x, y));
+      assertThat(store.consistency()).as(p[0] + ".." + p[1]).isFalse();
+    }
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -2, 3);
+    FloatVar y = new FloatVar(store, "y", 0.5, 1.5);
+    store.impose(new XeqP(x, y));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.singleton(1)).isTrue();
   }
 }
