@@ -30,7 +30,10 @@
 
 package org.jacop.search.restart;
 
+import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.XltC;
@@ -213,9 +216,14 @@ public class RestartSearch<T extends Var> {
   }
 
   /**
-   * Whether the run that just ended repeated the one before: a constant limit cut both without a
-   * solution after as many nodes and wrong decisions. A search that takes the same decisions in
-   * each run, as one without weights or random values does, then never gets past the cut.
+   * Whether the run that just ended repeated an earlier one: a constant limit cut both without a
+   * solution after as many nodes and wrong decisions, with no solution and no growth of the limit
+   * between them. A search that takes the same decisions in each run, as one without weights or
+   * random values does, then never gets past the cut. A search with a state of its own that carries
+   * over from run to run, such as shaving, may take a few runs in turn and repeat them in a cycle,
+   * so every cut since the last solution or growth counts, not only the last one. A constant limit
+   * allows only finitely many such cuts, so the limit grows in the end also when the runs differ by
+   * random values or weights.
    *
    * @param solution whether the run found a solution.
    * @return true if the limit of the next run must grow.
@@ -229,18 +237,19 @@ public class RestartSearch<T extends Var> {
         || rarVars != null
         || !(calculator instanceof ConstantCalculator)
         || !calculator.pointsExhausted()) {
-      lastCutNodes = -1;
+      cuts.clear();
       return false;
     }
-    boolean same = nodes == lastCutNodes && wrong == lastCutWrong;
-    lastCutNodes = nodes;
-    lastCutWrong = wrong;
+    boolean same = !cuts.add(List.of(nodes, wrong));
+    if (same) {
+      cuts.clear();
+    }
     return same;
   }
 
-  // the nodes and wrong decisions of the last run that a constant limit cut, or -1
-  private long lastCutNodes = -1;
-  private long lastCutWrong = -1;
+  // the nodes and wrong decisions of the runs that a constant limit cut since the last solution or
+  // growth of the limit
+  private final Set<List<Long>> cuts = new HashSet<>();
   // the nodes and wrong decisions of the searches before the current run
   private long[] workBefore = new long[2];
 

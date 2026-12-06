@@ -270,6 +270,7 @@ import org.jacop.search.PrioritySearch;
 import org.jacop.search.RandomSelect;
 import org.jacop.search.Search;
 import org.jacop.search.SelectChoicePoint;
+import org.jacop.search.Shaving;
 import org.jacop.search.SimpleSelect;
 import org.jacop.search.SimpleSolutionListener;
 import org.jacop.search.SmallestDomain;
@@ -16699,6 +16700,53 @@ class SingleConstraintTest extends TestHelper {
             "Shaving", "OneSolution", "TransformExtensional", "Calculator", "SgmpcsCalculator")) {
       assertThat(listenerCalls(wrapper)).as(wrapper).containsExactly(direct);
     }
+  }
+
+  // A restart search with a constant limit and shaving ran forever on this unsatisfiable model:
+  // shaving keeps its state from run to run, so the runs cut by the limit took two sizes in turn,
+  // and the limit grew only when a run repeated the one just before it. It now grows when a run
+  // repeats any run cut since the last solution or growth.
+  @Test
+  void constantRestartsWithShavingEndOnAnUnsatisfiableModel() {
+    Store store = new Store();
+    int[][] domains = {
+      {0, 1, 2, 3, 4, 5},
+      {0, 1, 2, 3, 5},
+      {0, 1, 2, 4},
+      {0, 2, 3, 4, 5},
+      {0, 1, 2, 3, 4, 5},
+      {0, 1, 2, 3, 4}
+    };
+    IntVar[] x = new IntVar[domains.length];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i);
+      for (int v : domains[i]) {
+        x[i].addDom(v, v);
+      }
+    }
+    Shaving<IntVar> shaving = new Shaving<>();
+    shaving.setStore(store);
+    shaving.quickShave = false;
+    for (Constraint c :
+        List.<Constraint>of(
+            new XplusYeqZ(x[4], x[3], x[1]),
+            new SumInt(new IntVar[] {x[2], x[1]}, "==", x[4]),
+            new Alldistinct(new IntVar[] {x[5], x[1], x[4]}))) {
+      store.impose(c);
+      shaving.addShavingConstraint(c);
+    }
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setConsistencyListener(shaving);
+    search.setExitChildListener(shaving);
+    RestartSearch<IntVar> restarts =
+        new RestartSearch<>(
+            store,
+            search,
+            new SimpleSelect<>(x, null, new IndomainMin<>()),
+            new ConstantCalculator(5));
+    restarts.setTimeOutMilliseconds(5000);
+    assertThat(restarts.labeling()).isFalse();
+    assertThat(restarts.complete()).isTrue();
   }
 
   @SuppressWarnings("unchecked")
