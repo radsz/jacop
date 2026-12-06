@@ -31,6 +31,7 @@
 package org.jacop.fz;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -45,7 +46,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -488,5 +491,86 @@ class GoalsFlatzincTest {
         "=====UNSATISFIABLE=====\n",
         run(model.replace("int_ne(x,y)", "int_lt(x,1)"), "-o", file.toString()));
     assertEquals("=====UNSATISFIABLE=====", Files.readString(file));
+  }
+
+  // a run with goals returned before the command line set up its shutdown hook and watchdog: killed
+  // by SIGTERM it printed nothing, though the best solution so far is kept back to be printed at
+  // its end, and a run past its time-out went on until its search stopped
+  @Test
+  void aRunOfGoalsKilledOrPastItsTimeOutPrintsItsKeptSolution() throws Exception {
+    // a dense knapsack: a first solution at once, no proof of the optimum for minutes
+    StringBuilder model = new StringBuilder();
+    int n = 80;
+    StringJoiner xs = new StringJoiner(",");
+    for (int i = 0; i < n; i++) {
+      model.append("var 0..20: x").append(i).append(" :: output_var;\n");
+      xs.add("x" + i);
+    }
+    model.append("var 0..100000: obj :: output_var;\n");
+    for (int r = 0; r < n; r++) {
+      StringJoiner c = new StringJoiner(",");
+      long sum = 0;
+      for (int i = 0; i < n; i++) {
+        int w = 1 + (i * 37 + r * 11 + i * r) % 49;
+        c.add(Integer.toString(w));
+        sum += w;
+      }
+      model.append("constraint int_lin_le([" + c + "],[" + xs + "]," + sum * 5 + ");\n");
+    }
+    StringJoiner w = new StringJoiner(",");
+    for (int i = 0; i < n; i++) {
+      w.add(Integer.toString(1 + (i * 23) % 49));
+    }
+    model.append("constraint int_lin_eq([" + w + ",-1],[" + xs + ",obj],0);\n");
+    model.append("solve :: goal_hierarchy([max_goal(obj), min_goal(x0)]) satisfy;\n");
+    Path fzn = tmp.resolve("killed.fzn");
+    Files.writeString(fzn, model, StandardCharsets.UTF_8);
+    Path javaBin = Path.of(System.getProperty("java.home"), "bin", "java");
+    String out = "";
+    // killed: later kills only when the run had no solution yet (a slow machine)
+    for (long delay : new long[] {2500, 6000}) {
+      Process p = start(javaBin, "-Dx=x", "-1", fzn);
+      assertFalse(p.waitFor(delay, TimeUnit.MILLISECONDS), "the run ended before it was killed");
+      p.destroy(); // SIGTERM
+      assertTrue(p.waitFor(30, TimeUnit.SECONDS));
+      out = Files.readString(tmp.resolve("killed.out")).replace("\r\n", "\n");
+      if (!out.isEmpty() && !out.startsWith("=====UNKNOWN=====")) {
+        break;
+      }
+    }
+    assertTrue(out.endsWith("----------\n%% =====TIME-OUT=====\n"), out);
+    assertEquals(1, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("\nobj = "), out);
+    // past its time-out: the watchdog fires 2 s after the start (a grace of -28 s), the search
+    // stops at 30 s
+    Process p = start(javaBin, "-Djacop.fz.timeOutGrace=-28000", "30000", fzn);
+    assertTrue(p.waitFor(20, TimeUnit.SECONDS), "the watchdog did not end the run");
+    out = Files.readString(tmp.resolve("killed.out")).replace("\r\n", "\n");
+    assertTrue(out.endsWith("%% =====TIME-OUT=====\n"), out);
+    assertTrue(out.split("----------", -1).length - 1 <= 1, out);
+  }
+
+  // a run of the model from the command line, with a JVM property and the time-out (-1 for none)
+  private Process start(Path javaBin, String property, String timeOut, Path fzn)
+      throws IOException {
+    List<String> command =
+        new ArrayList<>(
+            List.of(
+                javaBin.toString(),
+                property,
+                "-cp",
+                System.getProperty("java.class.path"),
+                "org.jacop.fz.Fz2jacop",
+                "--lcg",
+                "off"));
+    if (!timeOut.startsWith("-")) {
+      command.addAll(List.of("-t", timeOut));
+    }
+    command.add(fzn.toString());
+    ProcessBuilder pb = new ProcessBuilder(command);
+    pb.redirectError(tmp.resolve("killed.err").toFile());
+    // a file, not a pipe: destroy() closes the pipe before the hook has written to it
+    pb.redirectOutput(tmp.resolve("killed.out").toFile());
+    return pb.start();
   }
 }

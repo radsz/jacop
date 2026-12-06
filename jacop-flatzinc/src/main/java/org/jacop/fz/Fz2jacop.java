@@ -138,7 +138,16 @@ public class Fz2jacop {
     // several objectives: each subproblem is solved by this method in turn
     Goals goals = Goals.of(opt, args);
     if (goals != null) {
-      return goals.solve();
+      if (!watchdog) {
+        return goals.solve();
+      }
+      // the subproblems run in process, without the watchdog and the shutdown hook of a run
+      return goals.solveOnCommandLine(
+          watchdogDelay(opt),
+          () -> {
+            VeriPbProof.abandon();
+            Runtime.getRuntime().halt(0);
+          });
     }
 
     if (opt.threads() > 1) {

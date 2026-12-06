@@ -135,7 +135,8 @@ final class Goals implements MultiObjective.Subsolver<String> {
   private final String prefix;
   private final Pattern goalValue;
 
-  private final PrintStream out = System.out;
+  // the standard output when the run started (the watchdog's on the command line)
+  private PrintStream out = System.out;
   private final Set<String> comments = new HashSet<>();
   private final Map<String, Long> statistics = new LinkedHashMap<>();
   private String error;
@@ -144,6 +145,12 @@ final class Goals implements MultiObjective.Subsolver<String> {
   private int printed;
   // whether the output file of option -o was written
   private boolean written;
+  // the last solution of a subproblem, until it is printed; whether the answer is out (guarded by
+  // out, which the watchdog holds when it prints)
+  private volatile String kept;
+  private boolean answered;
+  private volatile MultiObjective<String> mo;
+  private long start;
 
   private Goals(
       Options options,
@@ -394,20 +401,24 @@ final class Goals implements MultiObjective.Subsolver<String> {
    * @return the exit status: 0 when the model was solved, 1 when a subproblem failed with an error
    */
   int solve() {
-    long start = System.currentTimeMillis();
+    out = System.out;
+    start = System.currentTimeMillis();
     boolean[] maximize = new boolean[goals.size()];
     for (int i = 0; i < maximize.length; i++) {
       maximize[i] = goals.get(i).kind() != Kind.MIN;
     }
-    MultiObjective<String> mo = new MultiObjective<>(this, maximize);
+    mo = new MultiObjective<>(this, maximize);
     boolean all = options.getAll();
     if (pareto || all) {
       mo.setSolutionListener(
           (values, solution) -> {
-            if (printed < limit) {
-              printed++;
-              print(solution);
-              toOutputFile(solution);
+            synchronized (out) {
+              if (printed < limit && !answered) {
+                printed++;
+                kept = null;
+                print(solution);
+                toOutputFile(solution);
+              }
             }
           });
     }
@@ -446,23 +457,127 @@ final class Goals implements MultiObjective.Subsolver<String> {
       case UNKNOWN -> s.append(UNKNOWN).append('\n').append(TIME_OUT).append('\n');
     }
     if (options.getStatistics()) {
-      if (options.searchStatistics()) {
-        s.append("%%%mzn-stat: goalSubproblems=").append(mo.subproblems()).append('\n');
+      s.append(statistics());
+    }
+    synchronized (out) {
+      // the run was killed or overran its time-out, and its answer is out already
+      if (!answered) {
+        answered = true;
+        print(s.toString());
       }
+    }
+    return 0;
+  }
+
+  /**
+   * Solves the model for its goals as {@link #solve()}, from the command line: a run killed before
+   * it answers (SIGTERM at the time limit of MiniZinc or a script) prints the solution kept back
+   * and {@code %% =====TIME-OUT=====}, as one objective does, and a watchdog ends a run still going
+   * a grace period after its time-out.
+   *
+   * @param watchdogDelay the milliseconds before the watchdog fires, without its grace period
+   * @param halt how the watchdog ends the run
+   * @return the exit status, as {@link #solve()}
+   */
+  int solveOnCommandLine(long watchdogDelay, Runnable halt) {
+    Thread hook =
+        Thread.ofPlatform()
+            .unstarted(
+                () -> {
+                  synchronized (out) {
+                    if (answered) {
+                      return;
+                    }
+                    if (!printKept()) {
+                      print(UNKNOWN + "\n");
+                    }
+                    print(TIME_OUT + "\n" + (options.getStatistics() ? statistics() : ""));
+                  }
+                });
+    boolean hooked = false;
+    try {
+      Runtime.getRuntime().addShutdownHook(hook);
+      hooked = true;
+    } catch (IllegalStateException _) {
+      // the JVM is already shutting down
+    }
+    TimeLimitWatchdog watch = null;
+    if (options.getTimeOut() > 0) {
+      watch =
+          TimeLimitWatchdog.start(
+              watchdogDelay,
+              new TimeLimitWatchdog.Report() {
+                @Override
+                public boolean printKeptSolution() {
+                  synchronized (out) {
+                    return answered || printKept();
+                  }
+                }
+
+                @Override
+                public void printStatistics() {
+                  if (options.getStatistics()) {
+                    print(statistics());
+                  }
+                }
+              },
+              halt);
+    }
+    try {
+      return solve();
+    } finally {
+      if (watch != null) {
+        watch.cancel();
+      }
+      if (hooked) {
+        try {
+          Runtime.getRuntime().removeShutdownHook(hook);
+        } catch (IllegalStateException _) {
+          // the hook is running or has run
+        }
+      }
+    }
+  }
+
+  // the answer of a run cut short: prints the solution kept back, if any; returns whether a
+  // solution was printed, now or before
+  private boolean printKept() {
+    synchronized (out) {
+      answered = true;
+      String solution = kept;
+      if (solution != null && printed < limit) {
+        print(solution);
+        toOutputFile(solution);
+        return true;
+      }
+      return printed > 0;
+    }
+  }
+
+  // the statistics: the counts added up over the subproblems, and the time
+  private String statistics() {
+    StringBuilder s = new StringBuilder();
+    if (mo == null) {
+      // killed before the run started
+      return "";
+    }
+    if (options.searchStatistics()) {
+      s.append("%%%mzn-stat: goalSubproblems=").append(mo.subproblems()).append('\n');
+    }
+    synchronized (statistics) {
       for (Map.Entry<String, Long> e : statistics.entrySet()) {
         s.append("%%%mzn-stat: ").append(e.getKey()).append('=').append(e.getValue()).append('\n');
       }
-      if (pareto) {
-        s.append("%%%mzn-stat: paretoPoints=").append(mo.front().size()).append('\n');
-      } else if (mo.best() != null) {
-        s.append("%%%mzn-stat: objective=").append(mo.best()[0]).append('\n');
-      }
-      s.append("%%%mzn-stat: solveTime=")
-          .append((System.currentTimeMillis() - start) / 1000.0)
-          .append("\n%%%mzn-stat-end\n");
     }
-    print(s.toString());
-    return 0;
+    if (pareto) {
+      s.append("%%%mzn-stat: paretoPoints=").append(mo.front().size()).append('\n');
+    } else if (mo.best() != null) {
+      s.append("%%%mzn-stat: objective=").append(mo.best()[0]).append('\n');
+    }
+    s.append("%%%mzn-stat: solveTime=")
+        .append((System.currentTimeMillis() - start) / 1000.0)
+        .append("\n%%%mzn-stat-end\n");
+    return s.toString();
   }
 
   private void print(String s) {
@@ -509,7 +624,13 @@ final class Goals implements MultiObjective.Subsolver<String> {
     try {
       file = temporaryFile();
       Files.writeString(file, model(p), StandardCharsets.ISO_8859_1);
-      Phase phase = new Phase(solutions);
+      // the last solution is kept until it is printed
+      Phase phase =
+          new Phase(
+              (values, solution) -> {
+                kept = solution;
+                solutions.accept(values, solution);
+              });
       int status;
       PrintStream capture = new PrintStream(phase, true, out.charset());
       System.setOut(capture);
@@ -720,7 +841,9 @@ final class Goals implements MultiObjective.Subsolver<String> {
       }
       try {
         long v = Long.parseLong(s.substring(eq + 1).strip().replace(",", ""));
-        statistics.merge(key, v, Long::sum);
+        synchronized (statistics) {
+          statistics.merge(key, v, Long::sum);
+        }
       } catch (NumberFormatException _) {
         // not a count
       }
