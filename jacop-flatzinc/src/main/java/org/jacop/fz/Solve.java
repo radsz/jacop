@@ -13315,6 +13315,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       credit.setChildrenListeners(label.getTimeOutListener());
     }
     label.setTimeOutListener(credit);
+    // a sub-search of a sequence or a search under restarts labels again: each labeling starts
+    // from the root
+    if (label.getExitListener() != null) {
+      credit.setChildrenListeners(label.getExitListener());
+    }
+    label.setExitListener(credit);
   }
 
   @SuppressWarnings("unchecked")

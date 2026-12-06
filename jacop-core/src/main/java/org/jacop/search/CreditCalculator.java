@@ -34,12 +34,15 @@ import static org.jacop.core.Store.ASSERTS_ENABLED;
 
 import java.util.Arrays;
 import org.jacop.constraints.PrimitiveConstraint;
+import org.jacop.core.Store;
 import org.jacop.core.Var;
 
 /**
  * Defines functionality of credit search. Plugin in this object into search to change your depth
  * first search into credit search. It has to be plugin as ExitChildListener, TimeOutListener, and
- * Consistency Listener.
+ * Consistency Listener, and also as ExitListener when the search labels more than once (a
+ * sub-search of a sequence, a search under restarts): each labeling is then a credit search of its
+ * own.
  *
  * <p>The root gets all the credits (at least one). A node with two or more credits gives the left
  * child half of them, rounded up, and the right child the rest; the credits a child does not use
@@ -55,7 +58,7 @@ import org.jacop.core.Var;
  * @version 5.0
  */
 public class CreditCalculator<T extends Var>
-    implements ExitChildListener<T>, TimeOutListener, ConsistencyListener {
+    implements ExitChildListener<T>, TimeOutListener, ConsistencyListener, ExitListener {
 
   private static final byte PENDING = 0;
 
@@ -94,6 +97,7 @@ public class CreditCalculator<T extends Var>
   ConsistencyListener[] consistencyListeners;
   ExitChildListener<T>[] exitChildListeners;
   TimeOutListener[] timeOutListeners;
+  ExitListener[] exitListeners;
 
   /**
    * The constructor allows to specify number of credits. Credits of the parent are divided equally
@@ -264,6 +268,20 @@ public class CreditCalculator<T extends Var>
       code |= consistencyListener.executeAfterConsistency(consistent);
     }
     return code;
+  }
+
+  /**
+   * Ends a labeling: the next one starts from the root with all the credits, even when the root of
+   * this one was a leaf, which no exit of a child closes.
+   */
+  @Override
+  public void executedAtExit(Store store, int solutionsNo) {
+    size = 0;
+    if (exitListeners != null) {
+      for (ExitListener exitListener : exitListeners) {
+        exitListener.executedAtExit(store, solutionsNo);
+      }
+    }
   }
 
   /** It is executed right after time out is determined. */
@@ -468,5 +486,20 @@ public class CreditCalculator<T extends Var>
 
     timeOutListeners = new TimeOutListener[1];
     timeOutListeners[0] = child;
+  }
+
+  @Override
+  public void setChildrenListeners(ExitListener[] children) {
+    exitListeners = children;
+  }
+
+  /**
+   * Sets a single exit listener as child.
+   *
+   * @param child the exit listener to set.
+   */
+  @Override
+  public void setChildrenListeners(ExitListener child) {
+    exitListeners = new ExitListener[] {child};
   }
 }

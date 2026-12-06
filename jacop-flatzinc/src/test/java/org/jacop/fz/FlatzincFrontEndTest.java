@@ -14050,4 +14050,27 @@ class FlatzincFrontEndTest {
       assertTrue(out[0].contains("x = 2;\ny = 2;\n----------"), debug + ": " + out[0] + out[1]);
     }
   }
+
+  /**
+   * A credit search inside a sequence labels once for every solution of the searches before it,
+   * each time with all its credits. When y is fixed at the root of its search (x = 1), no child
+   * exit closed that root, so for x = 2 the next root was taken as its child and got half the
+   * credits: x = 2, y = 2 was lost.
+   */
+  @Test
+  void aCreditSubSearchStartsEachLabelingWithAllItsCredits() throws IOException {
+    String model =
+        """
+        var 1..2: x :: output_var;
+        var 1..2: y :: output_var;
+        constraint int_lin_ne([1,1],[x,y],2);
+        solve :: seq_search([int_search([x],input_order,indomain_min,complete),\
+        int_search([y],input_order,indomain_min,credit(2,bbs(0)))]) satisfy;
+        """;
+    String[] out = run(model, "--lcg", "off", "-a");
+    assertTrue(
+        out[0].contains(
+            "x = 1;\ny = 2;\n----------\nx = 2;\ny = 1;\n----------\nx = 2;\ny = 2;\n----------"),
+        out[0] + out[1]);
+  }
 }
