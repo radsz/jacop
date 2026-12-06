@@ -79,8 +79,7 @@ public class SgmpcsSearch {
   public int e = 4;
   // eInit- number of solution for selecting the best e elite solutions
   public int eInit = 20;
-  // elite solutions
-  // at position 0 is cost and values of variables start at positions 1
+  // elite solutions: the values of the variables, followed by the cost when it is not one of them
   public int[][] elite;
   public int costPosition;
   @Setter boolean printInfo = true;
@@ -195,12 +194,7 @@ public class SgmpcsSearch {
       elite[i] = new int[vars.length + 1];
     }
 
-    costPosition = vars.length;
-    for (int i = 0; i < vars.length; i++) {
-      if (vars[i] == cost) {
-        costPosition = i;
-      }
-    }
+    setCostPosition();
 
     IntVar[] v = costPosition == vars.length ? extendVarsWithCost() : vars;
 
@@ -220,6 +214,16 @@ public class SgmpcsSearch {
 
     if (trace) {
       logEliteSolutions(v.length);
+    }
+  }
+
+  /** The cost is at its position among the variables, or after them when it is not one. */
+  private void setCostPosition() {
+    costPosition = vars.length;
+    for (int i = 0; i < vars.length; i++) {
+      if (vars[i] == cost) {
+        costPosition = i;
+      }
     }
   }
 
@@ -448,7 +452,8 @@ public class SgmpcsSearch {
 
   /**
    * Sets the elite solutions to the provided array. The number of solutions must match the elite
-   * size.
+   * size. Each solution holds the values of the variables in their order, followed by the cost when
+   * the cost is not one of the variables.
    *
    * @param solutions the array of elite solutions to set.
    */
@@ -461,6 +466,7 @@ public class SgmpcsSearch {
       return;
     }
 
+    setCostPosition();
     elite = new int[e][];
     for (int i = 0; i < e; i++) {
       elite[i] = new int[solutions[i].length];

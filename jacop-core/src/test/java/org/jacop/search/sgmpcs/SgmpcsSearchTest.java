@@ -99,4 +99,21 @@ class SgmpcsSearchTest {
     assertFalse(none.search());
     assertNull(none.lastSolution());
   }
+
+  /** Elite solutions given by the caller hold the cost after the values of the variables. */
+  @Test
+  void givenEliteSolutionsReadTheCostAfterTheVariables() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 3);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    IntVar cost = new IntVar(store, "cost", 0, 20);
+    store.impose(new LinearInt(new IntVar[] {x, y, cost}, new int[] {1, 1, -1}, "==", -5));
+    SgmpcsSearch search = new SgmpcsSearch(store, new IntVar[] {x, y}, cost);
+    search.setPrintInfo(false);
+    search.setTimeOut(5);
+    search.setEliteSolutions(new int[][] {{3, 3, 11}, {2, 3, 10}, {3, 2, 10}, {1, 3, 9}});
+    assertTrue(search.search());
+    assertArrayEquals(new int[] {0, 0}, search.lastSolution());
+    assertEquals(5, search.lastCost());
+  }
 }
