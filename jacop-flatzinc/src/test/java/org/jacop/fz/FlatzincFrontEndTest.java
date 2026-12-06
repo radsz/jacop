@@ -14125,4 +14125,34 @@ class FlatzincFrontEndTest {
     assertTrue(rejected[1].contains("an integer is expected in search annotation"), rejected[1]);
     assertEquals(1, lastStatus);
   }
+
+  @Test
+  void prioritySearchUnderConstantRestartsEnds() throws IOException {
+    // A priority search said that each run found a solution once one run had found one, since it
+    // counted the solutions of all its labelings, so the restart search never saw that the runs
+    // repeated the same cut and restarted forever at cost -11 (the optimum is -22).
+    String model =
+        """
+        var {0,1,2,3}: x0 :: output_var;
+        var {0,1,3}: x1 :: output_var;
+        var {1,2,3}: x2 :: output_var;
+        var {0,2,3}: x3 :: output_var;
+        var {0,1,2,3}: x4 :: output_var;
+        var {0,2}: x5 :: output_var;
+        var -23..-1: obj :: output_var;
+        constraint int_ne(x5,x0);
+        constraint int_ne(x0,x3);
+        constraint int_ne(x4,x2);
+        constraint int_le(x1,x0);
+        constraint int_le(x2,x4);
+        constraint int_lin_eq([-3,-3,-1,0,0,-1,-1],[x0,x1,x2,x3,x4,x5,obj],0);
+        solve :: priority_search([x3,x4,x0],[int_search([x5,x3],input_order,indomain_split,complete),\
+        int_search([x0,x2,x4],input_order,indomain_min,complete),\
+        int_search([x1],first_fail,indomain_reverse_split,complete)],input_order,complete)\
+         :: restart_constant(1) minimize obj;
+        """;
+    String out = run(model, "--lcg", "off", "-t", "10000")[0];
+    assertTrue(out.contains("obj = -22;"), out);
+    assertTrue(out.contains("=========="), out);
+  }
 }

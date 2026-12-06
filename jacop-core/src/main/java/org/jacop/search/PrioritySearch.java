@@ -295,14 +295,15 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
    *
    * @param raisedLevel whether level was raised during initialization
    * @param exitSolutionCount the solution count to pass to exit listener
-   * @return true if solutions were found, false otherwise
+   * @param solutionsBefore the solutions found before this labeling, by earlier ones (restarts)
+   * @return true if this labeling found solutions, false otherwise
    */
-  private boolean finalizeSearch(boolean raisedLevel, int exitSolutionCount) {
+  private boolean finalizeSearch(boolean raisedLevel, int exitSolutionCount, int solutionsBefore) {
     getStatistics();
     notifyExitListener(exitSolutionCount);
     aggregateTimeoutFromSubSearches();
     logTimeoutIfOccurred();
-    if (noSolutions > 0) {
+    if (noSolutions > solutionsBefore) {
       return finalizeWithSolutionsFound(raisedLevel);
     }
     return finalizeWithNoSolutions(raisedLevel);
@@ -391,9 +392,10 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
       optimize = false;
     }
 
+    int solutionsBefore = noSolutions;
     executeSubSearch(false);
 
-    return finalizeSearch(raisedLevel, noSolutions);
+    return finalizeSearch(raisedLevel, noSolutions, solutionsBefore);
   }
 
   /**
@@ -442,9 +444,10 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     optimize = true;
     cost = null;
 
+    int solutionsBefore = noSolutions;
     executeSubSearch(true);
 
-    return finalizeSearch(raisedLevel, noSolutions);
+    return finalizeSearch(raisedLevel, noSolutions, solutionsBefore);
   }
 
   /** {@inheritDoc} */
