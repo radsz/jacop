@@ -14293,4 +14293,48 @@ class FlatzincFrontEndTest {
       System.clearProperty("org.jacop.fz.alldifferent");
     }
   }
+
+  @Test
+  void prioritySearchOverFloatSearchesKeepsTheirPrecisions() throws IOException {
+    // the priority search recorded its solution at the precision of its last float search
+    // (0.000001), below which x, split by its own search only down to 0.1, was no longer
+    // singleton: "Variable is not grounded in the solution"; and a sub-search left its precision
+    // in force for the one it ran under, so x of the 0.001 search was split only down to the 0.3
+    // of y after the first solutions
+    String model =
+        """
+        var 0.0..1.0: x :: output_var;
+        var 0.0..1.0: y :: output_var;
+        var 1..2: p1;
+        var 1..2: p2;
+        var -10.0..10.0: obj :: output_var;
+        constraint float_lin_le([1.0,1.0],[x,y],1.5);
+        constraint float_lin_le([-1.0,-1.0],[x,y],-0.7);
+        constraint float_lin_eq([1.0,-3.0,-1.0],[x,y,obj],0.0);
+        solve :: %s %s;
+        """;
+    String priority =
+        "priority_search([p1,p2],[float_search([x],%s,input_order,indomain_split,complete),"
+            + "float_search([y],%s,input_order,indomain_split,complete)],input_order,complete)";
+    String seq =
+        "seq_search([float_search([x],%s,input_order,indomain_split,complete),"
+            + "float_search([y],%s,input_order,indomain_split,complete)])";
+    String out =
+        run(model.formatted(priority.formatted("0.1", "0.000001"), "minimize obj"), "--lcg", "off")[
+            0];
+    assertTrue(out.contains("----------\n=========="), out);
+    String noCost = model.replace("var -10.0..10.0: obj :: output_var;\n", "");
+    noCost = noCost.replace("constraint float_lin_eq([1.0,-3.0,-1.0],[x,y,obj],0.0);\n", "");
+    String first =
+        run(
+            noCost.formatted(priority.formatted("0.001", "0.3"), "satisfy"),
+            "--lcg",
+            "off",
+            "-n",
+            "8")[0];
+    String reference =
+        run(noCost.formatted(seq.formatted("0.001", "0.3"), "satisfy"), "--lcg", "off", "-n", "8")[
+            0];
+    assertEquals(reference, first);
+  }
 }

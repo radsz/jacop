@@ -2622,6 +2622,19 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
   }
 
+  private static <T extends Var> double coarsestPrecision(List<SearchItem<T>> items, double p) {
+    for (SearchItem<T> item : items) {
+      if (item == null) {
+        continue;
+      }
+      if (FLOAT_SEARCH.equals(item.type())) {
+        p = Math.max(p, item.precision);
+      }
+      p = coarsestPrecision(item.getSearchItems(), p);
+    }
+    return p;
+  }
+
   private static <T extends Var> double finestPrecision(List<SearchItem<T>> items, double p) {
     for (SearchItem<T> item : items) {
       if (item == null) {
@@ -12892,6 +12905,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
             searches);
     localLabel.setPrintInfo(false);
     localLabel.setAssignSolution(false);
+    double coarsest = options.precision() ? 0 : coarsestPrecision(si.getSearchItems(), 0);
+    if (coarsest > finestPrecision(si.getSearchItems(), Double.POSITIVE_INFINITY)) {
+      // the priority search records its solution below the node of its last sub-search, at the
+      // precision of that one, while a float search of a coarser precision split its variables
+      // only down to its own: "Variable is not grounded in the solution"
+      localLabel.setSolutionListener(new CoarsePrecisionRecord<>(coarsest));
+    }
 
     configurePriorityLabel(localLabel, searches);
     return localLabel;
@@ -13435,6 +13455,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
     final double precision;
     InitializeListener[] initializeChildListeners;
+    // the precision in force when the search started
+    double previous = FloatDomain.precision();
 
     /**
      * Constructs precision setting with the specified precision value.
@@ -13447,6 +13469,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
     /** {@inheritDoc} */
     public void executedAtInitialize(Store store) {
+      previous = FloatDomain.precision();
       FloatDomain.setPrecision(precision);
     }
 
@@ -13481,6 +13504,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     /** {@inheritDoc} */
     public void executedAtExit(Store store, int solutionsNo) {
       for (Search<? extends Var> s = label.masterSearch; s != null; ) {
+        if (s instanceof PrioritySearch<?>) {
+          // a sub-search of a priority search runs below a node of another sub-search, not of its
+          // master: the precision in force when it started is that of the search it runs under
+          if (label.getInitializeListener() instanceof PrecisionSetting own) {
+            FloatDomain.setPrecision(own.previous);
+          }
+          return;
+        }
         if (!(s instanceof DepthFirstSearch<?> master)) {
           return;
         }
@@ -13500,6 +13531,32 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     /** {@inheritDoc} */
     public void setChildrenListeners(ExitListener child) {
       // no children
+    }
+  }
+
+  /**
+   * The solution listener of a priority search over float searches of different precisions: it
+   * records a solution at the coarsest of them, down to which every float variable of the search
+   * has been split.
+   */
+  static final class CoarsePrecisionRecord<T extends Var> extends SimpleSolutionListener<T> {
+
+    private final double precision;
+
+    CoarsePrecisionRecord(double precision) {
+      this.precision = precision;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean executeAfterSolution(Search<T> search, SelectChoicePoint<T> select) {
+      double current = FloatDomain.precision();
+      FloatDomain.setPrecision(Math.max(current, precision));
+      try {
+        return super.executeAfterSolution(search, select);
+      } finally {
+        FloatDomain.setPrecision(current);
+      }
     }
   }
 
