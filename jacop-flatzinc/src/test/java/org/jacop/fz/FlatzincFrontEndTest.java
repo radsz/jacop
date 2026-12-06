@@ -14337,4 +14337,55 @@ class FlatzincFrontEndTest {
             0];
     assertEquals(reference, first);
   }
+
+  @Test
+  void prioritySearchWithLdsOfItsOwnIsComplete() throws IOException {
+    // SearchItem warned that the lds or credit of a priority_search is not recognized and that
+    // complete is used, but Solve then hung an Lds on the priority search, which never calls it,
+    // and took the complete search for an incomplete one: =====UNKNOWN===== for unsatisfiable
+    // pigeons and no ========== after the optimum
+    StringBuilder fzn = new StringBuilder("var 1..2: p;\n");
+    for (int i = 0; i < 5; i++) {
+      fzn.append("var 1..4: x").append(i).append(" :: output_var;\n");
+    }
+    fzn.append("var 0..20: c :: output_var;\n");
+    fzn.append("array [1..5] of var int: x = [x0,x1,x2,x3,x4];\n");
+    String header = fzn.toString();
+    for (int i = 0; i < 5; i++) {
+      for (int j = i + 1; j < 5; j++) {
+        fzn.append("constraint int_ne(x").append(i).append(",x").append(j).append(");\n");
+      }
+    }
+    String search =
+        "priority_search([p],[int_search(x,input_order,indomain_min,complete)],input_order,%s)";
+    // the disequalities would become an all-different, which proves at once that the pigeons do
+    // not fit
+    System.setProperty("org.jacop.fz.alldifferent", "false");
+    try {
+      for (String exploration : List.of("complete", "lds(1)", "credit(3,bbs(1))")) {
+        String out =
+            run(
+                fzn + "solve :: " + search.formatted(exploration) + " satisfy;\n",
+                "--lcg",
+                "off",
+                "--presolve",
+                "off",
+                "--symmetry",
+                "off",
+                "--lp",
+                "off")[0];
+        assertTrue(out.contains("=====UNSATISFIABLE====="), exploration + ": " + out);
+      }
+    } finally {
+      System.clearProperty("org.jacop.fz.alldifferent");
+    }
+    String optimum =
+        header
+            + "constraint int_lin_eq([1,1,1,1,1,-1],[x0,x1,x2,x3,x4,c],0);\n"
+            + "solve :: "
+            + search.formatted("lds(1)")
+            + " minimize c;\n";
+    String out = run(optimum, "--lcg", "off")[0];
+    assertTrue(out.contains("c = 5;\n----------\n=========="), out);
+  }
 }

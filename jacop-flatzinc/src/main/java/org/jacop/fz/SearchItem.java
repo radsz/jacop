@@ -290,6 +290,9 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         explorationType(expr3);
         if (!COMPLETE.equals(explore)) {
           FzConsole.printlnSearchWarningErr(WARNING_EXPLORATION_USE_COMPLETE);
+          // as the warning says: an lds or credit of the priority search itself is not applied,
+          // and its search is complete
+          explore = COMPLETE;
         }
       }
       case "restart_none" -> {
