@@ -196,8 +196,8 @@ public class NoGoodsCollector<T extends IntVar>
     }
 
     if (exitListeners != null) {
-      for (int i = 0; i < exitChildListeners.length; i++) {
-        exitListeners[i].executedAtExit(store, solutionsNo);
+      for (ExitListener exitListener : exitListeners) {
+        exitListener.executedAtExit(store, solutionsNo);
       }
     }
   }

@@ -32,6 +32,7 @@ package org.jacop.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Random;
 import org.jacop.constraints.LinearInt;
 import org.jacop.constraints.XeqY;
 import org.jacop.constraints.XltY;
@@ -167,5 +168,77 @@ class DepthFirstSearchTimeOutTest {
     assertThat(System.currentTimeMillis() - start).isLessThan(10_000);
     assertThat(store.level).isEqualTo(level);
     assertThat(store.getConsistencyDeadline()).isZero();
+  }
+
+  @Test
+  void noGoodsOfATimedOutSearchKeepEverySolution() {
+    // The collector passed the exit to its exit listeners in a loop over its exit child
+    // listeners, so an exit listener without exit child listeners threw NullPointerException.
+    // The no-goods it imposes after a cut search without solutions must keep every solution.
+    Random r = new Random(5);
+    int cut = 0;
+    for (int run = 0; run < 300; run++) {
+      Store store = new Store();
+      IntVar[] x = new IntVar[4];
+      for (int i = 0; i < x.length; i++) {
+        x[i] = new IntVar(store, "x" + i, 0, 3);
+      }
+      int[] w = new int[x.length];
+      for (int i = 0; i < w.length; i++) {
+        w[i] = r.nextInt(3) - 1;
+      }
+      int rhs = r.nextInt(3);
+      store.impose(new LinearInt(x, w, "<=", rhs));
+      int i1 = r.nextInt(2);
+      int i2 = 2 + r.nextInt(2);
+      store.impose(new XneqY(x[i1], x[i2]));
+      int expected = 0;
+      for (int t = 0; t < 256; t++) {
+        int[] v = {t & 3, (t >> 2) & 3, (t >> 4) & 3, (t >> 6) & 3};
+        int sum = 0;
+        for (int i = 0; i < w.length; i++) {
+          sum += w[i] * v[i];
+        }
+        if (sum <= rhs && v[i1] != v[i2]) {
+          expected++;
+        }
+      }
+
+      NoGoodsCollector<IntVar> collector = new NoGoodsCollector<>();
+      int[] exits = {0};
+      collector.setChildrenListeners(
+          new ExitListener() {
+            @Override
+            public void executedAtExit(Store s, int solutions) {
+              exits[0]++;
+            }
+
+            @Override
+            public void setChildrenListeners(ExitListener[] children) {}
+
+            @Override
+            public void setChildrenListeners(ExitListener child) {}
+          });
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      search.setExitChildListener(collector);
+      search.setTimeOutListener(collector);
+      search.setExitListener(collector);
+      search.setNodesOut(1 + r.nextInt(8));
+      boolean found =
+          search.labeling(
+              store, new SimpleSelect<>(x, null, new IndomainRandom<>(r.nextInt(1000))));
+      assertThat(exits[0]).isEqualTo(1);
+      if (found || !collector.timeOut) {
+        continue;
+      }
+      cut++;
+      DepthFirstSearch<IntVar> all = new DepthFirstSearch<>();
+      all.setPrintInfo(false);
+      all.getSolutionListener().searchAll(true);
+      all.labeling(store, new SimpleSelect<>(x, null, new IndomainMin<>()));
+      assertThat(all.getSolutionListener().solutionsNo()).as("run " + run).isEqualTo(expected);
+    }
+    assertThat(cut).isPositive();
   }
 }
