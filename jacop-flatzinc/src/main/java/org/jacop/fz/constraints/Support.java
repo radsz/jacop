@@ -506,6 +506,27 @@ public class Support implements ParserTreeConstants {
   }
 
   /**
+   * The variables of an array with every constant that is not its decimal replaced by the variable
+   * of the doubles next to it ({@link #decimalConstant(double)}), for the constraints other than
+   * float_lin rows.
+   *
+   * @param vs the variables
+   * @return the variables with the constants widened (vs itself when there is none to widen)
+   */
+  FloatVar[] decimalConstants(FloatVar[] vs) {
+    FloatVar[] result = vs;
+    for (int i = 0; i < vs.length; i++) {
+      if (vs[i].min() == vs[i].max() && !isExactDecimal(vs[i].min())) {
+        if (result == vs) {
+          result = vs.clone();
+        }
+        result[i] = decimalConstant(vs[i].min());
+      }
+    }
+    return result;
+  }
+
+  /**
    * Retrieves a float value from a scalar flat expression node.
    *
    * @param node the scalar flat expression node

@@ -317,7 +317,7 @@ class ElementConstraints implements ParserTreeConstants {
 
       poseElementFloat(p1, p2double, p3);
     } else {
-      support.pose(new ElementFloatVariable(p1, p2, p3));
+      support.pose(new ElementFloatVariable(p1, support.decimalConstants(p2), p3));
     }
   }
 
@@ -327,6 +327,22 @@ class ElementConstraints implements ParserTreeConstants {
       throw Store.failException;
     }
     p1.domain.in(store.level, p1, 1, p2.length);
+
+    for (double v : p2) {
+      if (!Support.isExactDecimal(v)) {
+        // a value that is not its decimal is the interval of the doubles next to it, which holds
+        // the decimal: ElementFloat on the doubles loses the solutions of the decimal relation
+        FloatVar[] vs = new FloatVar[p2.length];
+        for (int i = 0; i < p2.length; i++) {
+          vs[i] =
+              Support.isExactDecimal(p2[i])
+                  ? new FloatVar(store, p2[i], p2[i])
+                  : support.decimalConstant(p2[i]);
+        }
+        support.pose(new ElementFloatVariable(p1, vs, p3));
+        return;
+      }
+    }
 
     int listLength = p1.max() - p1.min() + 1;
     double[] newP2 = new double[listLength];

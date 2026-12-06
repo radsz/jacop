@@ -13891,4 +13891,30 @@ class FlatzincFrontEndTest {
         "var -2.0..0.0: z :: output_var = -1.64;\nconstraint float_le(z,0.0);\nsolve satisfy;\n";
     assertTrue(run(model)[0].startsWith("z = -1.64;\n----------"), model);
   }
+
+  /**
+   * The float constants of array_float_element, array_var_float_element, the float maximum and
+   * minimum of an array and jacop_if_then_else_float were their doubles: y = -0.8 from the array
+   * and y + -0.02 = w, with -0.02 widened to hold its decimal, missed w + w = z for z = -1.64 from
+   * another array (develop held it with the double of -0.02). A constant that is not its decimal is
+   * now the interval of the doubles next to it there too.
+   */
+  @Test
+  void inexactFloatConstantsOfArraysHoldTheirDecimals() throws IOException, ParseException {
+    String[][] cases = {
+      {"array_float_element(i,[-0.8,-0.7],y)", "1"},
+      {"array_var_float_element(i,[-0.8,-0.7],y)", "1"},
+      {"jacop_float_maximum([-0.8,-0.9],y)", "2"},
+      {"jacop_float_minimum([-0.8,-0.7],y)", "2"},
+      {"int_eq_reif(i,1,b);\nconstraint jacop_if_then_else_float([b,true],[-0.8,-0.7],y)", "1"}
+    };
+    for (String[] c : cases) {
+      String model =
+          "var 1..2: i :: output_var;\nvar 1..2: j :: output_var;\nvar bool: b;\nvar float: y;\n"
+              + "var float: w;\nvar float: z;\nconstraint %s;\n".formatted(c[0])
+              + "constraint array_float_element(j,[-1.64,-1.0],z);\n"
+              + "constraint float_plus(y,-0.02,w);\nconstraint float_plus(w,w,z);\nsolve satisfy;\n";
+      assertEquals(Integer.parseInt(c[1]), allSolutions(model), model);
+    }
+  }
 }
