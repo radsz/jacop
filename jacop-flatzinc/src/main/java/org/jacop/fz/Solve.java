@@ -7429,18 +7429,51 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (slots.length == 0 || !rootFixpoint()) {
       return null;
     }
+    // under the virtual clock a share of the whole time-out: the time left on the wall clock
+    // depends on how long reading the model took
     long budget =
         options.getTimeOut() > 0
             ? (long)
                 (Double.parseDouble(options.freeConfig("slot-dive-share", "0.05"))
-                    * options.getRemainingTimeOut())
+                    * (CdclSolver.VIRTUAL_CLOCK
+                        ? options.getTimeOut()
+                        : options.getRemainingTimeOut()))
             : 10_000;
     long start = System.currentTimeMillis();
     int[][] found = new int[1][];
     DepthFirstSearch<IntVar> dive = new DepthFirstSearch<>();
     dive.setPrintInfo(false);
     dive.setAssignSolution(false);
-    dive.setTimeOutMilliseconds(Math.max(1, budget));
+    if (CdclSolver.VIRTUAL_CLOCK) {
+      // the budget counts the calls of consistency at the rate of free search, so that the dive
+      // stops at the same node whatever the load of the machine
+      long endCalls =
+          store.numberConsistencyCalls
+              + Math.max(1, budget) * FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
+      dive.setConsistencyListener(
+          new ConsistencyListener() {
+            @Override
+            public boolean executeAfterConsistency(boolean consistent) {
+              if (store.numberConsistencyCalls >= endCalls) {
+                // a time-out of -1 stops the search at the next node
+                dive.setTimeOutMilliseconds(-1);
+              }
+              return consistent;
+            }
+
+            @Override
+            public void setChildrenListeners(ConsistencyListener[] children) {
+              // no children
+            }
+
+            @Override
+            public void setChildrenListeners(ConsistencyListener child) {
+              // no children
+            }
+          });
+    } else {
+      dive.setTimeOutMilliseconds(Math.max(1, budget));
+    }
     dive.setSolutionListener(
         new SimpleSolutionListener<>() {
           @Override

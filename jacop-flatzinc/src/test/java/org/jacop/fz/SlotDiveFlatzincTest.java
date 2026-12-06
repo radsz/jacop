@@ -41,6 +41,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -70,6 +71,12 @@ class SlotDiveFlatzincTest {
     for (int i = 0; i < n; i++) {
       w[i] = 1 + random.nextInt(capacity);
     }
+    return new Model(slotModel(w, capacity), w, capacity, n, fewestBins(w, capacity));
+  }
+
+  // the slot model of the weights, with as many bins as weights
+  private static String slotModel(int[] w, int capacity) {
+    int n = w.length;
     int bins = n;
     int slots = n;
     TreeMap<Integer, Integer> counts = new TreeMap<>();
@@ -157,7 +164,7 @@ class SlotDiveFlatzincTest {
         .append(used)
         .append("],0):: defines_var(z);\n");
     fzn.append("solve minimize z;\n");
-    return new Model(fzn.toString(), w, capacity, bins, fewestBins(w, capacity));
+    return fzn.toString();
   }
 
   // the fewest bins of the capacity that hold the weights, by enumeration of the assignments
@@ -277,5 +284,51 @@ class SlotDiveFlatzincTest {
       System.setOut(originalOut);
     }
     return buffer.toString(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * Under the virtual clock the dive took a share of the time left on the wall clock, which depends
+   * on how long reading the model took, and stopped on the wall clock: the same run found the
+   * solution of the dive or not by the load of the machine. It now takes a share of the whole
+   * time-out and counts the calls of consistency; with a rate of propagation that makes the share
+   * long, the dive ends with its solution, however few wall-clock milliseconds the share would be.
+   */
+  @Test
+  void slotDiveCountsWorkUnderTheVirtualClock() throws IOException, InterruptedException {
+    Random random = new Random(47);
+    int[] w = new int[15];
+    for (int i = 0; i < w.length; i++) {
+      w[i] = 1 + random.nextInt(20);
+    }
+    Path fzn = tmp.resolve("slots.fzn");
+    Files.writeString(fzn, slotModel(w, 20), StandardCharsets.UTF_8);
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+            java.toString(),
+            "-Djacop.virtualClock=true",
+            "-Djacop.virtualClock.propagationsPerMs=1000000000",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.Fz2jacop",
+            "--lcg",
+            "on",
+            "-f",
+            "-debug",
+            "--free-config",
+            "slot-dive-share=0.000001",
+            "-t",
+            "10000",
+            fzn.toString());
+    pb.redirectErrorStream(true);
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(120, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
+    assertTrue(out.contains("% slot dive: 225 slots, a solution"), out);
+    assertTrue(out.contains("=========="), out);
   }
 }
