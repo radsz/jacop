@@ -117,6 +117,22 @@ public final class TspEdgeElimination {
    * @return the number of eliminated edges.
    */
   public static int eliminate(long[][] d, boolean[][] edge, long deadline) {
+    return eliminate(d, edge, deadline, Long.MAX_VALUE);
+  }
+
+  /**
+   * It removes from a symmetric edge set the edges that are in no optimal tour, within a limit of
+   * work as well as of time: the work of an edge tried is the number of points, so that a limit of
+   * work ends the elimination at the same edge whatever the load of the machine.
+   *
+   * @param d the symmetric distances, d[i][j] == d[j][i].
+   * @param edge the edges, symmetric, edge[i][i] false; it must hold every optimal tour. The
+   *     eliminated edges are set to false in both directions.
+   * @param deadline the System.nanoTime() after which no more edges are tried.
+   * @param maxWork the work after which no more edges are tried.
+   * @return the number of eliminated edges.
+   */
+  public static int eliminate(long[][] d, boolean[][] edge, long deadline, long maxWork) {
     int n = d.length;
     if (n < 5) {
       return 0;
@@ -136,14 +152,19 @@ public final class TspEdgeElimination {
     }
     TspEdgeElimination e = new TspEdgeElimination(d, edge);
     int total = 0;
+    long work = 0;
     for (int round = 0; round < ROUNDS; round++) {
       int count = 0;
       for (int p = 0; p < n; p++) {
-        if (System.nanoTime() > deadline) {
+        if (System.nanoTime() > deadline || work > maxWork) {
           return total + count;
         }
         for (int q = p + 1; q < n; q++) {
-          if (edge[p][q] && e.useless(p, q)) {
+          if (!edge[p][q]) {
+            continue;
+          }
+          work += n;
+          if (e.useless(p, q)) {
             edge[p][q] = false;
             edge[q][p] = false;
             count++;

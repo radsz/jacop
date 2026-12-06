@@ -1953,4 +1953,70 @@ class LcgSlowFallbackFlatzincTest {
     assertTrue(runs.get(0).contains("propagations"), runs.get(0));
     assertEquals(runs.get(0), runs.get(1));
   }
+
+  /**
+   * Under the virtual clock the TSP edge elimination of the giant tour detector stopped at its
+   * budget (org.jacop.fz.tspEliminationMs, 2 s) on System.nanoTime(): a random Euclidean TSP of 450
+   * cities lost 27,735 edges in a JVM that compiles as usual and 15,286 in one that compiles with
+   * C1 only, so the posted model depended on the load. The budget now counts work.
+   */
+  @Test
+  void virtualClockTspEdgeEliminationCountsWork() throws IOException, InterruptedException {
+    int n = 200;
+    java.util.Random random = new java.util.Random(1);
+    int[][] p = new int[n][2];
+    for (int[] point : p) {
+      point[0] = random.nextInt(1001);
+      point[1] = random.nextInt(1001);
+    }
+    StringBuilder f = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      final int from = i;
+      f.append("var {")
+          .append(
+              IntStream.rangeClosed(1, n)
+                  .filter(j -> j != from + 1)
+                  .mapToObj(Integer::toString)
+                  .collect(Collectors.joining(",")))
+          .append("}: s")
+          .append(i + 1)
+          .append(";\n");
+      f.append("array [1..").append(n).append("] of int: c").append(i + 1).append(" = [");
+      f.append(
+          IntStream.range(0, n)
+              .mapToObj(
+                  j ->
+                      Long.toString(
+                          Math.round(Math.hypot(p[from][0] - p[j][0], p[from][1] - p[j][1]))))
+              .collect(Collectors.joining(",")));
+      f.append("];\nvar 0..2000: d").append(i + 1).append(";\n");
+    }
+    String succ =
+        IntStream.rangeClosed(1, n).mapToObj(i -> "s" + i).collect(Collectors.joining(","));
+    String ds = IntStream.rangeClosed(1, n).mapToObj(i -> "d" + i).collect(Collectors.joining(","));
+    f.append(
+        "array [1..%d] of var int: succ :: output_array([1..%d]) = [%s];\n".formatted(n, n, succ));
+    f.append("var 0..%d: len :: output_var;\n".formatted(2000 * n));
+    f.append("constraint jacop_circuit(succ);\n");
+    for (int i = 1; i <= n; i++) {
+      f.append(
+          "constraint jacop_array_var_int_element_nonshifted(s%d,c%d,d%d,1);\n".formatted(i, i, i));
+    }
+    f.append("constraint int_lin_eq([").append("1,".repeat(n)).append("-1],[").append(ds);
+    f.append(
+        ",len],0);\nsolve :: int_search(succ,first_fail,indomain_min,complete) minimize len;\n");
+    Path fzn = tmp.resolve("tsp.fzn");
+    Files.writeString(fzn, f.toString());
+    List<String> removed = new ArrayList<>();
+    for (String jit : List.of("-XX:TieredStopAtLevel=4", "-XX:TieredStopAtLevel=1")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true", "-Dorg.jacop.fz.tspEliminationMs=50", jit),
+              List.of(Fz2jacop.class.getName(), "-debug", "-t", "300", fzn.toString()));
+      Matcher m = Pattern.compile("% TSP edge elimination: \\d+ of \\d+").matcher(out);
+      assertTrue(m.find(), out);
+      removed.add(m.group());
+    }
+    assertEquals(removed.get(0), removed.get(1));
+  }
 }
