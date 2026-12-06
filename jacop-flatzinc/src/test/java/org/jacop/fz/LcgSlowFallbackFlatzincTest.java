@@ -1775,4 +1775,40 @@ class LcgSlowFallbackFlatzincTest {
     assertTrue(runs.get(0).contains("probeProbes"), runs.get(0));
     assertEquals(runs.get(0), runs.get(1));
   }
+
+  /**
+   * Under the virtual clock the rounds of presolve stopped at a twentieth of the wall time left:
+   * life with --presolve on made 5 rounds in a run alone and 4 rounds, without probing, in a slow
+   * JVM. Only the rounds end presolve now, so a run that starts 25 s later presolves as far.
+   */
+  @Test
+  void virtualClockPresolveRoundsIgnoreTheWallTimeLeft() throws IOException, InterruptedException {
+    Path fzn = Path.of("../jacop-benchmarks/src/test/fz/upTo5sec/life/life.fzn");
+    List<String> runs = new ArrayList<>();
+    for (String earlier : List.of("0", "25000")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true", "-Xss100m"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-s",
+                  "-v",
+                  "--presolve",
+                  "on",
+                  "--presolve-probe-budget",
+                  "100",
+                  "-t",
+                  "30000",
+                  fzn.toString()));
+      Matcher m = Pattern.compile("%%%mzn-stat: (presolveRounds|probeProbes)=\\d+").matcher(out);
+      StringBuilder counts = new StringBuilder(searchCounts(out).toString());
+      while (m.find()) {
+        counts.append(' ').append(m.group());
+      }
+      assertTrue(counts.toString().contains("probeProbes"), out);
+      runs.add(counts.toString());
+    }
+    assertEquals(runs.get(0), runs.get(1));
+  }
 }

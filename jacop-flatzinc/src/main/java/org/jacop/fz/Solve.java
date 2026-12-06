@@ -2071,6 +2071,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (options.presolveTime() >= 0) {
       return options.presolveTime();
     }
+    if (CdclSolver.VIRTUAL_CLOCK) {
+      // under the virtual clock runs repeat exactly, so only the rounds end presolve: a twentieth
+      // of the wall time left gave life (upTo5sec) with --presolve on 5 rounds and 17,807 probes
+      // alone and 4 rounds without probing on a slow JVM
+      return Long.MAX_VALUE / 1_000_000L;
+    }
     long left = options.getRemainingTimeOut();
     return left > 0 ? Math.max(left / 20, 1) : Long.MAX_VALUE / 1_000_000L;
   }
