@@ -1518,11 +1518,17 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
 
     if (childSearches != null) {
       int match = -1;
+      // a child records the number of this search's solution, which a search that keeps only its
+      // last solution is given as 0
+      int parentNo =
+          solutionListener.isRecordingSolutions() ? no : solutionListener.solutionsNo() - 1;
 
       currentChildSearch = 0;
       for (; currentChildSearch < childSearches.length && match == -1; currentChildSearch++) {
         match =
-            childSearches[currentChildSearch].getSolutionListener().findSolutionMatchingParent(no);
+            childSearches[currentChildSearch]
+                .getSolutionListener()
+                .findSolutionMatchingParent(parentNo);
       }
 
       if (match == -1) {

@@ -16924,6 +16924,38 @@ class SingleConstraintTest extends TestHelper {
     assertThat(restarts.getIntCost()).isEqualTo(2);
   }
 
+  // A search that keeps only its last solution passed 0 as its solution number to a child that
+  // records its solutions, which then assigned its part of the first solution with the last
+  // solution of the others: z = 0 with x = y = 1 threw a FailException out of labeling.
+  @Test
+  void assignSolutionMatchesARecordingChildWithTheLastSolutionOfItsParent() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar z = new IntVar(store, "z", 0, 2);
+    store.impose(new XplusYeqZ(x, y, z));
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+    DepthFirstSearch<IntVar> grandChild = new DepthFirstSearch<>();
+    child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+    grandChild.setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {z}, null, new IndomainMin<>()));
+    master.addChildSearch(child);
+    child.addChildSearch(grandChild);
+    for (DepthFirstSearch<IntVar> search : List.of(master, child, grandChild)) {
+      search.setPrintInfo(false);
+      search.getSolutionListener().searchAll(true);
+    }
+    grandChild.getSolutionListener().recordSolutions(true);
+    assertThat(
+            master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(master.getSolutionListener().solutionsNo()).isEqualTo(4);
+    // the last solution: x = 1, y = 1, z = 2
+    assertThat(x.singleton() && y.singleton() && z.singleton()).isTrue();
+    assertThat(new int[] {x.value(), y.value(), z.value()}).containsExactly(1, 1, 2);
+  }
+
   private static final class CountingListener
       implements ConsistencyListener,
           org.jacop.search.ExitChildListener<IntVar>,
