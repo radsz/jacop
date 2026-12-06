@@ -112,6 +112,21 @@ class FloatComparisonConstraints implements ParserTreeConstants {
     if (reified) {
       ASTScalarFlatExpr p3 = (ASTScalarFlatExpr) node.jjtGetChild(2);
       IntVar v3 = support.getVariable(p3);
+      if (isConstant(p1) && isConstant(p2)) {
+        // two constants: their doubles are ordered as their decimals
+        double c1 = support.getFloat(p1);
+        double c2 = support.getFloat(p2);
+        boolean holds =
+            switch (operation) {
+              case Support.EQ -> c1 == c2;
+              case Support.NE -> c1 != c2;
+              case Support.LT -> c1 < c2;
+              case Support.LE -> c1 <= c2;
+              default -> throw new RuntimeException("Internal error in " + getClass().getName());
+            };
+        v3.domain.in(store.level, v3, holds ? 1 : 0, holds ? 1 : 0);
+        return;
+      }
       PrimitiveConstraint c = floatComparisonReifiedConstraint(operation, p1, p2, v3);
       if (c != null) {
         support.pose(new Reified(c, v3));
@@ -122,6 +137,12 @@ class FloatComparisonConstraints implements ParserTreeConstants {
     floatComparisonNonReified(operation, p1, p2);
   }
 
+  // a float literal or a float parameter: compared as its double, which stands for its decimal
+  private boolean isConstant(ASTScalarFlatExpr p) {
+    return p.getType() == 5
+        || (p.getType() == 2 && support.dictionary.getFloatVariable(p.getIdent()) == null);
+  }
+
   /**
    * Returns the constraint to reify, or null if the case was already fully handled (domain updates
    * and return).
@@ -130,18 +151,18 @@ class FloatComparisonConstraints implements ParserTreeConstants {
       int operation, ASTScalarFlatExpr p1, ASTScalarFlatExpr p2, IntVar v3) {
     // a constant that is not its decimal: the row x rel c of the decimal, widened by its rounding
     // error as float_lin rows are
-    if (p2.getType() == 5 && !Support.isExactDecimal(support.getFloat(p2))) {
+    if (isConstant(p2) && !Support.isExactDecimal(support.getFloat(p2))) {
       return decimalComparison(operation, support.getFloatVariable(p1), 1, support.getFloat(p2));
     }
-    if (p1.getType() == 5 && !Support.isExactDecimal(support.getFloat(p1))) {
+    if (isConstant(p1) && !Support.isExactDecimal(support.getFloat(p1))) {
       return decimalComparison(operation, support.getFloatVariable(p2), -1, -support.getFloat(p1));
     }
-    if (p2.getType() == 5) {
+    if (isConstant(p2)) {
       FloatVar v1 = support.getFloatVariable(p1);
       double i2 = support.getFloat(p2);
       return floatComparisonReifiedVarFloat(operation, v1, i2, v3);
     }
-    if (p1.getType() == 5) {
+    if (isConstant(p1)) {
       FloatVar v2 = support.getFloatVariable(p2);
       double i1 = support.getFloat(p1);
       return floatComparisonReifiedFloatVar(operation, v2, i1, v3);
@@ -324,8 +345,8 @@ class FloatComparisonConstraints implements ParserTreeConstants {
 
   private void floatComparisonNonReified(
       int operation, ASTScalarFlatExpr p1, ASTScalarFlatExpr p2) {
-    boolean p1Float = p1.getType() == 5;
-    if (p1Float && (p2.getType() == 0 || p2.getType() == 1)) {
+    boolean p1Float = isConstant(p1);
+    if (p1Float && (p2.getType() == 0 || p2.getType() == 1 || isConstant(p2))) {
       floatComparisonNonReifiedTwoConstants(operation, support.getFloat(p1), support.getFloat(p2));
       return;
     }
@@ -334,7 +355,7 @@ class FloatComparisonConstraints implements ParserTreeConstants {
           operation, support.getFloat(p1), support.getFloatVariable(p2));
       return;
     }
-    if (p2.getType() == 5) {
+    if (isConstant(p2)) {
       floatComparisonNonReifiedVarFloat(
           operation, support.getFloatVariable(p1), support.getFloat(p2));
       return;

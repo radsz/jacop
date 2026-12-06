@@ -13815,4 +13815,34 @@ class FlatzincFrontEndTest {
       assertEquals(1, out[1].split(Pattern.quote(ignored), -1).length - 1, k + ": " + out[1]);
     }
   }
+
+  /**
+   * A float comparison of a literal with a float parameter took the parameter as a variable fixed
+   * to its double and the literal as a constant whose bound moves to the double on the other side
+   * of its decimal: float_lt(0.1,c) with c = 0.1 moved the bound to the double of 0.1 itself and
+   * held. Two constants (literals or parameters) are now compared as their doubles, which are
+   * ordered as their decimals, and a parameter is compared as a literal.
+   */
+  @Test
+  void aFloatComparisonOfALiteralWithAFloatParameterComparesTheDecimals()
+      throws IOException, ParseException {
+    String[][] cases = {
+      {"float_lt(0.1,c)", "0"},
+      {"float_lt(c,0.1)", "0"},
+      {"float_le(0.1,c)", "3"},
+      {"float_ne(c,0.1)", "0"},
+      {"float_lt(d,c)", "0"},
+      {"float_lt_reif(0.1,c,b)", "0"},
+      {"float_le_reif(c,0.1,b)", "3"},
+      {"float_lt(y,c)", "0"},
+      {"float_le(c,y)", "3"}
+    };
+    for (String[] c : cases) {
+      String model =
+          "var bool: b :: output_var;\nfloat: c = 0.1;\nfloat: d = 0.3;\n"
+              + "var 1..3: i :: output_var;\nvar float: y;\nconstraint int2float(i,y);\n"
+              + "constraint bool_eq(b,true);\nconstraint %s;\nsolve satisfy;\n".formatted(c[0]);
+      assertEquals(Integer.parseInt(c[1]), allSolutions(model), model);
+    }
+  }
 }
