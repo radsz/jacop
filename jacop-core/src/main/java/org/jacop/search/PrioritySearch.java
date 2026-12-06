@@ -175,7 +175,11 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
   private boolean initializeSearch(Store store) {
     this.store = store;
     branchesCut = false;
-    ((SimpleSolutionListener<T>) solutionListener).setVariables(allVars);
+    if (solutionListener.getVariables() == null) {
+      // set once: setting them again drops the solutions recorded by an earlier labeling, as of
+      // the runs of a restart search, and the next record overflows
+      ((SimpleSolutionListener<T>) solutionListener).setVariables(allVars);
+    }
 
     for (DepthFirstSearch<T> dfs : search) {
       dfs.setStore(store);

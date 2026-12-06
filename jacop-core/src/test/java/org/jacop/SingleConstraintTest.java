@@ -17023,6 +17023,47 @@ class SingleConstraintTest extends TestHelper {
     }
   }
 
+  // A priority search set the variables of its solution listener again at each labeling, which
+  // dropped the solutions it recorded; a restart search that runs it three times or more with a
+  // solution in each run then overflowed the records (ArrayIndexOutOfBoundsException).
+  @Test
+  @SuppressWarnings("unchecked")
+  void prioritySearchKeepsTheSolutionsItRecordedOverTheRunsOfARestartSearch() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[4];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 4);
+    }
+    IntVar cost = new IntVar(store, "cost", -100, 100);
+    store.impose(
+        new LinearInt(
+            new IntVar[] {x[0], x[1], x[2], x[3], cost}, new int[] {1, -4, 3, -8, -1}, "==", 0));
+    store.impose(new LinearInt(new IntVar[] {x[2], x[3]}, new int[] {1, 2}, "<=", 9));
+    IntVar[][] groups = {{x[2]}, {x[3], x[0]}, {x[1]}};
+    DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[groups.length];
+    for (int i = 0; i < groups.length; i++) {
+      searches[i] = new DepthFirstSearch<>();
+      searches[i].setSelectChoicePoint(new SimpleSelect<>(groups[i], null, new IndomainMin<>()));
+      searches[i].setPrintInfo(false);
+    }
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {x[2], x[3], x[1]}, null, searches);
+    priority.setPrintInfo(false);
+    priority.getSolutionListener().recordSolutions(true);
+    // a limit of one fail per run: the runs find several solutions each
+    RestartSearch<IntVar> restarts =
+        new RestartSearch<>(
+            store,
+            priority,
+            new SimpleSelect<>(x, null, new IndomainMin<>()),
+            new ConstantCalculator(1),
+            cost);
+    assertThat(restarts.labeling()).isTrue();
+    assertThat(restarts.complete()).isTrue();
+    // x0 = 0, x1 = 4, x2 = 0, x3 = 4
+    assertThat(restarts.getIntCost()).isEqualTo(-48);
+  }
+
   private static final class CountingListener
       implements ConsistencyListener,
           org.jacop.search.ExitChildListener<IntVar>,
