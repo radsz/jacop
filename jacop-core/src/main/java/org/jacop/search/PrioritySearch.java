@@ -548,11 +548,24 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
   }
 
   private int getStatistic(java.util.function.ToIntFunction<Search<?>> getter) {
+    // every search of each sub-search, as a chain of searches (seq_search) of any length, once;
+    // the linking searches count nothing and the child searches of this search count on their own
     int result = 0;
-    for (DepthFirstSearch<T> l : search) {
-      result += getter.applyAsInt(l);
-      if (l.childSearches != null) {
-        result += getter.applyAsInt(l.childSearches[0]);
+    for (int i = 0; i < n; i++) {
+      result += subSearchStatistic(search.get(2 * i), getter);
+    }
+    return result;
+  }
+
+  private static int subSearchStatistic(
+      Search<?> s, java.util.function.ToIntFunction<Search<?>> getter) {
+    if (s instanceof PrioritySearch<?>.LinkingSearch<?>) {
+      return 0;
+    }
+    int result = getter.applyAsInt(s);
+    if (s instanceof DepthFirstSearch<?> dfs && dfs.childSearches != null) {
+      for (Search<?> child : dfs.childSearches) {
+        result += subSearchStatistic(child, getter);
       }
     }
     return result;

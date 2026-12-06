@@ -17617,4 +17617,46 @@ class SingleConstraintTest extends TestHelper {
     assertThat(priority.labeling(unsat)).isFalse();
     assertThat(priority.assignSolution()).isFalse();
   }
+
+  // A priority search counted each sub-search and its first child search only: the third search
+  // of a chain (seq_search) was left out of its nodes, decisions, wrong decisions and backtracks,
+  // which also make the run signature of a restart search over it.
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchCountsEverySearchOfAChainOfSearches() {
+    Store store = new Store();
+    IntVar[] v = new IntVar[4];
+    DepthFirstSearch<IntVar>[] chain = new DepthFirstSearch[3];
+    for (int i = 0; i < 4; i++) {
+      v[i] = new IntVar(store, "v" + i, 0, 1);
+    }
+    for (int i = 0; i < 3; i++) {
+      chain[i] = new DepthFirstSearch<>();
+      chain[i].setSelectChoicePoint(
+          new SimpleSelect<>(new IntVar[] {v[i]}, null, new IndomainMin<>()));
+      chain[i].setPrintInfo(false);
+      if (i > 0) {
+        chain[i - 1].addChildSearch(chain[i]);
+      }
+    }
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {v[0]}, null, new DepthFirstSearch[] {chain[0]});
+    priority.setPrintInfo(false);
+    DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+    child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {v[3]}, null, new IndomainMin<>()));
+    child.setPrintInfo(false);
+    child.getSolutionListener().searchAll(true);
+    priority.addChildSearch(child);
+    priority.setSolutionLimit(Integer.MAX_VALUE);
+    priority.labeling(store);
+    assertThat(priority.noSolutions()).isEqualTo(16);
+    // the child search of the priority search counts on its own, as one of a depth first search
+    assertThat(priority.getNodes())
+        .isEqualTo(chain[0].getNodes() + chain[1].getNodes() + chain[2].getNodes())
+        .isEqualTo(7);
+    assertThat(priority.getDecisions())
+        .isEqualTo(chain[0].getDecisions() + chain[1].getDecisions() + chain[2].getDecisions());
+    assertThat(priority.getBacktracks())
+        .isEqualTo(chain[0].getBacktracks() + chain[1].getBacktracks() + chain[2].getBacktracks());
+  }
 }
