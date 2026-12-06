@@ -16450,4 +16450,33 @@ class SingleConstraintTest extends TestHelper {
     search.labeling(store, select);
     return leaves;
   }
+
+  /**
+   * An Lds with a child exit listener tells the child about every right child it leaves: a child
+   * Lds(1) below an Lds(5) took back none of its discrepancies, so after the first one it cut every
+   * later right branch and the search found 2 solutions instead of the 4 of Lds(1).
+   */
+  @Test
+  public void ldsPassesRightChildrenToItsChildListener() {
+    for (boolean split : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar[] x = new IntVar[3];
+      for (int i = 0; i < 3; i++) {
+        x[i] = new IntVar(store, "x" + i, 0, 2);
+      }
+      org.jacop.search.Lds<IntVar> outer = new org.jacop.search.Lds<>(5);
+      outer.setChildrenListeners(new org.jacop.search.Lds<IntVar>(1));
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      search.setExitChildListener(outer);
+      search.getSolutionListener().searchAll(true);
+      search.setAssignSolution(false);
+      search.labeling(
+          store,
+          split
+              ? new SplitSelect<>(x, null, new IndomainMin<>())
+              : new SimpleSelect<>(x, null, new IndomainMin<>()));
+      assertThat(search.getSolutionListener().solutionsNo()).as("split %s", split).isEqualTo(4);
+    }
+  }
 }

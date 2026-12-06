@@ -77,6 +77,13 @@ public class Lds<T extends Var> implements ExitChildListener<T> {
     if (!status) {
       return handleLeftChildFailureVar(v, value);
     }
+    if (exitChildListeners != null) {
+      boolean code = false;
+      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
+        code |= exitChildListener.leftChild(v, value, true);
+      }
+      return code;
+    }
     return true;
   }
 
@@ -91,6 +98,13 @@ public class Lds<T extends Var> implements ExitChildListener<T> {
 
     if (!status) {
       return handleLeftChildFailureChoice(choice);
+    }
+    if (exitChildListeners != null) {
+      boolean code = false;
+      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
+        code |= exitChildListener.leftChild(choice, true);
+      }
+      return code;
     }
     return true;
   }
@@ -174,6 +188,11 @@ public class Lds<T extends Var> implements ExitChildListener<T> {
   public void rightChild(T v, int value, boolean status) {
 
     noDiscrepancies--;
+    if (exitChildListeners != null) {
+      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
+        exitChildListener.rightChild(v, value, status);
+      }
+    }
   }
 
   /**
@@ -185,6 +204,11 @@ public class Lds<T extends Var> implements ExitChildListener<T> {
   public void rightChild(PrimitiveConstraint choice, boolean status) {
 
     noDiscrepancies--;
+    if (exitChildListeners != null) {
+      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
+        exitChildListener.rightChild(choice, status);
+      }
+    }
   }
 
   /**
