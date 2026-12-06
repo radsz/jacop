@@ -39,6 +39,7 @@ import org.jacop.core.Store;
 import org.jacop.core.StoreState;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * Root probing: tries values of the integer variables one level above the store's current level and
@@ -130,6 +131,8 @@ public final class Probing {
 
   private int root;
   private long deadline;
+  // under the virtual clock the calls of consistency at which the budget ends
+  private long deadlineCalls;
   // the deadline as System.currentTimeMillis(), 0 for none: a probe stops propagating there
   private long wallDeadline;
   private List<IntVar> vars;
@@ -203,7 +206,19 @@ public final class Probing {
     }
     root = store.level;
     deadline = start + budgetNanos;
+    // under the virtual clock the budget counts the calls of consistency at the rate of free
+    // search, so that probing makes the same probes whatever the load of the machine
+    long budgetCalls = budgetNanos / 1_000_000L * FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
+    deadlineCalls =
+        budgetCalls < Long.MAX_VALUE - store.numberConsistencyCalls
+            ? store.numberConsistencyCalls + budgetCalls
+            : Long.MAX_VALUE;
     long budgetMillis = budgetNanos / 1_000_000L + 1;
+    if (FreeSearch.VIRTUAL_CLOCK) {
+      // the wall deadline of a probe only guards against a probe that propagates for minutes: on
+      // the wall clock of the budget it would cut probes at a point that depends on the load
+      budgetMillis = budgetMillis < Long.MAX_VALUE / 10 ? 10 * budgetMillis : Long.MAX_VALUE;
+    }
     long now = System.currentTimeMillis();
     wallDeadline = budgetMillis < Long.MAX_VALUE - now ? now + budgetMillis : 0;
     vars = intVariables();
@@ -261,7 +276,9 @@ public final class Probing {
   }
 
   private boolean outOfBudget() {
-    if (System.nanoTime() > deadline) {
+    if (FreeSearch.VIRTUAL_CLOCK
+        ? store.numberConsistencyCalls > deadlineCalls
+        : System.nanoTime() > deadline) {
       exhausted = true;
     }
     return exhausted;

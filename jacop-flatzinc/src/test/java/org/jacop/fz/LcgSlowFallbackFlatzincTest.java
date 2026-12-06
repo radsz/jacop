@@ -1730,7 +1730,8 @@ class LcgSlowFallbackFlatzincTest {
       command.add(Path.of("../jacop-benchmarks/src/test/fz/upTo5sec", model).toString());
       String out = runInJvm(List.of("-Djacop.virtualClock=true", "-Xss100m", jit), command);
       assertTrue(out.contains("----------"), out);
-      runs.add(searchCounts(out).toString());
+      Matcher probes = Pattern.compile("%%%mzn-stat: probeProbes=\\d+").matcher(out);
+      runs.add(searchCounts(out) + (probes.find() ? " " + probes.group() : ""));
     }
     return runs;
   }
@@ -1759,6 +1760,19 @@ class LcgSlowFallbackFlatzincTest {
   void virtualClockFixedTasteCountsWork() throws IOException, InterruptedException {
     List<String> runs = virtualClockRuns("nonogram/non_fast_9.fzn", "-s", "-v", "-t", "10000");
     assertTrue(runs.get(0).contains("propagations"), runs.get(0));
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  /**
+   * Under the virtual clock probing in presolve stopped at its budget of a second on the wall
+   * clock: rotation2 with --presolve on made 14,198 probes in a JVM that compiles as usual and
+   * 11,878 in one that compiles with C1 only. The budget now counts the calls of consistency.
+   */
+  @Test
+  void virtualClockPresolveProbingCountsWork() throws IOException, InterruptedException {
+    List<String> runs =
+        virtualClockRuns("rotation2/rotation2.fzn", "-s", "-v", "--presolve", "on", "-t", "30000");
+    assertTrue(runs.get(0).contains("probeProbes"), runs.get(0));
     assertEquals(runs.get(0), runs.get(1));
   }
 }
