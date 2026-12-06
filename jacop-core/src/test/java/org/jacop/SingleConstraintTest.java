@@ -17568,4 +17568,30 @@ class SingleConstraintTest extends TestHelper {
     // the solutions of cost 3, 2, 1 and 0
     assertThat(calls[0]).isEqualTo(search.getSolutionListener().solutionsNo()).isEqualTo(4);
   }
+
+  // A priority search over no searches read the search list past its end (labeled alone) or the
+  // first of no variables (as a child search). It now reports the solution of its store.
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchOverNoSearchesReportsTheSolutionOfItsStore() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    PrioritySearch<IntVar> empty =
+        new PrioritySearch<>(new IntVar[0], null, new DepthFirstSearch[0]);
+    empty.setPrintInfo(false);
+    assertThat(empty.labeling(store)).isTrue();
+    assertThat(empty.noSolutions()).isEqualTo(1);
+
+    PrioritySearch<IntVar> child =
+        new PrioritySearch<>(new IntVar[0], null, new DepthFirstSearch[0]);
+    child.setPrintInfo(false);
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    master.setPrintInfo(false);
+    master.getSolutionListener().searchAll(true);
+    master.addChildSearch(child);
+    assertThat(
+            master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(master.getSolutionListener().solutionsNo()).isEqualTo(2);
+  }
 }

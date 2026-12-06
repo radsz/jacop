@@ -121,6 +121,10 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
       last.addChildSearch(linkingSearch);
       linkingSearch.setMasterSearch(last);
     }
+    if (n == 0) {
+      // nothing to choose from: the linking search alone reports the solution of the store
+      search.add(new LinkingSearch<>(this));
+    }
     this.allVars = getVariables(this);
   }
 
@@ -466,7 +470,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
   /** {@inheritDoc} */
   public boolean labeling() {
 
-    final boolean raisedLevel = initializeSearch(allVars.getFirst().getStore());
+    // a master search sets the store of a child search with no variables
+    final boolean raisedLevel =
+        initializeSearch(allVars.isEmpty() ? store : allVars.getFirst().getStore());
     configureCostVariableForLabeling();
     depth = store.level;
     cost = null;
