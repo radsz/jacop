@@ -16585,4 +16585,23 @@ class SingleConstraintTest extends TestHelper {
         .isTrue();
     assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(6);
   }
+
+  // TransformExtensional with an empty scope labeled the array [null] and threw.
+  @Test
+  void transformExtensionalWithAnEmptyScopeLeavesTheModelAsItIs() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 2);
+    store.impose(new XltY(x, y));
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    search.getSolutionListener().searchAll(true);
+    search.setInitializeListener(new org.jacop.search.TransformExtensional());
+    assertThat(
+            search.labeling(
+                store, new SimpleSelect<>(new IntVar[] {x, y}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(3);
+  }
 }

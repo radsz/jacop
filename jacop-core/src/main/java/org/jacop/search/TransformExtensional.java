@@ -77,9 +77,14 @@ public class TransformExtensional implements InitializeListener {
    */
   public void executedAtInitialize(Store store) {
 
+    if (variablesTransformationScope.isEmpty()) {
+      // no constraint has all its variables in an empty scope
+      return;
+    }
+
     SelectChoicePoint<IntVar> select =
         new SimpleSelect<>(
-            variablesTransformationScope.toArray(new IntVar[1]),
+            variablesTransformationScope.toArray(new IntVar[0]),
             new MostConstrainedStatic<>(),
             new IndomainMin<>());
 
