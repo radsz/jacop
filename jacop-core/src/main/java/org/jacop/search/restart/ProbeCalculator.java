@@ -30,6 +30,9 @@
 
 package org.jacop.search.restart;
 
+import org.jacop.core.Store;
+import org.jacop.search.free.FreeSearch;
+
 /**
  * A calculator for a restart search of two runs: a first run of at most a given time, and, if that
  * run did not explore the whole tree, a second run without limit. Between the two runs it calls a
@@ -45,6 +48,10 @@ public class ProbeCalculator extends Calculator {
   private final Runnable afterProbe;
   private long deadline = Long.MAX_VALUE;
   private boolean probing = true;
+  // under the virtual clock the store whose calls of consistency measure the first run, and the
+  // count at which it ends
+  private final Store store;
+  private long deadlineCalls = Long.MAX_VALUE;
 
   /**
    * Creates the calculator.
@@ -54,6 +61,21 @@ public class ProbeCalculator extends Calculator {
    * @param afterProbe the action run after the first run when a second one follows.
    */
   public ProbeCalculator(long probeNanos, Runnable afterProbe) {
+    this(null, probeNanos, afterProbe);
+  }
+
+  /**
+   * Creates the calculator; under the virtual clock ({@link FreeSearch#VIRTUAL_CLOCK}) the time of
+   * the first run counts the calls of consistency of the store at the rate of free search, so that
+   * the first run ends at the same node whatever the load of the machine.
+   *
+   * @param store the store searched, or null to measure the first run on the wall clock.
+   * @param probeNanos the longest time of the first run, in nanoseconds, counted from {@link
+   *     #start()}.
+   * @param afterProbe the action run after the first run when a second one follows.
+   */
+  public ProbeCalculator(Store store, long probeNanos, Runnable afterProbe) {
+    this.store = FreeSearch.VIRTUAL_CLOCK ? store : null;
     this.probeNanos = probeNanos;
     this.afterProbe = afterProbe;
     startRun(Long.MAX_VALUE);
@@ -62,11 +84,25 @@ public class ProbeCalculator extends Calculator {
   /** Starts the clock of the first run. */
   public void start() {
     deadline = System.nanoTime() + probeNanos;
+    if (store != null) {
+      long calls = probeNanos / 1_000_000L * FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
+      deadlineCalls =
+          calls < Long.MAX_VALUE - store.numberConsistencyCalls
+              ? store.numberConsistencyCalls + calls
+              : Long.MAX_VALUE;
+    }
+  }
+
+  // whether the first run has taken its time
+  private boolean probeTimeUsed() {
+    return store != null
+        ? store.numberConsistencyCalls > deadlineCalls
+        : System.nanoTime() > deadline;
   }
 
   @Override
   public boolean executeAfterConsistency(boolean consistent) {
-    if (probing && consistent && System.nanoTime() > deadline) {
+    if (probing && consistent && probeTimeUsed()) {
       // cuts this node and every later one of the first run
       failLimit = -1;
     }

@@ -10214,7 +10214,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       printSearch(label);
     }
     ProbeCalculator calculator =
-        new ProbeCalculator(lpProbeMs * 1_000_000L, this::resumeRelaxation);
+        new ProbeCalculator(store, lpProbeMs * 1_000_000L, this::resumeRelaxation);
     rs =
         new RestartSearch<>(store, label, select, calculator, costVar != null ? (T) costVar : null);
     setSearchTimeout(rs);

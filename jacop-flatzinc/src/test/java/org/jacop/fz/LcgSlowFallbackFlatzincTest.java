@@ -49,6 +49,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.jacop.jasat.lcg.LcgSolver;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -1910,6 +1912,45 @@ class LcgSlowFallbackFlatzincTest {
             "-s",
             "-t",
             "30000");
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  /**
+   * Under the virtual clock the first run of a fixed search without the large linear relaxation
+   * (org.jacop.fz.lpProbe, 200 ms) was cut on System.nanoTime(): a knapsack model with the probe
+   * forced on made 56,822, 14,982 and 73,612 nodes in three runs. The probe now counts the calls of
+   * consistency.
+   */
+  @Test
+  void virtualClockLpProbeCountsWork() throws IOException, InterruptedException {
+    String xs =
+        IntStream.rangeClosed(1, 18).mapToObj(i -> "x[" + i + "]").collect(Collectors.joining(","));
+    Path fzn = tmp.resolve("probe.fzn");
+    Files.writeString(
+        fzn,
+        (""
+                + "array [1..18] of var 0..9: x :: output_array([1..18]);\n"
+                + "var -100000..100000: obj :: output_var;\n"
+                + "constraint int_lin_le([8,10,4,13,16,5,3,3,1,13,18,10,2,8,17,18,12,9],[%1$s],340);\n"
+                + "constraint int_lin_le([6,4,9,7,1,9,9,7,6,10,10,12,3,20,11,13,17,8],[%1$s],324);\n"
+                + "constraint int_lin_le([6,8,16,9,3,18,10,1,10,19,10,17,7,14,14,20,10,14],[%1$s],412);\n"
+                + "constraint int_lin_le([15,6,8,10,9,2,3,2,15,9,17,18,16,11,5,7,3,14],[%1$s],340);\n"
+                + "constraint int_lin_eq([-17,-33,-22,-16,-27,-32,-25,-40,-17,-25,-11,-8,-19,-22,"
+                + "-20,-12,-26,-16,-1],[%1$s,obj],0);\n"
+                + "solve :: int_search(x, input_order, indomain_max, complete) minimize obj;\n")
+            .formatted(xs));
+    List<String> runs =
+        virtualClockRuns(
+            fzn,
+            List.of("-Dorg.jacop.fz.lpProbeSize=1"),
+            "-s",
+            "--lcg",
+            "off",
+            "--lp",
+            "on",
+            "-t",
+            "60000");
+    assertTrue(runs.get(0).contains("propagations"), runs.get(0));
     assertEquals(runs.get(0), runs.get(1));
   }
 }
