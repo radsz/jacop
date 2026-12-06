@@ -73,6 +73,7 @@ import org.jacop.floats.constraints.PeqC;
 import org.jacop.floats.constraints.PeqQ;
 import org.jacop.floats.constraints.PgtC;
 import org.jacop.floats.constraints.PgtQ;
+import org.jacop.floats.constraints.PgteqC;
 import org.jacop.floats.constraints.PgteqQ;
 import org.jacop.floats.constraints.PltC;
 import org.jacop.floats.constraints.PltQ;
@@ -1616,5 +1617,52 @@ class SingleConstraintTest {
     FloatVar r = new FloatVar(store, "r", 0, 10);
     assertThatThrownBy(() -> new PowPeqR(x, 1.0, Math.nextUp(1.0), r))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  /**
+   * Optimize took a node whose cost it could not split further for a solution, even when the search
+   * found none there, and then never searched the costs above the choice: z = x + 2 y with x + y >=
+   * 1 over x in [-2, 0], y in [1, 4] is least, 2, at x = 0, y = 1, but minimize ended on 3.67. Such
+   * a node, and the search after an infeasible root, also left a level open.
+   */
+  @Test
+  void floatOptimizeSearchesOnWhenTheCostCannotBeSplit() {
+    double precision = FloatDomain.precision();
+    FloatDomain.setPrecision(1e-4);
+    try {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", -2, 0);
+      FloatVar y = new FloatVar(store, "y", 1, 4);
+      FloatVar xx = new FloatVar(store, "xx", -1e4, 1e4);
+      FloatVar z = new FloatVar(store, "z", -1e4, 1e4);
+      store.impose(new PmulQeqR(x, x, xx));
+      store.impose(
+          new LinearFloat(new FloatVar[] {xx, x, y, z}, new double[] {0, 1, 2, -1}, "==", 0));
+      store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {1, 1}, ">=", 1));
+      org.jacop.floats.search.Optimize<FloatVar> optimize =
+          new org.jacop.floats.search.Optimize<>(
+              store,
+              new DepthFirstSearch<>(),
+              new SplitSelectFloat<>(store, new FloatVar[] {x, y}, null),
+              z);
+      assertThat(optimize.minimize()).isTrue();
+      assertThat(optimize.getFinalCost().min()).isCloseTo(2, offset(1e-2));
+      assertThat(store.level).isZero();
+
+      Store infeasible = new Store();
+      FloatVar u = new FloatVar(infeasible, "u", 0, 1);
+      FloatVar cost = new FloatVar(infeasible, "cost", 1, 1);
+      infeasible.impose(new PgteqC(u, 2));
+      org.jacop.floats.search.Optimize<FloatVar> none =
+          new org.jacop.floats.search.Optimize<>(
+              infeasible,
+              new DepthFirstSearch<>(),
+              new SplitSelectFloat<>(infeasible, new FloatVar[] {u}, null),
+              cost);
+      assertThat(none.minimize()).isFalse();
+      assertThat(infeasible.level).isZero();
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
   }
 }
