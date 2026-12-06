@@ -16302,4 +16302,29 @@ class SingleConstraintTest extends TestHelper {
       assertThat(store.consistency()).as(x.domain.getClass().toString()).isFalse();
     }
   }
+
+  /**
+   * A constraint imposed at the root whose first call ran at a level above it is owed that call
+   * again once the level is removed; removed from the store afterwards, it was still called by the
+   * next propagation at the root, so that it pruned there after its removal (the reduced cost of a
+   * pricing problem of the decomposition bound kept the best cost of an earlier block and failed
+   * the next block).
+   */
+  @Test
+  public void aConstraintRemovedAtTheRootIsNotCalledForItsOwedFirstRun() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 5);
+    IntVar y = new IntVar(store, "y", 0, 5);
+    XltY c = new XltY(x, y);
+    store.impose(c);
+    store.setLevel(1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isEqualTo(4);
+    store.removeLevel(1);
+    store.setLevel(0);
+    c.removeConstraint();
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).as("a removed constraint prunes nothing").isEqualTo(5);
+    assertThat(y.min()).as("a removed constraint prunes nothing").isEqualTo(0);
+  }
 }

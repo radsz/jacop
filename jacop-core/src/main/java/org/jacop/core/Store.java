@@ -2043,6 +2043,10 @@ public class Store {
         c.setFirstRunOwed(false);
         continue;
       }
+      if (!c.firstRunOwed()) {
+        // removed from the store since (Constraint#removeConstraint)
+        continue;
+      }
       // kept until it runs: a failure of this call may drop it from the queue again
       undoneRuns[kept++] = c;
       if (dueFirstRun(c)) {
@@ -2053,7 +2057,7 @@ public class Store {
   }
 
   private boolean dueFirstRun(Constraint c) {
-    return c.firstRunAt() < 0 && c.imposedAt() <= level && !c.isEntailed();
+    return c.firstRunOwed() && c.firstRunAt() < 0 && c.imposedAt() <= level && !c.isEntailed();
   }
 
   /**
