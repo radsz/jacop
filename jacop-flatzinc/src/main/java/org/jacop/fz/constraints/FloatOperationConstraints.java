@@ -301,7 +301,8 @@ class FloatOperationConstraints implements ParserTreeConstants {
     ASTScalarFlatExpr p3 = (ASTScalarFlatExpr) node.jjtGetChild(2);
 
     FloatVar v1 = support.getFloatVariable(p1);
-    FloatVar v2 = support.getFloatVariable(p2);
+    // the exponent stays the double of a constant, so that it is a constant exponent below
+    FloatVar v2 = support.getFloatVariableOfDouble(p2);
     FloatVar v3 = support.getFloatVariable(p3);
 
     // only a point is a constant exponent: a singleton interval is up to the precision wide, and

@@ -13845,4 +13845,30 @@ class FlatzincFrontEndTest {
       assertEquals(Integer.parseInt(c[1]), allSolutions(model), model);
     }
   }
+
+  /**
+   * A float literal or parameter that is not its decimal, as an argument of a float constraint
+   * other than a float_lin row or a comparison, was a variable fixed to its double: with y = -0.8 +
+   * -0.02 widened to hold -0.82, y + y missed the double of -1.64 (develop held it with the double
+   * of -0.02 instead), and -0.36 + 4.193 missed the double of 3.833 also on develop. Such a
+   * constant is now the interval of the doubles next to it, as the constants of float_plus,
+   * float_times and float_div already were.
+   */
+  @Test
+  void anInexactFloatConstantInAnyArgumentHoldsItsDecimal() throws IOException, ParseException {
+    String[][] cases = {
+      {"float_plus(-0.02,-0.8,y)", "float_plus(y,y,-1.64)", "2"},
+      {"float_plus(-0.36,4.193,y)", "float_abs(y,3.833)", "2"},
+      {"float_plus(c,4.193,y)", "float_abs(y,3.833)", "2"},
+      {"float_plus(-0.02,-0.8,y)", "float_min(y,-0.8,z)", "2"}
+    };
+    for (String[] c : cases) {
+      String model =
+          "float: c = -0.36;\nvar 0..1: i :: output_var;\nvar float: y;\nvar float: z;\n"
+              + "constraint %s;\nconstraint %s;\nconstraint float_plus(z,z,-1.64);\n"
+                  .formatted(c[0], c[1])
+              + "solve satisfy;\n";
+      assertEquals(Integer.parseInt(c[2]), allSolutions(model), model);
+    }
+  }
 }

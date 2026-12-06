@@ -394,13 +394,11 @@ public class Support implements ParserTreeConstants {
   FloatVar getFloatVariable(ASTScalarFlatExpr node) {
 
     if (node.getType() == 5) { // float
-      double val = node.getFloat();
-      return new FloatVar(store, val, val);
+      return floatConstant(node.getFloat());
     } else if (node.getType() == 2) { // ident
       FloatVar float_Var = dictionary.getFloatVariable(node.getIdent());
       if (float_Var == null) {
-        double bFloat = dictionary.getFloat(node.getIdent());
-        return new FloatVar(store, bFloat, bFloat);
+        return floatConstant(dictionary.getFloat(node.getIdent()));
       }
       return float_Var;
     } else if (node.getType() == 3) { // array access
@@ -414,6 +412,32 @@ public class Support implements ParserTreeConstants {
     } else {
       throw new IllegalArgumentException("getFloatVariable: Wrong parameter " + node);
     }
+  }
+
+  // a constant that is not its decimal (0.1) is the interval of the doubles next to it, which
+  // holds the decimal: the double alone loses the solutions of the decimal relation, as in
+  // float_plus(y, y, 1.64) with y = 0.82
+  private FloatVar floatConstant(double value) {
+    return isExactDecimal(value) ? new FloatVar(store, value, value) : decimalConstant(value);
+  }
+
+  /**
+   * Retrieves a float variable from a scalar flat expression node; a constant is the variable of
+   * its double, also when the double is not its decimal (for float_lin rows, which widen such a
+   * constant by its rounding error).
+   *
+   * @param node the scalar flat expression node
+   * @return the float variable
+   */
+  FloatVar getFloatVariableOfDouble(ASTScalarFlatExpr node) {
+    if (node.getType() == 5) {
+      double val = node.getFloat();
+      return new FloatVar(store, val, val);
+    } else if (node.getType() == 2 && dictionary.getFloatVariable(node.getIdent()) == null) {
+      double val = dictionary.getFloat(node.getIdent());
+      return new FloatVar(store, val, val);
+    }
+    return getFloatVariable(node);
   }
 
   /**
@@ -604,7 +628,7 @@ public class Support implements ParserTreeConstants {
     FloatVar[] aa = new FloatVar[count];
     for (int i = 0; i < count; i++) {
       ASTScalarFlatExpr child = (ASTScalarFlatExpr) node.jjtGetChild(i);
-      aa[i] = getFloatVariable(child);
+      aa[i] = getFloatVariableOfDouble(child);
     }
     return aa;
   }
