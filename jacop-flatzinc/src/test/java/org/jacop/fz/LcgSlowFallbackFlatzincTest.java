@@ -1837,4 +1837,23 @@ class LcgSlowFallbackFlatzincTest {
             "30000");
     assertEquals(runs.get(0), runs.get(1));
   }
+
+  /**
+   * Under the virtual clock a cardinality network (GCC, count of values) gave the generic reason
+   * once its flow explanations had taken their share of the wall time: gcc_magic_sequence made 276
+   * and 273 nodes in a run alone and in a slow JVM. Both times are now counted in work; without the
+   * grace of half a second the share applies at once, in a JVM of either speed.
+   */
+  @Test
+  void virtualClockCardinalityExplanationsCountWork() throws IOException, InterruptedException {
+    List<String> runs =
+        virtualClockRuns(
+            Path.of(
+                "../jacop-benchmarks/src/test/fz/upTo5sec/gcc_magic_sequence/gcc_magic_sequence.fzn"),
+            List.of("-Djacop.lcg.flowGraceMs=0", "-Djacop.lcg.flowShare=0.05"),
+            "-s",
+            "-t",
+            "30000");
+    assertEquals(runs.get(0), runs.get(1));
+  }
 }
