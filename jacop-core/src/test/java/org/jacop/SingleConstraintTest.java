@@ -16517,4 +16517,48 @@ class SingleConstraintTest extends TestHelper {
       java.nio.file.Files.delete(dir);
     }
   }
+
+  // A priority search below a priority search took the cost of a solution as its bound only when
+  // its linking search counted solutions, which it never does: the solutions are reported by the
+  // enclosing priority search. So the inner searches went on with the old bound and the search
+  // ended on cost 1 after finding cost 0.
+  @SuppressWarnings("unchecked")
+  @Test
+  void nestedPrioritySearchKeepsTheCostBound() {
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 1);
+    IntVar b = new IntVar(store, "b", 0, 1);
+    IntVar c = new IntVar(store, "c", 0, 1);
+    IntVar cost = new IntVar(store, "cost", 0, 3);
+    store.impose(new LinearInt(new IntVar[] {c, b, cost}, new int[] {1, 1, -1}, "==", 0));
+    DepthFirstSearch<IntVar> ab = new DepthFirstSearch<>();
+    ab.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {a, b}, null, new IndomainMax<>()));
+    PrioritySearch<IntVar> inner =
+        new PrioritySearch<>(new IntVar[] {a}, null, new DepthFirstSearch[] {ab});
+    DepthFirstSearch<IntVar> sc = new DepthFirstSearch<>();
+    sc.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {c}, null, new IndomainMin<>()));
+    DepthFirstSearch<IntVar> so = new DepthFirstSearch<>();
+    so.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {cost}, null, new IndomainMin<>()));
+    PrioritySearch<IntVar> outer =
+        new PrioritySearch<>(
+            new IntVar[] {a, c, cost}, null, new DepthFirstSearch[] {inner, sc, so});
+    List<Integer> costs = new ArrayList<>();
+    for (DepthFirstSearch<IntVar> search : List.of(ab, inner, sc, so, outer)) {
+      search.setPrintInfo(false);
+    }
+    outer.setSolutionListener(
+        new SimpleSolutionListener<>() {
+          @Override
+          public boolean executeAfterSolution(
+              Search<IntVar> search, SelectChoicePoint<IntVar> select) {
+            costs.add(cost.value());
+            return super.executeAfterSolution(search, select);
+          }
+        });
+    outer.getSolutionListener().searchAll(true);
+
+    assertThat(outer.labeling(store, cost)).isTrue();
+    assertThat(costs).containsExactly(1, 0);
+    assertThat(cost.value()).isZero();
+  }
 }

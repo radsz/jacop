@@ -880,12 +880,14 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         int currentChildSolutionNo = child.getSolutionListener().solutionsNo();
         lastChildSolutionsBefore = currentChildSolutionNo;
         boolean result = child.labeling();
+        // a child that links to an enclosing priority search reports the solutions there, not
+        // in its own listener, but its cost is still the bound for the searches of this one
+        constraineCostFromChild(child);
         if (result) {
           break;
         }
         if (child.getSolutionListener().solutionsNo() > currentChildSolutionNo) {
           noSolutions = child.getSolutionListener().solutionsNo();
-          constraineCostFromChild(child);
           if (noSolutions >= solutionsLimit) {
             throw new SolutionsLimitReached();
           }
