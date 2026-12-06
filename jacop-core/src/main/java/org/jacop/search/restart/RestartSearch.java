@@ -142,10 +142,34 @@ public class RestartSearch<T extends Var> {
       // the chain of first children
       for (DepthFirstSearch<T> s1 : searches()) {
         if (s1.childSearches == null) {
-          s1.getSolutionListener().setChildrenListeners(new CostListener<>());
+          addCostListener(s1.getSolutionListener());
         }
       }
     }
+  }
+
+  /**
+   * Adds a cost listener to the child listeners of a solution listener. The child listeners a
+   * caller set are kept; a cost listener of an earlier restart search over the same search is
+   * replaced.
+   *
+   * @param listener the solution listener of a search that finds solutions.
+   */
+  @SuppressWarnings("unchecked")
+  private void addCostListener(SolutionListener<T> listener) {
+    if (!(listener instanceof SimpleSolutionListener<T> simple)
+        || simple.childrenSolutionListeners == null) {
+      listener.setChildrenListeners(new CostListener<>());
+      return;
+    }
+    List<SolutionListener<T>> children = new ArrayList<>();
+    for (SolutionListener<T> child : simple.childrenSolutionListeners) {
+      if (!(child instanceof RestartSearch<?>.CostListener<?>)) {
+        children.add(child);
+      }
+    }
+    children.add(new CostListener<>());
+    listener.setChildrenListeners(children.toArray(new SolutionListener[0]));
   }
 
   /**

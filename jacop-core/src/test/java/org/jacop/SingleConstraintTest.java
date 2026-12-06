@@ -17533,4 +17533,39 @@ class SingleConstraintTest extends TestHelper {
       assertThat(x.value()).as("holes %b", holes).isEqualTo(holes ? 2 : 0);
     }
   }
+
+  // A restart search over a cost replaced the child listeners of the solution listener of its
+  // search by its own cost listener: a listener a caller had put there before was never called.
+  @Test
+  void restartSearchKeepsTheChildSolutionListenersOfItsSearch() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 3);
+    IntVar cost = new IntVar(store, "cost", 0, 3);
+    store.impose(new XeqY(x, cost));
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    int[] calls = {0};
+    search
+        .getSolutionListener()
+        .setChildrenListeners(
+            new SimpleSolutionListener<IntVar>() {
+              @Override
+              public boolean executeAfterSolution(
+                  Search<IntVar> s, SelectChoicePoint<IntVar> select) {
+                calls[0]++;
+                return true;
+              }
+            });
+    RestartSearch<IntVar> restart =
+        new RestartSearch<>(
+            store,
+            search,
+            new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMax<>()),
+            new ConstantCalculator(1000),
+            cost);
+    assertThat(restart.labeling()).isTrue();
+    assertThat(restart.getIntCost()).isZero();
+    // the solutions of cost 3, 2, 1 and 0
+    assertThat(calls[0]).isEqualTo(search.getSolutionListener().solutionsNo()).isEqualTo(4);
+  }
 }
