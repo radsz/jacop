@@ -13944,4 +13944,22 @@ class FlatzincFrontEndTest {
     assertFalse(
         printed.toString(StandardCharsets.UTF_8).contains("problem detected"), printed::toString);
   }
+
+  /**
+   * An element a[i] of a float parameter array, or a constant of a var float array literal, was the
+   * point of its double where the literal is widened: x - 0.00036 * x = 3.99856 for x = 4 failed
+   * with the constant written as q[1] or as v[2] (and the index check read the float of the node,
+   * so a negative index escaped it). Such an element is now the interval of the doubles next to it.
+   */
+  @Test
+  void inexactFloatArrayElementsHoldTheirDecimals() throws IOException, ParseException {
+    for (String c : new String[] {"3.99856", "q[1]", "v[2]"}) {
+      String model =
+          "array [1..1] of float: q = [3.99856];\nvar 0..5: i :: output_var;\nvar float: x;\n"
+              + "var float: y;\narray [1..2] of var float: v = [x,3.99856];\n"
+              + "constraint int2float(i,x);\nconstraint float_times(-0.00036,x,y);\n"
+              + "constraint float_plus(x,y,%s);\nsolve satisfy;\n".formatted(c);
+      assertEquals(1, allSolutions(model), model);
+    }
+  }
 }

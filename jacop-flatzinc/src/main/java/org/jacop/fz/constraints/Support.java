@@ -403,11 +403,14 @@ public class Support implements ParserTreeConstants {
       return float_Var;
     } else if (node.getType() == 3) { // array access
       if (node.getInt() >= dictionary.getVariableFloatArray(node.getIdent()).length
-          || node.getFloat() < 0) {
+          || node.getInt() < 0) {
         throw new IllegalArgumentException(
             "Index out of bound for " + node.getIdent() + "[" + (node.getInt() + 1) + "]");
       } else {
-        return dictionary.getVariableFloatArray(node.getIdent())[node.getInt()];
+        // an element of a float parameter array, or a constant of a var float array literal, is
+        // the point of its double: widen it like a literal
+        FloatVar v = dictionary.getVariableFloatArray(node.getIdent())[node.getInt()];
+        return v.min() == v.max() && !isExactDecimal(v.min()) ? decimalConstant(v.min()) : v;
       }
     } else {
       throw new IllegalArgumentException("getFloatVariable: Wrong parameter " + node);
@@ -436,6 +439,10 @@ public class Support implements ParserTreeConstants {
     } else if (node.getType() == 2 && dictionary.getFloatVariable(node.getIdent()) == null) {
       double val = dictionary.getFloat(node.getIdent());
       return new FloatVar(store, val, val);
+    } else if (node.getType() == 3
+        && node.getInt() >= 0
+        && node.getInt() < dictionary.getVariableFloatArray(node.getIdent()).length) {
+      return dictionary.getVariableFloatArray(node.getIdent())[node.getInt()];
     }
     return getFloatVariable(node);
   }
