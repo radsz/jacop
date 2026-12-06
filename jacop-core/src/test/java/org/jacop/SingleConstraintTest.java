@@ -17064,6 +17064,43 @@ class SingleConstraintTest extends TestHelper {
     assertThat(restarts.getIntCost()).isEqualTo(-48);
   }
 
+  // A priority search did not see the time-out of a search that follows it: the search went on and
+  // reported a complete search without a solution, although z1, z2, z3 can all differ.
+  @Test
+  @SuppressWarnings("unchecked")
+  void prioritySearchIsNotCompleteWhenItsChildSearchTimesOut() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar[] z = new IntVar[3];
+    for (int i = 0; i < z.length; i++) {
+      z[i] = new IntVar(store, "z" + i, 0, 2);
+    }
+    store.impose(new XneqY(z[0], z[1]));
+    store.impose(new XneqY(z[0], z[2]));
+    store.impose(new XneqY(z[1], z[2]));
+    DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[2];
+    searches[0] = new DepthFirstSearch<>();
+    searches[0].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()));
+    searches[1] = new DepthFirstSearch<>();
+    searches[1].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+    for (DepthFirstSearch<IntVar> search : searches) {
+      search.setPrintInfo(false);
+    }
+    PrioritySearch<IntVar> priority = new PrioritySearch<>(new IntVar[] {x, y}, null, searches);
+    priority.setPrintInfo(false);
+    DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+    child.setPrintInfo(false);
+    child.setSelectChoicePoint(new SimpleSelect<>(z, null, new IndomainMin<>()));
+    // the child stops at its second node, before it reaches a solution
+    child.setNodesOut(1);
+    priority.addChildSearch(child);
+    assertThat(priority.labeling(store)).isFalse();
+    assertThat(priority.exploredCompletely()).isFalse();
+  }
+
   private static final class CountingListener
       implements ConsistencyListener,
           org.jacop.search.ExitChildListener<IntVar>,

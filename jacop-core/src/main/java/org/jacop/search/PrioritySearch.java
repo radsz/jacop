@@ -825,6 +825,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     @SuppressWarnings("unchecked")
     public boolean labeling() {
       branchesCut = false;
+      timeOutOccured = false;
       int index = getSubSearch();
       if (index < n) {
         return runSubSearchLabeling(index);
@@ -893,6 +894,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         lastChildSolutionsBefore = currentChildSolutionNo;
         boolean result = child.labeling();
         branchesCut |= child.branchesCut;
+        // a child cut short by its time-out stops the search that runs this one, as a child of a
+        // depth first search does, so the priority search does not report a complete search
+        timeOutOccured |= child.timeOutOccured;
         // a child that links to an enclosing priority search reports the solutions there, not
         // in its own listener, but its cost is still the bound for the searches of this one
         constraineCostFromChild(child);
@@ -931,6 +935,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         lastChildSolutionsBefore = currentChildSolutionNo;
         boolean result = child.labeling();
         branchesCut |= child.branchesCut;
+        // a child cut short by its time-out stops the search that runs this one, as a child of a
+        // depth first search does, so the priority search does not report a complete search
+        timeOutOccured |= child.timeOutOccured;
         if (result) {
           break;
         }
