@@ -223,9 +223,11 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   private void updateParentAfterOverwriteSolution() {
     if (parentSolutionListener != null) {
       parentSolutionNo[0] = parentSolutionListener.solutionsNo();
-      // a parent that records its solutions keeps its own count, the size of its records
+      // a parent that records its solutions keeps its own count, the size of its records; one
+      // that does not counts the solutions of this search, the last one of which it counts itself
+      // when this search returns to it
       if (!parentSolutionListener.isRecordingSolutions()) {
-        ((SimpleSolutionListener<?>) parentSolutionListener).noSolutions = noSolutions;
+        ((SimpleSolutionListener<?>) parentSolutionListener).noSolutions = noSolutions - 1;
       }
     }
   }

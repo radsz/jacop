@@ -16604,4 +16604,33 @@ class SingleConstraintTest extends TestHelper {
         .isTrue();
     assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(3);
   }
+
+  // A child search under a master search, neither recording its solutions, set the master's count
+  // to its own, and the master then counted the same solution once more: a master with solution
+  // limit k stopped after k - 1 solutions and solutionsNo() was one too many.
+  @Test
+  void masterSearchWithASolutionLimitFindsThatManySolutions() {
+    for (int limit = 1; limit <= 5; limit++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 3);
+      IntVar y = new IntVar(store, "y", 0, 2);
+      DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+      master.setPrintInfo(false);
+      master.setAssignSolution(false);
+      DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+      child.setPrintInfo(false);
+      child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+      master.addChildSearch(child);
+      master.getSolutionListener().setSolutionLimit(limit);
+      master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()));
+      // the child finds one y per x, so there are 4 solutions
+      int expected = Math.min(limit, 4);
+      assertThat(child.getSolutionListener().solutionsNo())
+          .as("limit %d", limit)
+          .isEqualTo(expected);
+      assertThat(master.getSolutionListener().solutionsNo())
+          .as("limit %d", limit)
+          .isEqualTo(expected);
+    }
+  }
 }
