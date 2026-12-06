@@ -260,9 +260,15 @@ final class Components {
       label.setTimeOutMilliseconds(ms);
     }
     boolean found;
+    // the search propagates the clauses at a level of its own: a propagation it cuts at its
+    // budget fails, and a failure at the root would stay and fail every later propagation there
+    int level = store.level;
+    store.setLevel(level + 1);
     try {
       found = label.labeling(store, new SimpleSelect<>(array, null, new IndomainMin<>()));
     } finally {
+      store.removeLevel(level + 1);
+      store.setLevel(level);
       for (Constraint c : posted) {
         c.removeConstraint();
       }

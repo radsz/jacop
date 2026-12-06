@@ -45,6 +45,13 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import org.jacop.constraints.Min;
+import org.jacop.constraints.Reified;
+import org.jacop.constraints.XgteqY;
+import org.jacop.constraints.XltY;
+import org.jacop.core.BooleanVar;
+import org.jacop.core.IntVar;
+import org.jacop.core.Store;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -263,5 +270,31 @@ class ComponentsFlatzincTest {
     }
     assertTrue(out.contains("==========") || out.contains("UNSATISFIABLE"), out);
     return last;
+  }
+
+  @Test
+  void aSideComponentCutAtItsBudgetLeavesTheRootConsistent() {
+    Store store = new Store();
+    // the objective's component, kept for the search
+    IntVar w = new IntVar(store, "w", 0, 5);
+    IntVar v = new IntVar(store, "v", 0, 5);
+    store.impose(new XltY(w, v));
+    // a side component whose clause starts a propagation of three million steps when its search
+    // starts at the root: x < y, z = min(y, c), x >= z climb one unit per pass up to c
+    BooleanVar b = new BooleanVar(store, "b");
+    IntVar x = new IntVar(store, "x", 0, 2_000_000);
+    IntVar y = new IntVar(store, "y", 0, 2_000_000);
+    IntVar z = new IntVar(store, "z", 0, 2_000_000);
+    IntVar c = new IntVar(store, "c", 1_000_000, 1_000_000);
+    store.impose(new Reified(new XltY(x, y), b));
+    store.impose(new Min(new IntVar[] {y, c}, z));
+    store.impose(new XgteqY(x, z));
+    assertTrue(store.consistency());
+    List<IntVar[][]> clauses = new ArrayList<>();
+    clauses.add(new IntVar[][] {{b}, {}});
+    Components.Outcome o = Components.solveSide(store, clauses, w, List.of(), 20);
+    assertEquals(1, o.timedOut());
+    // the search stopped at its budget during the propagation at the root: no failure is left there
+    assertTrue(store.consistency(), "a propagation cut by the budget is no failure of the root");
   }
 }
