@@ -146,11 +146,13 @@ public class SgmpcsSearch {
   /**
    * Executes the SGMPCS search by finding elite solutions and then improving them.
    *
-   * @return true when the search completes, false when the problem has no solution.
+   * @return true when the search completes, false when no solution was found.
    */
   public boolean search() {
 
     l = strategy == LUBY ? getLuby(1) : 32;
+    // the time-out covers the initial search for elite solutions too
+    searchStartTime = System.currentTimeMillis();
 
     findEliteSolutions();
 
@@ -241,6 +243,8 @@ public class SgmpcsSearch {
     label.getSolutionListener().setSolutionLimit(eInit);
     label.setAssignSolution(false);
     label.setPrintInfo(false);
+    long start = searchStartTime == 0 ? System.currentTimeMillis() : searchStartTime;
+    label.setTimeOutMilliseconds(Math.max(0, timeOut - (System.currentTimeMillis() - start)));
 
     SelectChoicePoint<IntVar> select = new SimpleSelect<>(v, null, new IndomainMin<>());
     label.labeling(store, select);
@@ -285,7 +289,6 @@ public class SgmpcsSearch {
   boolean improveSolution() {
 
     java.util.Random rand = Store.getRandom();
-    searchStartTime = System.currentTimeMillis();
     search.setPrintInfo(printInfo);
 
     while (!terminationCriteria()) {

@@ -36,9 +36,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import org.jacop.constraints.LinearInt;
+import org.jacop.constraints.SumInt;
+import org.jacop.constraints.XneqY;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.junit.jupiter.api.Test;
@@ -115,5 +119,28 @@ class SgmpcsSearchTest {
     assertTrue(search.search());
     assertArrayEquals(new int[] {0, 0}, search.lastSolution());
     assertEquals(5, search.lastCost());
+  }
+
+  /** The time-out covers the initial search for elite solutions. */
+  @Test
+  void timeOutStopsTheInitialSearch() {
+    // 13 pigeons in 12 holes: plain depth-first search needs minutes to show there is no solution
+    Store store = new Store();
+    IntVar[] x = new IntVar[13];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, x.length - 2);
+    }
+    for (int i = 0; i < x.length; i++) {
+      for (int j = i + 1; j < x.length; j++) {
+        store.impose(new XneqY(x[i], x[j]));
+      }
+    }
+    IntVar cost = new IntVar(store, "cost", 0, 1000);
+    store.impose(new SumInt(x, "==", cost));
+    SgmpcsSearch search = new SgmpcsSearch(store, x, cost);
+    search.setPrintInfo(false);
+    search.setTimeOut(1);
+    assertFalse(assertTimeoutPreemptively(Duration.ofSeconds(20), search::search));
+    assertNull(search.lastSolution());
   }
 }
