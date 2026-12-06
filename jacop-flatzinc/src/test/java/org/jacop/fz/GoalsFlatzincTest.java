@@ -377,4 +377,30 @@ class GoalsFlatzincTest {
     assertEquals(front, run(model.replace("pareto (", "pareto(")));
     assertEquals(front, run(model));
   }
+
+  // the solve item was read from the text: it had to start a line, and a comment after it with a
+  // semicolon, or one inside the goal list, made the annotation look unsupported, so the model was
+  // solved as a plain satisfaction; a comment before satisfy ended up in the solve item of every
+  // subproblem, where it hid the objective
+  @Test
+  void theSolveItemIsReadAsTheParserReadsIt() throws IOException {
+    String front = "x = 1;\ny = 2;\n----------\nx = 2;\ny = 1;\n----------\n==========\n";
+    String declarations = "var 1..3: x :: output_var; var 1..3: y :: output_var;";
+    String[] models = {
+      declarations
+          + " constraint int_ne(x,y); solve :: pareto([min_goal(x), min_goal(y)]) satisfy;\n",
+      declarations
+          + "\nconstraint int_ne(x,y);\nsolve :: pareto([min_goal(x), min_goal(y)]) satisfy; % a;\n",
+      declarations
+          + "\nconstraint int_ne(x,y);\nsolve :: pareto([min_goal(x), % a\nmin_goal(y)]) satisfy;\n",
+      declarations
+          + "\nconstraint int_ne(x,y);\nsolve :: pareto([min_goal(x), min_goal(y)]) % a\rsatisfy;\n",
+      declarations
+          + "\nconstraint int_ne(x,y) :: mzn_note(\"a;b\");\n"
+          + "solve :: pareto([min_goal(x), min_goal(y)]) satisfy;\n"
+    };
+    for (String model : models) {
+      assertEquals(front, run(model), model);
+    }
+  }
 }

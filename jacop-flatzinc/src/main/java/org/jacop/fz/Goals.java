@@ -112,8 +112,6 @@ final class Goals implements MultiObjective.Subsolver<String> {
   /** How much of the end of the model is read to look for a goal annotation. */
   private static final int TAIL = 1 << 20;
 
-  private static final Pattern SOLVE = Pattern.compile("(?m)^\\s*solve\\b");
-  private static final Pattern CONSTRAINT = Pattern.compile("(?m)^\\s*constraint\\b");
   private static final Pattern GOAL = Pattern.compile("(\\w+)\\s*\\(([^()]*)\\)");
   private static final Pattern DECIMAL = Pattern.compile("\\d\\.\\d");
   private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z][A-Za-z0-9_]*");
@@ -196,19 +194,20 @@ final class Goals implements MultiObjective.Subsolver<String> {
   }
 
   private static Goals parse(Options options, String[] args, String model) {
-    Matcher solve = SOLVE.matcher(model);
-    int start = -1;
-    while (solve.find()) {
-      start = solve.start();
+    // the items as the parser reads them: an item need not start a line, and a comment may stand
+    // anywhere between two tokens, even inside the goal list
+    List<String> items = FznText.items(model);
+    int solve = -1;
+    for (int i = 0; i < items.size(); i++) {
+      if (FznText.startsWith(items.get(i), "solve")) {
+        solve = i;
+      }
     }
-    if (start < 0) {
+    if (solve < 0) {
       return null;
     }
-    String item = model.substring(start).strip();
-    int end = item.lastIndexOf(';');
-    if (end >= 0) {
-      item = item.substring(0, end).strip();
-    }
+    String item = items.get(solve);
+    List<String> head = items.subList(0, solve);
     boolean isPareto = false;
     int at = annotation(item, HIERARCHY);
     if (at < 0) {
@@ -230,7 +229,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
       return null;
     }
     List<Goal> goals = new ArrayList<>();
-    String unsupported = goals(item.substring(open + 1, close), model, goals);
+    String unsupported = goals(item.substring(open + 1, close), head, goals);
     if (unsupported != null) {
       FzConsole.printlnErr("%% " + name + " is ignored: " + unsupported);
       return null;
@@ -244,9 +243,15 @@ final class Goals implements MultiObjective.Subsolver<String> {
         (item.substring(0, from) + item.substring(close + 1, item.length() - "satisfy".length()))
             .replaceFirst("^\\s*solve", "")
             .strip();
-    String head = model.substring(0, start);
-    Matcher c = CONSTRAINT.matcher(head);
-    int split = c.find() ? c.start() : head.length();
+    StringBuilder declarations = new StringBuilder();
+    StringBuilder constraints = new StringBuilder();
+    for (String i : head) {
+      if (!constraints.isEmpty() || FznText.startsWith(i, "constraint")) {
+        constraints.append(i).append(";\n");
+      } else {
+        declarations.append(i).append(";\n");
+      }
+    }
     String prefix = PREFIX;
     while (model.contains(prefix)) {
       prefix += "X_";
@@ -256,8 +261,8 @@ final class Goals implements MultiObjective.Subsolver<String> {
         args,
         isPareto,
         goals,
-        head.substring(0, split),
-        head.substring(split),
+        declarations.toString(),
+        constraints.toString(),
         annotations,
         prefix);
   }
@@ -283,7 +288,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
   }
 
   /** Reads the goals of the list; returns why one is not supported, or null. */
-  private static String goals(String argument, String model, List<Goal> goals) {
+  private static String goals(String argument, List<String> head, List<Goal> goals) {
     String list = argument.strip();
     if (!list.startsWith("[") || !list.endsWith("]")) {
       return "its argument is not a list of goals: " + list;
@@ -305,7 +310,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
             default -> null;
           };
       String x = m.group(2).strip();
-      if (kind == null || isFloat(x, model)) {
+      if (kind == null || isFloat(x, head)) {
         return "goal " + g.strip() + " is not supported (only integer and Boolean goals are)";
       }
       goals.add(new Goal(kind, x));
@@ -333,8 +338,9 @@ final class Goals implements MultiObjective.Subsolver<String> {
     return parts;
   }
 
-  // whether a goal is a float: a float literal or a float variable (or array of them)
-  private static boolean isFloat(String x, String model) {
+  // whether a goal is a float: a float literal or a float variable (or array of them), declared by
+  // one of the items before the solve item
+  private static boolean isFloat(String x, List<String> head) {
     if (x.matches("-?\\d+\\.\\d.*")) {
       return true;
     }
@@ -342,14 +348,18 @@ final class Goals implements MultiObjective.Subsolver<String> {
     if (!id.lookingAt()) {
       return false;
     }
-    Matcher decl =
+    Pattern declaration =
         Pattern.compile(
-                "(?m)^\\s*(?:array\\s*\\[[^]]*]\\s*of\\s*)?var\\s+([^:;]*?):\\s*"
-                    + Pattern.quote(id.group())
-                    + "\\b")
-            .matcher(model);
-    return decl.find()
-        && (decl.group(1).contains("float") || DECIMAL.matcher(decl.group(1)).find());
+            "^(?:array\\s*\\[[^]]*]\\s*of\\s*)?var\\s+([^:;]*?):\\s*"
+                + Pattern.quote(id.group())
+                + "\\b");
+    for (String item : head) {
+      Matcher decl = declaration.matcher(item);
+      if (decl.find()) {
+        return decl.group(1).contains("float") || DECIMAL.matcher(decl.group(1)).find();
+      }
+    }
+    return false;
   }
 
   /**

@@ -30,6 +30,9 @@
 
 package org.jacop.fz;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Reads the text of a FlatZinc model as the parser's lexer does, for the front-end code that looks
  * at the text before the model is parsed: a comment runs from a {@code %} outside a string literal
@@ -75,6 +78,57 @@ final class FznText {
       }
     }
     return last;
+  }
+
+  /**
+   * Returns the items of a model: the text between the semicolons that end them, without comments
+   * (each replaced by its line end) and without the semicolon, stripped of white space at both
+   * ends. Text after the last semicolon is an item too unless it is empty.
+   *
+   * @param text the text of a model
+   * @return its items, in order
+   */
+  static List<String> items(String text) {
+    List<String> items = new ArrayList<>();
+    StringBuilder item = new StringBuilder();
+    int n = text.length();
+    int i = 0;
+    while (i < n) {
+      char ch = text.charAt(i);
+      if (ch == '%') {
+        i = lineEnd(text, i);
+        item.append('\n');
+      } else if (ch == '"') {
+        int end = stringEnd(text, i);
+        item.append(text, i, end);
+        i = end;
+      } else if (ch == ';') {
+        items.add(item.toString().strip());
+        item.setLength(0);
+        i++;
+      } else {
+        item.append(ch);
+        i++;
+      }
+    }
+    String last = item.toString().strip();
+    if (!last.isEmpty()) {
+      items.add(last);
+    }
+    return items;
+  }
+
+  /**
+   * Whether an item starts with a word as a token of its own, such as the keyword that names the
+   * kind of the item.
+   *
+   * @param item an item, as {@link #items(String)} gives it
+   * @param word the word
+   * @return true when the item starts with the word, not followed by a letter, digit or underscore
+   */
+  static boolean startsWith(String item, String word) {
+    return item.startsWith(word)
+        && (item.length() == word.length() || !isWordChar(item.charAt(word.length())));
   }
 
   // the position after the comment that starts at i, at its line end
