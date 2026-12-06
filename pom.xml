@@ -323,6 +323,7 @@ setup to run configuration. -->
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
+                                <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
                                 <include>**/AdaptiveLnsTest.java</include>
                                 <include>**/ProjectScheduleTest.java</include>
@@ -672,6 +673,7 @@ setup to run configuration. -->
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
+                                <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
                                 <include>**/AdaptiveLnsTest.java</include>
                                 <include>**/ProjectScheduleTest.java</include>
@@ -997,6 +999,7 @@ setup to run configuration. -->
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
+                                <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
                                 <include>**/AdaptiveLnsTest.java</include>
                                 <include>**/ProjectScheduleTest.java</include>
@@ -1321,6 +1324,7 @@ setup to run configuration. -->
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
+                                <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
                                 <include>**/AdaptiveLnsTest.java</include>
                                 <include>**/ProjectScheduleTest.java</include>
@@ -1958,6 +1962,7 @@ setup to run configuration. -->
                         <include>**/AccumulatedFailureCountTest.java</include>
                         <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
+                                <include>**/SgmpcsSearchTest.java</include>
                         <include>**/FreeSearchTest.java</include>
                         <include>**/AdaptiveLnsTest.java</include>
                         <include>**/ProjectScheduleTest.java</include>

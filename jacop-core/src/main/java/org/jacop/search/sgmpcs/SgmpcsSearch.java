@@ -164,6 +164,13 @@ public class SgmpcsSearch {
 
     improveSolution();
 
+    if (solution == null) {
+      // no search improved on the elite solutions: the best of them is the result
+      solution = new int[vars.length];
+      System.arraycopy(elite[bestCostSolution], 0, solution, 0, vars.length);
+      searchCost = elite[bestCostSolution][costPosition];
+    }
+
     return true;
   }
 
@@ -350,16 +357,6 @@ public class SgmpcsSearch {
     if (printInfo && termination) {
       log.info(
           "%% Termination search fails {}({})", search.getNumberFails(), search.getFailLimit());
-
-      if (solution == null) {
-
-        int bestCostSolution = bestCostSolution();
-
-        solution = new int[vars.length];
-        System.arraycopy(elite[bestCostSolution], 0, solution, 0, vars.length);
-
-        searchCost = elite[bestCostSolution][costPosition];
-      }
     }
 
     return termination;
