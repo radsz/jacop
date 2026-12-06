@@ -16988,6 +16988,41 @@ class SingleConstraintTest extends TestHelper {
     }
   }
 
+  // A priority search with a child search stopped at its solution limit before its solution
+  // listener recorded the solution, and then assigned the empty record: a NullPointerException.
+  @Test
+  @SuppressWarnings("unchecked")
+  void prioritySearchWithAChildSearchAssignsTheSolutionItStopsAt() {
+    for (boolean record : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 1);
+      IntVar y = new IntVar(store, "y", 0, 1);
+      IntVar z = new IntVar(store, "z", 0, 1);
+      store.impose(new XneqY(x, z));
+      DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[2];
+      searches[0] = new DepthFirstSearch<>();
+      searches[0].setSelectChoicePoint(
+          new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()));
+      searches[1] = new DepthFirstSearch<>();
+      searches[1].setSelectChoicePoint(
+          new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMax<>()));
+      for (DepthFirstSearch<IntVar> search : searches) {
+        search.setPrintInfo(false);
+      }
+      PrioritySearch<IntVar> priority = new PrioritySearch<>(new IntVar[] {x, y}, null, searches);
+      priority.setPrintInfo(false);
+      DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+      child.setPrintInfo(false);
+      child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {z}, null, new IndomainMin<>()));
+      priority.addChildSearch(child);
+      priority.getSolutionListener().recordSolutions(record);
+      assertThat(priority.labeling(store)).as("record %s", record).isTrue();
+      assertThat(new int[] {x.value(), y.value(), z.value()})
+          .as("record %s", record)
+          .containsExactly(0, 1, 1);
+    }
+  }
+
   private static final class CountingListener
       implements ConsistencyListener,
           org.jacop.search.ExitChildListener<IntVar>,

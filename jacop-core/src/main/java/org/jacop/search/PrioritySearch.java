@@ -897,10 +897,11 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         }
         if (child.getSolutionListener().solutionsNo() > currentChildSolutionNo) {
           noSolutions = child.getSolutionListener().solutionsNo();
+          // the solution is recorded before the limit stops the search, which assigns it
+          master.solutionListener.executeAfterSolution(this, null);
           if (noSolutions >= solutionsLimit) {
             throw new SolutionsLimitReached();
           }
-          master.solutionListener.executeAfterSolution(this, null);
           visited.set(index, false);
           return Optional.of(Boolean.FALSE);
         }
@@ -931,10 +932,11 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         }
         if (child.getSolutionListener().solutionsNo() > currentChildSolutionNo) {
           noSolutions = child.getSolutionListener().solutionsNo();
+          // the solution is recorded before the limit stops the search, which assigns it
+          master.solutionListener.executeAfterSolution(this, null);
           if (noSolutions >= solutionsLimit) {
             throw new SolutionsLimitReached();
           }
-          master.solutionListener.executeAfterSolution(this, null);
           visited.set(index, false);
           return Optional.of(Boolean.FALSE);
         }
@@ -943,10 +945,11 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     }
 
     private boolean finishLabelingAfterSolution(int index) {
+      // the solution is recorded before the limit stops the search, which assigns it
+      master.solutionListener.executeAfterSolution(this, null);
       if (noSolutions >= solutionsLimit) {
         throw new SolutionsLimitReached();
       }
-      master.solutionListener.executeAfterSolution(this, null);
       visited.set(index, false);
       return false;
     }
@@ -964,10 +967,11 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         return false;
       }
       noSolutions += found;
+      // the solution is recorded before the limit stops the search, which assigns it
+      master.solutionListener.executeAfterSolution(this, null);
       if (noSolutions >= solutionsLimit) {
         throw new SolutionsLimitReached();
       }
-      master.solutionListener.executeAfterSolution(this, null);
       visited.set(index, false);
       return false;
     }
