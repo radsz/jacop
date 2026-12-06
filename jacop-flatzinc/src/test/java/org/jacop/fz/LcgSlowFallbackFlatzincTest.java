@@ -1856,4 +1856,60 @@ class LcgSlowFallbackFlatzincTest {
             "30000");
     assertEquals(runs.get(0), runs.get(1));
   }
+
+  /**
+   * Under the virtual clock the flow explanations of same (and used_by, symmetric_gcc and
+   * cardinality_matrix) gave the generic reason once they had taken their share of the wall time,
+   * so a random model with same made, for example, 1,758 and 1,484 nodes in a JVM of either speed.
+   * They now count the work of their flow networks as the explanations of GCC do.
+   */
+  @Test
+  void virtualClockSameExplanationsCountWork() throws IOException, InterruptedException {
+    java.util.Random random = new java.util.Random(1);
+    int n = 14;
+    StringBuilder model = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    StringBuilder ys = new StringBuilder();
+    StringBuilder weights = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      StringBuilder values = new StringBuilder();
+      for (int v = 1; v <= n; v++) {
+        if (v == i + 1 || random.nextInt(3) > 0) {
+          values.append(values.isEmpty() ? "" : ",").append(v);
+        }
+      }
+      model.append("var {").append(values).append("}: x").append(i).append(";\n");
+      model.append("var 1..").append(n).append(": y").append(i).append(";\n");
+      xs.append(i == 0 ? "" : ",").append("x").append(i);
+      ys.append(i == 0 ? "" : ",").append("y").append(i);
+      weights.append(1 + random.nextInt(9)).append(",");
+    }
+    model.append("array [1..").append(n).append("] of var int: X = [").append(xs).append("];\n");
+    model.append("array [1..").append(n).append("] of var int: Y = [").append(ys).append("];\n");
+    model.append("var 0..100000: obj :: output_var;\n");
+    model.append("constraint jacop_same(X,Y);\n");
+    for (int i = 0; i + 1 < n; i++) {
+      String relation = random.nextInt(10) < 3 ? "int_lt" : "int_le";
+      model.append("constraint ").append(relation).append("(y").append(i).append(",y");
+      model.append(i + 1).append(");\n");
+    }
+    for (int k = 0; k < 2 * n; k++) {
+      int a = random.nextInt(n);
+      int b = (a + 1 + random.nextInt(n - 1)) % n;
+      model.append("constraint int_ne(x").append(a).append(",x").append(b).append(");\n");
+    }
+    model.append("constraint int_lin_eq([").append(weights).append("-1],[").append(xs);
+    model.append(",obj],0);\n");
+    model.append("solve :: int_search(X,first_fail,indomain_split,complete) minimize obj;\n");
+    Path fzn = tmp.resolve("same.fzn");
+    Files.writeString(fzn, model.toString(), StandardCharsets.UTF_8);
+    List<String> runs =
+        virtualClockRuns(
+            fzn,
+            List.of("-Djacop.lcg.flowGraceMs=0", "-Djacop.lcg.flowShare=0.05"),
+            "-s",
+            "-t",
+            "30000");
+    assertEquals(runs.get(0), runs.get(1));
+  }
 }

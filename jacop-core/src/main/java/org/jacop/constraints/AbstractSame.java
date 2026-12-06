@@ -313,10 +313,11 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
   // value in the range of some variable, arcs of flow 0 for the values a variable's range holds
   // but its domain does not
   private boolean explain(FlowReason reason) {
-    long started = System.nanoTime();
+    long started = CardinalityExplanation.Budget.now(x);
     if (!budget.allows(started)) {
       return false;
     }
+    long work = -flow.work();
     try {
       int n = x.length;
       int p = y.length;
@@ -333,6 +334,7 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
           return false;
         }
         range += (long) hi[i] - lo[i] + 1;
+        work += hi[i] - lo[i] + 2L;
         if (range > VALUE_LIMIT) {
           return false;
         }
@@ -400,7 +402,7 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
       }
       return reason.finish();
     } finally {
-      budget.spend(started);
+      budget.spend(started, work + flow.work(), x);
     }
   }
 

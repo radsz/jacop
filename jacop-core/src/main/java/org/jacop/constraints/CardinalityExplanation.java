@@ -136,11 +136,6 @@ final class CardinalityExplanation {
       }
       return nanos <= SHARE * (now - start) + GRACE;
     }
-
-    // counts the time of an explanation that started at the given time
-    void spend(long started) {
-      nanos += System.nanoTime() - started;
-    }
   }
 
   private final AtomicTrail trail;
