@@ -497,7 +497,7 @@ public class Options {
   }
 
   // --name=value before the file name is the same as --name value
-  private static String[] splitValues(String[] args) {
+  static String[] splitValues(String[] args) {
     List<String> split = new ArrayList<>();
     for (int i = 0; i < args.length - 1; i++) {
       int eq = args[i].indexOf('=');

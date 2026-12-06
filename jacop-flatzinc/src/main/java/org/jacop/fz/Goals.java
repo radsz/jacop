@@ -581,13 +581,15 @@ final class Goals implements MultiObjective.Subsolver<String> {
   /** The arguments of a subproblem: those given, with -a and the time left. */
   private String[] arguments(Path file) {
     List<String> a = new ArrayList<>();
-    for (int i = 0; i < args.length - 1; i++) {
-      switch (args[i]) {
+    // --name=value as the options read it
+    String[] given = Options.splitValues(args);
+    for (int i = 0; i < given.length - 1; i++) {
+      switch (given[i]) {
         case "-t", "--time-out", "-n", "--num-solutions", "-o", "--outputfile" -> i++;
         case "-a", "--all", "--all-solutions" -> {
           // added below
         }
-        default -> a.add(args[i]);
+        default -> a.add(given[i]);
       }
     }
     a.add("-a");

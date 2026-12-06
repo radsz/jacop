@@ -423,4 +423,24 @@ class GoalsFlatzincTest {
     assertTrue(run(pareto, "-n", "2").endsWith("----------\n"));
     assertTrue(run(pareto, "-n", "6").endsWith("x = 1;\ny = 5;\n----------\n==========\n"));
   }
+
+  // the subproblems were given the options as typed, so --num-solutions=5 went to each of them as
+  // its own -n 5 and stopped it after five solutions: a dominated point came out with a time-out
+  @Test
+  void optionsWithAnEqualsSignAreReadForTheSubproblems() throws IOException {
+    String model =
+        """
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        constraint int_lin_le([1,1],[x,y],6);
+        solve :: int_search([x,y],input_order,indomain_min,complete) \
+        :: pareto([max_goal(x), max_goal(y)]) satisfy;
+        """;
+    String front = run(model);
+    assertTrue(front.endsWith("x = 1;\ny = 5;\n----------\n==========\n"), front);
+    // the five points of the front, the most the option allows, so without ==========
+    String five = front.substring(0, front.length() - "==========\n".length());
+    assertEquals(five, run(model, "-n", "5"));
+    assertEquals(five, run(model, "--num-solutions=5"));
+  }
 }
