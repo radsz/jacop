@@ -16479,4 +16479,42 @@ class SingleConstraintTest extends TestHelper {
       assertThat(search.getSolutionListener().solutionsNo()).as("split %s", split).isEqualTo(4);
     }
   }
+
+  /**
+   * A TraceGenerator keeps the exit child listener of the search it traces as its child and tells
+   * it about right children too: an Lds(1) below it took back no discrepancy and the search found 2
+   * of the 4 solutions with at most one discrepancy.
+   */
+  @Test
+  public void traceGeneratorPassesRightChildrenToTheListenerItWraps() throws java.io.IOException {
+    java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("trace");
+    try {
+      Store store = new Store();
+      IntVar[] x = new IntVar[3];
+      for (int i = 0; i < 3; i++) {
+        x[i] = new IntVar(store, "x" + i, 0, 2);
+      }
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      search.setExitChildListener(new org.jacop.search.Lds<IntVar>(1));
+      search.getSolutionListener().searchAll(true);
+      search.setAssignSolution(false);
+      org.jacop.search.TraceGenerator<IntVar> trace =
+          new org.jacop.search.TraceGenerator<>(
+              search,
+              new SimpleSelect<>(x, null, new IndomainMin<>()),
+              x,
+              dir.resolve("tree.xml").toString(),
+              dir.resolve("vis.xml").toString());
+      search.labeling(store, trace);
+      assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(4);
+    } finally {
+      try (Stream<java.nio.file.Path> files = java.nio.file.Files.list(dir)) {
+        for (java.nio.file.Path f : files.toList()) {
+          java.nio.file.Files.delete(f);
+        }
+      }
+      java.nio.file.Files.delete(dir);
+    }
+  }
 }
