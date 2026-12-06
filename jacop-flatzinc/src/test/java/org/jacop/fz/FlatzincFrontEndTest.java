@@ -14454,4 +14454,23 @@ class FlatzincFrontEndTest {
     assertEquals(3, out.split("----------", -1).length - 1, out);
     assertTrue(out.contains("=========="), out);
   }
+
+  // the portfolio read a % in a string literal of the solve item as the start of a comment, took
+  // the satisfaction model for an optimisation and printed its first solution only under -a
+  @Test
+  void portfolioReadsAPercentInAStringAsPartOfTheString() throws IOException {
+    String model =
+        "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\n"
+            + "constraint int_lt(x,y);\nsolve :: mzn_note(\"50%\") satisfy;\n";
+    String out = run(model, "-a", "-p", "2", "--lcg", "off")[0];
+    assertEquals(3, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+
+    String oneLine =
+        "var 1..3: x :: output_var; var 1..3: y :: output_var;"
+            + " constraint int_lt(x,y) :: mzn_note(\"%\"); solve satisfy;\n";
+    out = run(oneLine, "-a", "-p", "2", "--lcg", "off")[0];
+    assertEquals(3, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+  }
 }

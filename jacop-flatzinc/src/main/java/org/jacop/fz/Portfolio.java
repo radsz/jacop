@@ -178,8 +178,6 @@ final class Portfolio {
   private static final Pattern FLOAT_VAR =
       Pattern.compile("\\bvar(?:\\s|%[^\n\r]*+)++(float\\b|-?\\d+(\\.\\d|[eE]))");
 
-  private static final Pattern COMMENT = Pattern.compile("%[^\n\r]*");
-
   private static final ThreadLocal<OutputStream> CAPTURE = new ThreadLocal<>();
 
   private final Options options;
@@ -359,20 +357,12 @@ final class Portfolio {
 
   // the solve item is the last item of the model; a comment after it is not, and a comment that
   // mentions solve made a satisfaction model with -a look like an optimisation, of which the
-  // portfolio printed the first solution only
+  // portfolio printed the first solution only; so did a % in a string literal of an annotation,
+  // read as the start of a comment, and an identifier that holds satisfy made an optimisation look
+  // like a satisfaction: the words are read as the parser's tokens
   private static boolean isSatisfaction(String model) {
-    int solve = model.lastIndexOf("solve");
-    while (solve >= 0 && inComment(model, solve)) {
-      solve = solve == 0 ? -1 : model.lastIndexOf("solve", solve - 1);
-    }
-    return solve >= 0 && COMMENT.matcher(model.substring(solve)).replaceAll("").contains("satisfy");
-  }
-
-  private static boolean inComment(String model, int at) {
-    // a comment ends at a carriage return too, as in the parser
-    int lineStart = Math.max(model.lastIndexOf('\n', at), model.lastIndexOf('\r', at)) + 1;
-    int comment = model.indexOf('%', lineStart);
-    return comment >= 0 && comment < at;
+    int solve = FznText.lastWord(model, "solve");
+    return solve >= 0 && FznText.lastWord(model.substring(solve), "satisfy") >= 0;
   }
 
   /**
