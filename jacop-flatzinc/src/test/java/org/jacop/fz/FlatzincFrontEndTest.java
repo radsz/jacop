@@ -13983,4 +13983,31 @@ class FlatzincFrontEndTest {
       assertEquals(1, allSolutions(model), model);
     }
   }
+
+  /**
+   * The warnings that a float domain beyond JaCoP's range is narrowed and that float_pow of a
+   * negative base and a variable exponent prunes the base went to stderr straight from each thread
+   * of a portfolio, once per thread. A comment between var and the float domain hides the float
+   * variables from the portfolio, which then runs the model.
+   */
+  @Test
+  void aPortfolioPrintsTheFloatDomainAndFloatPowWarningsOnce() throws IOException {
+    String model =
+        "var %\n -1.0e200..1.0e200: x :: output_var;\nvar %\n -2.0..2.0: b;\n"
+            + "var %\n 1.0..2.0: y;\nvar %\n 0.0..10.0: z;\nvar 1..3: i :: output_var;\n"
+            + "constraint float_pow(b,y,z);\nconstraint float_eq(b,1.0);\n"
+            + "constraint float_lin_eq([1.0],[x],1.0);\nsolve satisfy;\n";
+    for (String threads : new String[] {"1", "2", "4"}) {
+      String[] out = run(model, "-p", threads);
+      assertTrue(out[0].contains("x = 1.0;"), out[0]);
+      for (String warning :
+          new String[] {
+            "Minimal value for float variable x too low",
+            "Maximal value for float variable x too high",
+            "constraint float_pow is not defined"
+          }) {
+        assertEquals(1, out[1].split(Pattern.quote(warning), -1).length - 1, out[1]);
+      }
+    }
+  }
 }

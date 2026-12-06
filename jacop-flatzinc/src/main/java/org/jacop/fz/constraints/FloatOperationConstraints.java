@@ -59,6 +59,7 @@ import org.jacop.floats.constraints.SqrtPeqR;
 import org.jacop.floats.constraints.TanPeqR;
 import org.jacop.floats.core.FloatVar;
 import org.jacop.fz.ASTScalarFlatExpr;
+import org.jacop.fz.FzConsole;
 import org.jacop.fz.ParserTreeConstants;
 import org.jacop.fz.SimpleNode;
 
@@ -314,7 +315,7 @@ class FloatOperationConstraints implements ParserTreeConstants {
     }
 
     if (v1.min() < 0) {
-      System.err.println(
+      FzConsole.printlnWarningErr(
           "%% WARNING: constraint float_pow is not defined for negative numbers as first argument"
               + " and a variable exponent (decomposition x^y = exp(y*ln(x))); "
               + v1

@@ -127,13 +127,13 @@ public class VariablesParameters implements ParserTreeConstants {
       throw Store.failException;
     }
     if (lowFloatInterval < MIN_FLOAT) {
-      System.err.println(
+      FzConsole.printlnWarningErr(
           "Minimal value for " + varKind + " " + ident + " too low; changed to " + MIN_FLOAT);
       lowFloatInterval = MIN_FLOAT;
       dictionary.noteNarrowedFloatDomain();
     }
     if (highFloatInterval > MAX_FLOAT) {
-      System.err.println(
+      FzConsole.printlnWarningErr(
           "Maximal value for " + varKind + " " + ident + " too high; changed to " + MAX_FLOAT);
       highFloatInterval = MAX_FLOAT;
       dictionary.noteNarrowedFloatDomain();
