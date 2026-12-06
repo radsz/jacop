@@ -259,6 +259,7 @@ import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.EntryList;
 import org.jacop.lcg.LinearForm;
 import org.jacop.search.ConsistencyListener;
+import org.jacop.search.CreditCalculator;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.IndomainMax;
 import org.jacop.search.IndomainMin;
@@ -16393,5 +16394,60 @@ class SingleConstraintTest extends TestHelper {
       System.setErr(err);
     }
     assertThat(captured.toString(java.nio.charset.StandardCharsets.UTF_8)).isEmpty();
+  }
+
+  /**
+   * Credit search gives each child half of its node's credits and searches below a node with one
+   * credit with at most the given number of backtracks: on three 0/1 variables and every leaf a
+   * solution, 5 credits and no backtrack visit 000, 001, 010, 100 and 110, 8 credits every leaf,
+   * and 1 credit with one backtrack 000 and 001, with a choice on the value as with a choice by a
+   * constraint. The depth counter went out of step (a right child that fails and every solution
+   * leaf were not taken back) and moved the credits of a right child up before it was explored, so
+   * 3 to 9 credits all visited the same 4 leaves.
+   */
+  @Test
+  public void creditSearchSplitsItsCreditsOverTheTree() {
+    for (boolean split : new boolean[] {false, true}) {
+      assertThat(creditSearchLeaves(5, 0, split))
+          .containsExactly("000", "001", "010", "100", "110");
+      assertThat(creditSearchLeaves(8, 0, split)).hasSize(8);
+      assertThat(creditSearchLeaves(1, 1, split)).containsExactly("000", "001");
+      assertThat(creditSearchLeaves(1, 0, split)).containsExactly("000");
+    }
+  }
+
+  private static List<String> creditSearchLeaves(int credits, int backtracks, boolean split) {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 1);
+    }
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    CreditCalculator<IntVar> credit = new CreditCalculator<>(credits, backtracks, 1000);
+    search.setConsistencyListener(credit);
+    search.setExitChildListener(credit);
+    search.setTimeOutListener(credit);
+    List<String> leaves = new ArrayList<>();
+    search.setSolutionListener(
+        new SimpleSolutionListener<IntVar>() {
+          @Override
+          public boolean executeAfterSolution(Search<IntVar> s, SelectChoicePoint<IntVar> select) {
+            StringBuilder leaf = new StringBuilder();
+            for (IntVar v : x) {
+              leaf.append(v.value());
+            }
+            leaves.add(leaf.toString());
+            return super.executeAfterSolution(s, select);
+          }
+        });
+    search.getSolutionListener().searchAll(true);
+    search.setAssignSolution(false);
+    SelectChoicePoint<IntVar> select =
+        split
+            ? new SplitSelect<>(x, null, new IndomainMin<>())
+            : new SimpleSelect<>(x, null, new IndomainMin<>());
+    search.labeling(store, select);
+    return leaves;
   }
 }
