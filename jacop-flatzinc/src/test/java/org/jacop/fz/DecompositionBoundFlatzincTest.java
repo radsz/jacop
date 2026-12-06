@@ -35,15 +35,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jacop.core.IntDomain;
+import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
+import org.jacop.core.Store;
+import org.jacop.core.ValueEnumeration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -261,5 +269,53 @@ class DecompositionBoundFlatzincTest {
       }
     }
     return last;
+  }
+
+  /**
+   * The reduced cost of a pricing problem whose multipliers times the coefficients of a linking row
+   * reach 2^57 (an objective defined by 2147483647 obj = sum ..., found by a random model): the
+   * costs of single values overflow a long, and the propagator failed although the domains hold an
+   * assignment of reduced cost far below the best one, so that the block's minimum was wrong.
+   */
+  @Test
+  void theReducedCostDoesNotFailOnCostsBeyondALong() {
+    Store store = new Store();
+    IntVar[] x = {
+      new IntVar(store, "x0", domain(-100000000, -98460051, 0, 1, 100000000)),
+      new IntVar(store, "x1", domain(-100000000, -98460051, 1, 100000000)),
+      new IntVar(store, "x2", domain(-98460051, 100000000))
+    };
+    long[] w = {-400000788L, -214748787754278459L, 214748787754278459L};
+    @SuppressWarnings("unchecked")
+    Map<Integer, Long>[] vc = new Map[3];
+    vc[1] = new HashMap<>(Map.of(-100000000, -100000200L));
+    DecompositionBound.ReducedCost rc = new DecompositionBound.ReducedCost(x, w, vc);
+    store.impose(rc);
+    rc.best = 40000078699999800L;
+    // the least reduced cost over the domains, exactly
+    BigInteger least = BigInteger.ZERO;
+    for (int i = 0; i < x.length; i++) {
+      BigInteger m = null;
+      for (ValueEnumeration e = x[i].dom().valueEnumeration(); e.hasMoreElements(); ) {
+        int v = e.nextElement();
+        BigInteger c = BigInteger.valueOf(w[i]).multiply(BigInteger.valueOf(v));
+        if (vc[i] != null && vc[i].containsKey(v)) {
+          c = c.add(BigInteger.valueOf(vc[i].get(v)));
+        }
+        m = m == null || c.compareTo(m) < 0 ? c : m;
+      }
+      least = least.add(m);
+    }
+    assertTrue(least.compareTo(BigInteger.valueOf(rc.best)) < 0, least.toString());
+    assertTrue(store.consistency());
+    assertEquals(Long.MIN_VALUE, rc.least());
+  }
+
+  private static IntDomain domain(int... values) {
+    IntervalDomain d = new IntervalDomain();
+    for (int v : values) {
+      d.unionAdapt(v, v);
+    }
+    return d;
   }
 }

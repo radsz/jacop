@@ -1461,20 +1461,27 @@ final class DecompositionBound {
     // the reduced cost of each variable: a weight on its value and a cost on some values
     Map<IntVar, long[]> linear = new IdentityHashMap<>();
     Map<IntVar, Map<Integer, Long>> valued = new IdentityHashMap<>();
-    for (Map.Entry<IntVar, Long> e : block.objective.entrySet()) {
-      linear.computeIfAbsent(e.getKey(), x -> new long[1])[0] += k * e.getValue();
-    }
-    for (int i = 0; i < block.linear.size(); i++) {
-      long[] t = block.linear.get(i);
-      linear.computeIfAbsent(block.linearVars.get(i), x -> new long[1])[0] -= yk[(int) t[0]] * t[1];
-    }
-    for (int i = 0; i < block.counted.size(); i++) {
-      long[] t = block.counted.get(i);
-      if (yk[(int) t[0]] != 0) {
-        valued
-            .computeIfAbsent(block.countedVars.get(i), x -> new HashMap<>())
-            .merge((int) t[1], -yk[(int) t[0]], Long::sum);
+    try {
+      for (Map.Entry<IntVar, Long> e : block.objective.entrySet()) {
+        long[] a = linear.computeIfAbsent(e.getKey(), x -> new long[1]);
+        a[0] = Math.addExact(a[0], Math.multiplyExact(k, e.getValue()));
       }
+      for (int i = 0; i < block.linear.size(); i++) {
+        long[] t = block.linear.get(i);
+        long[] a = linear.computeIfAbsent(block.linearVars.get(i), x -> new long[1]);
+        a[0] = Math.subtractExact(a[0], Math.multiplyExact(yk[(int) t[0]], t[1]));
+      }
+      for (int i = 0; i < block.counted.size(); i++) {
+        long[] t = block.counted.get(i);
+        if (yk[(int) t[0]] != 0) {
+          valued
+              .computeIfAbsent(block.countedVars.get(i), x -> new HashMap<>())
+              .merge((int) t[1], Math.negateExact(yk[(int) t[0]]), Math::addExact);
+        }
+      }
+    } catch (ArithmeticException e) {
+      // the reduced costs overflow a long: no minimum and no lower bound of the block
+      return new Pricing();
     }
     for (IntVar x : block.countedVars) {
       valued.computeIfAbsent(x, z -> new HashMap<>());
@@ -1534,6 +1541,11 @@ final class DecompositionBound {
     List<IntVar> branch = branchOrder(block);
     Pricing result = new Pricing();
     ReducedCost rc = new ReducedCost(cvars, w, vc);
+    if (!rc.bounded) {
+      // the reduced costs overflow a long: no minimum and no lower bound of the block in the store
+      result.complete = false;
+      return result;
+    }
     List<Constraint> posted = new ArrayList<>();
     for (IntVar[][] clause : block.clauses) {
       Constraint c = new BoolClause(clause[0], clause[1]);
@@ -1874,12 +1886,31 @@ final class DecompositionBound {
     final Map<Integer, Long>[] vc;
     long best = Long.MAX_VALUE;
 
+    // whether every cost of a value and every sum of them over the domains at the creation is
+    // within 2^61, which the arithmetic of the costs assumes: the weights and the costs of values
+    final boolean bounded;
+
     ReducedCost(IntVar[] x, long[] w, Map<Integer, Long>[] vc) {
       numberId = idNumber.incrementAndGet();
       this.x = x;
       this.w = w;
       this.vc = vc;
       setScope(x);
+      double magnitude = 0;
+      for (int i = 0; i < x.length; i++) {
+        IntDomain d = x[i].dom();
+        magnitude +=
+            Math.abs((double) w[i])
+                * Math.max(Math.abs((double) d.min()), Math.abs((double) d.max()));
+        if (vc[i] != null) {
+          double extra = 0;
+          for (long e : vc[i].values()) {
+            extra = Math.max(extra, Math.abs((double) e));
+          }
+          magnitude += extra;
+        }
+      }
+      bounded = magnitude <= 0x1p61;
     }
 
     long value() {
@@ -1924,14 +1955,7 @@ final class DecompositionBound {
 
     // the least cost over the current domains
     long least() {
-      double estimate = 0;
-      for (int i = 0; i < x.length; i++) {
-        IntDomain d = x[i].dom();
-        estimate +=
-            Math.abs((double) w[i])
-                * Math.max(Math.abs((double) d.min()), Math.abs((double) d.max()));
-      }
-      if (estimate > 0x1p61) {
+      if (!bounded) {
         return Long.MIN_VALUE;
       }
       long sum = 0;
@@ -1943,7 +1967,7 @@ final class DecompositionBound {
 
     @Override
     public void consistency(Store store) {
-      if (best == Long.MAX_VALUE) {
+      if (best == Long.MAX_VALUE || !bounded) {
         return;
       }
       long[] lo = new long[x.length];
