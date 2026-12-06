@@ -817,8 +817,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     @SuppressWarnings("unchecked")
     void constraineCost() {
       if (costVariable instanceof IntVar v) {
-        int newCost = v.dom().max();
-        updateIntVarCost(newCost, v.dom().max());
+        // the cost of the solution, as a depth first search takes it when the search variables
+        // leave the cost open: the maximum let the next solutions be worse than this one can be
+        updateIntVarCost(v.dom().min());
       } else {
         CostVariableHandler costHandler =
             SearchHandlerRegistry.getInstance().findCostHandler(costVariable);

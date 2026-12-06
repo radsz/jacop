@@ -17506,4 +17506,31 @@ class SingleConstraintTest extends TestHelper {
       assertThat(priority.noSolutions()).as("limit %d", limit).isEqualTo(Math.min(limit, 10));
     }
   }
+
+  // A priority search took the maximum of a cost that its searches leave open as the cost of a
+  // solution, where a depth first search takes the minimum: it bounded the next solutions by 10,
+  // 9, 8, ... and reported 7 as the optimum of a model whose optimum is 0 (2 with the holes).
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchTakesTheMinimumOfAnOpenCostAsTheCostOfASolution() {
+    for (boolean holes : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 3);
+      IntVar cost = new IntVar(store, "cost", 0, 10);
+      store.impose(new XlteqY(x, cost));
+      if (holes) {
+        store.impose(new XneqC(cost, 0));
+        store.impose(new XneqC(cost, 1));
+      }
+      DepthFirstSearch<IntVar> sub = new DepthFirstSearch<>();
+      sub.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMax<>()));
+      PrioritySearch<IntVar> priority =
+          new PrioritySearch<>(new IntVar[] {x}, null, new DepthFirstSearch[] {sub});
+      sub.setPrintInfo(false);
+      priority.setPrintInfo(false);
+      assertThat(priority.labeling(store, cost)).isTrue();
+      assertThat(priority.getCostValue()).as("holes %b", holes).isEqualTo(holes ? 2 : 0);
+      assertThat(x.value()).as("holes %b", holes).isEqualTo(holes ? 2 : 0);
+    }
+  }
 }
