@@ -236,6 +236,7 @@ setup to run configuration. -->
                                 <presolve.elimination.trials>300</presolve.elimination.trials>
                                 <presolve.dominance.trials>500</presolve.dominance.trials>
                                 <wakeup.trials>1000</wakeup.trials>
+                                <sgmpcs.trials>100</sgmpcs.trials>
                                 <consistency.instances>50</consistency.instances>
                                 <symmetry.default.models>200</symmetry.default.models>
                                 <floats.fuzz.trials>100</floats.fuzz.trials>

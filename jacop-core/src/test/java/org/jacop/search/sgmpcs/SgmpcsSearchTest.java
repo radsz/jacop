@@ -40,9 +40,16 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
+import org.jacop.constraints.Alldistinct;
+import org.jacop.constraints.ElementInteger;
 import org.jacop.constraints.LinearInt;
 import org.jacop.constraints.SumInt;
 import org.jacop.constraints.XneqY;
+import org.jacop.constraints.cumulative.Cumulative;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.junit.jupiter.api.Test;
@@ -142,5 +149,189 @@ class SgmpcsSearchTest {
     search.setTimeOut(1);
     assertFalse(assertTimeoutPreemptively(Duration.ofSeconds(20), search::search));
     assertNull(search.lastSolution());
+  }
+
+  /**
+   * Random small models (linear, alldistinct, element, cumulative) against brute force: the search
+   * returns a solution exactly when one exists, the solution holds, its cost is the reported one
+   * and, when the search stopped before its time-out, the optimum.
+   */
+  @Test
+  void optimumMatchesBruteForce() {
+    int trials = Integer.getInteger("sgmpcs.trials", 200);
+    for (int t = 0; t < trials; t++) {
+      Random r = new Random(1000 + t);
+      Store.getRandom().setSeed(t);
+      int n = 3 + r.nextInt(3);
+      int d = 3 + r.nextInt(3);
+      int[][] dom = new int[n][];
+      for (int i = 0; i < n; i++) {
+        dom[i] = r.ints(0, d).distinct().limit(1 + r.nextInt(d)).sorted().toArray();
+      }
+      int[] w = r.ints(n, -2, 5).toArray();
+      int[][] table = new int[n][];
+      for (int i = 0; i < n; i++) {
+        table[i] = r.nextBoolean() ? r.ints(d, -3, 4).toArray() : null;
+      }
+      int[][] rows = new int[r.nextInt(3)][];
+      int[] rhs = new int[rows.length];
+      for (int c = 0; c < rows.length; c++) {
+        rows[c] = r.ints(n, -2, 3).toArray();
+        rhs[c] = r.nextInt(6);
+      }
+      boolean distinct = r.nextInt(3) == 0;
+      int[] dur = r.nextInt(3) == 0 ? r.ints(n, 1, 3).toArray() : null;
+      int[] res = r.ints(n, 1, 3).toArray();
+      int limit = 2 + r.nextInt(2);
+
+      Store store = new Store();
+      IntVar[] x = new IntVar[n];
+      for (int i = 0; i < n; i++) {
+        x[i] = new IntVar(store, "x" + i);
+        for (int v : dom[i]) {
+          x[i].addDom(v, v);
+        }
+      }
+      IntVar cost = new IntVar(store, "cost", -1000, 1000);
+      List<IntVar> terms = new ArrayList<>(List.of(x));
+      List<Integer> weights = new ArrayList<>();
+      for (int i = 0; i < n; i++) {
+        weights.add(w[i]);
+      }
+      for (int i = 0; i < n; i++) {
+        if (table[i] != null) {
+          IntVar e = new IntVar(store, "e" + i, -3, 3);
+          store.impose(new ElementInteger(x[i], table[i], e, -1));
+          terms.add(e);
+          weights.add(1);
+        }
+      }
+      terms.add(cost);
+      weights.add(-1);
+      store.impose(
+          new LinearInt(
+              terms.toArray(new IntVar[0]),
+              weights.stream().mapToInt(Integer::intValue).toArray(),
+              "==",
+              0));
+      for (int c = 0; c < rows.length; c++) {
+        store.impose(new LinearInt(x, rows[c], "<=", rhs[c]));
+      }
+      if (distinct) {
+        store.impose(new Alldistinct(x));
+      }
+      if (dur != null) {
+        IntVar[] durations = new IntVar[n];
+        IntVar[] resources = new IntVar[n];
+        for (int i = 0; i < n; i++) {
+          durations[i] = new IntVar(store, dur[i], dur[i]);
+          resources[i] = new IntVar(store, res[i], res[i]);
+        }
+        store.impose(new Cumulative(x, durations, resources, new IntVar(store, limit, limit)));
+      }
+
+      int best = Integer.MAX_VALUE;
+      int[] tuple = new int[n];
+      int[] index = new int[n];
+      while (true) {
+        for (int i = 0; i < n; i++) {
+          tuple[i] = dom[i][index[i]];
+        }
+        if (holds(tuple, rows, rhs, distinct, dur, res, limit)) {
+          best = Math.min(best, cost(tuple, w, table));
+        }
+        int i = 0;
+        while (i < n && ++index[i] == dom[i].length) {
+          index[i++] = 0;
+        }
+        if (i == n) {
+          break;
+        }
+      }
+
+      IntVar[] vars = x;
+      int costAt = -1;
+      if (r.nextBoolean()) {
+        costAt = r.nextInt(n + 1);
+        List<IntVar> withCost = new ArrayList<>(List.of(x));
+        withCost.add(costAt, cost);
+        vars = withCost.toArray(new IntVar[0]);
+      }
+      SgmpcsSearch search = new SgmpcsSearch(store, vars, cost);
+      search.setPrintInfo(false);
+      search.setTimeOut(5);
+      search.setEliteSize(1 + r.nextInt(5));
+      search.setInitialSolutionsSize(1 + r.nextInt(20));
+      search.setFailStrategy(r.nextBoolean() ? SgmpcsSearch.LUBY : SgmpcsSearch.POLY);
+      long start = System.currentTimeMillis();
+      boolean found = search.search();
+      boolean timedOut = System.currentTimeMillis() - start >= 4000;
+      String where = "trial " + t;
+      if (best == Integer.MAX_VALUE) {
+        assertFalse(found, where);
+        continue;
+      }
+      assertTrue(found, where);
+      int[] solution = search.lastSolution();
+      assertEquals(vars.length, solution.length, where);
+      int[] values = new int[n];
+      for (int i = 0, j = 0; i < vars.length; i++) {
+        if (i == costAt) {
+          assertEquals(search.lastCost(), solution[i], where);
+        } else {
+          values[j++] = solution[i];
+        }
+      }
+      for (int i = 0; i < n; i++) {
+        assertTrue(Arrays.binarySearch(dom[i], values[i]) >= 0, where);
+      }
+      assertTrue(holds(values, rows, rhs, distinct, dur, res, limit), where);
+      assertEquals(cost(values, w, table), search.lastCost(), where);
+      if (!timedOut) {
+        assertEquals(best, search.lastCost(), where);
+      }
+    }
+  }
+
+  private static int cost(int[] x, int[] w, int[][] table) {
+    int c = 0;
+    for (int i = 0; i < x.length; i++) {
+      c += w[i] * x[i] + (table[i] == null ? 0 : table[i][x[i]]);
+    }
+    return c;
+  }
+
+  private static boolean holds(
+      int[] x, int[][] rows, int[] rhs, boolean distinct, int[] dur, int[] res, int limit) {
+    for (int c = 0; c < rows.length; c++) {
+      int s = 0;
+      for (int i = 0; i < x.length; i++) {
+        s += rows[c][i] * x[i];
+      }
+      if (s > rhs[c]) {
+        return false;
+      }
+    }
+    for (int i = 0; i < x.length; i++) {
+      for (int j = i + 1; j < x.length; j++) {
+        if (distinct && x[i] == x[j]) {
+          return false;
+        }
+      }
+    }
+    if (dur != null) {
+      for (int time = 0; time < 10; time++) {
+        int load = 0;
+        for (int i = 0; i < x.length; i++) {
+          if (x[i] <= time && time < x[i] + dur[i]) {
+            load += res[i];
+          }
+        }
+        if (load > limit) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 }
