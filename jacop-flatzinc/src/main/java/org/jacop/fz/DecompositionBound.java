@@ -1587,6 +1587,10 @@ final class DecompositionBound {
         };
     listener.searchAll(true);
     label.setSolutionListener(listener);
+    // the search propagates the clauses at a level of its own: a propagation it cuts at its
+    // budget fails, and a failure at the root would stay and fail every later propagation there
+    int level = store.level;
+    store.setLevel(level + 1);
     try {
       // a large domain is split, so that the depth of the search stays its logarithm
       boolean large = false;
@@ -1599,6 +1603,8 @@ final class DecompositionBound {
               : new SimpleSelect<>(array, new SmallestDomain<>(), new IndomainMin<>());
       label.labeling(store, select);
     } finally {
+      store.removeLevel(level + 1);
+      store.setLevel(level);
       for (Constraint c : posted) {
         c.removeConstraint();
       }
