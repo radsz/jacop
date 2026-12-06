@@ -16956,6 +16956,38 @@ class SingleConstraintTest extends TestHelper {
     assertThat(new int[] {x.value(), y.value(), z.value()}).containsExactly(1, 1, 2);
   }
 
+  // A child search that searches all its solutions returns false to its master, which then went on
+  // to its next node whatever its own solution limit: a master with limit 1 found all 6 solutions.
+  // It now stops at the node at which its count reaches its limit, and solutionLimitReached() says
+  // so also when the child's solutions take the count past the limit.
+  @Test
+  void masterSearchStopsAtItsSolutionLimitWhenItsChildSearchesAll() {
+    int[][] limitAndCount = {{1, 2}, {3, 4}, {6, 6}, {7, 6}};
+    for (int[] lc : limitAndCount) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 1);
+      DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+      master.setPrintInfo(false);
+      DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+      child.setPrintInfo(false);
+      child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+      child.getSolutionListener().searchAll(true);
+      master.addChildSearch(child);
+      master.getSolutionListener().setSolutionLimit(lc[0]);
+      assertThat(
+              master.labeling(
+                  store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>())))
+          .isTrue();
+      // the child finds both values of y below each value of x
+      assertThat(child.getSolutionListener().solutionsNo()).as("limit %d", lc[0]).isEqualTo(lc[1]);
+      assertThat(master.getSolutionListener().solutionsNo()).as("limit %d", lc[0]).isEqualTo(lc[1]);
+      assertThat(master.getSolutionListener().solutionLimitReached())
+          .as("limit %d", lc[0])
+          .isEqualTo(lc[1] >= lc[0]);
+    }
+  }
+
   private static final class CountingListener
       implements ConsistencyListener,
           org.jacop.search.ExitChildListener<IntVar>,

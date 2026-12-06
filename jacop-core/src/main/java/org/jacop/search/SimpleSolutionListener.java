@@ -123,11 +123,14 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   /**
    * Checks whether the solution limit has been reached.
    *
-   * @return true if the number of solutions found equals the solution limit, false otherwise.
+   * @return true if the number of solutions found reaches a solution limit that is set, false
+   *     otherwise.
    */
   public boolean solutionLimitReached() {
 
-    return solutionLimit == noSolutions;
+    // a master search counts all the solutions of a child search below one of its nodes, so its
+    // count can pass its limit
+    return solutionLimit >= 0 && noSolutions >= solutionLimit;
   }
 
   /** It returns the solution number no. The first solution has an index 1. */

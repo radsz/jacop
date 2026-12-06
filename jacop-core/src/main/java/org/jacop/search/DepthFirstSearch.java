@@ -764,7 +764,9 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     boolean stopMasterSearch = false;
     if (childResult || childFoundSolution) {
       stopMasterSearch = solutionListener.executeAfterSolution(this, heuristic);
-      if (!childResult) {
+      // a child that searches all its solutions returns false; this search goes on unless its
+      // own solution limit is reached
+      if (!childResult && !solutionListener.solutionLimitReached()) {
         stopMasterSearch = false;
       }
     }
