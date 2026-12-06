@@ -92,6 +92,9 @@ public final class XcspReader {
           "record",
           "satisfy",
           "set",
+          // keywords of JaCoP's FlatZinc parser
+          "show",
+          "show_cond",
           "solve",
           "string",
           "subset",

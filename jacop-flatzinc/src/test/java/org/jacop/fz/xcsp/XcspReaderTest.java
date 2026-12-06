@@ -957,4 +957,19 @@ class XcspReaderTest {
           return load[2] == 0 && load[0] <= 2 && load[1] >= 1 && load[1] <= 2;
         });
   }
+
+  /**
+   * Variables named show and show_cond, keywords of JaCoP's FlatZinc parser, keep their names in
+   * the XCSP model but get others in the FlatZinc model: the parser stopped at them.
+   */
+  @Test
+  void variablesNamedLikeKeywordsOfTheParser() throws IOException {
+    check(
+        "<var id=\"show\"> 0..2 </var><var id=\"show_cond\"> 0..2 </var>",
+        "<intension> lt(show,show_cond) </intension>",
+        2,
+        0,
+        2,
+        t -> t[0] < t[1]);
+  }
 }
