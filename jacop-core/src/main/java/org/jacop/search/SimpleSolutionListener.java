@@ -274,6 +274,14 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   private boolean executeChildrenAndCheckLimit(Search<T> search, SelectChoicePoint<T> select) {
     boolean code = false;
     for (SolutionListener<T> childrenSolutionListener : childrenSolutionListeners) {
+      // a priority search reports its solutions without a selector: a child listener records the
+      // variables of this listener then
+      if (select == null
+          && vars != null
+          && childrenSolutionListener instanceof SimpleSolutionListener<T> child
+          && child.vars == null) {
+        child.setVariables(vars);
+      }
       code |= childrenSolutionListener.executeAfterSolution(search, select);
     }
     return code && (solutionLimit <= noSolutions);

@@ -16887,6 +16887,43 @@ class SingleConstraintTest extends TestHelper {
     }
   }
 
+  @Test
+  @SuppressWarnings("unchecked")
+  public void restartSearchMinimizesOverAPrioritySearch() {
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", 0, 1);
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 2);
+    IntVar cost = new IntVar(store, "cost", 0, 20);
+    store.impose(new XneqY(x, y));
+    store.impose(new LinearInt(new IntVar[] {u, x, y, cost}, new int[] {1, 2, 3, -1}, "==", 0));
+    DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[2];
+    searches[0] = new DepthFirstSearch<>();
+    searches[0].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {u}, null, new IndomainMax<>()));
+    searches[1] = new DepthFirstSearch<>();
+    searches[1].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {x, y}, null, new IndomainMax<>()));
+    for (DepthFirstSearch<IntVar> search : searches) {
+      search.setPrintInfo(false);
+    }
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {u, x}, new SmallestDomain<>(), searches);
+    priority.setPrintInfo(false);
+    // the priority search reports its solutions to the cost listener of the restart search
+    RestartSearch<IntVar> restarts =
+        new RestartSearch<>(
+            store,
+            priority,
+            new SimpleSelect<>(new IntVar[] {u, x, y}, null, new IndomainMin<>()),
+            new ConstantCalculator(100),
+            cost);
+    assertThat(restarts.labeling()).isTrue();
+    assertThat(restarts.complete()).isTrue();
+    // min u + 2x + 3y with x != y: u = 0, x = 1, y = 0
+    assertThat(restarts.getIntCost()).isEqualTo(2);
+  }
+
   private static final class CountingListener
       implements ConsistencyListener,
           org.jacop.search.ExitChildListener<IntVar>,
