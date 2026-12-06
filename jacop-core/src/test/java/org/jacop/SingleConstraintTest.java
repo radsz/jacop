@@ -17464,4 +17464,46 @@ class SingleConstraintTest extends TestHelper {
       store.setLevel(level);
     }
   }
+
+  // A priority search took the count of a child that returned after finding solutions as its own:
+  // with two alternative child searches, one cut by LDS, its count went from 8 down to 2 and its
+  // limit of 9 never stopped it. It now adds the solutions the child found at this node.
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchCountsTheSolutionsOfAlternativeChildSearches() {
+    for (int limit : new int[] {Integer.MAX_VALUE, 9}) {
+      Store store = new Store();
+      IntVar p0 = new IntVar(store, "p0", 0, 1);
+      IntVar p1 = new IntVar(store, "p1", 0, 1);
+      IntVar[] z = {
+        new IntVar(store, "z1", 0, 1), new IntVar(store, "z2", 0, 1), new IntVar(store, "z3", 0, 1)
+      };
+      // with p0 = 0 the decision z1 = 0 fails, which the child cut by LDS cannot undo
+      store.impose(
+          new IfThen(
+              new And(new XeqC(p0, 0), new XeqC(z[0], 0)),
+              new And(new XneqY(z[1], z[2]), new XeqY(z[1], z[2]))));
+      DepthFirstSearch<IntVar> s0 = new DepthFirstSearch<>();
+      s0.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {p0}, null, new IndomainMin<>()));
+      DepthFirstSearch<IntVar> s1 = new DepthFirstSearch<>();
+      s1.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {p1}, null, new IndomainMin<>()));
+      PrioritySearch<IntVar> priority =
+          new PrioritySearch<>(new IntVar[] {p0, p1}, null, new DepthFirstSearch[] {s0, s1});
+      DepthFirstSearch<IntVar> cut = new DepthFirstSearch<>();
+      cut.setSelectChoicePoint(new SimpleSelect<>(z, null, new IndomainMin<>()));
+      cut.setExitChildListener(new Lds<>(0));
+      cut.getSolutionListener().searchAll(true);
+      DepthFirstSearch<IntVar> complete = new DepthFirstSearch<>();
+      complete.setSelectChoicePoint(new SimpleSelect<>(z, null, new IndomainMin<>()));
+      complete.getSolutionListener().searchAll(true);
+      priority.setChildSearch(new Search[] {cut, complete});
+      for (DepthFirstSearch<IntVar> search : List.of(s0, s1, priority, cut, complete)) {
+        search.setPrintInfo(false);
+      }
+      priority.setSolutionLimit(limit);
+      assertThat(priority.labeling(store)).isTrue();
+      // p0 = 0: four solutions of the complete child at each p1; p0 = 1: one leaf of the cut one
+      assertThat(priority.noSolutions()).as("limit %d", limit).isEqualTo(Math.min(limit, 10));
+    }
+  }
 }

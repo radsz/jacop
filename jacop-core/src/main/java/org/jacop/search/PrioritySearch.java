@@ -927,7 +927,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
           break;
         }
         if (child.getSolutionListener().solutionsNo() > currentChildSolutionNo) {
-          noSolutions = child.getSolutionListener().solutionsNo();
+          // the count of this child covers only its own solutions, not those of an alternative
+          // child at other nodes
+          noSolutions += child.getSolutionListener().solutionsNo() - currentChildSolutionNo;
           // the solution is recorded before the limit stops the search, which assigns it
           master.solutionListener.executeAfterSolution(this, null);
           if (noSolutions >= solutionsLimit) {
@@ -965,7 +967,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
           break;
         }
         if (child.getSolutionListener().solutionsNo() > currentChildSolutionNo) {
-          noSolutions = child.getSolutionListener().solutionsNo();
+          // the count of this child covers only its own solutions, not those of an alternative
+          // child at other nodes
+          noSolutions += child.getSolutionListener().solutionsNo() - currentChildSolutionNo;
           // the solution is recorded before the limit stops the search, which assigns it
           master.solutionListener.executeAfterSolution(this, null);
           if (noSolutions >= solutionsLimit) {
