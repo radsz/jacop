@@ -175,6 +175,9 @@ public class CreditCalculator<T extends Var>
     int received;
     int parent = size - 1;
     if (parent < 0) {
+      // the root of a new labeling: a time-out of an earlier one (a node limit that a caller lifts
+      // to label again) no longer refuses right branches
+      timeOut = false;
       received = credit;
     } else if (branch[parent] == RIGHT) {
       received = creditsRight[parent];

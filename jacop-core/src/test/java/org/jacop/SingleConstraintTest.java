@@ -17277,4 +17277,41 @@ class SingleConstraintTest extends TestHelper {
   void failConstraintsStatisticsCallsItsChildListeners() {
     assertThat(listenerCalls("FailConstraintsStatistics")).containsExactly(listenerCalls(null));
   }
+
+  // A credit search cut by a node limit before its first solution refused every right branch for
+  // good: a labeling after the limit was lifted, as fz/Solve does under its node budgets, was one
+  // dive (1 of the 32 leaves a fresh search with the same credits visits).
+  @Test
+  void creditSearchLabelsAgainAfterANodeLimit() {
+    assertThat(creditLeaves(true)).isEqualTo(creditLeaves(false)).isEqualTo(32);
+  }
+
+  private static int creditLeaves(boolean cutFirst) {
+    Store store = new Store();
+    IntVar[] x = new IntVar[5];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 3);
+    }
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    CreditCalculator<IntVar> credit = new CreditCalculator<>(8, 3);
+    search.setConsistencyListener(credit);
+    search.setExitChildListener(credit);
+    search.setTimeOutListener(credit);
+    search.setExitListener(credit);
+    search.getSolutionListener().searchAll(true);
+    search.getSolutionListener().recordSolutions(false);
+    SelectChoicePoint<IntVar> select = new InputOrderSelect<>(store, x, new IndomainMin<>());
+    if (cutFirst) {
+      search.setNodesOut(3);
+      assertThat(search.labeling(store, select)).isFalse();
+      assertThat(search.timeOutOccured).isTrue();
+      search.timeOutOccured = false;
+      search.setNodesOut(Long.MAX_VALUE);
+    }
+    int before = search.getSolutionListener().solutionsNo();
+    search.labeling(store, select);
+    return search.getSolutionListener().solutionsNo() - before;
+  }
 }
