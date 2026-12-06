@@ -403,4 +403,24 @@ class GoalsFlatzincTest {
       assertEquals(front, run(model), model);
     }
   }
+
+  // option -n was dropped for the subproblems and never applied to the goals: all improving
+  // solutions and every point of the front were printed, with ==========, as without -n
+  @Test
+  void optionNPrintsAtMostThatManySolutions() throws IOException {
+    String model =
+        """
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        constraint int_lin_le([1,1],[x,y],6);
+        solve :: int_search([x,y],input_order,indomain_min,complete) \
+        :: goal_hierarchy([max_goal(x), max_goal(y)]) satisfy;
+        """;
+    assertEquals("x = 0;\ny = 0;\n----------\nx = 1;\ny = 0;\n----------\n", run(model, "-n", "2"));
+    assertEquals("x = 5;\ny = 1;\n----------\n==========\n", run(model, "-n", "1"));
+    String pareto = model.replace("goal_hierarchy", "pareto");
+    assertEquals(2, run(pareto, "-n", "2").split("----------\n", -1).length - 1);
+    assertTrue(run(pareto, "-n", "2").endsWith("----------\n"));
+    assertTrue(run(pareto, "-n", "6").endsWith("x = 1;\ny = 5;\n----------\n==========\n"));
+  }
 }

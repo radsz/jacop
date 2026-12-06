@@ -78,6 +78,7 @@ import org.jacop.search.MultiObjective.Subproblem;
  * -a, each solution better than the one before) and {@code ==========} when it is optimal. For the
  * Pareto front each point is printed as soon as it is proven, followed by {@code ==========} when
  * the front is complete. At a time-out the best solution not yet proven optimal is printed last.
+ * With -n the run stops after that many solutions, without a status line, as for one objective.
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -134,6 +135,9 @@ final class Goals implements MultiObjective.Subsolver<String> {
   private final Set<String> comments = new HashSet<>();
   private final Map<String, Long> statistics = new LinkedHashMap<>();
   private String error;
+  // the most solutions to print (option -n), and how many the listener printed
+  private final int limit;
+  private int printed;
 
   private Goals(
       Options options,
@@ -153,6 +157,8 @@ final class Goals implements MultiObjective.Subsolver<String> {
     this.annotations = annotations;
     this.prefix = prefix;
     this.goalValue = Pattern.compile("^" + prefix + "(\\d+)_\\s*=\\s*(-?\\d+)\\s*;$");
+    int n = options.getNumberSolutions();
+    this.limit = n > 0 ? n : Integer.MAX_VALUE;
   }
 
   /**
@@ -376,7 +382,13 @@ final class Goals implements MultiObjective.Subsolver<String> {
     MultiObjective<String> mo = new MultiObjective<>(this, maximize);
     boolean all = options.getAll();
     if (pareto || all) {
-      mo.setSolutionListener((values, solution) -> print(solution));
+      mo.setSolutionListener(
+          (values, solution) -> {
+            if (printed < limit) {
+              printed++;
+              print(solution);
+            }
+          });
     }
     Status status = pareto ? mo.pareto() : mo.lexicographic();
     if (error != null) {
@@ -384,7 +396,12 @@ final class Goals implements MultiObjective.Subsolver<String> {
     }
     String best = mo.bestSolution();
     StringBuilder s = new StringBuilder();
-    switch (status) {
+    // option -n: the run stops at the last solution it may print, without a status, as a single
+    // objective does
+    switch (printed < limit ? status : null) {
+      case null -> {
+        // stopped at the number of solutions
+      }
       case OPTIMAL -> {
         if (!pareto && !all) {
           s.append(best);
@@ -436,7 +453,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
    */
   @Override
   public boolean solve(Subproblem p, BiConsumer<int[], String> solutions) {
-    if (error != null) {
+    if (error != null || printed >= limit) {
       return false;
     }
     if (options.getTimeOut() > 0 && options.timeOutPassed()) {
