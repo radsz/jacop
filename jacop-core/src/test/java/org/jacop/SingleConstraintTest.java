@@ -16561,4 +16561,28 @@ class SingleConstraintTest extends TestHelper {
     assertThat(costs).containsExactly(1, 0);
     assertThat(cost.value()).isZero();
   }
+
+  // TransformExtensional crashed on every scope with a solution: it read the null constraint lists
+  // of the pruning events no constraint watches (and of a variable without constraints), and cast
+  // the Var[] of the solution listener to IntVar[].
+  @Test
+  void transformExtensionalReplacesTheConstraintsOfItsScopeByTheirSolutions() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 2);
+    IntVar z = new IntVar(store, "z", 0, 1);
+    store.impose(new XltY(x, y));
+    org.jacop.search.TransformExtensional transform = new org.jacop.search.TransformExtensional();
+    transform.variablesTransformationScope.addAll(List.of(x, y, z));
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    search.getSolutionListener().searchAll(true);
+    search.setInitializeListener(transform);
+    assertThat(
+            search.labeling(
+                store, new SimpleSelect<>(new IntVar[] {x, y, z}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(6);
+  }
 }

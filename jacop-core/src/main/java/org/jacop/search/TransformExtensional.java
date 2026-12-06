@@ -95,7 +95,11 @@ public class TransformExtensional implements InitializeListener {
     if (searchResult) {
       removeConstraintsInScope();
       int[][] solutions = buildSolutionsArray(search);
-      IntVar[] vars = search.getSolutionListener().getVariables();
+      Var[] listenerVars = search.getSolutionListener().getVariables();
+      IntVar[] vars = new IntVar[listenerVars.length];
+      for (int i = 0; i < vars.length; i++) {
+        vars[i] = (IntVar) listenerVars[i];
+      }
       ExtensionalSupportVa transformationIntoExtensionalConstraint =
           new ExtensionalSupportVa(vars, solutions);
       store.impose(transformationIntoExtensionalConstraint);
@@ -110,7 +114,13 @@ public class TransformExtensional implements InitializeListener {
       Constraint[][] varConstraints = v.dom().modelConstraints;
       int[] toEvaluate = v.dom().modelConstraintsToEvaluate;
       Set<Constraint> constraintsInQuestion = new HashSet<>();
+      if (varConstraints == null || toEvaluate == null) {
+        continue;
+      }
       for (int i = 0; i < toEvaluate.length; i++) {
+        if (varConstraints[i] == null) {
+          continue;
+        }
         constraintsInQuestion.addAll(Arrays.asList(varConstraints[i]).subList(0, toEvaluate[i]));
       }
       for (Constraint checkConstraint : constraintsInQuestion) {
