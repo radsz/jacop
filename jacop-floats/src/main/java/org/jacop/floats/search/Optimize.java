@@ -94,11 +94,20 @@ public class Optimize<T extends Var> {
   }
 
   /**
-   * Performs minimization search using branch and bound approach.
+   * Performs minimization search using branch and bound approach. A search stopped by its time-out
+   * (or another limit) leaves the costs it did not search out, so the best solution found need not
+   * be optimal then; the time-out of the search tells.
    *
    * @return true if at least one solution was found, false otherwise
    */
   public boolean minimize() {
+
+    // a search cut by its time-out fails in the cost intervals after it, also when it found a
+    // solution in an earlier one
+    return minimizeInterval() || lastCost != null;
+  }
+
+  private boolean minimizeInterval() {
 
     store.setLevel(store.level + 1);
 
@@ -151,7 +160,7 @@ public class Optimize<T extends Var> {
     int level = store.level;
     store.setLevel(level + 1);
     store.impose(choice);
-    boolean result = minimize();
+    boolean result = minimizeInterval();
 
     // minimize leaves the store at the level it started from, here the level of the choice
     store.removeLevel(level + 1);
@@ -163,7 +172,7 @@ public class Optimize<T extends Var> {
         log.info("% Checking interval " + f);
       }
       store.impose(new Not(choice));
-      result = minimize();
+      result = minimizeInterval();
     }
     store.removeLevel(store.level);
     store.setLevel(store.level - 1);

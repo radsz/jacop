@@ -1715,4 +1715,38 @@ class SingleConstraintTest {
     assertThat(ps.labeling(store, cost)).isTrue();
     assertThat(costs).containsExactly(1.5, 1.0, 0.5, 0.0);
   }
+
+  /**
+   * Optimize took a search stopped by its node limit for a refutation of the cost interval and
+   * searched on, where the search stopped at once again: minimize() returned false although it had
+   * found a solution (cost 3.67 with 16 to 40 nodes) and getFinalCost() held it.
+   */
+  @Test
+  void floatOptimizeReportsTheSolutionItFoundBeforeItsSearchWasCut() {
+    double precision = FloatDomain.precision();
+    FloatDomain.setPrecision(1e-4);
+    try {
+      for (int nodes = 1; nodes <= 40; nodes++) {
+        Store store = new Store();
+        FloatVar x = new FloatVar(store, "x", -2, 0);
+        FloatVar y = new FloatVar(store, "y", 1, 4);
+        FloatVar xx = new FloatVar(store, "xx", -1e4, 1e4);
+        FloatVar z = new FloatVar(store, "z", -1e4, 1e4);
+        store.impose(new PmulQeqR(x, x, xx));
+        store.impose(
+            new LinearFloat(new FloatVar[] {xx, x, y, z}, new double[] {0, 1, 2, -1}, "==", 0));
+        store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {1, 1}, ">=", 1));
+        DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+        search.setNodesOut(nodes);
+        org.jacop.floats.search.Optimize<FloatVar> optimize =
+            new org.jacop.floats.search.Optimize<>(
+                store, search, new SplitSelectFloat<>(store, new FloatVar[] {x, y}, null), z);
+        boolean found = optimize.minimize();
+        assertThat(found).as("%d nodes", nodes).isEqualTo(optimize.getFinalCost() != null);
+        assertThat(store.level).as("%d nodes", nodes).isZero();
+      }
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
+  }
 }
