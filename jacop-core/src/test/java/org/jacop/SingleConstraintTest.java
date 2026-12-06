@@ -17424,4 +17424,44 @@ class SingleConstraintTest extends TestHelper {
     assertThat(priority.exploredCompletely()).isFalse();
     assertThat(first.getNodes()).isLessThan(10);
   }
+
+  // A child search that keeps only its last solution matched every solution of a master that
+  // records all of them: assignSolution(1) put x = 1 with the child's y = 1 and threw a
+  // FailException. The child's solution now matches only the master solution it was found under;
+  // for the others assignSolution says it cannot assign them.
+  @Test
+  void assignSolutionPairsANonRecordingChildOnlyWithTheMasterSolutionItBelongsTo() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 2);
+    store.impose(new XneqY(x, y));
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    master.setPrintInfo(false);
+    master.setAssignSolution(false);
+    master.getSolutionListener().searchAll(true);
+    master.getSolutionListener().recordSolutions(true);
+    DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+    child.setPrintInfo(false);
+    child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+    child.getSolutionListener().searchAll(true);
+    master.addChildSearch(child);
+    assertThat(
+            master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(master.getSolutionListener().solutionsNo()).isEqualTo(3);
+    for (int k = 0; k < 3; k++) {
+      int level = store.level;
+      store.setLevel(level + 1);
+      boolean assigned = master.assignSolution(k);
+      if (assigned) {
+        assertThat(x.singleton() && y.singleton()).as("solution %d", k).isTrue();
+        assertThat(x.value()).as("solution %d", k).isEqualTo(k);
+        assertThat(y.value()).as("solution %d", k).isNotEqualTo(x.value());
+      }
+      // the last solution, which the child keeps, is assigned
+      assertThat(assigned).as("solution %d", k).isEqualTo(k == 2);
+      store.removeLevel(level + 1);
+      store.setLevel(level);
+    }
+  }
 }

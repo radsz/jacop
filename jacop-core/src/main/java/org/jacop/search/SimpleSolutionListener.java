@@ -430,6 +430,13 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
 
     if (!isRecordingSolutions()) {
 
+      // the one solution kept belongs to one solution of a parent that records its solutions
+      if (noSolutions > 0
+          && parentSolutionListener != null
+          && parentSolutionListener.isRecordingSolutions()
+          && parentSolutionNo[0] != parentNo) {
+        return -1;
+      }
       return 0;
     }
 
