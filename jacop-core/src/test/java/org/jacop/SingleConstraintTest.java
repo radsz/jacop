@@ -16365,4 +16365,33 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  /**
+   * AmongSeq asked to explain a failure in a state that holds finds no negative cycle and leaves
+   * the failure to the generic reason, without printing a debug line to the error stream.
+   */
+  @Test
+  public void amongSeqExplainsNoCycleSilently() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[4];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 1);
+    }
+    AmongSeq c = new AmongSeq(x, new IntervalDomain(1, 1), 2, 0, 1);
+    AtomicTrail trail = new AtomicTrail(store);
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(store.level + 1);
+    x[0].domain.in(store.level, x[0], 1, 1);
+    assertThat(store.consistency()).isTrue();
+    java.io.PrintStream err = System.err;
+    java.io.ByteArrayOutputStream captured = new java.io.ByteArrayOutputStream();
+    System.setErr(new java.io.PrintStream(captured, true, java.nio.charset.StandardCharsets.UTF_8));
+    try {
+      assertThat(c.explainFailure(trail, new EntryList())).isFalse();
+    } finally {
+      System.setErr(err);
+    }
+    assertThat(captured.toString(java.nio.charset.StandardCharsets.UTF_8)).isEmpty();
+  }
 }
