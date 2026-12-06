@@ -14028,4 +14028,26 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("%% -p ignored: the model has float variables"), out);
     assertTrue(out.contains("k = 3;"), out);
   }
+
+  /**
+   * With -debug the search keeps the fail statistics as its consistency listener, which drops child
+   * listeners: a credit search set below it got no consistency call, so it lost its depth (an array
+   * index of -2) or, counting from no node, explored no right branch and found no solution. Here x
+   * = 1 fails at once and its credits go to x = 2.
+   */
+  @Test
+  void aCreditSearchUnderDebugSeesEveryNode() throws IOException {
+    String model =
+        """
+        var 1..3: x :: output_var;
+        var 1..2: y :: output_var;
+        constraint int_lin_ne([1,1],[x,y],2);
+        constraint int_lin_ne([1,1],[x,y],3);
+        solve :: int_search([x,y],input_order,indomain_min,credit(4,bbs(0))) satisfy;
+        """;
+    for (String debug : new String[] {"-s", "-debug"}) {
+      String[] out = run(model, "--lcg", "off", debug);
+      assertTrue(out[0].contains("x = 2;\ny = 2;\n----------"), debug + ": " + out[0] + out[1]);
+    }
+  }
 }

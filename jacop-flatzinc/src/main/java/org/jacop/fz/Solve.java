@@ -13300,13 +13300,20 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     int maxDepth = 1000;
     CreditCalculator<T> credit = new CreditCalculator<>(creditValue, bbsValue, maxDepth);
 
-    if (label.getConsistencyListener() == null) {
-      label.setConsistencyListener(credit);
-    } else {
-      label.getConsistencyListener().setChildrenListeners(credit);
+    // the calculator counts the depth from every consistency call: it goes first and passes them
+    // on to the listeners already there, such as the fail statistics of -debug that drop children
+    if (label.getConsistencyListener() != null) {
+      credit.setChildrenListeners(label.getConsistencyListener());
     }
+    label.setConsistencyListener(credit);
 
+    if (label.getExitChildListener() != null) {
+      credit.setChildrenListeners(label.getExitChildListener());
+    }
     label.setExitChildListener(credit);
+    if (label.getTimeOutListener() != null) {
+      credit.setChildrenListeners(label.getTimeOutListener());
+    }
     label.setTimeOutListener(credit);
   }
 
