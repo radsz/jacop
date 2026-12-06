@@ -17392,4 +17392,36 @@ class SingleConstraintTest extends TestHelper {
     search.labeling(store, select);
     assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(8);
   }
+
+  // A priority search ran the searches it chooses from below the leaves of each other and dropped
+  // the time-out of the one it ran there: the search above it went through its whole tree (511
+  // nodes, each leaf running the timed-out search of b again) instead of stopping.
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchStopsWhenASearchItRunsBelowAnotherTimesOut() {
+    Store store = new Store();
+    IntVar p = new IntVar(store, "p", 0, 1);
+    IntVar q = new IntVar(store, "q", 0, 1);
+    IntVar[] a = new IntVar[4];
+    IntVar[] b = new IntVar[4];
+    for (int i = 0; i < 4; i++) {
+      a[i] = new IntVar(store, "a" + i, 0, 3);
+      b[i] = new IntVar(store, "b" + i, 0, 3);
+    }
+    DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+    first.setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {p, a[0], a[1], a[2], a[3]}, null, new IndomainMin<>()));
+    DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+    second.setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {q, b[0], b[1], b[2], b[3]}, null, new IndomainMin<>()));
+    second.setNodesOut(2);
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {p, q}, null, new DepthFirstSearch[] {first, second});
+    for (DepthFirstSearch<IntVar> search : List.of(first, second, priority)) {
+      search.setPrintInfo(false);
+    }
+    assertThat(priority.labeling(store)).isFalse();
+    assertThat(priority.exploredCompletely()).isFalse();
+    assertThat(first.getNodes()).isLessThan(10);
+  }
 }

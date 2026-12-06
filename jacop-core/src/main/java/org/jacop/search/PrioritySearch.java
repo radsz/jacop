@@ -855,6 +855,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
       visited.set(index);
       boolean result = search.get(2 * index).labeling();
       branchesCut |= search.get(2 * index).branchesCut;
+      timeOutOccured |= search.get(2 * index).timeOutOccured;
       visited.set(index, false);
       return result;
     }
