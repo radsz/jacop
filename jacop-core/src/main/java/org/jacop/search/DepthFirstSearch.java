@@ -142,6 +142,12 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
    */
   private boolean childSearchTimedOut;
 
+  /**
+   * It specifies that the last labeling left out a right branch that an exit child listener such as
+   * {@link Lds} or {@link CreditCalculator} refused, here or in a child search.
+   */
+  boolean branchesCut;
+
   /** It specifies the id of the search. */
   public String searchId;
 
@@ -324,6 +330,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   private boolean setupLabeling(Store store, SelectChoicePoint<T> select) {
     this.store = store;
     childSearchTimedOut = false;
+    branchesCut = false;
 
     if (store.raiseLevelBeforeConsistency) {
       store.raiseLevelBeforeConsistency = false;
@@ -724,6 +731,10 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
       int currentChildSolutionNo =
           childSearches[currentChildSearch].getSolutionListener().solutionsNo();
       childResult = childSearches[currentChildSearch].labeling();
+      if (childSearches[currentChildSearch] instanceof DepthFirstSearch<?> child
+          && child.branchesCut) {
+        branchesCut = true;
+      }
       // checked before the time-out: a child cut short after finding solutions still needs this
       // search to record its own part of them, or the last solution pairs the child's part with
       // the part of an earlier node
@@ -996,6 +1007,8 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
 
     if (shouldExitAfterLeftChild(fdv, val, choice, consistent)) {
       store.removeLevel(depth);
+      // the right branch the listener refused is left unexplored
+      branchesCut |= !consistent && (choice != null || !fdv.dom().singleton());
       store.setLevel(--depth);
       depthExcludePaths--;
       return false;
@@ -1043,6 +1056,22 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   }
 
   /**
+   * Returns whether the last labeling explored its whole search space, so that its answer (no
+   * solution, or the last solution optimal) holds for the model: it did not stop at a time-out or
+   * another exit limit, and no exit child listener, such as {@link Lds} or {@link
+   * CreditCalculator}, refused a right branch, here or in a child search. The nodes a consistency
+   * listener refuses, as {@link Shaving} does, are taken as pruned soundly; a restart calculator's
+   * cut is reported by {@link org.jacop.search.restart.RestartSearch#complete()}. A search stopped
+   * by its solution listener after the solutions it asked for is not complete either, but this
+   * method does not tell.
+   *
+   * @return true if no time-out and no exit child listener cut the last labeling.
+   */
+  public boolean exploredCompletely() {
+    return !timeOutOccured && !branchesCut;
+  }
+
+  /**
    * Sets the cost variable and enables optimization.
    *
    * @param cost the variable representing the cost to be minimized.
@@ -1062,6 +1091,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
 
     boolean raisedLevel = false;
     childSearchTimedOut = false;
+    branchesCut = false;
 
     if (store.raiseLevelBeforeConsistency) {
       store.raiseLevelBeforeConsistency = false;

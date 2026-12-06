@@ -184,7 +184,7 @@ public class RestartSearch<T extends Var> {
       }
 
       restart = computeNextResult(result);
-      complete = !restart;
+      complete = !restart && !stoppedIncomplete;
       if (restart && restartsLimit > 0 && numberRestarts >= restartsLimit) {
         // the search is incomplete only when it would restart once more
         restartsLimitReached = true;
@@ -361,11 +361,30 @@ public class RestartSearch<T extends Var> {
     return Optional.empty();
   }
 
+  // whether the restarts end after a run that was cut by something else than the calculator
+  private boolean stoppedIncomplete;
+
+  /** Whether no search of the chain stopped at a time-out or skipped a branch in the last run. */
+  @SuppressWarnings("unchecked")
+  private boolean runExploredCompletely() {
+    DepthFirstSearch<T> ns = search;
+    while (ns != null) {
+      if (!ns.exploredCompletely()) {
+        return false;
+      }
+      ns = ns.childSearches == null ? null : (DepthFirstSearch<T>) ns.childSearches[0];
+    }
+    return true;
+  }
+
   private boolean computeNextResult(boolean result) {
     // the run explored the whole search space: it was not cut by its fail limit and relax and
     // reconstruct fixed no variable
     // the hook fixes variables in every run, so only the hook can end the search
     boolean exhausted = !calculator.pointsExhausted() && fixedInRun == 0 && hook == null;
+    // a run that LDS, credit search or a time-out of a search cut ends the restarts as one that
+    // explored everything, but the search is not complete
+    stoppedIncomplete = exhausted && (cost != null || !result) && !runExploredCompletely();
     if (result) {
       if (cost == null || exhausted) {
         return false;

@@ -174,6 +174,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
    */
   private boolean initializeSearch(Store store) {
     this.store = store;
+    branchesCut = false;
     ((SimpleSolutionListener<T>) solutionListener).setVariables(allVars);
 
     for (DepthFirstSearch<T> dfs : search) {
@@ -214,6 +215,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     if (result) {
       try {
         search.get(2 * subSearch).labeling();
+        branchesCut |= search.get(2 * subSearch).branchesCut;
       } catch (SolutionsLimitReached _) {
         removeLevelsAbove(searchLevel);
         if (collectStatistics) {
@@ -257,6 +259,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     if (result) {
       try {
         result = search.get(2 * subSearch).labeling();
+        branchesCut |= search.get(2 * subSearch).branchesCut;
       } catch (SolutionsLimitReached _) {
         removeLevelsAbove(searchLevel);
         if (collectStatistics) {
@@ -817,6 +820,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
 
     @SuppressWarnings("unchecked")
     public boolean labeling() {
+      branchesCut = false;
       int index = getSubSearch();
       if (index < n) {
         return runSubSearchLabeling(index);
@@ -827,6 +831,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     private boolean runSubSearchLabeling(int index) {
       visited.set(index);
       boolean result = search.get(2 * index).labeling();
+      branchesCut |= search.get(2 * index).branchesCut;
       visited.set(index, false);
       return result;
     }
@@ -883,6 +888,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         int currentChildSolutionNo = child.getSolutionListener().solutionsNo();
         lastChildSolutionsBefore = currentChildSolutionNo;
         boolean result = child.labeling();
+        branchesCut |= child.branchesCut;
         // a child that links to an enclosing priority search reports the solutions there, not
         // in its own listener, but its cost is still the bound for the searches of this one
         constraineCostFromChild(child);
@@ -919,6 +925,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         int currentChildSolutionNo = child.getSolutionListener().solutionsNo();
         lastChildSolutionsBefore = currentChildSolutionNo;
         boolean result = child.labeling();
+        branchesCut |= child.branchesCut;
         if (result) {
           break;
         }

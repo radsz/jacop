@@ -265,6 +265,7 @@ import org.jacop.search.IndomainMax;
 import org.jacop.search.IndomainMin;
 import org.jacop.search.IndomainRandom;
 import org.jacop.search.InputOrderSelect;
+import org.jacop.search.Lds;
 import org.jacop.search.MultiObjective;
 import org.jacop.search.PrioritySearch;
 import org.jacop.search.RandomSelect;
@@ -16794,6 +16795,96 @@ class SingleConstraintTest extends TestHelper {
     }
     assertThat(search.labeling(store, new SimpleSelect<>(x, null, new IndomainMax<>()))).isTrue();
     return new int[] {counter.consistency, counter.exits, counter.initialize};
+  }
+
+  /**
+   * A restart search whose runs LDS or credit search cut is not complete: the run ends without the
+   * calculator's cut, and complete() claimed that the model has no solution, or that a solution
+   * that is not optimal is optimal. The model has a single solution x = 2, y = 0, z = 1, which LDS
+   * with at most one discrepancy misses.
+   */
+  @Test
+  public void restartSearchCutByLdsOrCreditIsNotComplete() {
+    for (int kind = 0; kind < 4; kind++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 1);
+      IntVar z = new IntVar(store, "z", 0, 1);
+      store.impose(new XneqY(x, y));
+      store.impose(new XneqY(x, z));
+      store.impose(new XneqY(y, z));
+      IntVar cost = kind % 2 == 1 ? new IntVar(store, "cost", -2, 0) : null;
+      if (cost != null) {
+        store.impose(new XplusYeqZ(x, cost, new IntVar(store, "zero", 0, 0)));
+      }
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      if (kind < 2) {
+        search.setExitChildListener(new Lds<>(1));
+      } else {
+        CreditCalculator<IntVar> credit = new CreditCalculator<>(1, 0);
+        search.setConsistencyListener(credit);
+        search.setExitChildListener(credit);
+        search.setTimeOutListener(credit);
+        search.setExitListener(credit);
+      }
+      SelectChoicePoint<IntVar> select =
+          new SimpleSelect<>(new IntVar[] {x, y, z}, null, new IndomainMin<>());
+      RestartSearch<IntVar> restarts =
+          cost == null
+              ? new RestartSearch<>(store, search, select, new ConstantCalculator(100))
+              : new RestartSearch<>(store, search, select, new ConstantCalculator(100), cost);
+      assertThat(restarts.labeling()).as("kind %d", kind).isFalse();
+      assertThat(search.exploredCompletely()).as("kind %d", kind).isFalse();
+      assertThat(restarts.complete()).as("kind %d", kind).isFalse();
+    }
+  }
+
+  /**
+   * A priority search, alone or under restarts, is not complete when LDS cut one of its
+   * sub-searches below another: the sub-search tells only the search it runs in.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  public void prioritySearchCutByLdsOfASubSearchIsNotComplete() {
+    for (boolean restart : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar u = new IntVar(store, "u", 0, 1);
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 1);
+      IntVar z = new IntVar(store, "z", 0, 1);
+      store.impose(new XneqY(x, y));
+      store.impose(new XneqY(x, z));
+      store.impose(new XneqY(y, z));
+      DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[2];
+      searches[0] = new DepthFirstSearch<>();
+      searches[0].setSelectChoicePoint(
+          new SimpleSelect<>(new IntVar[] {u}, null, new IndomainMin<>()));
+      searches[1] = new DepthFirstSearch<>();
+      searches[1].setSelectChoicePoint(
+          new SimpleSelect<>(new IntVar[] {x, y, z}, null, new IndomainMin<>()));
+      searches[1].setExitChildListener(new Lds<>(1));
+      for (DepthFirstSearch<IntVar> search : searches) {
+        search.setPrintInfo(false);
+      }
+      // u has the smaller domain, so its search runs first and the search with LDS below it
+      PrioritySearch<IntVar> priority =
+          new PrioritySearch<>(new IntVar[] {u, x}, new SmallestDomain<>(), searches);
+      priority.setPrintInfo(false);
+      if (restart) {
+        priority.setAssignSolution(false);
+        RestartSearch<IntVar> restarts =
+            new RestartSearch<>(
+                store,
+                priority,
+                new SimpleSelect<>(new IntVar[] {u, x, y, z}, null, new IndomainMin<>()),
+                new ConstantCalculator(100));
+        assertThat(restarts.labeling()).isFalse();
+        assertThat(restarts.complete()).isFalse();
+      } else {
+        assertThat(priority.labeling(store)).isFalse();
+      }
+      assertThat(priority.exploredCompletely()).as("restart %s", restart).isFalse();
+    }
   }
 
   private static final class CountingListener
