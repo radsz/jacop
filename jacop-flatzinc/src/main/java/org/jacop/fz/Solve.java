@@ -5168,6 +5168,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     double ratio = Double.parseDouble(options.freeConfig("lcg-fixed-ratio", "1"));
     double lcgPosition = fixedTasteLcgProgress;
     long tasteEnd = System.currentTimeMillis() + tasteMillis;
+    // under the virtual clock the taste counts the calls of consistency at the rate of free search,
+    // so that it stops at the same node whatever the load of the machine
+    long tasteEndCalls =
+        store.numberConsistencyCalls + tasteMillis * FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
     DepthFirstSearch<T> label = fixedLabel;
     ConsistencyListener previous = label.getConsistencyListener();
     boolean[] decided = {false};
@@ -5178,7 +5182,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           public boolean executeAfterConsistency(boolean consistent) {
             boolean c =
                 previous == null ? consistent : previous.executeAfterConsistency(consistent);
-            if (!decided[0] && System.currentTimeMillis() >= tasteEnd) {
+            if (!decided[0]
+                && (CdclSolver.VIRTUAL_CLOCK
+                    ? store.numberConsistencyCalls >= tasteEndCalls
+                    : System.currentTimeMillis() >= tasteEnd)) {
               decided[0] = true;
               fixedTasteCpProgress = fixedTreePosition();
               // a negative ratio keeps it whatever the positions (for tests); under an objective
@@ -5187,11 +5194,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               keep[0] =
                   ratio < 0 || fixedTasteCpProgress > ratio * lcgPosition || numberSolutions > 0;
               if (!keep[0]) {
-                label.setTimeOutMilliseconds(0);
+                // a time-out of 0 stops the search only once the wall clock has moved on by a
+                // millisecond; under the virtual clock it stops at the next node
+                long stop = CdclSolver.VIRTUAL_CLOCK ? -1 : 0;
+                label.setTimeOutMilliseconds(stop);
                 if (label.childSearches != null) {
                   // the completion of the variables the annotation leaves stops too
                   for (Search<? extends Var> child : label.childSearches) {
-                    child.setTimeOutMilliseconds(0);
+                    child.setTimeOutMilliseconds(stop);
                   }
                 }
               }

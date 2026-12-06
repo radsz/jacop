@@ -1747,4 +1747,18 @@ class LcgSlowFallbackFlatzincTest {
         virtualClockRuns("nonogram/non_fast_9.fzn", "-s", "--lcg", "off", "-t", "10000");
     assertEquals(runs.get(0), runs.get(1));
   }
+
+  /**
+   * Under the virtual clock the taste of the annotation's search without learning, which LCG gives
+   * a share of its time, ran until System.currentTimeMillis() passed that share, and a time-out of
+   * 0 stopped it only once the wall clock had moved on by a millisecond: on nonogram non_fast_9 the
+   * search without learning made 7,820 and 7,912 nodes in two runs. Both now count the calls of
+   * consistency.
+   */
+  @Test
+  void virtualClockFixedTasteCountsWork() throws IOException, InterruptedException {
+    List<String> runs = virtualClockRuns("nonogram/non_fast_9.fzn", "-s", "-v", "-t", "10000");
+    assertTrue(runs.get(0).contains("propagations"), runs.get(0));
+    assertEquals(runs.get(0), runs.get(1));
+  }
 }
