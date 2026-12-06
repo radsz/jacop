@@ -254,7 +254,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         explorationType(expr4);
 
         ASTAnnExpr expr5 = (ASTAnnExpr) ann.jjtGetChild(1).jjtGetChild(0);
-        precision = ((ASTScalarFlatExpr) expr5.jjtGetChild(0)).getFloat();
+        precision = annotationFloat(expr5.jjtGetChild(0));
       }
       case SEQ_SEARCH -> {
         SimpleNode body = (SimpleNode) ann.jjtGetChild(0);
@@ -303,7 +303,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         SimpleNode expr1 = (SimpleNode) ann.jjtGetChild(0);
         relaxAndReconstructVariables = getVarArray(expr1);
         ASTAnnExpr expr2 = (ASTAnnExpr) ann.jjtGetChild(1).jjtGetChild(0);
-        probability = ((ASTScalarFlatExpr) expr2.jjtGetChild(0)).getInt();
+        probability = annotationInt(expr2.jjtGetChild(0));
       }
       case null, default ->
           FzConsole.printlnWarning("% Warning: Ignored search annotation " + searchType);
@@ -432,29 +432,70 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     return null;
   }
 
+  // A number argument of an annotation: MiniZinc writes a float argument as 2.0, but other front
+  // ends and hand-written FlatZinc write 2, and the getter of the other type read such a literal as
+  // 0 (restart_geometric(2, 100) cut every run after its first failure). Either literal, or a
+  // parameter, is read as its value; an int argument must be integral.
+  private double annotationFloat(Node node) {
+    if (node instanceof ASTScalarFlatExpr e) {
+      switch (e.getType()) {
+        case 0 -> {
+          return e.getInt();
+        }
+        case 5 -> {
+          return e.getFloat();
+        }
+        case 2 -> {
+          Double f = dictionary.checkFloat(e.getIdent());
+          if (f != null) {
+            return f;
+          }
+          Integer i = dictionary.checkInt(e.getIdent());
+          if (i != null) {
+            return i;
+          }
+        }
+        default -> {
+          // not a number
+        }
+      }
+    }
+    throw new IllegalArgumentException(
+        "a number is expected in search annotation, found " + node + "; execution aborted");
+  }
+
+  private int annotationInt(Node node) {
+    double value = annotationFloat(node);
+    if (value != Math.rint(value) || Math.abs(value) > Integer.MAX_VALUE) {
+      throw new IllegalArgumentException(
+          "an integer is expected in search annotation, found " + value + "; execution aborted");
+    }
+    return (int) value;
+  }
+
   private void handleRestartConstant(ASTAnnotation ann) {
     ASTAnnExpr expr = (ASTAnnExpr) ann.jjtGetChild(0).jjtGetChild(0);
-    int scale = ((ASTScalarFlatExpr) expr.jjtGetChild(0)).getInt();
+    int scale = annotationInt(expr.jjtGetChild(0));
     restartCalculator = new ConstantCalculator(scale);
   }
 
   private void handleRestartLinear(ASTAnnotation ann) {
     ASTAnnExpr expr = (ASTAnnExpr) ann.jjtGetChild(0).jjtGetChild(0);
-    int scale = ((ASTScalarFlatExpr) expr.jjtGetChild(0)).getInt();
+    int scale = annotationInt(expr.jjtGetChild(0));
     restartCalculator = new LinearCalculator(scale);
   }
 
   private void handleRestartLuby(ASTAnnotation ann) {
     ASTAnnExpr expr = (ASTAnnExpr) ann.jjtGetChild(0).jjtGetChild(0);
-    int scale = ((ASTScalarFlatExpr) expr.jjtGetChild(0)).getInt();
+    int scale = annotationInt(expr.jjtGetChild(0));
     restartCalculator = new LubyCalculator(scale);
   }
 
   private void handleRestartGeometric(ASTAnnotation ann) {
     ASTAnnExpr expr1 = (ASTAnnExpr) ann.jjtGetChild(0).jjtGetChild(0);
-    double base = ((ASTScalarFlatExpr) expr1.jjtGetChild(0)).getFloat();
+    double base = annotationFloat(expr1.jjtGetChild(0));
     ASTAnnExpr expr2 = (ASTAnnExpr) ann.jjtGetChild(1).jjtGetChild(0);
-    int scale = ((ASTScalarFlatExpr) expr2.jjtGetChild(0)).getInt();
+    int scale = annotationInt(expr2.jjtGetChild(0));
     restartCalculator = new GeometricCalculator(base, scale);
   }
 
@@ -539,7 +580,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     }
     ASTAnnExpr cp = (ASTAnnExpr) expr4.jjtGetChild(0).jjtGetChild(0);
     if (cp.jjtGetNumChildren() == 1) {
-      creditValue = ((ASTScalarFlatExpr) cp.jjtGetChild(0)).getInt();
+      creditValue = annotationInt(cp.jjtGetChild(0));
     }
   }
 
@@ -560,7 +601,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     }
     ASTAnnExpr bv = (ASTAnnExpr) child;
     if (bv.jjtGetNumChildren() == 1) {
-      bbsValue = ((ASTScalarFlatExpr) bv.jjtGetChild(0)).getInt();
+      bbsValue = annotationInt(bv.jjtGetChild(0));
       return true;
     }
     return false;
@@ -588,7 +629,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     }
     ASTAnnExpr ae = (ASTAnnExpr) child;
     if (ae.jjtGetNumChildren() == 1) {
-      ldsValue = ((ASTScalarFlatExpr) ae.jjtGetChild(0)).getInt();
+      ldsValue = annotationInt(ae.jjtGetChild(0));
       return true;
     }
     return false;

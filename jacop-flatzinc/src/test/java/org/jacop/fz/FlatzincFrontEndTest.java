@@ -14073,4 +14073,56 @@ class FlatzincFrontEndTest {
             "x = 1;\ny = 2;\n----------\nx = 2;\ny = 1;\n----------\nx = 2;\ny = 2;\n----------"),
         out[0] + out[1]);
   }
+
+  @Test
+  void annotationNumbersOfTheOtherLiteralTypeKeepTheirValue() throws IOException {
+    // an int literal where the annotation takes a float (restart_geometric(2, 1)) or a float
+    // literal where it takes an int (lds(2.0)) was read as 0: every restart run was cut after one
+    // failure and the optimum was never proved, lds(2.0) searched without discrepancies
+    String model =
+        """
+        array [1..6] of var 1..6: x :: output_array([1..6]);
+        var -100..100: c :: output_var;
+        constraint int_ne(x[1], x[2]);
+        constraint int_ne(x[1], x[3]);
+        constraint int_ne(x[2], x[3]);
+        constraint int_ne(x[3], x[4]);
+        constraint int_ne(x[4], x[5]);
+        constraint int_ne(x[5], x[6]);
+        constraint int_ne(x[4], x[6]);
+        constraint int_ne(x[1], x[6]);
+        constraint int_lin_eq([-3,2,-1,4,-2,1,-1],[x[1],x[2],x[3],x[4],x[5],x[6],c],0);
+        solve :: int_search(x,input_order,indomain_min,complete) :: %s minimize c;
+        """;
+    for (String restart :
+        List.of(
+            "restart_geometric(2,1)",
+            "restart_geometric(2.0,1.0)",
+            "restart_luby(1.0)",
+            "restart_linear(2.0)")) {
+      List<String> lines = run(model.formatted(restart), "-t", "5000")[0].lines().toList();
+      assertTrue(lines.contains("c = -27;"), restart + ":\n" + lines);
+      assertTrue(lines.contains("=========="), restart + ":\n" + lines);
+    }
+
+    String lds =
+        """
+        array [1..3] of var 1..3: x :: output_array([1..3]);
+        solve :: int_search(x, input_order, indomain_min, lds(%s)) satisfy;
+        """;
+    assertEquals(run(lds.formatted("2"), "-a")[0], run(lds.formatted("2.0"), "-a")[0]);
+
+    String floats =
+        """
+        var 0.0..10.0: x :: output_var;
+        var 0.0..10.0: y :: output_var;
+        constraint float_lin_eq([1.0,1.0],[x,y],7.3);
+        solve :: float_search([x,y], %s, input_order, indomain_split, complete) satisfy;
+        """;
+    assertEquals(run(floats.formatted("1.0"))[0], run(floats.formatted("1"))[0]);
+
+    String[] rejected = run(lds.formatted("1.5"), "-a");
+    assertTrue(rejected[1].contains("an integer is expected in search annotation"), rejected[1]);
+    assertEquals(1, lastStatus);
+  }
 }
