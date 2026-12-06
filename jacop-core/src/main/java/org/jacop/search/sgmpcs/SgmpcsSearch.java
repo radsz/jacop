@@ -147,13 +147,19 @@ public class SgmpcsSearch {
   /**
    * Executes the SGMPCS search by finding elite solutions and then improving them.
    *
-   * @return true when the search completes.
+   * @return true when the search completes, false when the problem has no solution.
    */
   public boolean search() {
 
     l = strategy == LUBY ? getLuby(1) : 32;
 
     findEliteSolutions();
+
+    if (elite.length == 0) {
+      // the initial search found no solution
+      solution = null;
+      return false;
+    }
 
     int bestCostSolution = bestCostSolution();
     if (trace) {
@@ -205,8 +211,9 @@ public class SgmpcsSearch {
 
     Arrays.sort(solutionPool, solutionComparator.apply(costPosition));
 
-    elite = new int[e][];
-    for (int i = 0; i < e; i++) {
+    // a problem with fewer solutions than e has all of them in the pool
+    elite = new int[Math.min(e, solutionPool.length)][];
+    for (int i = 0; i < elite.length; i++) {
       elite[i] = new int[solutionPool[i].length];
       System.arraycopy(solutionPool[i], 0, elite[i], 0, elite[i].length);
     }
@@ -258,7 +265,7 @@ public class SgmpcsSearch {
 
   private void logEliteSolutions(int variableCount) {
     log.debug("%% Selected best {} solutions", e);
-    for (int i = 0; i < e; i++) {
+    for (int i = 0; i < elite.length; i++) {
       StringBuilder localSolution = new StringBuilder("%% Solution ").append(i + 1).append(": ");
       for (int j = 0; j < variableCount; j++) {
         localSolution.append(elite[i][j]).append(" ");
@@ -291,7 +298,7 @@ public class SgmpcsSearch {
       if (rand.nextFloat() < p) {
         tryImproveFromEmptySolution();
       } else {
-        tryImproveFromEliteSolution(rand.nextInt(e));
+        tryImproveFromEliteSolution(rand.nextInt(elite.length));
       }
     }
 

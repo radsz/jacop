@@ -33,7 +33,10 @@ package org.jacop.search.sgmpcs;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.jacop.constraints.LinearInt;
 import org.jacop.core.IntVar;
@@ -61,5 +64,39 @@ class SgmpcsSearchTest {
     assertNotNull(search.lastSolution());
     assertArrayEquals(new int[] {0, 0}, search.lastSolution());
     assertEquals(0, search.lastCost());
+  }
+
+  /**
+   * A problem with fewer solutions than elite solutions keeps all of them as elite, and one without
+   * solution is reported as such.
+   */
+  @Test
+  void fewerSolutionsThanEliteSize() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 3);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    IntVar cost = new IntVar(store, "cost", -20, 20);
+    store.impose(new LinearInt(new IntVar[] {x, y}, new int[] {1, 1}, "==", 3));
+    store.impose(new LinearInt(new IntVar[] {x, y}, new int[] {1, -1}, ">=", 2));
+    store.impose(new LinearInt(new IntVar[] {x, y, cost}, new int[] {1, 2, -1}, "==", 0));
+    // the only solution is (3,0) with cost 3
+    SgmpcsSearch search = new SgmpcsSearch(store, new IntVar[] {x, y}, cost);
+    search.setPrintInfo(false);
+    search.setTimeOut(5);
+    assertTrue(search.search());
+    assertArrayEquals(new int[] {3, 0}, search.lastSolution());
+    assertEquals(3, search.lastCost());
+
+    Store empty = new Store();
+    IntVar a = new IntVar(empty, "a", 0, 3);
+    IntVar b = new IntVar(empty, "b", 0, 3);
+    IntVar c = new IntVar(empty, "c", 0, 20);
+    empty.impose(new LinearInt(new IntVar[] {a, b, c}, new int[] {1, 1, -1}, "==", 0));
+    empty.impose(new LinearInt(new IntVar[] {a, b}, new int[] {1, 1}, ">=", 7));
+    SgmpcsSearch none = new SgmpcsSearch(empty, new IntVar[] {a, b}, c);
+    none.setPrintInfo(false);
+    none.setTimeOut(5);
+    assertFalse(none.search());
+    assertNull(none.lastSolution());
   }
 }
