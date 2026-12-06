@@ -17142,6 +17142,34 @@ class SingleConstraintTest extends TestHelper {
     assertThat(master.getSolutionListener().solutionsNo()).isEqualTo(1);
   }
 
+  // Of two alternative child searches, the first, cut by LDS, found y = 3 and the second y = 0,
+  // the optimum, but assigning the solution took the first child that matched, and every child
+  // that keeps only its last solution matches: the search assigned y = 3.
+  @Test
+  @SuppressWarnings("unchecked")
+  void assignSolutionTakesTheAlternativeChildSearchThatFoundTheLastSolution() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    IntVar cost = new IntVar(store, "cost", 0, 20);
+    store.impose(new LinearInt(new IntVar[] {x, y, cost}, new int[] {10, 1, -1}, "==", 0));
+    DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+    first.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMax<>()));
+    first.setExitChildListener(new Lds<>(0));
+    DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+    second.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    master.setChildSearch(new Search[] {first, second});
+    for (DepthFirstSearch<IntVar> search : List.of(master, first, second)) {
+      search.setPrintInfo(false);
+    }
+    assertThat(
+            master.labeling(
+                store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()), cost))
+        .isTrue();
+    assertThat(new int[] {x.value(), y.value(), cost.value()}).containsExactly(0, 0, 0);
+  }
+
   private static final class CountingListener
       implements ConsistencyListener,
           org.jacop.search.ExitChildListener<IntVar>,

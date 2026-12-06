@@ -143,6 +143,12 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   private boolean childSearchTimedOut;
 
   /**
+   * The index of the child search that found the last solution of this search, or -1: of
+   * alternative child searches, the one whose solution {@link #assignSolution(int)} assigns.
+   */
+  private int lastSolutionChild = -1;
+
+  /**
    * It specifies that the last labeling left out a right branch that an exit child listener such as
    * {@link Lds} or {@link CreditCalculator} refused, here or in a child search.
    */
@@ -741,6 +747,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
       if (childSearches[currentChildSearch].getSolutionListener().solutionsNo()
           > currentChildSolutionNo) {
         childFoundSolution = true;
+        lastSolutionChild = currentChildSearch;
       }
       if (childSearches[currentChildSearch] instanceof DepthFirstSearch<?> child
           && child.timeOutOccured) {
@@ -1526,6 +1533,20 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
           solutionListener.isRecordingSolutions() ? no : solutionListener.solutionsNo() - 1;
 
       currentChildSearch = 0;
+      // the last solution comes from the child that found it, which a child that keeps only its
+      // last solution cannot tell, and of which an earlier alternative child can have a worse one
+      // under the same solution of this search
+      if (lastSolutionChild >= 0
+          && lastSolutionChild < childSearches.length
+          && parentNo == solutionListener.solutionsNo() - 1) {
+        match =
+            childSearches[lastSolutionChild]
+                .getSolutionListener()
+                .findSolutionMatchingParent(parentNo);
+        if (match != -1) {
+          currentChildSearch = lastSolutionChild + 1;
+        }
+      }
       for (; currentChildSearch < childSearches.length && match == -1; currentChildSearch++) {
         match =
             childSearches[currentChildSearch]
