@@ -16792,6 +16792,11 @@ class SingleConstraintTest extends TestHelper {
           new org.jacop.search.sgmpcs.SgmpcsCalculator<>(1000);
       calculator.setChildrenListeners(new ConsistencyListener[] {counter});
       search.setConsistencyListener(calculator);
+    } else if ("FailConstraintsStatistics".equals(wrapper)) {
+      org.jacop.search.FailConstraintsStatistics statistics =
+          new org.jacop.search.FailConstraintsStatistics(store);
+      statistics.setChildrenListeners(counter);
+      search.setConsistencyListener(statistics);
     }
     assertThat(search.labeling(store, new SimpleSelect<>(x, null, new IndomainMax<>()))).isTrue();
     return new int[] {counter.consistency, counter.exits, counter.initialize};
@@ -17262,5 +17267,14 @@ class SingleConstraintTest extends TestHelper {
     assertThat(restart.labeling()).isTrue();
     assertThat(restart.getIntCost()).isZero();
     assertThat(store.level).isZero();
+  }
+
+  // FailConstraintsStatistics accepted child listeners and dropped them, so a listener chained
+  // below it saw no node: shaving below it failed with an IndexOutOfBoundsException and LDS or
+  // OneSolution below it did not cut the search. A counting child below it now sees the same calls
+  // as when it is the search's own listener.
+  @Test
+  void failConstraintsStatisticsCallsItsChildListeners() {
+    assertThat(listenerCalls("FailConstraintsStatistics")).containsExactly(listenerCalls(null));
   }
 }
