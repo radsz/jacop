@@ -465,8 +465,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     depth = store.level;
     cost = null;
 
+    int solutionsBefore = noSolutions;
     boolean result = executeSubSearchWithResult(true);
-    return labelingPostExecution(raisedLevel, result);
+    return labelingPostExecution(raisedLevel, result, solutionsBefore);
   }
 
   private void configureCostVariableForLabeling() {
@@ -487,13 +488,18 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     }
   }
 
-  private boolean labelingPostExecution(boolean raisedLevel, boolean result) {
+  private boolean labelingPostExecution(boolean raisedLevel, boolean result, int solutionsBefore) {
     getStatistics();
     notifyExitListener(solutionListener.solutionsNo());
     aggregateTimeoutFromSubSearches();
     logTimeoutIfOccurred();
-    if (noSolutions > 0) {
+    // only the solutions of this labeling: as a child search, the earlier ones belong to other
+    // nodes of the master search, and assigning the last of them can fail
+    if (noSolutions > solutionsBefore) {
       return labelingWithSolutionsFound(raisedLevel, result);
+    }
+    if (noSolutions > 0) {
+      ((SimpleSolutionListener<?>) solutionListener).setSolutionsNo(noSolutions);
     }
     return labelingWithNoSolutions(raisedLevel);
   }

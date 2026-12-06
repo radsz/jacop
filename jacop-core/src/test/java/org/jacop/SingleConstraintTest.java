@@ -17101,6 +17101,47 @@ class SingleConstraintTest extends TestHelper {
     assertThat(priority.exploredCompletely()).isFalse();
   }
 
+  // A priority search run as a child search assigned its last solution whenever it had found one
+  // in any earlier labeling: under x = 1, which leaves it no solution, it assigned its solution of
+  // x = 0, which has a y of 2, and the FailException escaped from the master's labeling.
+  @Test
+  @SuppressWarnings("unchecked")
+  void prioritySearchAsAChildAssignsOnlyASolutionOfTheCurrentNode() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar[] y = new IntVar[3];
+    for (int i = 0; i < y.length; i++) {
+      y[i] = new IntVar(store, "y" + i, 0, 2);
+      // x = 1 leaves the y in 0..1, too few values for three different ones
+      store.impose(new LinearInt(new IntVar[] {y[i], x}, new int[] {1, 1}, "<=", 2));
+    }
+    store.impose(new XneqY(y[0], y[1]));
+    store.impose(new XneqY(y[0], y[2]));
+    store.impose(new XneqY(y[1], y[2]));
+    DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[2];
+    searches[0] = new DepthFirstSearch<>();
+    searches[0].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {y[0]}, null, new IndomainMin<>()));
+    searches[1] = new DepthFirstSearch<>();
+    searches[1].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {y[1], y[2]}, null, new IndomainMin<>()));
+    for (DepthFirstSearch<IntVar> search : searches) {
+      search.setPrintInfo(false);
+    }
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {y[0], y[1]}, null, searches);
+    priority.setPrintInfo(false);
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    master.setPrintInfo(false);
+    master.getSolutionListener().searchAll(true);
+    master.addChildSearch(priority);
+    assertThat(
+            master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(x.value()).isZero();
+    assertThat(master.getSolutionListener().solutionsNo()).isEqualTo(1);
+  }
+
   private static final class CountingListener
       implements ConsistencyListener,
           org.jacop.search.ExitChildListener<IntVar>,
