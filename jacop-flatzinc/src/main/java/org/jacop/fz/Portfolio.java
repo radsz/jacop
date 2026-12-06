@@ -174,11 +174,11 @@ final class Portfolio {
 
   // floats are solved in one thread: their precision and derivatives are kept in static fields; a
   // float literal has a fraction or an exponent (1e0..2e0 is a float range too); comments may stand
-  // between var and the type
+  // between var and the type, and end at a line feed or a carriage return
   private static final Pattern FLOAT_VAR =
-      Pattern.compile("\\bvar(?:\\s|%[^\n]*+)++(float\\b|-?\\d+(\\.\\d|[eE]))");
+      Pattern.compile("\\bvar(?:\\s|%[^\n\r]*+)++(float\\b|-?\\d+(\\.\\d|[eE]))");
 
-  private static final Pattern COMMENT = Pattern.compile("%[^\n]*");
+  private static final Pattern COMMENT = Pattern.compile("%[^\n\r]*");
 
   private static final ThreadLocal<OutputStream> CAPTURE = new ThreadLocal<>();
 
@@ -369,7 +369,9 @@ final class Portfolio {
   }
 
   private static boolean inComment(String model, int at) {
-    int comment = model.indexOf('%', model.lastIndexOf('\n', at) + 1);
+    // a comment ends at a carriage return too, as in the parser
+    int lineStart = Math.max(model.lastIndexOf('\n', at), model.lastIndexOf('\r', at)) + 1;
+    int comment = model.indexOf('%', lineStart);
     return comment >= 0 && comment < at;
   }
 

@@ -14412,4 +14412,46 @@ class FlatzincFrontEndTest {
       assertTrue(outErr[0].contains("x = 3;\n----------\n=========="), outErr[0]);
     }
   }
+
+  /**
+   * A FlatZinc comment ends at a carriage return as well as at a line feed, but the portfolio found
+   * the end of a comment at a line feed only. In a file with carriage returns alone, a comment
+   * between var and float hid the float variables, and the threads, sharing the static float
+   * precision, printed k = 9 as optimal (k = 8 in one thread); and a comment before the solve item
+   * hid that the model is a satisfaction, of which -a printed one solution and no ==========.
+   */
+  @Test
+  void portfolioEndsACommentAtACarriageReturn() throws IOException {
+    String floats =
+        "var % c\n-10e-1..3e0: x0 :: output_var;\n"
+            + "var % c\n-10e-1..2e0: x1 :: output_var;\n"
+            + "var % c\n-10e-1..10e-1: x2 :: output_var;\n"
+            + "var % c\n-2e0..2e0: x3 :: output_var;\n"
+            + "var 0..30: k :: output_var;\n"
+            + "var % c\n0e0..300e-1: fk;\n"
+            + "var % c\nfloat: t;\n"
+            + "constraint int2float(k, fk);\n"
+            + "constraint float_lin_le([2.0,1.0],[x1,x0],2.88);\n"
+            + "constraint float_lin_le([1.0,0.5,0.5,3.0],[x1,x2,x3,x0],-0.14);\n"
+            + "constraint float_lin_le([0.5,2.0,3.0,3.0],[x2,x1,x3,x0],2.14);\n"
+            + "constraint float_lin_le([1.0,-6.0,-6.0,-6.0],[fk,x0,x3,x1],0.0);\n"
+            + "constraint float_times(x2,x0,t);\n"
+            + "constraint float_le(t,0.48);\n"
+            + "solve :: seq_search([int_search([k],input_order,indomain_max,complete),"
+            + " float_search([x2], 0.001, input_order, indomain_reverse_split, complete),"
+            + " float_search([x3], 0.1, input_order, indomain_split, complete),"
+            + " float_search([x1], 1.0e-7, input_order, indomain_split, complete),"
+            + " float_search([x0], 0.001, input_order, indomain_split, complete)]) maximize k;\n";
+    String out = run(floats.replace('\n', '\r'), "-p", "2", "--lcg", "off")[0];
+    assertTrue(out.contains("%% -p ignored: the model has float variables"), out);
+    assertTrue(out.contains("k = 8;"), out);
+    assertTrue(out.contains("=========="), out);
+
+    String satisfaction =
+        "% a comment\rvar 1..3: x :: output_var;\rvar 1..3: y :: output_var;\r"
+            + "constraint int_lt(x,y);\rsolve satisfy;\r";
+    out = run(satisfaction, "-a", "-p", "2", "--lcg", "off")[0];
+    assertEquals(3, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+  }
 }
