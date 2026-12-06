@@ -2115,6 +2115,9 @@ class FlatzincFrontEndTest {
   private int allSolutions(String model) throws IOException, ParseException {
     Path fzn = tmp.resolve("declared.fzn");
     Files.writeString(fzn, model, StandardCharsets.UTF_8);
+    // as Fz2jacop does at the start of a run: a float_search of an earlier test leaves its
+    // precision
+    FloatDomain.setPrecision(FloatDomain.DEFAULT_PRECISION);
     String out;
     try {
       out =
