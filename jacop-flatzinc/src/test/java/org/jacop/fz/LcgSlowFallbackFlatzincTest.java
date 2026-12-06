@@ -1718,4 +1718,33 @@ class LcgSlowFallbackFlatzincTest {
     }
     assertEquals(runs.get(0), runs.get(1));
   }
+
+  // the counts of the search of a model of the upTo5sec set under the virtual clock, in a JVM
+  // that compiles as usual and in one that compiles with C1 only, which is slower
+  private static List<String> virtualClockRuns(String model, String... flags)
+      throws IOException, InterruptedException {
+    List<String> runs = new ArrayList<>();
+    for (String jit : List.of("-XX:TieredStopAtLevel=4", "-XX:TieredStopAtLevel=1")) {
+      List<String> command = new ArrayList<>(List.of(Fz2jacop.class.getName()));
+      command.addAll(List.of(flags));
+      command.add(Path.of("../jacop-benchmarks/src/test/fz/upTo5sec", model).toString());
+      String out = runInJvm(List.of("-Djacop.virtualClock=true", "-Xss100m", jit), command);
+      assertTrue(out.contains("----------"), out);
+      runs.add(searchCounts(out).toString());
+    }
+    return runs;
+  }
+
+  /**
+   * Under the virtual clock a layered graph (regular, MDD) chose between its counters and support
+   * search on the time each took during a probe. Both prune the same, but with different calls of
+   * consistency, which the virtual clock counts: nonogram non_fast_9 made 547,155, 547,138 and
+   * 547,254 propagations in three runs. The probe now compares the edges and slots both visit.
+   */
+  @Test
+  void virtualClockLayeredGraphProbeCountsWork() throws IOException, InterruptedException {
+    List<String> runs =
+        virtualClockRuns("nonogram/non_fast_9.fzn", "-s", "--lcg", "off", "-t", "10000");
+    assertEquals(runs.get(0), runs.get(1));
+  }
 }

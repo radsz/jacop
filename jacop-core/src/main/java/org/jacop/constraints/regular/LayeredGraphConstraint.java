@@ -55,6 +55,7 @@ import org.jacop.lcg.EntryList;
 import org.jacop.lcg.Explainable;
 import org.jacop.lcg.PbEncodable;
 import org.jacop.lcg.PbModel;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * Generalized arc consistency for a layered graph: a directed acyclic graph with one layer of edges
@@ -398,6 +399,9 @@ public abstract class LayeredGraphConstraint extends Constraint
   private long probeCountersTime;
 
   private long probeSearchTime;
+
+  // the edges and slots both algorithms visit, the time of the probe under the virtual clock
+  private long probeWork;
 
   private int[] deadNodes = new int[64];
   private int deadNodesSize;
@@ -1779,6 +1783,7 @@ public abstract class LayeredGraphConstraint extends Constraint
     for (int i = 0; i < touchedLevelsSize; i++) {
       int level = touchedLevels[i];
       levelTouched[level] = false;
+      probeWork += levelSlotStart[level + 1] - levelSlotStart[level];
       for (int slot = levelSlotStart[level]; slot < levelSlotStart[level + 1]; slot++) {
         if (slotAlive(slot) && !hasSupport(slot)) {
           int rec = slotBase + slot;
@@ -1828,6 +1833,7 @@ public abstract class LayeredGraphConstraint extends Constraint
   /** It removes the alive edges of a removed value. */
   private void removeSlotEdges(int slot) {
     wastedVisits += (long) slotStart[slot + 1] - slotStart[slot];
+    probeWork += (long) slotStart[slot + 1] - slotStart[slot];
     for (int e = slotStart[slot]; e < slotStart[slot + 1]; e++) {
       int src = slotEdge[2 * e];
       int dst = slotEdge[2 * e + 1];
@@ -2067,6 +2073,7 @@ public abstract class LayeredGraphConstraint extends Constraint
       }
     }
     wastedVisits += visited - counted;
+    probeWork += visited + end - from;
     return counted;
   }
 
@@ -2115,6 +2122,7 @@ public abstract class LayeredGraphConstraint extends Constraint
     if (scanOut) {
       touchLevel(nodeLevel[node]);
       wastedVisits += (long) outStart[node + 1] - outStart[node];
+      probeWork += (long) outStart[node + 1] - outStart[node];
       for (int e = outStart[node]; e < outStart[node + 1]; e++) {
         int dst = outEdge[2 * e];
         if (slotAlive(outEdge[2 * e + 1]) && alive(dst)) {
@@ -2127,6 +2135,7 @@ public abstract class LayeredGraphConstraint extends Constraint
     if (scanIn) {
       touchLevel(nodeLevel[node] - 1);
       wastedVisits += (long) inStart[node + 1] - inStart[node];
+      probeWork += (long) inStart[node + 1] - inStart[node];
       for (int e = inStart[node]; e < inStart[node + 1]; e++) {
         int src = inEdge[2 * e];
         if (slotAlive(inEdge[2 * e + 1]) && alive(src)) {
@@ -2315,15 +2324,18 @@ public abstract class LayeredGraphConstraint extends Constraint
       consistencyCounters(store);
       return;
     }
-    long start = System.nanoTime();
+    // under the virtual clock the probe compares the edges and slots both algorithms visit, so that
+    // the same algorithm is chosen whatever the load of the machine: the algorithms make the same
+    // pruning, but not with the same calls of consistency, which the virtual clock counts
+    long start = clock();
     consistencyCounters(store);
-    long middle = System.nanoTime();
+    long middle = clock();
     // The domains are at the fixpoint of this constraint, so the search only finds supports. It
     // runs at every call of the probe, so its nodes without support accumulate as they would if
     // it propagated alone.
     searchSupports(store);
     probeCountersTime += middle - start;
-    probeSearchTime += System.nanoTime() - middle;
+    probeSearchTime += clock() - middle;
     int calls = probeCalls - PROBE_SKIP;
     if (calls == PROBE_CALLS
         || calls >= PROBE_CHECK
@@ -2336,6 +2348,11 @@ public abstract class LayeredGraphConstraint extends Constraint
         releaseSearchArrays();
       }
     }
+  }
+
+  // System.nanoTime(), or under the virtual clock the work of the algorithms
+  private long clock() {
+    return FreeSearch.VIRTUAL_CLOCK ? probeWork : System.nanoTime();
   }
 
   private void consistencyCounters(Store store) {
@@ -2358,6 +2375,7 @@ public abstract class LayeredGraphConstraint extends Constraint
       int level = levelQueue[q];
       levelQueued[level] = false;
       IntDomain dom = list[level].domain;
+      probeWork += levelSlotStart[level + 1] - levelSlotStart[level];
       for (int slot = levelSlotStart[level]; slot < levelSlotStart[level + 1]; slot++) {
         if (slotAlive(slot) && !dom.contains(slotValue[slot])) {
           if (layeredRemoval) {
@@ -2540,6 +2558,7 @@ public abstract class LayeredGraphConstraint extends Constraint
       noBits[node >>> 6] &= ~(1L << node);
     }
     int levels = list.length;
+    probeWork += levelSlotStart[levels];
     for (int level = 0; level < levels; level++) {
       IntDomain dom = list[level].domain;
       int count = 0;
@@ -2599,6 +2618,7 @@ public abstract class LayeredGraphConstraint extends Constraint
     boolean result = false;
     boolean last = level + 1 == list.length;
     for (int e = outStart[node]; e < outStart[node + 1]; e++) {
+      probeWork++;
       int slot = outEdge[2 * e + 1];
       if (inDomainStamp[slot] != searchStamp) {
         continue;
