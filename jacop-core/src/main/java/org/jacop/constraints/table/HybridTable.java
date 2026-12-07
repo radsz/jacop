@@ -46,6 +46,7 @@ import org.jacop.api.UsesQueueVariable;
 import org.jacop.api.VarMap;
 import org.jacop.api.Violation;
 import org.jacop.constraints.Constraint;
+import org.jacop.core.AffineView;
 import org.jacop.core.InitOnce;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
@@ -295,6 +296,9 @@ public class HybridTable extends Constraint
    * @param expandBetweenColumns true to replace, where it is cheap, a tuple with restrictions
    *     between columns by one tuple per value of the columns they refer to, so that only unary
    *     restrictions remain and the bit-sets handle it.
+   * @throws IllegalArgumentException if a variable occurs twice in list, or a variable that is not
+   *     fixed has the base of another one (a variable and an affine view of it, or two views of one
+   *     variable): the table does not see the changes of its own pruning.
    */
   public HybridTable(IntVar[] list, Restriction[][] tuples, boolean expandBetweenColumns) {
 
@@ -303,6 +307,7 @@ public class HybridTable extends Constraint
     }
     checkInputForNullness(new String[] {"list", "tuples"}, list, tuples);
     checkInputForDuplication("list", list);
+    checkInputForDuplicationSkipSingletons("list (a view stands for its base)", bases(list));
     this.arity = list.length;
     for (Restriction[] tuple : tuples) {
       if (tuple == null || tuple.length != arity) {
@@ -330,6 +335,12 @@ public class HybridTable extends Constraint
     setScope(list);
   }
 
+  private static Var[] bases(IntVar[] list) {
+    return Arrays.stream(list)
+        .map(v -> v instanceof AffineView view ? view.base() : v)
+        .toArray(Var[]::new);
+  }
+
   /** A copy over the counterparts of the variables; the restrictions are shared. */
   private HybridTable(HybridTable original, VarMap map) {
     this.arity = original.arity;
@@ -351,6 +362,8 @@ public class HybridTable extends Constraint
    *
    * @param list the variables in the scope of the constraint.
    * @param sameTuples a table with the arity of list whose tuples this table takes.
+   * @throws IllegalArgumentException if a variable occurs twice in list, or a variable that is not
+   *     fixed has the base of another one.
    */
   public HybridTable(IntVar[] list, HybridTable sameTuples) {
     if (list == null || sameTuples == null) {
@@ -358,6 +371,7 @@ public class HybridTable extends Constraint
     }
     checkInputForNullness("list", list);
     checkInputForDuplication("list", list);
+    checkInputForDuplicationSkipSingletons("list (a view stands for its base)", bases(list));
     if (list.length != sameTuples.arity) {
       throw new IllegalArgumentException("HybridTable: list must have the arity of sameTuples");
     }

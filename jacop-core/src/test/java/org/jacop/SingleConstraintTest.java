@@ -18251,4 +18251,25 @@ class SingleConstraintTest extends TestHelper {
     assertThatThrownBy(() -> new TableReified(new IntVar[] {x, u}, tuples, new IntVar(store, 0, 1)))
         .isInstanceOf(IllegalArgumentException.class);
   }
+
+  @Test
+  void hybridTableRejectsTwoVariablesOfOneViewFamily() {
+    // the pruning of one column changed another column of the same base, which the table does not
+    // see while it prunes: over [1 - u, u] it accepted u = 0, x = 1, which no tuple allows
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", -1, 2);
+    IntVar x = new AffineView(store, "x", u, -1, 1);
+    Restriction[][] tuples = {
+      {Restriction.le(0), Restriction.eq(-1)},
+      {Restriction.eq(1), Restriction.eq(-1)},
+      {Restriction.eq(-1), Restriction.eq(0)}
+    };
+    assertThatThrownBy(() -> new HybridTable(new IntVar[] {x, u}, tuples))
+        .isInstanceOf(IllegalArgumentException.class);
+    HybridTable other =
+        new HybridTable(new IntVar[] {new IntVar(store, 0, 1), new IntVar(store, 0, 1)}, tuples);
+    IntVar y = new AffineView(store, "y", u, 2, 0);
+    assertThatThrownBy(() -> new HybridTable(new IntVar[] {x, y}, other))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
 }
