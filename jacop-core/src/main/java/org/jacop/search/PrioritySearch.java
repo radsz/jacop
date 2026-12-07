@@ -58,6 +58,13 @@ import org.jacop.search.restart.Calculator;
  * Schutt, Peter J. Stuckey,and Kenneth D. Young, in ModRef'2017: The Sixtenth International
  * Workshop on Constraint Modelling and Reformulation at CP 2017.
  *
+ * <p>A priority search runs its sub-searches and takes their time-outs, solutions and statistics.
+ * It does not use the limits and listeners of a depth first search that it inherits other than its
+ * initialize, exit and solution listeners and its solution limit: node, decision, wrong decision
+ * and backtrack limits, its own time-out, and the consistency, decision, time-out, exit child and
+ * last subtree listeners are ignored, and so is the select given to {@link #labeling(Store,
+ * SelectChoicePoint)}. Set limits and listeners on the sub-searches instead.
+ *
  * @param <T> type of variable being used in the Search.
  * @author Krzysztof Kuchcinski
  * @version 5.0
@@ -392,7 +399,13 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     return false;
   }
 
-  /** {@inheritDoc} */
+  /**
+   * Starts the labeling process using this search's sub-searches; the select is kept but not used.
+   *
+   * @param store the constraint store.
+   * @param select not used: the sub-searches have their own.
+   * @return {@code true} if at least one solution was found, {@code false} otherwise.
+   */
   public boolean labeling(Store store, SelectChoicePoint<T> select) {
 
     heuristic = select;
