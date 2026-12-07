@@ -62,12 +62,18 @@ public class GeometricCalculator extends Calculator {
   public void newLimit() {
     // scale * base^n rounded down, as in Gecode; the cast saturates at Long.MAX_VALUE
     long next = (long) (scale * Math.pow(base, ++n));
-    startRun(grows() ? next : failLimit);
+    // a limit the restart search raised after a repeated run is kept until the sequence passes it
+    startRun(base > 1 && scale > 0 ? Math.max(next, failLimit) : failLimit);
   }
 
+  /**
+   * Whether the next limit is above the current one. With a base just above 1 the rounded limit
+   * stays the same for many runs (about ln 2 / ln base runs per doubling), and a search that takes
+   * the same decisions in each run would repeat the same cut run until then.
+   */
   @Override
   public boolean grows() {
-    return base > 1 && scale > 0;
+    return base > 1 && scale > 0 && (long) (scale * Math.pow(base, n + 1)) > failLimit;
   }
 
   @Override

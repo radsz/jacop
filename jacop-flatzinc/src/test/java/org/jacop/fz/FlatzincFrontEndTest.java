@@ -14473,4 +14473,35 @@ class FlatzincFrontEndTest {
     assertEquals(3, out.split("----------", -1).length - 1, out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void restartGeometricWithBaseJustAboveOneEnds() {
+    // the limit of restart_geometric(1.000001, 1) rounds to 1 for about 700000 runs; the calculator
+    // counted as growing, so the restart search did not grow the limit of a repeated run and a
+    // fixed
+    // search repeated the same cut run until the time-out
+    StringBuilder fzn = new StringBuilder();
+    for (int i = 0; i < 7; i++) {
+      fzn.append("var 1..6: x").append(i).append(" :: output_var;\n");
+    }
+    fzn.append("array [1..7] of var int: x = [x0,x1,x2,x3,x4,x5,x6];\n");
+    for (int i = 0; i < 7; i++) {
+      for (int j = i + 1; j < 7; j++) {
+        fzn.append("constraint int_ne(x").append(i).append(",x").append(j).append(");\n");
+      }
+    }
+    fzn.append(
+        "solve :: int_search(x,input_order,indomain_min,complete)"
+            + " :: restart_geometric(1.000001,1) satisfy;\n");
+    System.setProperty("org.jacop.fz.alldifferent", "false");
+    try {
+      String out =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(30),
+              () -> run(fzn.toString(), "--lcg", "off", "--symmetry", "off", "-t", "5000"))[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+    } finally {
+      System.clearProperty("org.jacop.fz.alldifferent");
+    }
+  }
 }
