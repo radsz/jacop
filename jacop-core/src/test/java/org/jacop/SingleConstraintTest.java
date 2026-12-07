@@ -18199,4 +18199,33 @@ class SingleConstraintTest extends TestHelper {
               new AffineView(store, "g", f, 1, 0), new AffineView(store, "h", f, 2, 0)
             }));
   }
+
+  @Test
+  void costRegularsRejectTwoVariablesOfOneViewFamily() {
+    // the pruning of one variable changed another of the same base, which the constraint does not
+    // see while it prunes: with cost = 2 - x1 the word 1 1 of cost 0 was accepted with cost 1
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+    int[][] transition = {{0, 1, 0}, {0, 0, 0}};
+    int[][] costs = {{2, 0, 2}, {1, 0, 0}};
+    IntVar cost = new AffineView(store, "cost", x[1], -1, 2);
+    assertThatThrownBy(() -> new CostRegular(x, transition, 0, 0, new int[] {0}, costs, cost))
+        .isInstanceOf(IllegalArgumentException.class);
+    IntVar[] y = {x[0], new AffineView(store, "y1", x[0], -1, 1)};
+    IntVar free = new IntVar(store, "free", 0, 10);
+    assertThatThrownBy(() -> new CostRegular(y, transition, 0, 0, new int[] {0}, costs, free))
+        .isInstanceOf(IllegalArgumentException.class);
+    int[][][] resources = {costs, costs};
+    assertThatThrownBy(
+            () ->
+                new MultiCostRegular(
+                    x, transition, 0, 0, new int[] {0}, resources, new IntVar[] {free, cost}))
+        .isInstanceOf(IllegalArgumentException.class);
+    IntVar other = new IntVar(store, "other", 0, 10);
+    assertThatThrownBy(
+            () ->
+                new MultiCostRegular(
+                    y, transition, 0, 0, new int[] {0}, resources, new IntVar[] {free, other}))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
 }

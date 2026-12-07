@@ -45,6 +45,7 @@ import org.jacop.constraints.In;
 import org.jacop.constraints.SumInt;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.table.Table;
+import org.jacop.core.AffineView;
 import org.jacop.core.InitOnce;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
@@ -163,7 +164,8 @@ public class CostRegular extends Constraint
   /**
    * It constructs a cost regular constraint whose transition costs do not depend on the position.
    *
-   * @param list the variables whose values form the word, without duplicates.
+   * @param list the variables whose values form the word, without duplicates, nor a variable and an
+   *     affine view of it or two views of one variable.
    * @param transition the successor of state q on value firstValue + j is transition[q][j], -1 if
    *     there is no transition; states are numbered from 0.
    * @param firstValue the value of the first column of transition and costs.
@@ -171,6 +173,8 @@ public class CostRegular extends Constraint
    * @param finalStates the accepting states.
    * @param costs the cost of the transition from state q on value firstValue + j is costs[q][j].
    * @param cost the variable equal to the sum of the costs of the transitions taken.
+   * @throws IllegalArgumentException if a variable that is not fixed occurs twice in list and cost,
+   *     itself or as the base of a view.
    */
   public CostRegular(
       IntVar[] list,
@@ -186,7 +190,8 @@ public class CostRegular extends Constraint
   /**
    * It constructs a cost regular constraint whose transition costs depend on the position.
    *
-   * @param list the variables whose values form the word, without duplicates.
+   * @param list the variables whose values form the word, without duplicates, nor a variable and an
+   *     affine view of it or two views of one variable.
    * @param transition the successor of state q on value firstValue + j is transition[q][j], -1 if
    *     there is no transition; states are numbered from 0.
    * @param firstValue the value of the first column of transition and costs.
@@ -195,6 +200,8 @@ public class CostRegular extends Constraint
    * @param costs the cost of the transition from state q on value firstValue + j taken by the i-th
    *     variable is costs[i][q][j].
    * @param cost the variable equal to the sum of the costs of the transitions taken.
+   * @throws IllegalArgumentException if a variable that is not fixed occurs twice in list and cost,
+   *     itself or as the base of a view.
    */
   public CostRegular(
       IntVar[] list,
@@ -215,6 +222,7 @@ public class CostRegular extends Constraint
             "CostRegular: cost must not be one of the variables in list");
       }
     }
+    checkViewFamilies(list, cost);
 
     CostAutomatonGraph.check(
         "CostRegular", list.length, transition, firstValue, initialState, finalStates, costs);
@@ -237,8 +245,10 @@ public class CostRegular extends Constraint
    * #buildGraph()} through {@link #installGraph(int[], int[], int[])}, instead of an automaton.
    *
    * @param list the variables, the i-th of them labels the edges of the i-th layer, without
-   *     duplicates.
+   *     duplicates, nor a variable and an affine view of it or two views of one variable.
    * @param cost the variable equal to the sum of the costs of the edges of the path.
+   * @throws IllegalArgumentException if a variable that is not fixed occurs twice in list and cost,
+   *     itself or as the base of a view.
    */
   protected CostRegular(IntVar[] list, IntVar cost) {
     checkInputForNullness(new String[] {"list", "cost"}, new Object[][] {list, {cost}});
@@ -249,6 +259,7 @@ public class CostRegular extends Constraint
             getClass().getSimpleName() + ": cost must not be one of the variables in list");
       }
     }
+    checkViewFamilies(list, cost);
     this.queueIndex = 1;
     this.numberId = idNumber.incrementAndGet();
     this.list = Arrays.copyOf(list, list.length);
@@ -260,6 +271,29 @@ public class CostRegular extends Constraint
     this.costs = null;
 
     setScope(Stream.concat(Arrays.stream(list), Stream.of(cost)));
+  }
+
+  /**
+   * Rejects a variable of list that is not fixed and has the base of another variable of list or of
+   * a cost: an affine view and its base, or two views of one base, change together, and the changes
+   * of the constraint's own pruning are not seen.
+   */
+  void checkViewFamilies(IntVar[] list, IntVar... costs) {
+    checkInputForDuplicationSkipSingletons(
+        "list (a view stands for its base)",
+        Arrays.stream(list).map(CostRegular::base).toArray(Var[]::new));
+    for (IntVar c : costs) {
+      for (IntVar x : list) {
+        if (!x.singleton() && base(x) == base(c)) {
+          throw new IllegalArgumentException(
+              getClass().getSimpleName() + ": a cost must not have the base of a variable in list");
+        }
+      }
+    }
+  }
+
+  static Var base(IntVar v) {
+    return v instanceof AffineView view ? view.base() : v;
   }
 
   private static int[][][] repeat(int[][] costs, IntVar[] list) {
