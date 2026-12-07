@@ -93,6 +93,8 @@ public class Shaving<T extends IntVar> implements ExitChildListener<T>, Consiste
 
   final boolean leftChildShaving = true;
   final List<Map<IntVar, LinkedHashSet<Integer>>> shavable = new ArrayList<>();
+  // the store level of the node of each entry of shavable, in increasing order
+  private final List<Integer> shavableLevels = new ArrayList<>();
   final Map<IntVar, LinkedHashSet<Integer>> notShavable = Var.createEmptyPositioning();
 
   /**
@@ -251,6 +253,15 @@ public class Shaving<T extends IntVar> implements ExitChildListener<T>, Consiste
 
   private boolean shave(boolean consistent) {
 
+    // the entries of the nodes above this one are those at lower levels: a node a labeling cut
+    // before its consistency is left in leftChild and rightChild without having entered, and the
+    // root of a labeling never leaves, so a count of the nodes entered and left drifts from
+    // labeling to labeling and went below 0
+    depth = shavableLevels.size();
+    while (depth > 0 && shavableLevels.get(depth - 1) >= store.level) {
+      depth--;
+    }
+
     if (!consistent) {
       recentlyFailedConstraint = store.recentlyFailedConstraint;
       depth++;
@@ -265,10 +276,12 @@ public class Shaving<T extends IntVar> implements ExitChildListener<T>, Consiste
 
     while (!shavable.isEmpty() && shavable.size() != depth) {
       shavable.removeLast();
+      shavableLevels.removeLast();
     }
 
     depth++;
     shavable.add(shavableCurrent);
+    shavableLevels.add(store.level);
 
     if ((!leftChildShaving || leftChild) && !processShavingConstraints(shavableCurrent)) {
       return false;

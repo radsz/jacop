@@ -17696,4 +17696,44 @@ class SingleConstraintTest extends TestHelper {
     assertThat(restarts.complete()).isTrue();
     assertThat(restarts.restarts()).isPositive();
   }
+
+  // Shaving counted the nodes it entered and left: a node a labeling cut before its consistency
+  // was left without having been entered, so after a labeling cut by a node limit the next one
+  // with the same listener read the shavable values at a negative depth.
+  @Test
+  void shavingSurvivesALabelingCutByANodeLimit() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[6];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 6);
+    }
+    Shaving<IntVar> shaving = new Shaving<>();
+    shaving.setStore(store);
+    for (Constraint c :
+        List.<Constraint>of(
+            new Alldistinct(x), new XplusYeqZ(x[1], x[2], x[3]), new XneqY(x[0], x[5]))) {
+      store.impose(c);
+      shaving.addShavingConstraint(c);
+    }
+    int[] solutions = new int[2];
+    for (int listener = 0; listener < 2; listener++) {
+      for (int round = 0; round < 3; round++) {
+        DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+        search.setPrintInfo(false);
+        search.setAssignSolution(false);
+        if (listener == 1) {
+          search.setConsistencyListener(shaving);
+          search.setExitChildListener(shaving);
+        }
+        search.getSolutionListener().searchAll(true);
+        search.getSolutionListener().recordSolutions(false);
+        if (round < 2) {
+          search.setNodesOut(3);
+        }
+        search.labeling(store, new SimpleSelect<>(x, null, new IndomainMin<>()));
+        solutions[listener] = search.getSolutionListener().solutionsNo();
+      }
+    }
+    assertThat(solutions[1]).isEqualTo(solutions[0]).isPositive();
+  }
 }
