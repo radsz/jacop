@@ -17775,4 +17775,65 @@ class SingleConstraintTest extends TestHelper {
     assertThat(priority.timeOutOccured).isTrue();
     assertThat(second.getNodes()).isZero();
   }
+
+  // getSolution() after an optimization or a search for all solutions read solutions[n-1] of a
+  // listener that keeps only its last solution (ArrayIndexOutOfBoundsException), and
+  // assignSolution(int) of a priority search without a solution assigned a row of null domains
+  // (NullPointerException); a number beyond the solutions read past the records.
+  @Test
+  void solutionAccessorsAnswerWithoutTheAskedSolution() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 5);
+    IntVar cost = new IntVar(store, "cost", -5, 0);
+    store.impose(new XplusYeqC(x, cost, 0));
+    DepthFirstSearch<IntVar> label = new DepthFirstSearch<>();
+    label.setPrintInfo(false);
+    assertThat(
+            label.labeling(
+                store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()), cost))
+        .isTrue();
+    assertThat(label.getSolutionListener().solutionsNo()).isEqualTo(6);
+    assertThat(((IntDomain) label.getSolution()[0]).value()).isEqualTo(5);
+    assertThat(label.getSolution(1)).isNull();
+    assertThat(label.getSolution(7)).isNull();
+
+    for (boolean record : new boolean[] {false, true}) {
+      for (boolean consistent : new boolean[] {false, true}) {
+        Store s = new Store();
+        IntVar a = new IntVar(s, "a", 0, 2);
+        IntVar b = new IntVar(s, "b", 0, 2);
+        if (!consistent) {
+          s.impose(new XneqY(a, a));
+        }
+        DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+        first.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {a}, null, new IndomainMin<>()));
+        first.setPrintInfo(false);
+        DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+        second.setSelectChoicePoint(
+            new SimpleSelect<>(new IntVar[] {b}, null, new IndomainMin<>()));
+        second.setPrintInfo(false);
+        @SuppressWarnings("unchecked")
+        DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[] {first, second};
+        PrioritySearch<IntVar> priority = new PrioritySearch<>(new IntVar[] {a, b}, null, searches);
+        priority.setPrintInfo(false);
+        priority.getSolutionListener().recordSolutions(record);
+        assertThat(priority.labeling(s)).isEqualTo(consistent);
+        int n = priority.getSolutionListener().solutionsNo();
+        assertThat(n).isEqualTo(consistent ? 1 : 0);
+        s.setLevel(s.level + 1);
+        if (record || !consistent) {
+          // a search that keeps only its last solution assigns that one for any number
+          assertThat(priority.assignSolution(n)).isFalse();
+        }
+        assertThat(priority.getSolution(n + 1)).isNull();
+        if (!consistent) {
+          assertThat(priority.assignSolution(0)).isFalse();
+          assertThat(priority.getSolutionListener().assignSolution(s, 0)).isFalse();
+          assertThat(priority.getSolution()).isNull();
+        }
+        s.removeLevel(s.level);
+        s.setLevel(s.level - 1);
+      }
+    }
+  }
 }
