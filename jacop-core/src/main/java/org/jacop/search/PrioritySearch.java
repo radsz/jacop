@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.DoubleUnaryOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.jacop.constraints.XltC;
 import org.jacop.core.IntVar;
@@ -629,6 +630,32 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         + "Max Depth : "
         + maxDepthExcludePaths
         + "\n";
+  }
+
+  /**
+   * Sets the bound a float cost must meet after each solution on the searches that find the
+   * solutions: the sub-searches, which hand it to the searches of their chains, and the child
+   * searches. The priority search itself never bounds the cost, so a bound kept here only was
+   * ignored, and a float objective under a priority search moved by one float per solution.
+   *
+   * @param bound the bound from the best cost, or null for the next float below it
+   */
+  @Override
+  public void setFloatCostBound(DoubleUnaryOperator bound) {
+    super.setFloatCostBound(bound);
+    if (search == null) {
+      return;
+    }
+    for (int i = 0; i < n; i++) {
+      search.get(2 * i).setFloatCostBound(bound);
+    }
+    if (childSearches != null) {
+      for (Search<? extends Var> child : childSearches) {
+        if (child instanceof DepthFirstSearch<?> childSearch) {
+          childSearch.setFloatCostBound(bound);
+        }
+      }
+    }
   }
 
   /**

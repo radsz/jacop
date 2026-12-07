@@ -14504,4 +14504,37 @@ class FlatzincFrontEndTest {
       System.clearProperty("org.jacop.fz.alldifferent");
     }
   }
+
+  @Test
+  void prioritySearchUnderAFloatObjectiveBisectsTheCost() {
+    // the bound of the float bisection was set on the priority search, which never bounds the cost
+    // itself: each solution improved on the last by one float, 127,000 solutions in 7 s ended at
+    // obj = 8.6 against the optimum -17.5 that the same searches in a seq_search prove in 0.6 s
+    String model =
+        """
+        var -3.0..2.0: x0 :: output_var;
+        var 1.0..3.0: x1 :: output_var;
+        var -4.0..2.0: x2 :: output_var;
+        var 1..2: p1;
+        var 1..2: p2;
+        var -1000.0..1000.0: obj :: output_var;
+        var -100.0..100.0: t;
+        constraint float_lin_le([1.5,-2.0],[x0,x1],-0.56);
+        constraint float_times(x2,x0,t);
+        constraint float_lin_eq([2.0,0.5,2.0,-3.0,-1.0],[t,x0,x1,x2,obj],0.0);
+        solve :: priority_search([p1,p2],[seq_search([\
+        float_search([x0],0.0001,input_order,indomain_split,complete),\
+        float_search([x2],0.0001,input_order,indomain_split,complete)]),\
+        float_search([x1],0.0001,input_order,indomain_split,complete)],input_order,complete)\
+         minimize obj;
+        """;
+    String out =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(30), () -> run(model, "--lcg", "off", "-t", "5000"))[0];
+    assertTrue(out.contains("----------\n=========="), out);
+    String[] objs = out.split("obj = ");
+    double obj =
+        Double.parseDouble(objs[objs.length - 1].substring(0, objs[objs.length - 1].indexOf(';')));
+    assertEquals(-17.5, obj, 0.001, out);
+  }
 }
