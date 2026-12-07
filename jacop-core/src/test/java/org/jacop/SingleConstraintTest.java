@@ -282,6 +282,7 @@ import org.jacop.search.restart.ConstantCalculator;
 import org.jacop.search.restart.RestartHook;
 import org.jacop.search.restart.RestartSearch;
 import org.jacop.util.DominatorTree;
+import org.jacop.util.Mdd;
 import org.jacop.util.QueueForward;
 import org.jacop.util.fsm.Fsm;
 import org.jacop.util.fsm.FsmState;
@@ -18042,6 +18043,19 @@ class SingleConstraintTest extends TestHelper {
     Store store = new Store();
     IntVar[] x = {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
     store.impose(new ExtensionalSupportMdd(fsm.transformDirectlyIntoMdd(x)));
+    assertThat(countAllSolutions(store, x)).isEqualTo(3);
+  }
+
+  @Test
+  void mddReducedAgainKeepsItsTuples() {
+    // the reduction walked the diagram as a tree, so a node shared by two parents, as in a
+    // reduced diagram or one built by Fsm.transformDirectlyIntoMdd, was found equal to itself
+    // on its second visit and removed
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", 0, 2), new IntVar(store, "x1", 0, 2)};
+    Mdd mdd = new Mdd(x, new int[][] {{0, 1}, {1, 1}, {2, 0}});
+    mdd.reduce();
+    store.impose(new ExtensionalSupportMdd(mdd));
     assertThat(countAllSolutions(store, x)).isEqualTo(3);
   }
 }
