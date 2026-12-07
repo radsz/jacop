@@ -964,7 +964,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         // a child that links to an enclosing priority search reports the solutions there, not
         // in its own listener, but its cost is still the bound for the searches of this one
         constraineCostFromChild(child);
-        if (result) {
+        // the next child is an alternative for the subtree below this node, which a depth first
+        // search does not try after a time-out either
+        if (result || child.timeOutOccured) {
           break;
         }
         if (child.getSolutionListener().solutionsNo() > currentChildSolutionNo) {
@@ -1004,7 +1006,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         // a child cut short by its time-out stops the search that runs this one, as a child of a
         // depth first search does, so the priority search does not report a complete search
         timeOutOccured |= child.timeOutOccured;
-        if (result) {
+        // the next child is an alternative for the subtree below this node, which a depth first
+        // search does not try after a time-out either
+        if (result || child.timeOutOccured) {
           break;
         }
         if (child.getSolutionListener().solutionsNo() > currentChildSolutionNo) {

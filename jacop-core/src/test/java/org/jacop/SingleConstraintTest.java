@@ -17736,4 +17736,43 @@ class SingleConstraintTest extends TestHelper {
     }
     assertThat(solutions[1]).isEqualTo(solutions[0]).isPositive();
   }
+
+  // The linking search of a priority search went on to the next alternative child search after
+  // one timed out, which a depth first search does not: the second child found a solution, the
+  // time-out of the first was lost and assigning the solution failed with "Smaller number of
+  // solutions were found" (with assertions on).
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchTriesNoChildSearchAfterOneTimedOut() {
+    Store store = new Store();
+    IntVar v = new IntVar(store, "v", 0, 1);
+    IntVar[] y = new IntVar[8];
+    for (int i = 0; i < y.length; i++) {
+      y[i] = new IntVar(store, "y" + i, 1, 7);
+    }
+    for (int i = 0; i < y.length; i++) {
+      for (int j = i + 1; j < y.length; j++) {
+        store.impose(new XneqY(y[i], y[j]));
+      }
+    }
+    IntVar z = new IntVar(store, "z", 0, 3);
+    DepthFirstSearch<IntVar> sub = new DepthFirstSearch<>();
+    sub.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {v}, null, new IndomainMin<>()));
+    sub.setPrintInfo(false);
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {v}, null, new DepthFirstSearch[] {sub});
+    priority.setPrintInfo(false);
+    DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+    first.setSelectChoicePoint(new SimpleSelect<>(y, null, new IndomainMin<>()));
+    first.setPrintInfo(false);
+    first.setNodesOut(50);
+    DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+    second.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {z}, null, new IndomainMin<>()));
+    second.setPrintInfo(false);
+    priority.addChildSearch(first);
+    priority.addChildSearch(second);
+    assertThat(priority.labeling(store)).isFalse();
+    assertThat(priority.timeOutOccured).isTrue();
+    assertThat(second.getNodes()).isZero();
+  }
 }
