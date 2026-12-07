@@ -774,7 +774,9 @@ public abstract class IntDomain extends Domain {
       return false;
     }
     int bMax = b.max();
-    for (int y = b.nextValue(a.min() - 1); y <= a.max(); y = b.nextValue(y)) {
+    // a.min() - 1 would wrap when a starts at Integer.MIN_VALUE
+    int first = b.contains(a.min()) ? a.min() : b.nextValue(a.min());
+    for (int y = first; y <= a.max(); y = b.nextValue(y)) {
       if (!b.contains(y)) {
         return false;
       }

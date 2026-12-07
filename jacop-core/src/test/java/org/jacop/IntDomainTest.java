@@ -1286,4 +1286,18 @@ class IntDomainTest {
     assertThat(result.min()).isEqualTo(117_884);
     assertThat(result.max()).isEqualTo(Integer.MAX_VALUE);
   }
+
+  @Test
+  void intervalDomainFromMinValueIntersectsALazyBitSet() {
+    // the walk over the runs of the bit set started at nextValue(min - 1), which wrapped to
+    // Integer.MAX_VALUE for a domain starting at Integer.MIN_VALUE and found no common value
+    IntervalDomain fromMin = new IntervalDomain(Integer.MIN_VALUE, 5);
+    fromMin.unionAdapt(9, 9);
+    LazyBitSetDomain bits = new LazyBitSetDomain(0, 100);
+    assertThat(fromMin.isIntersecting(bits)).isTrue();
+    assertThat(new IntervalDomain(Integer.MIN_VALUE, -1).isIntersecting(bits)).isFalse();
+    SmallDenseDomain dense = new SmallDenseDomain(0, 30);
+    dense.subtractAdapt(3, 20);
+    assertThat(fromMin.isIntersecting(dense)).isTrue();
+  }
 }
