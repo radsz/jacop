@@ -17659,4 +17659,41 @@ class SingleConstraintTest extends TestHelper {
     assertThat(priority.getBacktracks())
         .isEqualTo(chain[0].getBacktracks() + chain[1].getBacktracks() + chain[2].getBacktracks());
   }
+
+  // A restart search over a priority search put its fail limit on the first search of each chain
+  // (seq_search) only: the failures of the later searches were not counted and no run was cut,
+  // so the restart annotation did nothing.
+  @SuppressWarnings("unchecked")
+  @Test
+  void restartLimitsCountTheLaterSearchesOfAChainInAPrioritySearch() {
+    Store store = new Store();
+    IntVar p = new IntVar(store, "p", 1, 2);
+    IntVar[] x = new IntVar[7];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 1, 6);
+    }
+    for (int i = 0; i < x.length; i++) {
+      for (int j = i + 1; j < x.length; j++) {
+        store.impose(new XneqY(x[i], x[j]));
+      }
+    }
+    DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+    SelectChoicePoint<IntVar> select =
+        new SimpleSelect<>(new IntVar[] {p}, null, new IndomainMin<>());
+    first.setSelectChoicePoint(select);
+    first.setPrintInfo(false);
+    DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+    second.setSelectChoicePoint(new SimpleSelect<>(x, null, new IndomainMin<>()));
+    second.setPrintInfo(false);
+    first.addChildSearch(second);
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {p}, null, new DepthFirstSearch[] {first});
+    priority.setPrintInfo(false);
+    ConstantCalculator calculator = new ConstantCalculator(5);
+    RestartSearch<IntVar> restarts = new RestartSearch<>(store, priority, select, calculator);
+    restarts.setTimeOutMilliseconds(10000);
+    assertThat(restarts.labeling()).isFalse();
+    assertThat(restarts.complete()).isTrue();
+    assertThat(restarts.restarts()).isPositive();
+  }
 }

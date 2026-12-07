@@ -33,9 +33,12 @@ package org.jacop.search;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.jacop.constraints.XltC;
 import org.jacop.core.IntVar;
@@ -700,6 +703,12 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
    * @param calc the restart calculator to add.
    */
   public void addRestartCalculator(DepthFirstSearch<T> s, Calculator calc) {
+    addRestartCalculator(s, calc, Collections.newSetFromMap(new IdentityHashMap<>()));
+  }
+
+  @SuppressWarnings("unchecked")
+  private void addRestartCalculator(
+      DepthFirstSearch<T> s, Calculator calc, Set<DepthFirstSearch<?>> seen) {
 
     List<DepthFirstSearch<T>> searchList;
     if (s instanceof PrioritySearch<T> prioritySearch) {
@@ -709,12 +718,24 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     }
 
     for (DepthFirstSearch<T> dfs : searchList) {
+      if (!seen.add(dfs)) {
+        continue;
+      }
       if (dfs instanceof PrioritySearch<T> prioritySearch) {
         for (int i = 0; i < prioritySearch.search.size() / 2; i++) {
-          addRestartCalculator(prioritySearch.search.get(2 * i), calc);
+          addRestartCalculator(prioritySearch.search.get(2 * i), calc, seen);
         }
       } else {
         dfs.setConsistencyListener(calc.on(dfs.getConsistencyListener()));
+        // the later searches of a chain (seq_search) fail as well, and the linking search at its
+        // end is reached here once
+        if (dfs.childSearches != null) {
+          for (Search<? extends Var> child : dfs.childSearches) {
+            if (child instanceof DepthFirstSearch<?> childSearch) {
+              addRestartCalculator((DepthFirstSearch<T>) childSearch, calc, seen);
+            }
+          }
+        }
       }
     }
   }
