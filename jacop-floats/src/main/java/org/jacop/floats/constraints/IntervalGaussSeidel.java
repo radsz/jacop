@@ -52,7 +52,7 @@ public class IntervalGaussSeidel {
   final int maxIterations = 100;
 
   FloatInterval[][] A;
-  double[] b;
+  FloatInterval[] b;
 
   /**
    * Constructs an IntervalGaussSeidel solver for the system Ax = b.
@@ -61,14 +61,23 @@ public class IntervalGaussSeidel {
    * @param b the right-hand side vector
    */
   public IntervalGaussSeidel(FloatInterval[][] a, double[] b) {
+    this(a, Arrays.stream(b).mapToObj(v -> new FloatInterval(v, v)).toArray(FloatInterval[]::new));
+  }
+
+  /**
+   * It creates an interval Gauss-Seidel solver for a right-hand side known as intervals.
+   *
+   * @param a the interval matrix of coefficients
+   * @param b the intervals of the right-hand side
+   */
+  public IntervalGaussSeidel(FloatInterval[][] a, FloatInterval[] b) {
 
     this.A = new FloatInterval[a.length][];
     for (int i = 0; i < a.length; i++) {
       this.A[i] = new FloatInterval[a[i].length];
       System.arraycopy(a[i], 0, this.A[i], 0, a[i].length);
     }
-    this.b = new double[b.length];
-    System.arraycopy(b, 0, this.b, 0, b.length);
+    this.b = Arrays.copyOf(b, b.length);
   }
 
   double minAbs(FloatInterval v) {
@@ -94,7 +103,7 @@ public class IntervalGaussSeidel {
   /** Applies the computed row permutation to A and b. */
   private void applyRestructuring(int[] row) {
     FloatInterval[][] tempA = new FloatInterval[A.length][A.length];
-    double[] tempb = new double[A.length];
+    FloatInterval[] tempb = new FloatInterval[A.length];
     for (int i = 0; i < A.length; i++) {
       tempb[i] = b[row[i]];
       System.arraycopy(A[row[i]], 0, tempA[i], 0, A[i].length);
@@ -226,7 +235,7 @@ public class IntervalGaussSeidel {
 
   private void performGaussSeidelIteration(FloatInterval[] x) {
     for (int i = 0; i < b.length; i++) {
-      FloatIntervalDomain sum = new FloatIntervalDomain(b[i], b[i]);
+      FloatIntervalDomain sum = new FloatIntervalDomain(b[i].min(), b[i].max());
 
       for (int j = 0; j < A[i].length; j++) {
         if (j != i) {
@@ -269,7 +278,7 @@ public class IntervalGaussSeidel {
     return true;
   }
 
-  void precondition(FloatInterval[][] aa, double[] bb) {
+  void precondition(FloatInterval[][] aa, FloatInterval[] bb) {
 
     if (DEBUG) {
       log.info("Before preconditioning\n" + this);
@@ -296,8 +305,16 @@ public class IntervalGaussSeidel {
 
     // the system A x = b becomes (inv A) x = inv b: inv multiplies A from the left, as it does b
     FloatIntervalDomain[][] newA = multiply(inv, F);
-    Matrix comp = new Matrix(inv);
-    double[] newB = comp.mult(bb);
+    FloatInterval[] newB = new FloatInterval[bb.length];
+    for (int i = 0; i < newB.length; i++) {
+      FloatIntervalDomain sum = new FloatIntervalDomain(0.0, 0.0);
+      for (int k = 0; k < bb.length; k++) {
+        FloatIntervalDomain p =
+            FloatDomain.mulBounds(inv[i][k], inv[i][k], bb[k].min(), bb[k].max());
+        sum = FloatDomain.addBounds(sum.min(), sum.max(), p.min(), p.max());
+      }
+      newB[i] = new FloatInterval(sum.min(), sum.max());
+    }
 
     A = new FloatInterval[newA.length][newA[0].length];
     for (int i = 0; i < newA.length; i++) {

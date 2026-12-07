@@ -1870,4 +1870,33 @@ class SingleConstraintTest {
     assertThat(x1.min()).isLessThanOrEqualTo(-3.0);
     assertThat(x1.max()).isGreaterThanOrEqualTo(-3.0);
   }
+
+  /**
+   * f0 = -11 x0 - 5.5 and f1 = -x1 - 1032192.5 x0 - 516096.2783203125 vanish at (-0.5,
+   * -0.0283203125). Interval Newton took f(xInit) rounded to nearest: at the midpoint of the wide
+   * box of x0, f1 is about 5e9, and its rounding error moved x1 off its root by 1e-7.
+   */
+  @Test
+  void equationSystemEnclosesTheValuesOfTheFunctionsAtTheMidpoint() {
+    Store store = new Store();
+    FloatVar x0 = new FloatVar(store, "x0", -28860.38038837829, 38162.48311171986);
+    FloatVar x1 = new FloatVar(store, "x1", -6.554470410961514, 10.15232871438699);
+    FloatVar f0 = new FloatVar(store, "f0", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {x0, f0}, new double[] {-11, -1}, "==", 5.5));
+    FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+    store.impose(
+        new LinearFloat(
+            new FloatVar[] {x1, x0, f1},
+            new double[] {-1, -1032192.5, -1},
+            "==",
+            516096.2783203125));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f0, f1}, new FloatVar[] {x0, x1}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x0.min()).isLessThanOrEqualTo(-0.5);
+    assertThat(x0.max()).isGreaterThanOrEqualTo(-0.5);
+    assertThat(x1.min()).isLessThanOrEqualTo(-0.0283203125);
+    assertThat(x1.max()).isGreaterThanOrEqualTo(-0.0283203125);
+  }
 }

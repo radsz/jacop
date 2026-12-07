@@ -64,7 +64,7 @@ public class MultivariateIntervalNewton {
   final Stack<Constraint> eval;
   double[] xInit;
   FloatInterval[][] A;
-  double[] b;
+  FloatInterval[] b;
   Map<FloatVar, Double> map;
 
   /**
@@ -133,7 +133,7 @@ public class MultivariateIntervalNewton {
       log.info("");
 
       log.info("Middle values for f");
-      for (double v : b) {
+      for (FloatInterval v : b) {
         IO.print(v + ", ");
       }
       log.info("");
@@ -160,15 +160,13 @@ public class MultivariateIntervalNewton {
     return result;
   }
 
-  // computes -f(xInit), RHS of equation for Gauss-Seidler method a
-  // little bit tricky since we need to use constraints and their
-  // consistency methods to compute the values; therefore playing
-  // with store levels...
-  double[] values() {
+  // computes -f(xInit), RHS of equation for Gauss-Seidler method, as intervals that hold the
+  // exact values: a value rounded to nearest may move the roots off the box
+  FloatInterval[] values() {
 
     map = Var.createEmptyPositioning();
 
-    double[] b = new double[xInit.length];
+    FloatInterval[] b = new FloatInterval[xInit.length];
 
     // need also -f(xInit)
     for (int i = 0; i < xInit.length; i++) {
@@ -176,65 +174,77 @@ public class MultivariateIntervalNewton {
     }
 
     for (int i = 0; i < f.length; i++) {
-      b[i] = -value(f[i]);
+      FloatIntervalDomain v = value(f[i]);
+      b[i] = new FloatInterval(-v.max(), -v.min());
     }
 
     return b;
   }
 
-  double value(FloatVar f) {
+  FloatIntervalDomain value(FloatVar f) {
 
     if (map.get(f) != null) {
-      return map.get(f);
+      double v = map.get(f);
+      return new FloatIntervalDomain(v, v);
     }
 
     Constraint c = constraint(f);
     if (c != null) {
       eval.push(c);
     } else if (f.singleton()) {
-      return f.value();
+      return new FloatIntervalDomain(f.min(), f.max());
     }
 
-    double result = computeValueForConstraint(f, c);
+    FloatIntervalDomain result = computeValueForConstraint(f, c);
     eval.pop();
     return result;
   }
 
-  private double computeValueForConstraint(FloatVar f, Constraint c) {
+  private FloatIntervalDomain computeValueForConstraint(FloatVar f, Constraint c) {
     switch (c) {
       case PdivQeqR qeqR2 -> {
         if (f.equals(qeqR2.r)) {
-          return value(qeqR2.p) / value(qeqR2.q);
+          FloatIntervalDomain p = value(qeqR2.p);
+          FloatIntervalDomain q = value(qeqR2.q);
+          return FloatDomain.divBounds(p.min(), p.max(), q.min(), q.max());
         }
         throw valueError(f, c);
       }
       case PmulQeqR qeqR3 -> {
         if (f.equals(qeqR3.r)) {
-          return value(qeqR3.p) * value(qeqR3.q);
+          FloatIntervalDomain p = value(qeqR3.p);
+          FloatIntervalDomain q = value(qeqR3.q);
+          return FloatDomain.mulBounds(p.min(), p.max(), q.min(), q.max());
         }
         throw valueError(f, c);
       }
       case PmulCeqR ceqR1 -> {
         if (f.equals(ceqR1.r)) {
-          return value(ceqR1.p) * ceqR1.c;
+          FloatIntervalDomain p = value(ceqR1.p);
+          return FloatDomain.mulBounds(p.min(), p.max(), ceqR1.c, ceqR1.c);
         }
         throw valueError(f, c);
       }
       case PminusQeqR qeqR -> {
         if (f.equals(qeqR.r)) {
-          return value(qeqR.p) - value(qeqR.q);
+          FloatIntervalDomain p = value(qeqR.p);
+          FloatIntervalDomain q = value(qeqR.q);
+          return FloatDomain.subBounds(p.min(), p.max(), q.min(), q.max());
         }
         throw valueError(f, c);
       }
       case PplusQeqR qeqR1 -> {
         if (f.equals(qeqR1.r)) {
-          return value(qeqR1.p) + value(qeqR1.q);
+          FloatIntervalDomain p = value(qeqR1.p);
+          FloatIntervalDomain q = value(qeqR1.q);
+          return FloatDomain.addBounds(p.min(), p.max(), q.min(), q.max());
         }
         throw valueError(f, c);
       }
       case PplusCeqR ceqR -> {
         if (f.equals(ceqR.r)) {
-          return value(ceqR.p) + ceqR.c;
+          FloatIntervalDomain p = value(ceqR.p);
+          return FloatDomain.addBounds(p.min(), p.max(), ceqR.c, ceqR.c);
         }
         throw valueError(f, c);
       }
@@ -256,22 +266,24 @@ public class MultivariateIntervalNewton {
             + " does not define a function for variable\n");
   }
 
-  private double computeLinearFloatValue(FloatVar f, LinearFloat float1) {
+  private FloatIntervalDomain computeLinearFloatValue(FloatVar f, LinearFloat float1) {
     FloatVar[] v = float1.list;
     double[] w = float1.weights;
-    double sum = float1.sum;
+    FloatIntervalDomain sum = new FloatIntervalDomain(float1.sum, float1.sum);
     Double wOut = null;
 
     for (int i = 0; i < v.length; i++) {
       if (!v[i].equals(f)) {
-        sum -= value(v[i]) * w[i];
+        FloatIntervalDomain value = value(v[i]);
+        FloatIntervalDomain term = FloatDomain.mulBounds(value.min(), value.max(), w[i], w[i]);
+        sum = FloatDomain.subBounds(sum.min(), sum.max(), term.min(), term.max());
       } else {
         wOut = w[i];
       }
     }
 
     if (wOut != null) {
-      return sum / wOut;
+      return FloatDomain.divBounds(sum.min(), sum.max(), wOut, wOut);
     }
     throw valueError(f, float1);
   }
