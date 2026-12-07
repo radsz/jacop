@@ -824,8 +824,10 @@ final class Portfolio {
    * The options given without those the portfolio handles itself: the number of threads,
    * statistics, the seed (already set), and the model file.
    */
-  private static List<String> baseArguments(String[] args) {
+  static List<String> baseArguments(String[] given) {
     List<String> base = new ArrayList<>();
+    // --name=value as the options read it
+    String[] args = Options.splitValues(given);
     for (int i = 0; i < args.length - 1; i++) {
       switch (args[i]) {
         case "-p", "--parallel", "-r", "--random-seed", "-t", "--time-out" -> i++;
