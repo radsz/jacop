@@ -32,11 +32,13 @@ package org.jacop;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.NoSuchElementException;
@@ -1270,5 +1272,18 @@ class IntDomainTest {
         .isInstanceOf(IllegalArgumentException.class);
     assertThat(new SmallDenseDomain(Integer.MAX_VALUE - 63, Integer.MAX_VALUE).getSize())
         .isEqualTo(64);
+  }
+
+  @Test
+  void intervalDomainUpToMaxValueSubtractsALazyBitSet() {
+    // the walk over the runs of the interval domain took to + 1 as "no value of the bit set after
+    // this point", which wrapped for a run ending at Integer.MAX_VALUE and looped forever
+    IntervalDomain upToMax = new IntervalDomain(60_259, Integer.MAX_VALUE);
+    LazyBitSetDomain bits = new LazyBitSetDomain(-117_965, 117_883);
+    IntDomain result =
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> upToMax.subtract(bits));
+    assertThat(result.noIntervals()).isEqualTo(1);
+    assertThat(result.min()).isEqualTo(117_884);
+    assertThat(result.max()).isEqualTo(Integer.MAX_VALUE);
   }
 }

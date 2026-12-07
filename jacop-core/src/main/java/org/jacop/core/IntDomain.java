@@ -818,8 +818,9 @@ public abstract class IntDomain extends Domain {
     while (from <= to) {
       int hole = b.contains(from) ? from : b.nextValue(from);
       if (hole <= from && !b.contains(from)) {
-        // no value of b at or after from
-        hole = to + 1;
+        // no value of b at or after from; to + 1 would wrap when to is Integer.MAX_VALUE
+        result.unionAdapt(from, to);
+        return;
       }
       if (hole > from) {
         result.unionAdapt(from, Math.min(to, hole - 1));
