@@ -17857,4 +17857,31 @@ class SingleConstraintTest extends TestHelper {
     assertThat(capacity.satisfied()).isTrue();
     assertThat(peak.satisfied()).isTrue();
   }
+
+  @Test
+  void oldCumulativeWithoutProfileRejectsAnOverload() {
+    // without doProfile only edge finding ran, which never compared fixed tasks with the limit:
+    // two tasks of resource 2 at the same time were accepted under limit 3, and a task of
+    // resource 2 under limit 1
+    for (boolean edgeFinding : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar[] starts = {new IntVar(store, "s0", 0, 0), new IntVar(store, "s1", 0, 0)};
+      IntVar[] durations = {new IntVar(store, "d0", 1, 1), new IntVar(store, "d1", 1, 1)};
+      IntVar[] resources = {new IntVar(store, "r0", 2, 2), new IntVar(store, "r1", 2, 2)};
+      store.impose(
+          new org.jacop.constraints.Cumulative(
+              starts, durations, resources, new IntVar(store, "c", 3, 3), edgeFinding, false));
+      assertThat(store.consistency()).isFalse();
+
+      Store single = new Store();
+      IntVar[] start = {new IntVar(single, "s", 5, 5)};
+      IntVar[] duration = {new IntVar(single, "d", 1, 1)};
+      IntVar[] resource = {new IntVar(single, "r", 0, 2)};
+      single.impose(
+          new org.jacop.constraints.Cumulative(
+              start, duration, resource, new IntVar(single, "c", 1, 1), edgeFinding, false, false));
+      assertThat(single.consistency()).isTrue();
+      assertThat(resource[0].max()).isEqualTo(1);
+    }
+  }
 }

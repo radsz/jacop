@@ -343,6 +343,8 @@ public class Cumulative extends Constraint implements SatisfiedPresent {
 
       if (doProfile) {
         propagateUsingProfile(store);
+      } else {
+        checkCompulsoryParts(store);
       }
 
       // max limit is 1 (heuristic) !!!
@@ -357,6 +359,16 @@ public class Cumulative extends Constraint implements SatisfiedPresent {
 
     minProfile = null;
     maxProfile = null;
+  }
+
+  // Without profile propagation the constraint still has to reject an overload of the compulsory
+  // parts, and with them every fixed schedule that exceeds the limit.
+  private void checkCompulsoryParts(Store store) {
+    updateTasksRes(store);
+    cumulativeProfiles.make(ts, false);
+    if (limit.max() < cumulativeProfiles.minProfile().max()) {
+      throw Store.failException;
+    }
   }
 
   private void propagateUsingProfile(Store store) {
@@ -1299,7 +1311,7 @@ public class Cumulative extends Constraint implements SatisfiedPresent {
       }
       peak = Math.max(peak, load);
     }
-    return setLimit ? peak == limit.value() : peak <= limit.value();
+    return setLimit && doProfile ? peak == limit.value() : peak <= limit.value();
   }
 
   @Override
