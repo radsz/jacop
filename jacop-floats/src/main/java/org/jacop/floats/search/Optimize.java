@@ -102,6 +102,11 @@ public class Optimize<T extends Var> {
    */
   public boolean minimize() {
 
+    // the solution of an earlier call need not be one of the store as it is now
+    lastCost = null;
+    costValue = Double.NaN;
+    Arrays.fill(lastVarValues, null);
+
     // a search cut by its time-out fails in the cost intervals after it, also when it found a
     // solution in an earlier one
     return minimizeInterval() || lastCost != null;

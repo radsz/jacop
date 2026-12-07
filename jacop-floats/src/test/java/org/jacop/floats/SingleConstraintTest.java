@@ -1749,4 +1749,37 @@ class SingleConstraintTest {
       FloatDomain.setPrecision(precision);
     }
   }
+
+  /**
+   * A second minimize() on the same Optimize answered true with the cost of the first one when the
+   * store had no solution any more, and took the solution of the first call for one of the store as
+   * it is now when its cost lay in the cost domain.
+   */
+  @Test
+  void floatOptimizeForgetsTheSolutionOfAnEarlierCall() {
+    double precision = FloatDomain.precision();
+    FloatDomain.setPrecision(1e-4);
+    try {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 0, 10);
+      FloatVar y = new FloatVar(store, "y", 0, 10);
+      FloatVar c = new FloatVar(store, "c", -100, 100);
+      store.impose(new PplusQeqR(x, y, c));
+      DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+      SplitSelectFloat<FloatVar> select =
+          new SplitSelectFloat<>(store, new FloatVar[] {x, y}, null);
+      org.jacop.floats.search.Optimize<FloatVar> optimize =
+          new org.jacop.floats.search.Optimize<>(store, search, select, c);
+      assertThat(optimize.minimize()).isTrue();
+      assertThat(optimize.getFinalCost().min()).isCloseTo(0, offset(1e-3));
+      store.impose(new PgteqC(x, 5.0));
+      assertThat(optimize.minimize()).isTrue();
+      assertThat(optimize.getFinalCost().min()).isCloseTo(5, offset(1e-3));
+      store.impose(new PgteqC(y, 11.0));
+      assertThat(optimize.minimize()).isFalse();
+      assertThat(optimize.getFinalCost()).isNull();
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
+  }
 }
