@@ -107,6 +107,7 @@ public class MultivariateIntervalNewton {
    * Solves the system of non-linear equations using the interval Newton method.
    *
    * @return the solution as an array of FloatIntervals, or null if the system cannot be solved
+   * @throws org.jacop.core.FailException when the box of the variables holds no root
    */
   public FloatInterval[] solve() {
 
@@ -145,7 +146,13 @@ public class MultivariateIntervalNewton {
       log.info(igs.toString());
     }
 
-    FloatInterval[] v = igs.solve();
+    // the solutions lie in the box: v = x - xInit
+    FloatInterval[] box = new FloatInterval[x.length];
+    for (int i = 0; i < x.length; i++) {
+      FloatIntervalDomain d = FloatDomain.subBounds(x[i].min(), x[i].max(), xInit[i], xInit[i]);
+      box[i] = new FloatInterval(d.min(), d.max());
+    }
+    FloatInterval[] v = igs.solve(box);
 
     if (v == null) {
       return null;

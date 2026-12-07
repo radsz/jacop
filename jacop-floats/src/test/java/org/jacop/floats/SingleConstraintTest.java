@@ -1899,4 +1899,35 @@ class SingleConstraintTest {
     assertThat(x1.min()).isLessThanOrEqualTo(-0.0283203125);
     assertThat(x1.max()).isGreaterThanOrEqualTo(-0.0283203125);
   }
+
+  /**
+   * x0 + c x1^2 = 1 + c and c x0^2 + x1 = 1 + c with c = 1023/2048 vanish at (1, 1). The Jacobian
+   * is diagonally dominant by a ratio near 1, so Gauss-Seidel from zero had not converged after its
+   * 100 iterations, and its last iterate, which missed the root, pruned the box.
+   */
+  @Test
+  void equationSystemKeepsTheRootWhenGaussSeidelConvergesSlowly() {
+    double c = 1023.0 / 2048;
+    Store store = new Store();
+    FloatVar x0 = new FloatVar(store, "x0", 0.999, 1.0005);
+    FloatVar x1 = new FloatVar(store, "x1", 0.999, 1.0005);
+    FloatVar square0 = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(x0, x0, square0));
+    FloatVar square1 = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(x1, x1, square1));
+    FloatVar f0 = new FloatVar(store, "f0", -1e150, 1e150);
+    store.impose(
+        new LinearFloat(new FloatVar[] {x0, square1, f0}, new double[] {1, c, -1}, "==", 1 + c));
+    FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+    store.impose(
+        new LinearFloat(new FloatVar[] {square0, x1, f1}, new double[] {c, 1, -1}, "==", 1 + c));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f0, f1}, new FloatVar[] {x0, x1}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x0.min()).isLessThanOrEqualTo(1.0);
+    assertThat(x0.max()).isGreaterThanOrEqualTo(1.0);
+    assertThat(x1.min()).isLessThanOrEqualTo(1.0);
+    assertThat(x1.max()).isGreaterThanOrEqualTo(1.0);
+  }
 }
