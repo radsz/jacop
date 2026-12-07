@@ -31,10 +31,13 @@
 package org.jacop.examples.fd.crosswords;
 
 import java.io.BufferedReader;
-import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -83,7 +86,13 @@ public class CrossWord extends ExampleFd {
     {'_', 'e', '_', '_', '_'},
     {'_', '_', 'm', '_', '_'}
   };
-  public String defaultDictionary = "src/main/java/org/jacop/examples/fd/crosswords/words";
+
+  /**
+   * The dictionary: a file path, or, when no such file exists, a resource name looked up next to
+   * this class (the default "words" is shipped in the jar).
+   */
+  public String defaultDictionary = "words";
+
   IntVar[][] x; // the solution
   IntVar blank;
 
@@ -96,13 +105,11 @@ public class CrossWord extends ExampleFd {
     if (args == null) {
       throw new IllegalArgumentException("args must not be null");
     }
-    String filename;
-    if (args.length == 1) {
-      filename = args[0];
-      log.info("Using file " + filename);
-    }
-
     CrossWord m = new CrossWord();
+    if (args.length == 1) {
+      m.defaultDictionary = args[0];
+      log.info("Using file " + args[0]);
+    }
 
     m.model();
 
@@ -210,18 +217,44 @@ public class CrossWord extends ExampleFd {
    * @param crossWordTemplate the template
    */
   public void printSolution(char[][] crossWordTemplate) {
+    log.info("\n{}", solutionToString(crossWordTemplate));
+  }
 
-    log.info("");
+  /**
+   * It returns the current assignment of the crossword, one row per line.
+   *
+   * @return the rows of the crossword, letters and walls separated by spaces
+   */
+  public String solutionToString() {
+    return solutionToString(crosswordTemplate);
+  }
+
+  private String solutionToString(char[][] crossWordTemplate) {
+    StringBuilder result = new StringBuilder();
     for (int i = 0; i < r; i++) {
       for (int j = 0; j < c; j++) {
         if (crossWordTemplate[i][j] != '*') {
-          IO.print((char) x[i][j].value() + " ");
+          result.append((char) x[i][j].value()).append(' ');
         } else {
-          IO.print("* ");
+          result.append("* ");
         }
       }
-      log.info("");
+      result.append('\n');
     }
+    return result.toString();
+  }
+
+  /** Opens the dictionary as a file when it exists, otherwise as a resource next to this class. */
+  private static InputStream openDictionary(String name) throws IOException {
+    Path path = Path.of(name);
+    if (Files.isRegularFile(path)) {
+      return Files.newInputStream(path);
+    }
+    InputStream resource = CrossWord.class.getResourceAsStream(name);
+    if (resource == null) {
+      throw new IOException("Dictionary " + name + " is neither a file nor a resource");
+    }
+    return resource;
   }
 
   /** Returns true if the line should be skipped (comment or wrong length). */
@@ -250,8 +283,7 @@ public class CrossWord extends ExampleFd {
       Mdd resultForWordSize = new Mdd(list);
 
       try (BufferedReader inr =
-          new BufferedReader(
-              new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+          new BufferedReader(new InputStreamReader(openDictionary(file), StandardCharsets.UTF_8))) {
 
         String str;
         while ((str = inr.readLine()) != null && !str.isEmpty()) {
@@ -267,7 +299,7 @@ public class CrossWord extends ExampleFd {
         }
 
       } catch (IOException e) {
-        log.info("{}", e);
+        throw new UncheckedIOException("Cannot read dictionary " + file, e);
       }
 
       log.info("There are " + wordCount + " words of size " + wordSize);
