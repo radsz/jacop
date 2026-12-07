@@ -129,6 +129,19 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   }
 
   /**
+   * Whether a domain with values between min and max can be kept as a lazy bit set: its values must
+   * lie in {@link IntDomain#MIN_INT}..{@link IntDomain#MAX_INT}, since the size is counted in an
+   * int and the search for the next or the previous value steps past the bounds.
+   *
+   * @param min the minimum value of the domain.
+   * @param max the maximum value of the domain.
+   * @return true when min and max lie in MIN_INT..MAX_INT.
+   */
+  public static boolean holds(int min, int max) {
+    return min >= MIN_INT && max <= MAX_INT;
+  }
+
+  /**
    * It creates a domain with values between min and max inclusive.
    *
    * @param min the minimum value of the domain.
@@ -139,6 +152,10 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     this.rangeHoles = rangeHoles;
     if (min > max) {
       throw new IllegalArgumentException("Empty domain " + min + ".." + max);
+    }
+    if (!holds(min, max)) {
+      throw new IllegalArgumentException(
+          "Domain " + min + ".." + max + " reaches beyond " + MIN_INT + ".." + MAX_INT);
     }
     this.minBound = min;
     this.maxBound = max;

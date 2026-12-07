@@ -42,6 +42,7 @@ import java.util.Collection;
 import java.util.NoSuchElementException;
 import java.util.Random;
 import java.util.TreeSet;
+import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XneqC;
 import org.jacop.core.AffineView;
 import org.jacop.core.IntDomain;
@@ -49,6 +50,7 @@ import org.jacop.core.IntVar;
 import org.jacop.core.Interval;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.IntervalEnumeration;
+import org.jacop.core.LazyBitSetDomain;
 import org.jacop.core.SmallDenseDomain;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
@@ -1159,5 +1161,47 @@ class IntDomainTest {
     assertThatThrownBy(() -> SmallDenseDomain.emptyDomain.union(-3, 100))
         .isInstanceOf(IllegalArgumentException.class);
     assertThat(SmallDenseDomain.emptyDomain.isEmpty()).isTrue();
+  }
+
+  @Test
+  void intVarBeyondMinIntMaxIntKeepsAllItsValues() {
+    // a LazyBitSetDomain counted the values of MIN_VALUE..MAX_VALUE in an int: 0, an empty domain,
+    // so any model over such a variable was unsatisfiable; wider spans than 2^31 got a negative
+    // size
+    int[][] ranges = {
+      {Integer.MIN_VALUE, Integer.MAX_VALUE},
+      {0, Integer.MAX_VALUE},
+      {-2_000_000_000, 2_000_000_000},
+      {IntDomain.MIN_INT - 1, IntDomain.MAX_INT + 1},
+      {Integer.MAX_VALUE - 100, Integer.MAX_VALUE}
+    };
+    for (int[] range : ranges) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", range[0], range[1]);
+      assertThat(x.dom().isEmpty()).as("%s..%s", range[0], range[1]).isFalse();
+      assertThat(x.min()).isEqualTo(range[0]);
+      assertThat(x.max()).isEqualTo(range[1]);
+      assertThat((long) x.getSize())
+          .isEqualTo(Math.min(Integer.MAX_VALUE, (long) range[1] - range[0] + 1));
+      assertThat(x.dom().contains(range[1])).isTrue();
+      int value = range[0] / 2 + range[1] / 2;
+      x.domain.in(store.level, x, value, value);
+      assertThat(x.value()).isEqualTo(value);
+    }
+    Store store0 = new Store();
+    IntVar whole = new IntVar(store0, "whole", Integer.MIN_VALUE, Integer.MAX_VALUE);
+    store0.impose(new XeqC(whole, 5));
+    assertThat(store0.consistency()).isTrue();
+    assertThat(whole.value()).isEqualTo(5);
+    // widening a variable beyond the range keeps the values too
+    Store store = new Store();
+    IntVar y = new IntVar(store, "y", 0, 100);
+    y.addDom(Integer.MAX_VALUE - 1, Integer.MAX_VALUE);
+    y.addDom(Integer.MIN_VALUE, Integer.MIN_VALUE);
+    assertThat(y.getSize()).isEqualTo(104);
+    assertThat(y.dom().contains(Integer.MAX_VALUE)).isTrue();
+    assertThat(y.dom().contains(Integer.MIN_VALUE)).isTrue();
+    assertThatThrownBy(() -> new LazyBitSetDomain(Integer.MIN_VALUE, Integer.MAX_VALUE))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 }

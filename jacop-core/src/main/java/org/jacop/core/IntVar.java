@@ -134,7 +134,9 @@ public class IntVar extends Var {
    */
   public IntVar(Store store, String name, int min, int max) {
 
-    if ((long) max - min > 63L) {
+    if ((long) max - min > 63L && !LazyBitSetDomain.holds(min, max)) {
+      commonInitialization(store, name, new IntervalDomain(min, max));
+    } else if ((long) max - min > 63L) {
       commonInitialization(store, name, new LazyBitSetDomain(min, max));
     } else {
       commonInitialization(store, name, new SmallDenseDomain(min, max));
@@ -190,23 +192,28 @@ public class IntVar extends Var {
   /**
    * Replaces a domain that cannot hold the values min..max as well by the representation that
    * IntVar(store, name, min, max) chooses for the joined span: a SmallDenseDomain holds at most 64
-   * values and a LazyBitSetDomain keeps its holes as bits below LazyBitSetDomain.MAX_SPAN values.
+   * values, a LazyBitSetDomain keeps its holes as bits below LazyBitSetDomain.MAX_SPAN values and
+   * holds no value beyond IntDomain.MIN_INT..IntDomain.MAX_INT.
    */
   private void widenDomainFor(int min, int max) {
     if (domain.isEmpty()) {
       return;
     }
-    long span = (long) Math.max(domain.max(), max) - Math.min(domain.min(), min);
+    int lo = Math.min(domain.min(), min);
+    int hi = Math.max(domain.max(), max);
+    long span = (long) hi - lo;
+    boolean lazyHolds = LazyBitSetDomain.holds(lo, hi);
     boolean tooSmall =
         domain.domainId() == IntDomain.SMALL_DENSE_DOMAIN_ID && span > 63L
             || domain instanceof LazyBitSetDomain lazy
-                && !lazy.rangeHoles
-                && span >= LazyBitSetDomain.MAX_SPAN;
+                && (!lazyHolds || !lazy.rangeHoles && span >= LazyBitSetDomain.MAX_SPAN);
     if (!tooSmall) {
       return;
     }
     IntDomain wider =
-        new LazyBitSetDomain(domain.min(), domain.max(), span >= LazyBitSetDomain.MAX_SPAN);
+        lazyHolds
+            ? new LazyBitSetDomain(domain.min(), domain.max(), span >= LazyBitSetDomain.MAX_SPAN)
+            : new IntervalDomain(domain.min(), domain.max());
     wider.setDomain(domain);
     wider.searchConstraints = domain.searchConstraints;
     wider.modelConstraints = domain.modelConstraints;
