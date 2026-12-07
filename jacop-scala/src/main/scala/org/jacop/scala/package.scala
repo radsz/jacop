@@ -1364,7 +1364,7 @@ package object scala {
     */
   def maximize[T <: org.jacop.core.Var](select: SelectChoicePoint[T], cost: FloatVar, printSolutions: (() => Unit)*)(implicit m: ClassTag[T]): Boolean = {
 
-    val costN = new FloatVar("newCost", org.jacop.core.IntDomain.MIN_INT, org.jacop.core.IntDomain.MAX_INT)
+    val costN = new FloatVar("newCost")
     costN #= -cost
 
     minimize(select, costN, printSolutions: _*)

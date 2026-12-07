@@ -393,4 +393,21 @@ class ScalaDslTest extends jacop {
     // two distinct values: 3 values for the pair, 2 for the other, 3 positions of the other
     assertEquals(18, countAll(y.toList :+ c))
   }
+
+  /** maximize of a float cost finds a cost above MAX_INT. */
+  @Test
+  def maximizeLargeFloatCost(): Unit = {
+    fresh()
+    val p = precision()
+    try {
+      setPrecision(1e6)
+      val f = new FloatVar("f", 2.5e9, 2.6e9)
+      // the negated cost was a FloatVar over MIN_INT..MAX_INT: no solution
+      val found = maximize(search_float(List(f), input_order), f)
+      assertEquals(true, found)
+      assertEquals(2.6e9, f.max(), 1e7)
+    } finally {
+      setPrecision(p)
+    }
+  }
 }
