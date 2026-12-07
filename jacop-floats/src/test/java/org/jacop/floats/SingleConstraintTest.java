@@ -1836,4 +1836,38 @@ class SingleConstraintTest {
       FloatDomain.setPrecision(precision);
     }
   }
+
+  /**
+   * f0 = -5.5 x0^2 x1 - 20.8828125 and f1 = 1.5 x0 x1 - 1.09375 x1 - 8.34375 vanish at (-1.125,
+   * -3). No row order of the Jacobian is diagonally dominant, so Gauss-Seidel preconditions it with
+   * the inverse of its midpoint, which multiplied A from the right and b from the left and removed
+   * the root.
+   */
+  @Test
+  void equationSystemKeepsTheRootOfAPreconditionedJacobian() {
+    Store store = new Store();
+    FloatVar x0 = new FloatVar(store, "x0", -1.137657234224151, -0.9958612298625037);
+    FloatVar x1 = new FloatVar(store, "x1", -3.0246780338325094, -2.9405619513415995);
+    FloatVar squared = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(x0, x0, squared));
+    FloatVar cubic = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(squared, x1, cubic));
+    FloatVar f0 = new FloatVar(store, "f0", -1e150, 1e150);
+    store.impose(
+        new LinearFloat(new FloatVar[] {cubic, f0}, new double[] {-5.5, -1}, "==", 20.8828125));
+    FloatVar product = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(x1, x0, product));
+    FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+    store.impose(
+        new LinearFloat(
+            new FloatVar[] {x1, product, f1}, new double[] {-1.09375, 1.5, -1}, "==", 8.34375));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f0, f1}, new FloatVar[] {x0, x1}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x0.min()).isLessThanOrEqualTo(-1.125);
+    assertThat(x0.max()).isGreaterThanOrEqualTo(-1.125);
+    assertThat(x1.min()).isLessThanOrEqualTo(-3.0);
+    assertThat(x1.max()).isGreaterThanOrEqualTo(-3.0);
+  }
 }

@@ -294,7 +294,8 @@ public class IntervalGaussSeidel {
       }
     }
 
-    FloatIntervalDomain[][] newA = Matrix.mult(F, inv);
+    // the system A x = b becomes (inv A) x = inv b: inv multiplies A from the left, as it does b
+    FloatIntervalDomain[][] newA = multiply(inv, F);
     Matrix comp = new Matrix(inv);
     double[] newB = comp.mult(bb);
 
@@ -309,6 +310,22 @@ public class IntervalGaussSeidel {
     if (DEBUG) {
       log.info("After preconditioning\n" + this);
     }
+  }
+
+  private static FloatIntervalDomain[][] multiply(double[][] m, FloatInterval[][] f) {
+    FloatIntervalDomain[][] result = new FloatIntervalDomain[m.length][f[0].length];
+    for (int i = 0; i < m.length; i++) {
+      for (int j = 0; j < f[0].length; j++) {
+        FloatIntervalDomain sum = new FloatIntervalDomain(0.0, 0.0);
+        for (int k = 0; k < f.length; k++) {
+          FloatIntervalDomain p =
+              FloatDomain.mulBounds(m[i][k], m[i][k], f[k][j].min(), f[k][j].max());
+          sum = FloatDomain.addBounds(sum.min(), sum.max(), p.min(), p.max());
+        }
+        result[i][j] = sum;
+      }
+    }
+    return result;
   }
 
   /**
