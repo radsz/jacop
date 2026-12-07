@@ -17993,4 +17993,32 @@ class SingleConstraintTest extends TestHelper {
     assertThat(s.min()).isEqualTo(1);
     assertThat(countAllSolutions(store, new IntVar[] {x, y, s})).isEqualTo(3);
   }
+
+  @Test
+  void fsmTransformationsKeepEveryTransitionBetweenTwoStates() {
+    // the outgoing arcs of a state were kept per successor, so of two transitions to the same
+    // successor only the last one read survived, and a SmallDenseDomain label threw a
+    // ClassCastException
+    for (boolean dense : new boolean[] {false, true}) {
+      FsmState q = new FsmState();
+      Fsm fsm = new Fsm();
+      fsm.initState = q;
+      fsm.allStates.add(q);
+      fsm.finalStates.add(q);
+      IntDomain zero = dense ? new SmallDenseDomain(0, 0) : new IntervalDomain(0, 0);
+      q.addTransition(new FsmTransition(zero, q));
+      q.addTransition(new FsmTransition(new IntervalDomain(3, 3), q));
+      Store store = new Store();
+      IntVar[] x = {new IntVar(store, "x0", 0, 3), new IntVar(store, "x1", 0, 3)};
+      assertThat(fsm.transformIntoTuples(x)).hasNumberOfRows(4);
+      Store first = new Store();
+      IntVar[] y = {new IntVar(first, "y0", 0, 3), new IntVar(first, "y1", 0, 3)};
+      first.impose(new ExtensionalSupportMdd(fsm.transformIntoMdd(y)));
+      assertThat(countAllSolutions(first, y)).isEqualTo(4);
+      Store second = new Store();
+      IntVar[] z = {new IntVar(second, "z0", 0, 3), new IntVar(second, "z1", 0, 3)};
+      second.impose(new ExtensionalSupportMdd(fsm.transformDirectlyIntoMdd(z)));
+      assertThat(countAllSolutions(second, z)).isEqualTo(4);
+    }
+  }
 }

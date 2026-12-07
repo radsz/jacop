@@ -339,9 +339,15 @@ public class Fsm {
       for (FsmState s : reachable) {
         for (FsmTransition t : s.transitions) {
           IntDomain dom = t.domain.intersect(vars[level].dom());
-          outarc[level][s.id][t.successor.id] = (IntervalDomain) dom;
 
           if (dom.getSize() > 0) {
+            // several transitions may lead to the same successor and a domain may be of any type
+            IntervalDomain arc = outarc[level][s.id][t.successor.id];
+            if (arc == null) {
+              arc = new IntervalDomain();
+              outarc[level][s.id][t.successor.id] = arc;
+            }
+            arc.unionAdapt(dom);
             if (level < levels - 1) {
               tmp.add(t.successor);
             } else if (finalStates.contains(t.successor)) {
