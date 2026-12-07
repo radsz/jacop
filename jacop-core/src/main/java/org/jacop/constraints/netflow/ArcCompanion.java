@@ -311,7 +311,10 @@ public final class ArcCompanion implements VarHandler, Comparable<ArcCompanion> 
       arc.sister.cost = -newCost;
     }
 
-    if (xVar != null) {
+    // a deleted arc keeps the bounds and flow it was removed with, which putting it back adds to
+    // the balances again: a structure grounds an arc at a flow inside bounds its variable no
+    // longer has
+    if (xVar != null && arc.index != DELETED_ARC) {
       changeCapacity(xVar.min(), xVar.max());
     }
   }

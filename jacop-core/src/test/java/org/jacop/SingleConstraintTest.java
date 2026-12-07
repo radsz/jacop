@@ -17934,4 +17934,36 @@ class SingleConstraintTest extends TestHelper {
     assertThat(y.max()).isEqualTo(2);
     assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(3);
   }
+
+  @Test
+  void networkFlowKeepsTheFlowOfAnArcGroundedByItsStructure() {
+    // restoring the arc of a changed weight variable set its bounds from its flow variable also
+    // while the arc was deleted, so an arc grounded by its structure at a flow inside its bounds
+    // came back from a deeper level with other bounds and the wrong flow: after s = 3 had
+    // grounded y, s = 4 was accepted with y = 1 (outside the domain of y's arc)
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -1, 0);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar w = new IntVar(store, "w", -1, 2);
+    w.domain.subtractAdapt(1);
+    IntVar s = new IntVar(store, "s", 0, 4);
+    s.domain.subtractAdapt(2);
+    IntVar cost = new IntVar(store, "cost", -60, 60);
+    NetworkBuilder net = new NetworkBuilder(cost);
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    net.addArc(a, b, -1, 0, 1);
+    org.jacop.constraints.netflow.simplex.Arc ax = net.addArc(b, a, 2, x);
+    org.jacop.constraints.netflow.simplex.Arc ay = net.addArc(b, a, w, y);
+    IntervalDomain dx = new IntervalDomain(0, 1);
+    dx.unionAdapt(4, 4);
+    IntervalDomain dy = new IntervalDomain(0, 1);
+    dy.unionAdapt(3, 3);
+    net.handlerList.add(
+        new org.jacop.constraints.netflow.DomainStructure(
+            s, new IntDomain[] {dx, dy}, new org.jacop.constraints.netflow.simplex.Arc[] {ax, ay}));
+    store.impose(new NetworkFlow(net));
+    // s in {0, 1}: x = 0, y = 1; s = 3: x = -1, y = 1; s = 4: x = 0, y = 0; each with three w
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, w, s, cost})).isEqualTo(12);
+  }
 }
