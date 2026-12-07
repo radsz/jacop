@@ -1149,7 +1149,8 @@ public class IntervalDomain extends IntDomain {
     }
 
     int iMin = bounds[2 * m];
-    if (value >= iMin - 1) {
+    // value + 1 cannot wrap here, iMin - 1 can at Integer.MIN_VALUE
+    if (value + 1 >= iMin) {
       return value + 1;
     } else {
       return iMin;

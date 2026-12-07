@@ -1222,4 +1222,15 @@ class IntDomainTest {
     assertThat(x.getSize()).isEqualTo(49_995);
     assertThat(x.dom().contains(50_000)).isFalse();
   }
+
+  @Test
+  void intervalDomainNextValueOfMinValue() {
+    // iMin - 1 wrapped for an interval starting at Integer.MIN_VALUE, so the next value of
+    // MIN_VALUE was MIN_VALUE itself
+    IntervalDomain d = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE + 5);
+    assertThat(d.nextValue(Integer.MIN_VALUE)).isEqualTo(Integer.MIN_VALUE + 1);
+    d.unionAdapt(0, 3);
+    assertThat(d.nextValue(Integer.MIN_VALUE)).isEqualTo(Integer.MIN_VALUE + 1);
+    assertThat(d.nextValue(Integer.MIN_VALUE + 5)).isEqualTo(0);
+  }
 }
