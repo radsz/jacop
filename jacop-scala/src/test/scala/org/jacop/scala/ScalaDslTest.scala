@@ -343,4 +343,19 @@ class ScalaDslTest extends jacop {
     satisfy_seq(List(search(List(w), input_order, indomain_min)), () => n += 1)
     assertEquals(1, n)
   }
+
+  /** linear posts the weighted float sum of a list of float variables. */
+  @Test
+  def linearFloat(): Unit = {
+    fresh()
+    val a = new FloatVar("a", 0.0, 10.0)
+    val b = new FloatVar("b", 0.0, 10.0)
+    // the list was cast to an array: ClassCastException
+    linear(List(a, b), Array(1.0, 2.0), 4.0)
+    a #= 2.0
+    getModel.imposeAllConstraints()
+    assertEquals(true, getModel.consistency())
+    assertEquals(1.0, b.min(), 1e-6)
+    assertEquals(1.0, b.max(), 1e-6)
+  }
 }

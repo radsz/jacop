@@ -1256,7 +1256,7 @@ package object scala {
     */
   def linear[T <: org.jacop.floats.core.FloatVar](res: List[T], weight: Array[Double], result: Double)(implicit m: Manifest[T]) : Unit = {
 
-    val c = new LinearFloat(res.asInstanceOf[Array[org.jacop.floats.core.FloatVar]], weight, "==", result)
+    val c = new LinearFloat(res.toArray.asInstanceOf[Array[org.jacop.floats.core.FloatVar]], weight, "==", result)
     if (trace) println(c)
     impModel.constr += c
   }
