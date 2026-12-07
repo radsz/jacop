@@ -225,7 +225,7 @@ public class SmallDenseDomain extends IntDomain {
    */
   private long windowBits(IntervalDomain input) {
     long result = 0;
-    int windowMax = minBound + 63;
+    int windowMax = (int) Math.min(Integer.MAX_VALUE, (long) minBound + 63);
     for (int i = 0; i < input.size; i++) {
       int intervalMin = input.bounds[2 * i];
       int intervalMax = input.bounds[2 * i + 1];
@@ -487,8 +487,8 @@ public class SmallDenseDomain extends IntDomain {
 
       this.singleton = size == 1;
 
-      this.max = min + 63;
-      this.max = previousValue(this.minBound + 64);
+      // the largest value: bit 63 - k is minBound + k
+      this.max = this.minBound + 63 - Long.numberOfTrailingZeros(this.bits);
 
     } else {
 
@@ -605,8 +605,9 @@ public class SmallDenseDomain extends IntDomain {
   @Override
   public boolean contains(int value) {
 
+    // value - minBound, not minBound + 63, which wraps near Integer.MAX_VALUE
     return value >= minBound
-        && value <= minBound + 63
+        && (long) value - minBound <= 63
         && (bits & TWO_N_ARRAY[63 - (value - minBound)]) != 0;
   }
 
@@ -1067,7 +1068,7 @@ public class SmallDenseDomain extends IntDomain {
     if (complement < minBound) {
       return;
     }
-    if (complement > minBound + 63) {
+    if ((long) complement - minBound > 63) {
       return;
     }
 

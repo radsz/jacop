@@ -1300,4 +1300,33 @@ class IntDomainTest {
     dense.subtractAdapt(3, 20);
     assertThat(fromMin.isIntersecting(dense)).isTrue();
   }
+
+  @Test
+  void smallDenseDomainNearMaxValueKeepsAndRemovesItsValues() {
+    // minBound + 63 wrapped to a negative value when minBound > Integer.MAX_VALUE - 63: contains
+    // answered false for every value above the wrap, x != c was ignored, an interval domain was
+    // seen
+    // as empty and the domain built from bits got a wrapped maximum
+    int top = Integer.MAX_VALUE;
+    SmallDenseDomain near = new SmallDenseDomain(top - 5, top);
+    assertThat(near.contains(top)).isTrue();
+    assertThat(near.contains(top - 5)).isTrue();
+    assertThat(near.contains(Integer.MIN_VALUE)).isFalse();
+
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", new SmallDenseDomain(top - 5, top));
+    x.domain.inComplement(store.level, x, top - 2);
+    assertThat(x.dom().contains(top - 2)).isFalse();
+    assertThat(x.getSize()).isEqualTo(5);
+
+    IntervalDomain twoValues = new IntervalDomain(top - 4, top - 4);
+    twoValues.unionAdapt(top, top);
+    assertThat(x.dom().isIntersecting(twoValues)).isTrue();
+    assertThat(x.dom().sizeOfIntersection(twoValues)).isEqualTo(2);
+    assertThat(x.dom().contains(twoValues)).isTrue();
+
+    SmallDenseDomain fromBits = new SmallDenseDomain(top - 63, -1L);
+    assertThat(fromBits.max()).isEqualTo(top);
+    assertThat(fromBits.getSize()).isEqualTo(64);
+  }
 }
