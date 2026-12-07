@@ -239,6 +239,11 @@ public class Among extends Constraint
     }
     for (int i = currentLb; i < currentUb; i++) {
       IntVar v = list[i];
+      if (kSet.contains(v.domain)) {
+        // one more variable inside kSet than n allows; it was not counted yet because its domain
+        // changed in this call, when a view of the same base was pruned (n or a variable of list)
+        throw Store.failException;
+      }
       if (!kSet.contains(v.domain)) {
         if (debugAll) {
           log.debug("lb >> The value before in of {}: {}", v.id, v.domain);

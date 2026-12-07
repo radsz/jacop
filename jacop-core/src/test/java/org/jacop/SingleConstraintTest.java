@@ -18089,4 +18089,34 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new LexChain(new IntVar[][] {{x}, {y}}, true));
     assertThat(store.consistency()).isFalse();
   }
+
+  @Test
+  void amongCountsAVariableThatItsPruningOfAViewDecided() {
+    // with n = 1 - u2 and x1 = u2 + 1 in the list, the pruning of n decided x1 inside the set while
+    // the variables left were pruned outside it, and x1 was never counted
+    int expected = 0;
+    for (int v0 = 0; v0 <= 4; v0++) {
+      for (int v1 = -4; v1 <= 0; v1++) {
+        for (int v2 = 0; v2 <= 1; v2++) {
+          int count = 0;
+          for (int value : new int[] {v0, v2 + 1, v2 + 2, -v1}) {
+            count += value <= 1 ? 1 : 0;
+          }
+          expected += count == 1 - v2 ? 1 : 0;
+        }
+      }
+    }
+    Store store = new Store();
+    IntVar u0 = new IntVar(store, "u0", 0, 4);
+    IntVar u1 = new IntVar(store, "u1", -4, 0);
+    IntVar u2 = new IntVar(store, "u2", 0, 1);
+    IntVar[] list = {
+      u0,
+      new AffineView(store, "x1", u2, 1, 1),
+      new AffineView(store, "x2", u2, 1, 2),
+      new AffineView(store, "x3", u1, -1, 0)
+    };
+    store.impose(new Among(list, new IntervalDomain(0, 1), new AffineView(store, "n", u2, -1, 1)));
+    assertThat(countAllSolutions(store, new IntVar[] {u0, u1, u2})).isEqualTo(expected);
+  }
 }
