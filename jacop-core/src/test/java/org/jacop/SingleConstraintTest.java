@@ -18021,4 +18021,27 @@ class SingleConstraintTest extends TestHelper {
       assertThat(countAllSolutions(second, z)).isEqualTo(4);
     }
   }
+
+  @Test
+  void fsmDirectMddKeepsTheWordsOfANondeterministicAutomaton() {
+    // the direct construction gave each value of a state one successor, so of a value leading
+    // to two states (as after Fsm.union) only one path stayed in the diagram
+    FsmState q0 = new FsmState();
+    FsmState q1 = new FsmState();
+    FsmState q2 = new FsmState();
+    FsmState q3 = new FsmState();
+    Fsm fsm = new Fsm();
+    fsm.initState = q0;
+    fsm.allStates.addAll(List.of(q0, q1, q2, q3));
+    fsm.finalStates.add(q3);
+    q0.addTransition(new FsmTransition(new IntervalDomain(0, 1), q1));
+    q0.addTransition(new FsmTransition(new IntervalDomain(0, 0), q2));
+    q1.addTransition(new FsmTransition(new IntervalDomain(0, 0), q3));
+    q2.addTransition(new FsmTransition(new IntervalDomain(1, 1), q3));
+    // words 00, 10 and 01
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+    store.impose(new ExtensionalSupportMdd(fsm.transformDirectlyIntoMdd(x)));
+    assertThat(countAllSolutions(store, x)).isEqualTo(3);
+  }
 }

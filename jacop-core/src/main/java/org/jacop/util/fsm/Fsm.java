@@ -518,6 +518,14 @@ public class Fsm {
     IntervalDomain[][][] outarc = computeOutarc(vars);
     int stateNumber = this.allStates.size();
 
+    if (!isDeterministic(outarc, vars.length, stateNumber)) {
+      // a value leading from one state to several states needs the tuple based construction
+      Mdd result = new Mdd(vars);
+      enumerateAllTuples(outarc, new int[vars.length], result::addTuple);
+      result.reduce();
+      return result;
+    }
+
     int[] positions = new int[(vars.length + 1) * stateNumber];
 
     Mdd result = new Mdd(vars);
@@ -533,6 +541,24 @@ public class Fsm {
       }
     }
     return result;
+  }
+
+  private static boolean isDeterministic(IntervalDomain[][][] outarc, int levels, int stateNumber) {
+    for (int l = 0; l < levels; l++) {
+      for (int i = 0; i < stateNumber; i++) {
+        IntervalDomain seen = new IntervalDomain();
+        for (int j = 0; j < stateNumber; j++) {
+          IntervalDomain arc = outarc[l][i][j];
+          if (arc != null && !arc.isEmpty()) {
+            if (seen.isIntersecting(arc)) {
+              return false;
+            }
+            seen.unionAdapt(arc);
+          }
+        }
+      }
+    }
+    return true;
   }
 
   private void addArcToMdd(
