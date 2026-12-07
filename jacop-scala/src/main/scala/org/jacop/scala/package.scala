@@ -904,10 +904,10 @@ package object scala {
     * Wrapper for [[org.jacop.constraints.SoftAlldifferent]].
     *
     * @param xVars   array of variables to be constrained to be different.
-    * @param costVar measures degree of violation (uses value based violation).
+    * @param costVar measures degree of violation (uses variable based violation: the number of variables to change to make them all different).
     */
   def softAlldifferent(xVars: Array[IntVar], costVar: IntVar) : Unit = {
-    val violationMeasure = ViolationMeasure.VALUE_BASED
+    val violationMeasure = ViolationMeasure.VARIABLE_BASED
     val c = new SoftAlldifferent(xVars.asInstanceOf[Array[org.jacop.core.IntVar]], costVar, violationMeasure)
     if (trace) println(c)
     impModel.imposeDecomposition(c)

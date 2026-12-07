@@ -375,4 +375,22 @@ class ScalaDslTest extends jacop {
     }
     assertEquals(expected, countAll(x.toList))
   }
+
+  /** softAlldifferent posts the number of variables to change to make the variables all different. */
+  @Test
+  def softAlldifferentCost(): Unit = {
+    fresh()
+    val x = Array.tabulate(3)(i => new IntVar("x" + i, 1, 3))
+    val cost = new IntVar("cost", 0, 3)
+    // SoftAlldifferent rejected the VALUE_BASED measure: UnsupportedOperationException
+    softAlldifferent(x, cost)
+    // each of the 27 assignments has one cost: 3 - (number of distinct values)
+    assertEquals(27, countAll(x.toList :+ cost))
+    fresh()
+    val y = Array.tabulate(3)(i => new IntVar("y" + i, 1, 3))
+    val c = new IntVar("c", 1, 1)
+    softAlldifferent(y, c)
+    // two distinct values: 3 values for the pair, 2 for the other, 3 positions of the other
+    assertEquals(18, countAll(y.toList :+ c))
+  }
 }
