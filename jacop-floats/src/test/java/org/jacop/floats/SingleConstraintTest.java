@@ -1782,4 +1782,58 @@ class SingleConstraintTest {
       FloatDomain.setPrecision(precision);
     }
   }
+
+  /**
+   * Optimize replaced the solution listener of its search, so a child listener the caller had set
+   * was never called, and a select other than a SplitSelectFloat, such as one over the integer
+   * variables of a float cost, was a ClassCastException.
+   */
+  @Test
+  void floatOptimizeKeepsTheListenersOfItsSearchAndTakesAnySelect() {
+    double precision = FloatDomain.precision();
+    FloatDomain.setPrecision(1e-4);
+    try {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 0, 10);
+      FloatVar y = new FloatVar(store, "y", 0, 10);
+      FloatVar c = new FloatVar(store, "c", -100, 100);
+      store.impose(new PplusQeqR(x, y, c));
+      DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+      int[] calls = {0};
+      search
+          .getSolutionListener()
+          .setChildrenListeners(
+              new SimpleSolutionListener<FloatVar>() {
+                @Override
+                public boolean executeAfterSolution(
+                    Search<FloatVar> s, SelectChoicePoint<FloatVar> select) {
+                  calls[0]++;
+                  return super.executeAfterSolution(s, select);
+                }
+              });
+      SplitSelectFloat<FloatVar> select =
+          new SplitSelectFloat<>(store, new FloatVar[] {x, y}, null);
+      org.jacop.floats.search.Optimize<FloatVar> optimize =
+          new org.jacop.floats.search.Optimize<>(store, search, select, c);
+      assertThat(optimize.minimize()).isTrue();
+      assertThat(optimize.getFinalCost().min()).isCloseTo(0, offset(1e-3));
+      assertThat(calls[0]).isPositive();
+
+      Store ints = new Store();
+      IntVar i = new IntVar(ints, "i", 2, 5);
+      FloatVar f = new FloatVar(ints, "f", -10, 10);
+      ints.impose(new XeqP(i, f));
+      org.jacop.floats.search.Optimize<IntVar> overInts =
+          new org.jacop.floats.search.Optimize<>(
+              ints,
+              new DepthFirstSearch<>(),
+              new SimpleSelect<>(new IntVar[] {i}, null, new IndomainMax<>()),
+              f);
+      assertThat(overInts.minimize()).isTrue();
+      assertThat(overInts.getFinalCost().min()).isCloseTo(2, offset(1e-3));
+      assertThat(overInts.getFinalVarValues()[0].min()).isEqualTo(2);
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
+  }
 }
