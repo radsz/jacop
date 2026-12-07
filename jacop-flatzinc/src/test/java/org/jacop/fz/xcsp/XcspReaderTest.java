@@ -1096,4 +1096,27 @@ class XcspReaderTest {
       assertTrue(out.contains("\ns "), out);
     }
   }
+
+  /**
+   * An instance that xz cannot read, missing or not compressed, is an error of the input, s UNKNOWN
+   * as for a missing plain file: the exit status of xz was not looked at, and the empty or cut XML
+   * it gave was reported as an unsupported instance.
+   */
+  @Test
+  void anInputThatXzCannotReadIsUnknown() throws IOException {
+    Path broken = tmp.resolve("broken.xml.xz");
+    Files.writeString(broken, "<instance format=\"XCSP3\" type=\"CSP\">", StandardCharsets.UTF_8);
+    for (Path in : new Path[] {broken, tmp.resolve("missing.xml.xz")}) {
+      PrintStream originalOut = System.out;
+      ByteArrayOutputStream captured = new ByteArrayOutputStream();
+      try {
+        System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        assertEquals(1, Xcsp2jacop.run(new String[] {in.toString()}));
+      } finally {
+        System.setOut(originalOut);
+      }
+      String out = captured.toString(StandardCharsets.UTF_8);
+      assertTrue(out.endsWith("s UNKNOWN\n"), out);
+    }
+  }
 }

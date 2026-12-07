@@ -39,6 +39,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.jacop.fz.Fz2jacop;
 import org.jacop.fz.Options;
 
@@ -183,7 +184,14 @@ public final class Xcsp2jacop {
               : Path.of(System.getProperty("java.io.tmpdir"));
       reader = new XcspReader(dir);
       try (InputStream in = open(file)) {
-        reader.read(in);
+        try {
+          reader.read(in);
+        } catch (XcspException e) {
+          // the end of an input that xz could not read, rather than an unsupported instance
+          xzStatus(in, false);
+          throw e;
+        }
+        xzStatus(in, true);
       }
       fzn = keep != null ? keep : Files.createTempFile(dir, "xcsp", ".fzn");
       Outputs outputs = outputs(reader);
@@ -284,6 +292,43 @@ public final class Xcsp2jacop {
         "xz not found in /usr/bin, /bin, /usr/local/bin or /opt/homebrew/bin; set -Dorg.jacop.fz.xcsp.xz");
   }
 
+  // the output of xz, with the process that writes it
+  private static final class XzInput extends BufferedInputStream {
+    final Process process;
+
+    XzInput(Process process) {
+      super(process.getInputStream(), 1 << 16);
+      this.process = process;
+    }
+  }
+
+  /**
+   * Throws an IOException when xz failed: a file it could not find or read to its end.
+   *
+   * @param in the input of the instance
+   * @param read whether the instance was read to its end, so xz has ended or is ending
+   */
+  private static void xzStatus(InputStream in, boolean read) throws IOException {
+    if (!(in instanceof XzInput xz)) {
+      return;
+    }
+    try {
+      boolean ended;
+      if (read) {
+        // the reader read the input to its end
+        ended = xz.process.waitFor(10, TimeUnit.SECONDS);
+      } else {
+        // xz may still be writing the rest of an instance whose reading stopped
+        ended = xz.process.waitFor(100, TimeUnit.MILLISECONDS);
+      }
+      if (ended && xz.process.exitValue() != 0) {
+        throw new IOException("xz failed with exit status " + xz.process.exitValue());
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
   // the instance, uncompressed by xz when its name ends with .lzma or .xz
   private static InputStream open(String file) throws IOException {
     if (file.endsWith(".lzma") || file.endsWith(".xz")) {
@@ -291,7 +336,7 @@ public final class Xcsp2jacop {
           new ProcessBuilder(xz(), "-dc", file)
               .redirectError(ProcessBuilder.Redirect.INHERIT)
               .start();
-      return new BufferedInputStream(p.getInputStream(), 1 << 16);
+      return new XzInput(p);
     }
     return new BufferedInputStream(Files.newInputStream(Path.of(file)), 1 << 16);
   }
