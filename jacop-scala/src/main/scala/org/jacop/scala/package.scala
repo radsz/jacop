@@ -1574,6 +1574,8 @@ package object scala {
 
       lastLabel.setPrintInfo(false)
       lastLabel.setSolutionListener(new ScalaSolutionListener[T]);
+      if (allSolutions)
+        lastLabel.getSolutionListener().searchAll(true)
 
       if (limitOnSolutions > 0)
         lastLabel.getSolutionListener().setSolutionLimit(limitOnSolutions)

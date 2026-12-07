@@ -295,4 +295,24 @@ class ScalaDslTest extends jacop {
     e <=> pc
     assertEquals(8, countAll(List[CoreIntVar](z, e, f, g)))
   }
+
+  /** satisfyAll_seq with a solution printer finds all solutions of the sequence of searches. */
+  @Test
+  def satisfyAllSeqWithPrinter(): Unit = {
+    fresh()
+    val x = new IntVar("x", 1, 3)
+    val y = new IntVar("y", 1, 3)
+    x #\= y
+    var n = 0
+    satisfyAll_seq(List(search(List(x), input_order, indomain_min), search(List(y), input_order, indomain_min)), () => n += 1)
+    allSolutions = false
+    assertEquals(6, n)
+
+    fresh()
+    val z = new IntVar("z", 1, 3)
+    n = 0
+    satisfyAll_seq(List(search(List(z), input_order, indomain_min)), () => n += 1)
+    allSolutions = false
+    assertEquals(3, n)
+  }
 }
