@@ -358,4 +358,21 @@ class ScalaDslTest extends jacop {
     assertEquals(1.0, b.min(), 1e-6)
     assertEquals(1.0, b.max(), 1e-6)
   }
+
+  /** valueprocede posts value_precede(s, t, x) on a list of variables. */
+  @Test
+  def valuePrecede(): Unit = {
+    fresh()
+    val x = Array.tabulate(3)(i => new IntVar("v" + i, 1, 3))
+    // the array was cast from Array[Array[IntVar]] to Array[IntVar]: ClassCastException
+    valueprocede(x, 1, 2)
+    // brute force: some 1 occurs before the first 2 whenever 2 occurs
+    var expected = 0
+    for (a <- 1 to 3; b <- 1 to 3; c <- 1 to 3) {
+      val v = List(a, b, c)
+      val first2 = v.indexOf(2)
+      if (first2 < 0 || v.take(first2).contains(1)) expected += 1
+    }
+    assertEquals(expected, countAll(x.toList))
+  }
 }

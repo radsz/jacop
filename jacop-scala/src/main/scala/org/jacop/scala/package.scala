@@ -890,14 +890,14 @@ package object scala {
   /**
     * Wrapper for [[org.jacop.constraints.ValueProcede]].
     *
-    * @param x vectors of variables.
+    * @param x list of variables.
     * @param s value occuring first.
     * @param t value occuring next.
     */
-  def valueprocede(x: Array[Array[IntVar]], s: Int, t: Int) : Unit = {
+  def valueprocede(x: Array[IntVar], s: Int, t: Int) : Unit = {
     val c = new org.jacop.constraints.ValuePrecede(s, t, x.asInstanceOf[Array[org.jacop.core.IntVar]])
     if (trace) println(c)
-    impModel.imposeDecomposition(c)
+    impModel.impose(c)
   }
 
   /**
