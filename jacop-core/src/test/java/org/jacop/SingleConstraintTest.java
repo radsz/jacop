@@ -18134,4 +18134,26 @@ class SingleConstraintTest extends TestHelper {
     assertThatThrownBy(() -> new AmongVar(x, new IntVar[] {u, y[0]}, n))
         .isInstanceOf(IllegalArgumentException.class);
   }
+
+  @Test
+  void knapsackRejectsAQuantityOfTheBaseOfAnotherOfItsVariables() {
+    // a quantity that is a view of the capacity's base, or two quantities of one base, changed
+    // together inside the constraint's pruning and broke its tree of items
+    // (IllegalStateException "Sum of profits for the tree does not reflect the quantity variables")
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", -2, 0);
+    IntVar q = new AffineView(store, "q", u, -1, 0);
+    IntVar other = new IntVar(store, "other", 0, 2);
+    IntVar capacity = new AffineView(store, "capacity", u, -1, 1);
+    IntVar profit = new IntVar(store, "profit", 0, 10);
+    assertThatThrownBy(
+            () ->
+                new Knapsack(
+                    new int[] {1, 1}, new int[] {1, 1}, new IntVar[] {q, other}, capacity, profit))
+        .isInstanceOf(IllegalArgumentException.class);
+    IntVar w = new IntVar(store, "w", 0, 10);
+    assertThatThrownBy(
+            () -> new Knapsack(new int[] {1, 1}, new int[] {1, 1}, new IntVar[] {q, u}, w, profit))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
 }

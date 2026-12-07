@@ -35,6 +35,7 @@ import static org.jacop.core.Store.ASSERTS_ENABLED;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +50,7 @@ import org.jacop.api.UsesQueueVariable;
 import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.Linearizations;
+import org.jacop.core.AffineView;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
@@ -240,6 +242,9 @@ public class Knapsack extends Constraint
    * @param quantity finite domain variable specifying allowed values for the vars.
    * @param knapsackCapacity finite domain variable specifying the capacity limit of the knapsack.
    * @param knapsackProfit finite domain variable defining the profit
+   * @throws IllegalArgumentException if a quantity variable that is not fixed is the capacity or
+   *     the profit, or has the same base as one of them or as another quantity variable (a view of
+   *     it, or it a view of the other variable).
    */
   @Builder
   public Knapsack(
@@ -270,6 +275,10 @@ public class Knapsack extends Constraint
     commonInitialization(profits, weights, quantity, knapsackCapacity, knapsackProfit);
   }
 
+  private static IntVar base(IntVar v) {
+    return v instanceof AffineView view ? view.base() : v;
+  }
+
   private void commonInitialization(
       int[] profits,
       int[] weights,
@@ -277,12 +286,29 @@ public class Knapsack extends Constraint
       IntVar knapsackCapacity,
       IntVar knapsackProfit) {
 
+    // a view stands for its base: a quantity that is a view of the capacity or the profit, or the
+    // other way round, changes with it inside the constraint's own pruning
+    IntVar capacityBase = base(knapsackCapacity);
+    IntVar profitBase = base(knapsackProfit);
     for (IntVar q : quantity) {
-      if (!q.singleton() && (q == knapsackCapacity || q == knapsackProfit)) {
+      if (!q.singleton() && (base(q) == capacityBase || base(q) == profitBase)) {
         throw new IllegalArgumentException(
             "Constraint Knapsack does not accept quantity variable "
                 + q.id()
                 + " as the capacity or the profit; post the linear sums instead");
+      }
+    }
+    // a repeated quantity becomes one item, but two quantities of one base cannot
+    Map<IntVar, IntVar> quantityOfBase = new IdentityHashMap<>();
+    for (IntVar q : quantity) {
+      IntVar other = q.singleton() ? null : quantityOfBase.putIfAbsent(base(q), q);
+      if (other != null && other != q) {
+        throw new IllegalArgumentException(
+            "Constraint Knapsack does not accept quantity variables "
+                + other.id()
+                + " and "
+                + q.id()
+                + " of one base variable; post the linear sums instead");
       }
     }
 
