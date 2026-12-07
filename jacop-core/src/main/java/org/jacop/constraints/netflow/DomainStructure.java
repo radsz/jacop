@@ -199,6 +199,15 @@ public class DomainStructure implements VarHandler {
     swap(arcId, --notGrounded);
   }
 
+  /**
+   * Grounds an arc that the network has already removed because its flow variable is fixed.
+   *
+   * @param arcId the index of the arc in this structure.
+   */
+  void groundRemovedArc(int arcId) {
+    swap(arcId, --notGrounded);
+  }
+
   private void swap(int i, int j) {
     if (i == j) {
       return;

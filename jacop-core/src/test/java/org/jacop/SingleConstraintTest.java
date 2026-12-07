@@ -17884,4 +17884,36 @@ class SingleConstraintTest extends TestHelper {
       assertThat(resource[0].max()).isEqualTo(1);
     }
   }
+
+  @Test
+  void networkFlowStructureArcWithFixedFlowIsRestored() {
+    // an arc of a domain structure whose flow variable became fixed left the network without
+    // leaving the structure, so putting it back on backtracking counted one ungrounded arc too
+    // many and the next event read past the arcs (ArrayIndexOutOfBoundsException)
+    int[] expected = {7, 5, 3};
+    for (org.jacop.constraints.netflow.DomainStructure.Behavior behavior :
+        org.jacop.constraints.netflow.DomainStructure.Behavior.values()) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 2);
+      IntVar s = new IntVar(store, "s", 0, 2);
+      NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", -10, 10));
+      Node a = net.addNode("a", 0);
+      Node b = net.addNode("b", 0);
+      org.jacop.constraints.netflow.simplex.Arc arc = net.addArc(a, b, 1, x);
+      net.addArc(b, a, 1, y);
+      net.handlerList.add(
+          new org.jacop.constraints.netflow.DomainStructure(
+              s,
+              new IntDomain[] {new IntervalDomain(1, 1)},
+              new org.jacop.constraints.netflow.simplex.Arc[] {arc},
+              behavior));
+      store.impose(new NetworkFlow(net));
+      // s = 1 iff the arc is at its upper flow 2, s != 1 iff it is at its lower flow 0, as the
+      // behavior asks
+      assertThat(countAllSolutions(store, new IntVar[] {x, s, y}))
+          .as("%s", behavior)
+          .isEqualTo(expected[behavior.ordinal()]);
+    }
+  }
 }

@@ -251,6 +251,10 @@ public final class ArcCompanion implements VarHandler, Comparable<ArcCompanion> 
       network.modified(this);
       if (xVar.singleton()) {
         network.remove(arc);
+        // the arc leaves its structure too, so that putting it back on backtracking ungrounds it
+        if (structure != null && !structure.isGrounded(arcId)) {
+          structure.groundRemovedArc(arcId);
+        }
       }
 
       // process changes on s-variable
