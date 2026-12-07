@@ -1246,4 +1246,29 @@ class IntDomainTest {
     assertThat(whole.sizeOfIntersection(twoParts)).isEqualTo(Integer.MAX_VALUE);
     assertThat(twoParts.sizeOfIntersection(new IntervalDomain(-20, 20))).isEqualTo(22);
   }
+
+  @Test
+  void smallDenseDomainRejectsMoreThan64ValuesAtTheIntExtremes() {
+    // the span checks max - min > 63 wrapped: MIN_VALUE..MAX_VALUE became the 64 values from
+    // MIN_VALUE and a union reaching MIN_VALUE indexed SEQ_ARRAY out of its bounds; the constructor
+    // had no check at all and made 0..100 the values 0..36
+    assertThatThrownBy(() -> new SmallDenseDomain(Integer.MIN_VALUE, Integer.MAX_VALUE))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new SmallDenseDomain(0, 100))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () ->
+                new SmallDenseDomain(0, 5)
+                    .setDomain(new IntervalDomain(Integer.MIN_VALUE, Integer.MAX_VALUE)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new SmallDenseDomain(0, 40).union(Integer.MIN_VALUE, 3))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new SmallDenseDomain(0, 40).unionAdapt(Integer.MIN_VALUE, 3))
+        .isInstanceOf(IllegalArgumentException.class);
+    SmallDenseDomain top = new SmallDenseDomain(Integer.MAX_VALUE - 3, Integer.MAX_VALUE);
+    assertThatThrownBy(() -> top.unionAdapt(Integer.MIN_VALUE, Integer.MIN_VALUE))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(new SmallDenseDomain(Integer.MAX_VALUE - 63, Integer.MAX_VALUE).getSize())
+        .isEqualTo(64);
+  }
 }

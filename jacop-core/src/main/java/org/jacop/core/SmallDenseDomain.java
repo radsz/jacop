@@ -499,12 +499,18 @@ public class SmallDenseDomain extends IntDomain {
   }
 
   /**
-   * It creates a domain with values between min and max inclusive.
+   * It creates a domain with values between min and max inclusive, at most 64 values.
    *
    * @param min min element in the domain
    * @param max max element in the domain
+   * @throws IllegalArgumentException when min..max holds more than 64 values.
    */
   public SmallDenseDomain(int min, int max) {
+
+    if ((long) max - min > 63) {
+      throw new IllegalArgumentException(
+          "The domain " + min + ".." + max + " can not be handled properly by " + this.getClass());
+    }
 
     if (min <= max) {
 
@@ -1729,7 +1735,7 @@ public class SmallDenseDomain extends IntDomain {
       return;
     }
 
-    if (domain.max() - domain.min() > 63) {
+    if ((long) domain.max() - domain.min() > 63) {
       throw new IllegalArgumentException(
           "The resulting domain can not be handled properly by " + this.getClass());
     }
@@ -2085,7 +2091,7 @@ public class SmallDenseDomain extends IntDomain {
       throw new IllegalStateException(String.valueOf(checkInvariants()));
     }
 
-    if (max - min > 63) {
+    if ((long) max - min > 63) {
       // SEQ_ARRAY holds the runs of at most 64 values
       throw new IllegalArgumentException(
           "The resulting domain can not be handled properly by " + this.getClass());
@@ -2111,7 +2117,7 @@ public class SmallDenseDomain extends IntDomain {
     int newMax = Math.max(this.max, max);
     int newMin = Math.min(this.minBound, min);
 
-    if (newMax - newMin > 63) {
+    if ((long) newMax - newMin > 63) {
       throw new IllegalArgumentException(
           "The resulting domain can not be handled properly by " + this.getClass());
     }
