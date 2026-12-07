@@ -45,6 +45,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -1649,5 +1651,41 @@ class CdclSolverTest {
     unsat.forEach(s::addClause);
     assertEquals(CdclSolver.UNSAT, s.solve());
     assertTrue(s.factoredVars > 0, "the at-most-one cliques are factored before the deadline");
+  }
+
+  // an argument that is no option was taken as the file name: --timeout 10 or --seed=5 was
+  // dropped and the formula solved with the defaults and no time limit, and an option without its
+  // value at the end was an ArrayIndexOutOfBoundsException
+  @Test
+  void cdclMainRejectsUnknownOptionsAndMissingValues() throws Exception {
+    Path cnf = Files.createTempFile("cdclmain", ".cnf");
+    try {
+      Files.writeString(cnf, "p cnf 2 2\n1 2 0\n-1 0\n");
+      String file = cnf.toString();
+      String[][] wrong = {
+        {"--timeout", "10", file},
+        {"--seed=5", file},
+        {file, "-t"},
+        {file, "a.cnf"},
+        {"-t", "x", file}
+      };
+      for (String[] args : wrong) {
+        List<String> command =
+            new ArrayList<>(
+                List.of(
+                    Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-cp",
+                    System.getProperty("java.class.path"),
+                    CdclMain.class.getName()));
+        command.addAll(Arrays.asList(args));
+        Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(1, p.waitFor(), Arrays.toString(args) + ": " + out);
+        assertTrue(out.contains("usage: CdclMain"), out);
+        assertFalse(out.contains("Exception"), out);
+      }
+    } finally {
+      Files.deleteIfExists(cnf);
+    }
   }
 }

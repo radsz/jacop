@@ -104,34 +104,51 @@ public final class CdclMain {
     int elimBound = -1;
     int elimClauseLimit = -1;
     int elimGates = -1;
-    for (int i = 0; i < args.length; i++) {
-      switch (args[i]) {
-        case "-t" -> timeout = Double.parseDouble(args[++i]);
-        case "-q" -> quiet = true;
-        case "--drat" -> proofFile = args[++i];
-        case "--chrono" -> chrono = Integer.parseInt(args[++i]);
-        case "--shrink" -> shrink = !"0".equals(args[++i]);
-        case "--elim" -> elim = !"0".equals(args[++i]);
-        case "--factor" -> factor = !"0".equals(args[++i]);
-        case "--factor-effort" -> factorEffort = Long.parseLong(args[++i]);
-        case "--vivify" -> vivify = !"0".equals(args[++i]);
-        case "--ema" -> ema = !"0".equals(args[++i]);
-        case "--walk" -> walk = !"0".equals(args[++i]);
-        case "--jump" -> jump = Double.parseDouble(args[++i]);
-        case "--lucky" -> lucky = !"0".equals(args[++i]);
-        case "--seed" -> seed = Long.parseLong(args[++i]);
-        case "--elim-interval" -> elimInterval = Integer.parseInt(args[++i]);
-        case "--conflicts" -> maxConflicts = Long.parseLong(args[++i]);
-        case "--sweep" -> sweep = !"0".equals(args[++i]);
-        case "--probe" -> probe = !"0".equals(args[++i]);
-        case "--vmtf" -> vmtf = !"0".equals(args[++i]);
-        case "--substitute" -> substitute = !"0".equals(args[++i]);
-        case "--congruence" -> congruence = !"0".equals(args[++i]);
-        case "--elim-bound" -> elimBound = Integer.parseInt(args[++i]);
-        case "--elim-clause-limit" -> elimClauseLimit = Integer.parseInt(args[++i]);
-        case "--elim-gates" -> elimGates = Integer.parseInt(args[++i]);
-        default -> file = args[i];
+    try {
+      for (int i = 0; i < args.length; i++) {
+        if (args[i].startsWith("-") && !"-q".equals(args[i]) && i + 1 == args.length) {
+          throw new IllegalArgumentException("option " + args[i] + " needs a value");
+        }
+        switch (args[i]) {
+          case "-t" -> timeout = Double.parseDouble(args[++i]);
+          case "-q" -> quiet = true;
+          case "--drat" -> proofFile = args[++i];
+          case "--chrono" -> chrono = Integer.parseInt(args[++i]);
+          case "--shrink" -> shrink = !"0".equals(args[++i]);
+          case "--elim" -> elim = !"0".equals(args[++i]);
+          case "--factor" -> factor = !"0".equals(args[++i]);
+          case "--factor-effort" -> factorEffort = Long.parseLong(args[++i]);
+          case "--vivify" -> vivify = !"0".equals(args[++i]);
+          case "--ema" -> ema = !"0".equals(args[++i]);
+          case "--walk" -> walk = !"0".equals(args[++i]);
+          case "--jump" -> jump = Double.parseDouble(args[++i]);
+          case "--lucky" -> lucky = !"0".equals(args[++i]);
+          case "--seed" -> seed = Long.parseLong(args[++i]);
+          case "--elim-interval" -> elimInterval = Integer.parseInt(args[++i]);
+          case "--conflicts" -> maxConflicts = Long.parseLong(args[++i]);
+          case "--sweep" -> sweep = !"0".equals(args[++i]);
+          case "--probe" -> probe = !"0".equals(args[++i]);
+          case "--vmtf" -> vmtf = !"0".equals(args[++i]);
+          case "--substitute" -> substitute = !"0".equals(args[++i]);
+          case "--congruence" -> congruence = !"0".equals(args[++i]);
+          case "--elim-bound" -> elimBound = Integer.parseInt(args[++i]);
+          case "--elim-clause-limit" -> elimClauseLimit = Integer.parseInt(args[++i]);
+          case "--elim-gates" -> elimGates = Integer.parseInt(args[++i]);
+          default -> {
+            if (args[i].startsWith("-")) {
+              throw new IllegalArgumentException("unknown option " + args[i]);
+            }
+            if (file != null) {
+              throw new IllegalArgumentException("a second file " + args[i]);
+            }
+            file = args[i];
+          }
+        }
       }
+    } catch (IllegalArgumentException e) {
+      // a misspelt option or a value that is no number is not dropped: the usage instead
+      System.err.println("CdclMain: " + e.getMessage());
+      file = null;
     }
     if (file == null) {
       System.err.println(
