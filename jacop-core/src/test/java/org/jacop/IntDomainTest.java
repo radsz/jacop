@@ -1233,4 +1233,17 @@ class IntDomainTest {
     assertThat(d.nextValue(Integer.MIN_VALUE)).isEqualTo(Integer.MIN_VALUE + 1);
     assertThat(d.nextValue(Integer.MIN_VALUE + 5)).isEqualTo(0);
   }
+
+  @Test
+  void intervalDomainSizeOfIntersectionBeyondTwoToThe31Saturates() {
+    // hi - lo + 1 wrapped to a negative count for an interval of more than 2^31 values, which was
+    // then counted as 0: MIN_VALUE..MAX_VALUE and -5..MAX_VALUE seemed to have no common value
+    IntervalDomain whole = new IntervalDomain(Integer.MIN_VALUE, Integer.MAX_VALUE);
+    assertThat(whole.sizeOfIntersection(new IntervalDomain(-5, Integer.MAX_VALUE)))
+        .isEqualTo(Integer.MAX_VALUE);
+    IntervalDomain twoParts = new IntervalDomain(Integer.MIN_VALUE, -10);
+    twoParts.unionAdapt(10, Integer.MAX_VALUE);
+    assertThat(whole.sizeOfIntersection(twoParts)).isEqualTo(Integer.MAX_VALUE);
+    assertThat(twoParts.sizeOfIntersection(new IntervalDomain(-20, 20))).isEqualTo(22);
+  }
 }
