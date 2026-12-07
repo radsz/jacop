@@ -1930,4 +1930,22 @@ class SingleConstraintTest {
     assertThat(x1.min()).isLessThanOrEqualTo(1.0);
     assertThat(x1.max()).isGreaterThanOrEqualTo(1.0);
   }
+
+  /**
+   * x + 2^-60 x - y = 2^60 holds at x = 2^60 + 256, y = 257 + 2^-52. The row merged the two weights
+   * of x into the double 1, which lost the 2^-60 x and cut y at 256.
+   */
+  @Test
+  void linearFloatKeepsTheExactWeightOfARepeatedVariable() {
+    double big = Math.scalb(1.0, 60);
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", big, big + 256);
+    FloatVar y = new FloatVar(store, "y", 0, 300);
+    store.impose(
+        new LinearFloat(
+            new FloatVar[] {x, x, y}, new double[] {1, Math.scalb(1.0, -60), -1}, "==", big));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.max()).isGreaterThanOrEqualTo(257.0);
+  }
 }
