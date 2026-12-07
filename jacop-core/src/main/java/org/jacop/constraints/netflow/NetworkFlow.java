@@ -269,7 +269,6 @@ public class NetworkFlow extends Constraint
     this.costVariable = cost;
     // may replace costVariable by a copy
     separateRoles(flowVariables);
-    IntVar localCostVariable = this.costVariable;
 
     for (VarHandler ds : flowVariables) {
       for (IntVar v : ds.listVariables()) {
@@ -283,6 +282,16 @@ public class NetworkFlow extends Constraint
         }
       }
     }
+
+    // the cost variable is in the scope, so a network built without one gets it here
+    if (this.costVariable == null) {
+      if (map.isEmpty()) {
+        throw new IllegalArgumentException("NetworkFlow needs a cost variable or a variable");
+      }
+      this.costVariable = new IntVar(map.keySet().iterator().next().getStore(), 0, 0);
+      log.error("WARNING: No cost variable was set, using zero cost.");
+    }
+    IntVar localCostVariable = this.costVariable;
 
     map.put(
         localCostVariable,
@@ -424,11 +433,6 @@ public class NetworkFlow extends Constraint
 
   @Override
   public void impose(Store store) {
-
-    if (costVariable == null) {
-      costVariable = new IntVar(store, 0, 0);
-      log.error("WARNING: No cost variable was set, using zero cost.");
-    }
 
     network.initialize(store);
     network.restoreAll();

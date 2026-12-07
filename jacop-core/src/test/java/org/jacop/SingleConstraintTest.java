@@ -17916,4 +17916,22 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(expected[behavior.ordinal()]);
     }
   }
+
+  @Test
+  void networkFlowWithoutCostVariableUsesZeroCost() {
+    // a builder without a cost variable put null into the scope (NullPointerException on
+    // imposition) instead of the zero cost variable that imposition meant to add
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    NetworkBuilder net = new NetworkBuilder();
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    net.addArc(a, b, 0, x);
+    net.addArc(b, a, 0, y);
+    store.impose(new NetworkFlow(net));
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.max()).isEqualTo(2);
+    assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(3);
+  }
 }
