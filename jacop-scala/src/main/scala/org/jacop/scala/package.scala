@@ -1420,9 +1420,12 @@ package object scala {
     */
   def satisfyAll[T <: org.jacop.core.Var](select: SelectChoicePoint[T], printSolutions: (() => Unit)*)(implicit m: ClassTag[T]): Boolean = {
 
+    val previous = allSolutions
     allSolutions = true
-
-    satisfy(select, printSolutions: _*)
+    try
+      satisfy(select, printSolutions: _*)
+    finally
+      allSolutions = previous
 
   }
 
@@ -1594,9 +1597,12 @@ package object scala {
     */
   def satisfyAll_seq[T <: org.jacop.core.Var](select: List[SelectChoicePoint[T]], printSolutions: (() => Unit)*)(implicit m: ClassTag[T]): Boolean = {
 
+    val previous = allSolutions
     allSolutions = true
-
-    satisfy_seq(select, printSolutions: _*)
+    try
+      satisfy_seq(select, printSolutions: _*)
+    finally
+      allSolutions = previous
 
   }
 

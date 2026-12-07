@@ -315,4 +315,32 @@ class ScalaDslTest extends jacop {
     allSolutions = false
     assertEquals(3, n)
   }
+
+  /** satisfyAll and satisfyAll_seq do not make a later satisfy or satisfy_seq search for all solutions. */
+  @Test
+  def satisfyAfterSatisfyAll(): Unit = {
+    fresh()
+    val x = new IntVar("x", 1, 3)
+    var n = 0
+    satisfyAll(search(List(x), input_order, indomain_min), () => n += 1)
+    assertEquals(3, n)
+
+    setModel(new Model())
+    val y = new IntVar("y", 1, 3)
+    n = 0
+    satisfy(search(List(y), input_order, indomain_min), () => n += 1)
+    assertEquals(1, n)
+
+    setModel(new Model())
+    val z = new IntVar("z", 1, 3)
+    n = 0
+    satisfyAll_seq(List(search(List(z), input_order, indomain_min)), () => n += 1)
+    assertEquals(3, n)
+
+    setModel(new Model())
+    val w = new IntVar("w", 1, 3)
+    n = 0
+    satisfy_seq(List(search(List(w), input_order, indomain_min)), () => n += 1)
+    assertEquals(1, n)
+  }
 }
