@@ -47,6 +47,7 @@ import java.util.TreeSet;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XneqC;
 import org.jacop.core.AffineView;
+import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Interval;
@@ -1340,5 +1341,16 @@ class IntDomainTest {
     assertThat(x.dom().max()).isEqualTo(top);
     assertThat(x.max()).isEqualTo(top);
     assertThat(x.getSize()).isEqualTo(4);
+  }
+
+  @Test
+  void smallDenseDomainShiftedByAFarSmallDenseDomainFails() {
+    // the distance between the two windows was an int difference, which wrapped for windows more
+    // than Integer.MAX_VALUE apart and made the far window overlap this one
+    Store store = new Store();
+    IntVar z = new IntVar(store, "z", new SmallDenseDomain(-600_000_000, -599_999_990));
+    SmallDenseDomain far = new SmallDenseDomain(2_000_000_000, 2_000_000_010);
+    assertThatThrownBy(() -> z.domain.inShift(store.level, z, far, 0))
+        .isInstanceOf(FailException.class);
   }
 }

@@ -1176,12 +1176,12 @@ public class SmallDenseDomain extends IntDomain {
   }
 
   private long computeInShiftBitsForSmallDense(SmallDenseDomain input, int shift) {
-    if (minBound <= input.minBound + shift) {
-      int internalShift = input.minBound + shift - minBound;
+    // in long: domains far apart are more than Integer.MAX_VALUE values apart
+    long internalShift = (long) input.minBound + shift - minBound;
+    if (internalShift >= 0) {
       return internalShift < 64 ? input.bits >>> internalShift : 0L;
     }
-    int internalShift = minBound - input.minBound - shift;
-    return internalShift < 64 ? input.bits << internalShift : 0L;
+    return -internalShift < 64 ? input.bits << -internalShift : 0L;
   }
 
   private void applyInShiftForIntervalDomain(
