@@ -18156,4 +18156,47 @@ class SingleConstraintTest extends TestHelper {
             () -> new Knapsack(new int[] {1, 1}, new int[] {1, 1}, new IntVar[] {q, u}, w, profit))
         .isInstanceOf(IllegalArgumentException.class);
   }
+
+  @Test
+  void layeredGraphConstraintsRejectTwoVariablesOfOneViewFamily() {
+    // the pruning of one level changed another level of the same base, which the constraint does
+    // not see while it prunes: over [u, w, 2 - u] the table accepted u = 1, w = 1, a tuple it does
+    // not hold, and the automaton accepted the word 0 -1 0 over [-u, -u - 1, u]
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", 0, 2);
+    IntVar w = new IntVar(store, "w", 0, 1);
+    IntVar v = new AffineView(store, "v", u, -1, 2);
+    assertThatThrownBy(
+            () ->
+                new ExtensionalSupportMdd(
+                    new IntVar[] {u, w, v}, new int[][] {{1, 1, 2}, {2, 1, 1}, {2, 1, 2}}))
+        .isInstanceOf(IllegalArgumentException.class);
+
+    IntVar y = new IntVar(store, "y", -1, 0);
+    IntVar x0 = new AffineView(store, "x0", y, -1, 0);
+    IntVar x1 = new AffineView(store, "x1", y, -1, -1);
+    FsmState q0 = new FsmState();
+    FsmState q1 = new FsmState();
+    Fsm fsm = new Fsm();
+    fsm.initState = q0;
+    fsm.allStates.add(q0);
+    fsm.allStates.add(q1);
+    fsm.finalStates.add(q0);
+    IntervalDomain evenValues = new IntervalDomain(0, 0);
+    evenValues.unionAdapt(2, 2);
+    q0.addTransition(new FsmTransition(evenValues, q0));
+    q0.addTransition(new FsmTransition(new IntervalDomain(-1, -1), q1));
+    q1.addTransition(new FsmTransition(new IntervalDomain(-1, -1), q0));
+    q1.addTransition(new FsmTransition(evenValues, q1));
+    assertThatThrownBy(() -> new Regular(fsm, new IntVar[] {x0, x1, y}))
+        .isInstanceOf(IllegalArgumentException.class);
+    // a fixed view of the base of another variable changes nothing
+    IntVar f = new IntVar(store, "f", 1, 1);
+    store.impose(
+        new Regular(
+            fsm,
+            new IntVar[] {
+              new AffineView(store, "g", f, 1, 0), new AffineView(store, "h", f, 2, 0)
+            }));
+  }
 }
