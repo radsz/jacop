@@ -63,9 +63,12 @@ public class TableReified extends CompactGroundTable
   /**
    * It constructs a reified table constraint, b = 1 if and only if list is one of the tuples.
    *
-   * @param list the variables in the scope of the constraint.
+   * @param list the variables in the scope of the constraint, without repetitions, nor a variable
+   *     and an affine view of it or two views of one variable, also with b.
    * @param tuples the allowed tuples.
    * @param b the 0/1 control variable.
+   * @throws IllegalArgumentException if a variable occurs twice in list or b is in list, or a
+   *     variable that is not fixed has the base of another one.
    */
   public TableReified(IntVar[] list, int[][] tuples, IntVar b) {
     this(list, tuples, b, false);
@@ -74,10 +77,13 @@ public class TableReified extends CompactGroundTable
   /**
    * It constructs a reified or half-reified table constraint.
    *
-   * @param list the variables in the scope of the constraint.
+   * @param list the variables in the scope of the constraint, without repetitions, nor a variable
+   *     and an affine view of it or two views of one variable, also with b.
    * @param tuples the allowed tuples.
    * @param b the 0/1 control variable.
    * @param implication true for b = 1 implies the table, false for b = 1 if and only if the table.
+   * @throws IllegalArgumentException if a variable occurs twice in list or b is in list, or a
+   *     variable that is not fixed has the base of another one.
    */
   public TableReified(IntVar[] list, int[][] tuples, IntVar b, boolean implication) {
     super(list, tuples, new IntVar[] {checkControl(list, b)});

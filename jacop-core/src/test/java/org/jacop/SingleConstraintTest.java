@@ -241,9 +241,11 @@ import org.jacop.constraints.regular.MultiCostRegular;
 import org.jacop.constraints.regular.Regular;
 import org.jacop.constraints.table.BinaryBitTable;
 import org.jacop.constraints.table.HybridTable;
+import org.jacop.constraints.table.NegativeTable;
 import org.jacop.constraints.table.Restriction;
 import org.jacop.constraints.table.SimpleTable;
 import org.jacop.constraints.table.Table;
+import org.jacop.constraints.table.TableReified;
 import org.jacop.core.AffineView;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.FailException;
@@ -18226,6 +18228,27 @@ class SingleConstraintTest extends TestHelper {
             () ->
                 new MultiCostRegular(
                     y, transition, 0, 0, new int[] {0}, resources, new IntVar[] {free, other}))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void compactTablesRejectTwoVariablesOfOneViewFamily() {
+    // the pruning of one column changed another column of the same base, which the table does not
+    // see while it prunes: over [u + 1, u] with u in {-1, 1} the negative table failed although
+    // u = -1 gives the allowed tuple (0, -1), and the reified table accepted non-solutions
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", -1, 1);
+    u.domain.subtractAdapt(0);
+    IntVar x = new AffineView(store, "x", u, 1, 1);
+    int[][] forbidden = {{-1, 0}, {0, 1}, {1, -1}, {2, -1}, {2, 1}, {2, 2}};
+    assertThatThrownBy(() -> new NegativeTable(new IntVar[] {x, u}, forbidden))
+        .isInstanceOf(IllegalArgumentException.class);
+    IntVar w = new IntVar(store, "w", 0, 1);
+    IntVar b = new AffineView(store, "b", w, -1, 1);
+    int[][] tuples = {{0, 0}, {1, 1}};
+    assertThatThrownBy(() -> new TableReified(new IntVar[] {x, w}, tuples, b))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new TableReified(new IntVar[] {x, u}, tuples, new IntVar(store, 0, 1)))
         .isInstanceOf(IllegalArgumentException.class);
   }
 }

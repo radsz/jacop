@@ -33,10 +33,12 @@ package org.jacop.constraints.table;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.jacop.api.Stateful;
 import org.jacop.api.UsesQueueVariable;
 import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
+import org.jacop.core.AffineView;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
@@ -135,14 +137,23 @@ public abstract class CompactGroundTable extends Constraint implements UsesQueue
   /**
    * It creates the shared part of a table over tuples of values.
    *
-   * @param list the variables of the columns.
+   * @param list the variables of the columns, without repetitions, nor a variable and an affine
+   *     view of it or two views of one variable, also with the extra variables: the constraint does
+   *     not see the changes of its own pruning.
    * @param tuples the tuples.
    * @param extra further variables of the scope that are not columns (for example a control
    *     variable), or null.
+   * @throws IllegalArgumentException if a variable occurs twice in list, or a variable that is not
+   *     fixed has the base of another variable of list or extra.
    */
   protected CompactGroundTable(IntVar[] list, int[][] tuples, IntVar[] extra) {
     checkInputForNullness(new String[] {"list", "tuples"}, list, tuples);
     checkInputForDuplication("list", list);
+    checkInputForDuplicationSkipSingletons(
+        "list and extra (a view stands for its base)",
+        Stream.concat(Arrays.stream(list), extra == null ? Stream.empty() : Arrays.stream(extra))
+            .map(v -> v instanceof AffineView view ? view.base() : v)
+            .toArray(Var[]::new));
     checkInput(
         tuples, t -> t.length == list.length, "tuple need to have the same size as list argument.");
     this.x = Arrays.copyOf(list, list.length);

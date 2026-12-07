@@ -56,8 +56,11 @@ public class NegativeTable extends CompactGroundTable
   /**
    * It constructs a negative table constraint.
    *
-   * @param list the variables in the scope of the constraint.
+   * @param list the variables in the scope of the constraint, without repetitions, nor a variable
+   *     and an affine view of it or two views of one variable.
    * @param tuples the forbidden tuples.
+   * @throws IllegalArgumentException if a variable occurs twice in list, or a variable that is not
+   *     fixed has the base of another one.
    */
   public NegativeTable(IntVar[] list, int[][] tuples) {
     super(list, tuples, null);
