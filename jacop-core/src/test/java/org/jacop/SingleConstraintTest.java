@@ -18058,4 +18058,23 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new ExtensionalSupportMdd(mdd));
     assertThat(countAllSolutions(store, x)).isEqualTo(3);
   }
+
+  @Test
+  void constraintOverTwoViewsOfOneVariableReachesItsFixpoint() {
+    // the constraint whose pruning of a view changed the base was not queued again, so it did not
+    // see the change of its other variable of the same base: x < y over x = y = u stopped at u = 1
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", 0, 2);
+    store.impose(new XltY(new AffineView(store, "x", u, 1, 0), u));
+    assertThat(store.consistency()).isFalse();
+
+    // x + y = z over x = -2*u0, y = -2*u1 - 1 and z = u1 holds only at u0 = 1, u1 = -1
+    store = new Store();
+    IntVar u0 = new IntVar(store, "u0", -1, 1);
+    IntVar u1 = new IntVar(store, "u1", -1, 1);
+    store.impose(
+        new XplusYeqZ(
+            new AffineView(store, "x", u0, -2, 0), new AffineView(store, "y", u1, -2, -1), u1));
+    assertThat(countAllSolutions(store, new IntVar[] {u0, u1})).isEqualTo(1);
+  }
 }
