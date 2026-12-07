@@ -60,6 +60,7 @@ import org.jacop.floats.constraints.AcosPeqR;
 import org.jacop.floats.constraints.AsinPeqR;
 import org.jacop.floats.constraints.AtanPeqR;
 import org.jacop.floats.constraints.CosPeqR;
+import org.jacop.floats.constraints.CosPeqRdecomposed;
 import org.jacop.floats.constraints.ElementFloat;
 import org.jacop.floats.constraints.ElementFloatVariable;
 import org.jacop.floats.constraints.EquationSystem;
@@ -1947,5 +1948,20 @@ class SingleConstraintTest {
 
     assertThat(store.consistency()).isTrue();
     assertThat(y.max()).isGreaterThanOrEqualTo(257.0);
+  }
+
+  /** The decomposition of cos printed its constraints before it had made them. */
+  @Test
+  void cosDecompositionPrintsBeforeItIsImposed() {
+    Store store = new Store();
+    FloatVar p = new FloatVar(store, "p", 0, 1);
+    FloatVar q = new FloatVar(store, "q", -1, 1);
+    CosPeqRdecomposed cos = new CosPeqRdecomposed(p, q);
+    assertThat(cos.toString()).startsWith("Decomposition of CosPeqR(");
+    cos.imposeDecomposition(store);
+    assertThat(store.consistency()).isTrue();
+    assertThat(cos.toString()).contains("PplusCeqR").contains("SinPeqR");
+    assertThat(q.min()).isLessThanOrEqualTo(Math.cos(1));
+    assertThat(q.max()).isGreaterThanOrEqualTo(1.0);
   }
 }
