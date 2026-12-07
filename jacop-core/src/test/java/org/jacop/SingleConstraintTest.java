@@ -17966,4 +17966,31 @@ class SingleConstraintTest extends TestHelper {
     // s in {0, 1}: x = 0, y = 1; s = 3: x = -1, y = 1; s = 4: x = 0, y = 0; each with three w
     assertThat(countAllSolutions(store, new IntVar[] {x, y, w, s, cost})).isEqualTo(12);
   }
+
+  @Test
+  void networkFlowImposedAfterAFlowIsNarrowedKeepsItsStructure() {
+    // imposition set the bounds of every arc from the current domain of its flow variable, so a
+    // structure arc whose flow was fixed before the imposition counted that flow as its upper
+    // bound: x = 0 then made the arc active and s = 0 was accepted, as if x = 1
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar s = new IntVar(store, "s", 0, 3);
+    NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", -10, 10));
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    org.jacop.constraints.netflow.simplex.Arc arc = net.addArc(a, b, 0, x);
+    net.addArc(b, a, 0, y);
+    net.handlerList.add(
+        new org.jacop.constraints.netflow.DomainStructure(
+            s,
+            new IntDomain[] {new IntervalDomain(0, 0)},
+            new org.jacop.constraints.netflow.simplex.Arc[] {arc}));
+    store.impose(new XeqC(x, 0));
+    assertThat(store.consistency()).isTrue();
+    store.impose(new NetworkFlow(net));
+    assertThat(store.consistency()).isTrue();
+    assertThat(s.min()).isEqualTo(1);
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, s})).isEqualTo(3);
+  }
 }

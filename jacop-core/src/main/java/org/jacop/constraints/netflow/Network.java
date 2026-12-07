@@ -330,12 +330,18 @@ public class Network extends NetworkSimplex implements MutableNetwork {
   /**
    * Sets the capacity and weight of every arc from the current domains of its variables, as when
    * the network was built: an imposition after the domains changed (an object imposed again lower
-   * after its level was removed, or imposed after decisions) is not told of those changes.
+   * after its level was removed, or imposed after decisions) is not told of those changes. An arc
+   * of a domain structure keeps the bounds it was built with: the structure ties its sub-domain to
+   * the flow at those bounds, so the imposition queues its flow variable as an event instead.
    */
   public void restoreAll() {
     for (Arc arc : allArcs) {
       if (arc.companion != null) {
-        restore(arc.companion);
+        if (arc.companion.structure != null && arc.companion.xVar != null) {
+          arc.companion.restoreWeight(this);
+        } else {
+          restore(arc.companion);
+        }
       }
     }
   }
