@@ -1329,4 +1329,16 @@ class IntDomainTest {
     assertThat(fromBits.max()).isEqualTo(top);
     assertThat(fromBits.getSize()).isEqualTo(64);
   }
+
+  @Test
+  void smallDenseDomainUpToMaxValueKeepsItsMaximumAfterRemovingInnerValues() {
+    // the new maximum was previousValue(max + 1), and max + 1 wrapped to Integer.MIN_VALUE
+    int top = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", new SmallDenseDomain(top - 5, top));
+    x.domain.inComplement(store.level, x, new IntervalDomain(top - 3, top - 2));
+    assertThat(x.dom().max()).isEqualTo(top);
+    assertThat(x.max()).isEqualTo(top);
+    assertThat(x.getSize()).isEqualTo(4);
+  }
 }

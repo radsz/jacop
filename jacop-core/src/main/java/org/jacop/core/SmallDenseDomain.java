@@ -955,7 +955,8 @@ public class SmallDenseDomain extends IntDomain {
       }
 
       adaptMin();
-      max = previousValue(max + 1);
+      // from the bits: previousValue(max + 1) wraps when max is Integer.MAX_VALUE
+      max = minBound + 63 - Long.numberOfTrailingZeros(bits);
 
       if (ASSERTS_ENABLED && max > previousMax) {
         throw new IllegalStateException(String.valueOf(DOMAIN_UPDATE_INCORRECT));
@@ -1374,7 +1375,8 @@ public class SmallDenseDomain extends IntDomain {
       }
 
       adaptMin();
-      max = previousValue(max + 1);
+      // from the bits: previousValue(max + 1) wraps when max is Integer.MAX_VALUE
+      max = minBound + 63 - Long.numberOfTrailingZeros(bits);
 
       if (ASSERTS_ENABLED && max > previousMax) {
         throw new IllegalStateException(String.valueOf(DOMAIN_UPDATE_INCORRECT));
