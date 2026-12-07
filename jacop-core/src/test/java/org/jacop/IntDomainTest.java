@@ -1204,4 +1204,22 @@ class IntDomainTest {
     assertThatThrownBy(() -> new LazyBitSetDomain(Integer.MIN_VALUE, Integer.MAX_VALUE))
         .isInstanceOf(IllegalArgumentException.class);
   }
+
+  @Test
+  void lazyBitSetRemovesIntervalsEndingAtMaxValue() {
+    // removing many intervals at once from holes kept as intervals moved past the last removed
+    // interval with right + 1, which wraps at Integer.MAX_VALUE: the values stayed and the size
+    // grew beyond the span
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 100_000);
+    IntervalDomain removed = new IntervalDomain();
+    for (int v = 1; v <= 9; v += 2) {
+      removed.unionAdapt(v, v);
+    }
+    removed.unionAdapt(50_000, Integer.MAX_VALUE);
+    x.domain.inComplement(store.level, x, removed);
+    assertThat(x.max()).isEqualTo(49_999);
+    assertThat(x.getSize()).isEqualTo(49_995);
+    assertThat(x.dom().contains(50_000)).isFalse();
+  }
 }

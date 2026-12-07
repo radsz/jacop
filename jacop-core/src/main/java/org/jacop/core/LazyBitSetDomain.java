@@ -740,16 +740,17 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
       while (k < intervals && complement.rightElement(k) < a) {
         k++;
       }
-      int start = a;
+      // long: a removed interval may end at Integer.MAX_VALUE
+      long start = a;
       while (k < intervals && complement.leftElement(k) <= b) {
         int left = complement.leftElement(k);
         int right = complement.rightElement(k);
         if (left > start) {
-          result[out++] = start;
+          result[out++] = (int) start;
           result[out++] = left - 1;
-          newSize += left - start;
+          newSize += (int) (left - start);
         }
-        start = Math.max(start, right + 1);
+        start = Math.max(start, (long) right + 1);
         if (right > b) {
           // the removed interval also covers the next intervals of the domain
           break;
@@ -757,9 +758,9 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
         k++;
       }
       if (start <= b) {
-        result[out++] = start;
+        result[out++] = (int) start;
         result[out++] = b;
-        newSize += b - start + 1;
+        newSize += (int) (b - start + 1);
       }
     }
     if (newSize == size) {
