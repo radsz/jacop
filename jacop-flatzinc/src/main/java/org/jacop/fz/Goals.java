@@ -216,7 +216,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
   private static String tail(Path file, long maxLength) throws IOException {
     try (SeekableByteChannel c = Files.newByteChannel(file)) {
       long size = c.size();
-      int length = (int) Math.min(size, Math.min(maxLength, Integer.MAX_VALUE - 8));
+      int length = (int) Math.min(size, Math.min(maxLength, Integer.MAX_VALUE - 8L));
       c.position(size - length);
       ByteBuffer b = ByteBuffer.allocate(length);
       while (b.hasRemaining() && c.read(b) >= 0) {

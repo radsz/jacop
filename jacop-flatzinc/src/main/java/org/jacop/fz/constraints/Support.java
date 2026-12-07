@@ -496,8 +496,11 @@ public class Support implements ParserTreeConstants {
    * @return true if the double is its decimal, or not finite
    */
   static boolean isExactDecimal(double value) {
-    return !Double.isFinite(value)
-        || new BigDecimal(value).compareTo(new BigDecimal(Double.toString(value))) == 0;
+    if (!Double.isFinite(value)) {
+      return true;
+    }
+    BigDecimal exact = new BigDecimal(value); // NOSONAR the exact binary value is intended
+    return exact.compareTo(new BigDecimal(Double.toString(value))) == 0;
   }
 
   /**

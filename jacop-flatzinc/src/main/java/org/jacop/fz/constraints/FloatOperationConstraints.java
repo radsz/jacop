@@ -367,7 +367,8 @@ class FloatOperationConstraints implements ParserTreeConstants {
     if (Support.isExactDecimal(c)) {
       return new PowPeqR(x, c, z);
     }
-    boolean above = new BigDecimal(Double.toString(c)).compareTo(new BigDecimal(c)) > 0;
+    BigDecimal exact = new BigDecimal(c); // NOSONAR the exact binary value is intended
+    boolean above = new BigDecimal(Double.toString(c)).compareTo(exact) > 0;
     double low = above ? c : Math.nextDown(c);
     double high = above ? Math.nextUp(c) : c;
     if (Math.floor(low) != Math.floor(high) || low == Math.rint(low)) {
