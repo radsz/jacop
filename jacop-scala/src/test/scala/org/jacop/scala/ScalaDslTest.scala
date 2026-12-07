@@ -1,0 +1,269 @@
+/*
+ * ScalaDslTest.scala
+ * This file is part of JaCoP.
+ * <p>
+ * JaCoP is a Java Constraint Programming solver.
+ * <p>
+ * Copyright (C) 2000-2008 Krzysztof Kuchcinski and Radoslaw Szymanek
+ * <p>
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ * <p>
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ * <p>
+ * Notwithstanding any other provision of this License, the copyright
+ * owners of this work supplement the terms of this License with terms
+ * prohibiting misrepresentation of the origin of this work and requiring
+ * that modified versions of this work be marked in reasonable ways as
+ * different from the original version. This supplement of the license
+ * terms is in accordance with Section 7 of GNU Affero General Public
+ * License version 3.
+ * <p>
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+package org.jacop.scala
+
+import org.jacop.constraints.PrimitiveConstraint
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+
+import scala.util.Random
+
+/**
+  * Tests of the Scala DSL: models built with its operators and search methods are compared with a
+  * brute-force enumeration of the same relation.
+  */
+class ScalaDslTest extends jacop {
+
+  type CoreIntVar = org.jacop.core.IntVar
+
+  private def fresh(): Unit = {
+    setModel(new Model())
+    allSolutions = false
+    limitOnSolutions = -1
+    timeOutValue = -1
+    recordSolutions = false
+  }
+
+  private def countAll(vs: List[CoreIntVar]): Int = {
+    var n = 0
+    satisfyAll(search(vs, input_order, indomain_min), () => n += 1)
+    allSolutions = false
+    n
+  }
+
+  /** An operation on variables whose saturated bounds pass MAX_INT gives a result within JaCoP's range. */
+  @Test
+  def arithmeticOnLargeDomains(): Unit = {
+    fresh()
+    val x0 = new IntVar("x0", -1, 0)
+    val x1 = new IntVar("x1", -1, 0)
+    // abs and div give variables over MIN_INT..MAX_INT; their product had an empty domain
+    abs(x1) * (x0 div x1)
+    assertEquals(2, countAll(List[CoreIntVar](x0, x1)))
+
+    fresh()
+    val x = new IntVar("x", -2, 2)
+    // abs(x) * 3 had bounds beyond MIN_INT..MAX_INT and the next operation overflowed
+    val y = abs(x) * 3 + 2
+    y #= 8
+    assertEquals(2, countAll(List[CoreIntVar](x)))
+
+    fresh()
+    val z = new IntVar("z", 0, 3)
+    val t = new BoolVar("t")
+    // (0 div z) * (z + z) > 0 never holds, but was reified as true
+    (((0 div z) * (z + z)) #> 0) <=> t
+    assertEquals(3, countAll(List[CoreIntVar](z, t)))
+  }
+
+  type Env = Array[Int]
+
+  /**
+    * Random small models of arithmetic expressions, comparisons, reifications, implications and Boolean
+    * operators, compared with a brute-force count of their solutions.
+    */
+  @Test
+  def randomExpressionsMatchBruteForce(): Unit = {
+    val runs = Integer.getInteger("scala.dsl.fuzz.runs", 2000)
+    for (run <- 0 until runs) {
+      val seed = 1000L + run
+      val rnd = new Random(seed)
+      fresh()
+      val nv = 2 + rnd.nextInt(2)
+      val lo = Array.fill(nv)(-3 + rnd.nextInt(4))
+      val hi = lo.map(l => l + rnd.nextInt(5))
+      val xs = Array.tabulate(nv)(i => new IntVar("x" + i, lo(i), hi(i)))
+      val nb = 2
+      val bs = Array.tabulate(nb)(i => new BoolVar("b" + i))
+
+      def leaf(): (CoreIntVar, Env => Option[Int], String) = {
+        if (rnd.nextInt(5) == 0) {
+          val c = -3 + rnd.nextInt(7)
+          (intToIntVar(c), _ => Some(c), c.toString)
+        } else {
+          val i = rnd.nextInt(nv)
+          (xs(i), e => Some(e(i)), "x" + i)
+        }
+      }
+
+      def expr(d: Int): (CoreIntVar, Env => Option[Int], String) = {
+        if (d == 0 || rnd.nextInt(3) == 0) return leaf()
+        val (a, fa, sa) = expr(d - 1)
+        val av = a.asInstanceOf[IntVar]
+        rnd.nextInt(10) match {
+          case 0 =>
+            val (b, fb, sb) = expr(d - 1)
+            (av + b, e => for (p <- fa(e); q <- fb(e)) yield p + q, s"($sa+$sb)")
+          case 1 =>
+            val (b, fb, sb) = expr(d - 1)
+            (av - b, e => for (p <- fa(e); q <- fb(e)) yield p - q, s"($sa-$sb)")
+          case 2 =>
+            val (b, fb, sb) = expr(d - 1)
+            (av * b, e => for (p <- fa(e); q <- fb(e)) yield p * q, s"($sa*$sb)")
+          case 3 =>
+            val (b, fb, sb) = expr(d - 1)
+            if (b.min == 0 && b.max == 0) (a, (e: Env) => fb(e).flatMap(_ => fa(e)), sa)
+            else (av div b, e => for (p <- fa(e); q <- fb(e); if q != 0) yield p / q, s"($sa div $sb)")
+          case 4 =>
+            val (b, fb, sb) = expr(d - 1)
+            if (b.min == 0 && b.max == 0) (a, (e: Env) => fb(e).flatMap(_ => fa(e)), sa)
+            else (av mod b, e => for (p <- fa(e); q <- fb(e); if q != 0) yield p % q, s"($sa mod $sb)")
+          case 5 =>
+            val c = -3 + rnd.nextInt(7)
+            (av + c, e => fa(e).map(_ + c), s"($sa+$c)")
+          case 6 =>
+            val c = -3 + rnd.nextInt(7)
+            (av - c, e => fa(e).map(_ - c), s"($sa-$c)")
+          case 7 =>
+            val c = -3 + rnd.nextInt(7)
+            (av * c, e => fa(e).map(_ * c), s"($sa*$c)")
+          case 8 => (-av, e => fa(e).map(-_), s"(-$sa)")
+          case _ => (abs(av), e => fa(e).map(v => Math.abs(v)), s"abs($sa)")
+        }
+      }
+
+      def rel(): (PrimitiveConstraint, Env => Option[Boolean], String) = {
+        val (a, fa, sa) = expr(2)
+        val av = a.asInstanceOf[IntVar]
+        val useC = rnd.nextInt(3) == 0
+        val c = -3 + rnd.nextInt(7)
+        val (b, fb, sb) = if (useC) (null, (_: Env) => Some(c), c.toString) else expr(2)
+        val k = rnd.nextInt(6)
+        val pc: PrimitiveConstraint = (k, useC) match {
+          case (0, true) => av #= c
+          case (0, false) => av #= b
+          case (1, true) => av #\= c
+          case (1, false) => av #\= b
+          case (2, true) => av #< c
+          case (2, false) => av #< b
+          case (3, true) => av #<= c
+          case (3, false) => av #<= b
+          case (4, true) => av #> c
+          case (4, false) => av #> b
+          case (5, true) => av #>= c
+          case _ => av #>= b
+        }
+        val ops = Array("=", "!=", "<", "<=", ">", ">=")
+        val fr: Env => Option[Boolean] = e =>
+          for (p <- fa(e); q <- fb(e)) yield k match {
+            case 0 => p == q
+            case 1 => p != q
+            case 2 => p < q
+            case 3 => p <= q
+            case 4 => p > q
+            case _ => p >= q
+          }
+        (pc, fr, s"$sa ${ops(k)} $sb")
+      }
+
+      val forms = scala.collection.mutable.ArrayBuffer[(Env => Option[Boolean], String)]()
+      val nc = 1 + rnd.nextInt(2)
+      for (_ <- 0 until nc) {
+        val bi = rnd.nextInt(nb)
+        val bo = nv + bi
+        rnd.nextInt(8) match {
+          case 0 | 1 =>
+            val (_, f, s) = rel()
+            forms += ((f, s))
+          case 2 =>
+            val (pc, f, s) = rel()
+            pc <=> bs(bi)
+            forms += ((e => f(e).map(_ == (e(bo) == 1)), s"($s) <=> b$bi"))
+          case 3 =>
+            val bb = bs(bi)
+            val (pc, f, s) = rel()
+            bb <=> pc
+            forms += ((e => f(e).map(_ == (e(bo) == 1)), s"b$bi <=> ($s)"))
+          case 4 =>
+            val bb = bs(bi)
+            val (pc, f, s) = rel()
+            bb -> pc
+            forms += ((e => f(e).map(v => e(bo) == 0 || v), s"b$bi -> ($s)"))
+          case 5 =>
+            val (p1, f1, s1) = rel()
+            val (p2, f2, s2) = rel()
+            OR(p1, p2) <=> bs(bi)
+            forms += ((e => for (u <- f1(e); v <- f2(e)) yield (u || v) == (e(bo) == 1), s"OR($s1, $s2) <=> b$bi"))
+          case 6 =>
+            val (p1, f1, s1) = rel()
+            val (p2, f2, s2) = rel()
+            AND(p1, NOT(p2))
+            forms += ((e => for (u <- f1(e); v <- f2(e)) yield u && !v, s"AND($s1, NOT($s2))"))
+          case _ =>
+            val o = rnd.nextInt(3)
+            val b2 = bs(1 - bi)
+            val r = o match {
+              case 0 => bs(bi) /\ b2
+              case 1 => bs(bi) \/ b2
+              case _ => bs(bi) xor b2
+            }
+            val t = new BoolVar()
+            val (pc, f, s) = rel()
+            pc <=> t
+            r #= t
+            forms += ((e =>
+              f(e).map { v =>
+                val p = e(bo) == 1
+                val q = e(nv + 1 - bi) == 1
+                v == (o match {
+                  case 0 => p && q
+                  case 1 => p || q
+                  case _ => p ^ q
+                })
+              }, s"(b$bi op$o b${1 - bi}) == ($s)"))
+        }
+      }
+
+      // a subexpression that is undefined (division by zero) removes the assignment even under a reification
+      var expected = 0
+      val env = new Array[Int](nv + nb)
+      def enumerate(i: Int): Unit = {
+        if (i == nv + nb) {
+          if (forms.forall(_._1(env).getOrElse(false))) expected += 1
+        } else if (i < nv) {
+          for (v <- lo(i) to hi(i)) {
+            env(i) = v
+            enumerate(i + 1)
+          }
+        } else {
+          for (v <- 0 to 1) {
+            env(i) = v
+            enumerate(i + 1)
+          }
+        }
+      }
+      enumerate(0)
+
+      val found = countAll(xs.toList ++ bs.toList)
+      assertEquals(expected, found, s"seed $seed, domains ${lo.zip(hi).mkString(",")}: ${forms.map(_._2).mkString("; ")}")
+    }
+  }
+}
