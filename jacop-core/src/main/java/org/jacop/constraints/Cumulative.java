@@ -1271,15 +1271,35 @@ public class Cumulative extends Constraint implements SatisfiedPresent {
   @Override
   public boolean satisfied() {
 
-    // if profile has been computed make a quick check
-    if (minProfile != null && maxProfile != null) {
-      return (minProfile.max() == maxProfile.max())
-          && limit.singleton()
-          && minProfile.max() == limit.min();
-    } else {
-      throw new IllegalStateException(
-          "Satisfied function can only be called after call to consistency().");
+    // consistency() discards its profiles, so the check is made on the fixed tasks
+    if (!limit.singleton()) {
+      return false;
     }
+    for (Task t : ts) {
+      if (!t.start().singleton() || !t.dur().singleton() || !t.res().singleton()) {
+        return false;
+      }
+      if (t.res().value() > limit.value()) {
+        return false;
+      }
+    }
+    long peak = 0;
+    for (Task t : ts) {
+      if (t.dur().value() <= 0) {
+        continue;
+      }
+      // the load is highest at the start of some task
+      long load = 0;
+      for (Task u : ts) {
+        if (u.dur().value() > 0
+            && u.start().value() <= t.start().value()
+            && t.start().value() < (long) u.start().value() + u.dur().value()) {
+          load += u.res().value();
+        }
+      }
+      peak = Math.max(peak, load);
+    }
+    return setLimit ? peak == limit.value() : peak <= limit.value();
   }
 
   @Override

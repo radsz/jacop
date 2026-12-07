@@ -17836,4 +17836,25 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void oldCumulativeAnswersSatisfiedOnFixedTasks() {
+    // consistency() dropped the profiles that satisfied() read, so satisfied() always threw
+    // IllegalStateException, also after consistency() and with every task fixed
+    Store store = new Store();
+    IntVar[] starts = {new IntVar(store, "s0", 0, 0), new IntVar(store, "s1", 1, 1)};
+    IntVar[] durations = {new IntVar(store, "d0", 2, 2), new IntVar(store, "d1", 2, 2)};
+    IntVar[] resources = {new IntVar(store, "r0", 1, 1), new IntVar(store, "r1", 1, 1)};
+    org.jacop.constraints.Cumulative capacity =
+        new org.jacop.constraints.Cumulative(
+            starts, durations, resources, new IntVar(store, "c", 3, 3), true, true, false);
+    org.jacop.constraints.Cumulative peak =
+        new org.jacop.constraints.Cumulative(
+            starts, durations, resources, new IntVar(store, "p", 0, 5), true, true);
+    store.impose(capacity);
+    store.impose(peak);
+    assertThat(store.consistency()).isTrue();
+    assertThat(capacity.satisfied()).isTrue();
+    assertThat(peak.satisfied()).isTrue();
+  }
 }
