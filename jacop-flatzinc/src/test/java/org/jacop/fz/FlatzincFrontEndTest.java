@@ -13018,4 +13018,225 @@ class FlatzincFrontEndTest {
     assertTrue(out.matches("(?s).*\\ny = [123];.*"), out);
     assertTrue(out.matches("(?s).*\\ns = (\\{\\}|1|2|1\\.\\.2);.*"), out);
   }
+
+  /**
+   * A parallel portfolio reads the model once before its threads start; an out of memory error
+   * there was not caught, and the run ended with a stack trace, no answer and exit status 1, where
+   * one thread prints the out of memory message and UNKNOWN.
+   */
+  @Test
+  void aPortfolioOutOfMemoryWhileReadingTheModelAnswersUnknown()
+      throws IOException, InterruptedException {
+    StringBuilder model = new StringBuilder();
+    int n = 10000;
+    for (int i = 0; i < n; i++) {
+      model.append("var 0..1000: x").append(i).append(i == 0 ? " :: output_var;\n" : ";\n");
+    }
+    for (int i = 0; i + 1 < n; i++) {
+      model.append("constraint int_le(x").append(i).append(",x").append(i + 1).append(");\n");
+    }
+    model.append("solve satisfy;\n");
+    Path fzn = tmp.resolve("portfolio-oom.fzn");
+    Files.writeString(fzn, model);
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+            java.toString(),
+            "-Xmx12m",
+            "-XX:+UseSerialGC",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.Fz2jacop",
+            "-p",
+            "2",
+            fzn.toString());
+    pb.redirectErrorStream(true);
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
+    assertTrue(out.contains("%% Out of memory error"), out);
+    assertTrue(out.contains("=====UNKNOWN=====\n"), out);
+    assertFalse(out.contains("Exception in thread"), out);
+    assertEquals(0, p.exitValue(), out);
+  }
+
+  /**
+   * weighted_subcircuits posted an Alldistinct on the successors at once, over their declared
+   * domains: with var int successors it allocated arrays of 2^30 values and the run ended out of
+   * memory. The successors' all different is posted with the others, which take Alldiff over wide
+   * domains, and the model has the solutions it has with successors in 1..3.
+   */
+  @Test
+  void weightedSubcircuitsOverWideSuccessorsDoesNotRunOutOfMemory()
+      throws IOException, InterruptedException {
+    String model =
+        """
+        array [1..9] of int: d = [0,1,2,1,0,1,2,1,0];
+        var -536870909..536870909: n1 :: output_var;
+        var -536870909..536870909: n2 :: output_var;
+        var -536870909..536870909: n3 :: output_var;
+        var 0..1: t1 :: output_var;
+        var 0..1: t2 :: output_var;
+        var 0..1: t3 :: output_var;
+        var 0..100: tc :: output_var;
+        var 0..100: c :: output_var;
+        constraint jacop_weighted_subcircuits([n1,n2,n3],[t1,t2,t3],d,[tc],c,1);
+        solve satisfy;
+        """;
+    String expected = run(model.replace("-536870909..536870909", "1..3"), "-a")[0];
+    assertEquals(6, expected.split("----------", -1).length - 1, expected);
+    Path fzn = tmp.resolve("wide-weighted-subcircuits.fzn");
+    Files.writeString(fzn, model);
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+            java.toString(),
+            "-Xmx256m",
+            "-XX:+UseSerialGC",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.Fz2jacop",
+            "-a",
+            fzn.toString());
+    pb.redirectErrorStream(true);
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
+    assertFalse(out.contains("Out of memory"), out);
+    assertEquals(solutionSet(expected), solutionSet(out), out);
+    assertTrue(out.contains("==========\n"), out);
+  }
+
+  private static Set<String> solutionSet(String out) {
+    Set<String> solutions = new HashSet<>();
+    String[] blocks = out.replace("\r\n", "\n").split("----------\n", -1);
+    for (int i = 0; i < blocks.length - 1; i++) {
+      String b = blocks[i];
+      solutions.add(b.substring(b.indexOf("n1 = ")));
+    }
+    return solutions;
+  }
+
+  /**
+   * The bin packing cliques (org.jacop.fz.binPackingCliques=vector) post an Alldistinct over the
+   * bins of conflicting items, built over the declared domains of the bins: over var int bins it
+   * allocated arrays of 2^30 values and the run ended out of memory. Over such bins the implied
+   * cliques are left out.
+   */
+  @Test
+  void binPackingCliquesOverWideBinsDoNotRunOutOfMemory() throws IOException, InterruptedException {
+    String model =
+        """
+        var -536870909..536870909: b1 :: output_var;
+        var -536870909..536870909: b2 :: output_var;
+        var -536870909..536870909: b3 :: output_var;
+        var 0..10: l1;
+        var 0..10: l2;
+        var 0..10: l3;
+        var 0..10: m1;
+        var 0..10: m2;
+        var 0..10: m3;
+        constraint jacop_bin_packing([b1,b2,b3],[l1,l2,l3],[6,6,6],1);
+        constraint jacop_bin_packing([b1,b2,b3],[m1,m2,m3],[1,2,6],1);
+        solve satisfy;
+        """;
+    Path fzn = tmp.resolve("wide-bins.fzn");
+    Files.writeString(fzn, model);
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+            java.toString(),
+            "-Xmx256m",
+            "-XX:+UseSerialGC",
+            "-Dorg.jacop.fz.binPackingCliques=vector",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.Fz2jacop",
+            "-a",
+            fzn.toString());
+    pb.redirectErrorStream(true);
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
+    assertFalse(out.contains("Out of memory"), out);
+    // the three items of size 6 take the three bins, one each
+    assertEquals(6, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("==========\n"), out);
+  }
+
+  /**
+   * float_pow with a negative constant exponent was posted as z * x^n = 1 with x^n bounded by
+   * 1e150, so 1e100^-2 = 1e-200 (x and z well inside the model's range) was reported UNSAT.
+   */
+  @Test
+  void floatPowerWithNegativeExponentKeepsAnIntermediatePowerBeyondTheFloatRange()
+      throws IOException {
+    String out =
+        run(
+            """
+            var 0.0..1.0e150: x :: output_var;
+            var 0.0..1.0e150: z :: output_var;
+            constraint float_eq(x, 1.0e100);
+            constraint float_pow(x, -2.0, z);
+            solve satisfy;
+            """)[
+            0];
+    assertTrue(out.contains("x = 1.0E100;"), out);
+    assertTrue(out.contains("----------"), out);
+  }
+
+  // ChanceTable and ProbMdd reject a p that is one of their decisions; chance_table(x, ..., p) with
+  // p among x, or a constant p equal to a constant of x (one dictionary variable), stopped the run
+  @Test
+  void aChanceTableOrProbMddProbabilityAmongItsDecisionsIsCopied()
+      throws IOException, ParseException {
+    String vars = "var 0..2: a :: output_var;\nvar 0..3: b :: output_var;\n";
+    // p = 2 * [a in {0, 1}]
+    String table = "constraint jacop_chance_table([a,%s],[1],[1],[2],[0,1],[1],[1],[2],%s);\n";
+    assertEquals(3, allSolutions(vars + table.formatted("b", "b") + "solve satisfy;\n"));
+    assertEquals(
+        2,
+        allSolutions(
+            vars + table.formatted("2", "2") + "constraint int_eq(b, 0);\n" + "solve satisfy;\n"));
+    // p = [a in {0, 1}] with scale 1
+    String mdd = "constraint jacop_prob_mdd([a,%s],[1],[1],[1],[2],[0,1],[0,0],1,%s);\n";
+    assertEquals(
+        2,
+        allSolutions(
+            vars + mdd.formatted("1", "1") + "constraint int_eq(b, 0);\n" + "solve satisfy;\n"));
+    assertEquals(3, allSolutions(vars + mdd.formatted("b", "b") + "solve satisfy;\n"));
+  }
+
+  // ChanceTable takes no variable of more than 2^20 values; chance_table over a variable of a wide
+  // domain (an unbounded var int) stopped the run, and the front end now clamps it to the range of
+  // its tuple values
+  @Test
+  void aChanceTableOverAWideVariableIsSolved() throws IOException, ParseException {
+    // scenario 1: y in {0, 1}, weight 2; scenario 2: (y, y) in {(1, 1), (2, 2), (3, 3)}, weight 3
+    String model =
+        """
+        var -2000000..2000000: y :: output_var;
+        var 0..10: p :: output_var;
+        constraint jacop_chance_table([y,y],[1,2],[1,1,2],[2,3],[0,1,1,1,2,2,3,3],[1,1],[1,2],
+                                      [2,3],p);
+        constraint int_eq(p, %d);
+        solve satisfy;
+        """;
+    assertEquals(1, allSolutions(model.formatted(5)));
+    assertEquals(1, allSolutions(model.formatted(2)));
+    assertEquals(2, allSolutions(model.formatted(3)));
+    assertEquals(0, allSolutions(model.formatted(4)));
+  }
 }

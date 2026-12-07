@@ -162,6 +162,14 @@ public final class LocalSearch {
   private final long patienceMinimumMillis;
 
   private long solveStarted;
+
+  // the work that counts as a millisecond of the clock, or 0 for the wall clock; see
+  // Builder#virtualClock
+  private final long workPerMs;
+  // the queries of the scheduling searches whether to stop, a part of the work of the clock
+  private long scheduleCalls;
+  // the readings of the virtual clock
+  private long clockReads;
   private Collection<? extends Constraint> extra;
   private final boolean jump;
   private final boolean permutations;
@@ -336,6 +344,7 @@ public final class LocalSearch {
     patienceMillis = b.patienceMillis;
     patienceFactor = b.patienceFactor;
     patienceMinimumMillis = b.patienceMinimumMillis;
+    workPerMs = b.workPerMs;
     substituted = Collections.newSetFromMap(new IdentityHashMap<>());
     substituted.addAll(b.substituted);
     extra = IndexedConstraints.of(b.extra);
@@ -392,7 +401,7 @@ public final class LocalSearch {
    * @return how the search ended.
    */
   public Status solve() {
-    solveStarted = System.currentTimeMillis();
+    solveStarted = now();
     deadline = timeLimitMillis > 0 ? solveStarted + timeLimitMillis : Long.MAX_VALUE;
     if ((scheduleOnly
             && (scheduling == 0
@@ -1525,11 +1534,11 @@ public final class LocalSearch {
     DisjunctiveSchedule.Listener listener =
         new DisjunctiveSchedule.Listener() {
           private long calls;
-          private long lastProgress = System.currentTimeMillis();
+          private long lastProgress = now();
 
           @Override
           public boolean report(int[] start, int makespan) {
-            lastProgress = System.currentTimeMillis();
+            lastProgress = now();
             for (int k = 0; k < start.length; k++) {
               val[tasks[k]] = start[k];
             }
@@ -1558,6 +1567,7 @@ public final class LocalSearch {
             if (over[0] || stopRequested) {
               return true;
             }
+            scheduleCalls++;
             if ((++calls & 31) != 0) {
               return false;
             }
@@ -1614,11 +1624,11 @@ public final class LocalSearch {
     PermutationFlowShop.Listener listener =
         new PermutationFlowShop.Listener() {
           private long calls;
-          private long lastProgress = System.currentTimeMillis();
+          private long lastProgress = now();
 
           @Override
           public boolean report(int[] sequence, int makespan) {
-            lastProgress = System.currentTimeMillis();
+            lastProgress = now();
             if (boundRow >= 0 && solutions > 0 && makespan > rhs[boundRow]) {
               // not better than a solution found before
               return true;
@@ -1641,6 +1651,7 @@ public final class LocalSearch {
             if (over[0] || stopRequested) {
               return true;
             }
+            scheduleCalls++;
             if ((++calls & 15) != 0) {
               return false;
             }
@@ -3245,7 +3256,7 @@ public final class LocalSearch {
     // the fewest violated constraints since the last solution, and when that last improved
     int fewest = Integer.MAX_VALUE;
     boolean progressed = true;
-    long lastProgress = System.currentTimeMillis();
+    long lastProgress = now();
     long checkedAt = evaluations;
     while (!stopRequested) {
       // the clock every 256 steps, or sooner when steps evaluate costly constraints (Regular)
@@ -3254,7 +3265,7 @@ public final class LocalSearch {
         if (timeUp()) {
           return;
         }
-        long now = System.currentTimeMillis();
+        long now = now();
         if (progressed) {
           lastProgress = now;
           progressed = false;
@@ -4183,18 +4194,30 @@ public final class LocalSearch {
       long found = lastProgress - solveStarted;
       wait = Math.min(wait, Math.max(patienceMinimumMillis, (long) (patienceFactor * found)));
     }
-    return System.currentTimeMillis() - lastProgress > wait;
+    return now() - lastProgress > wait;
+  }
+
+  // the time of the clock in milliseconds: the wall clock, or under a virtual clock the work done
+  // (evaluations, steps, the stop queries of the scheduling searches and the readings of the
+  // clock), so that the search stops at the same step whatever the load of the machine
+  private long now() {
+    if (workPerMs <= 0) {
+      return System.currentTimeMillis();
+    }
+    // each reading counts too, so that the clock moves on in a phase without other work
+    clockReads++;
+    return (evaluations + steps + scheduleCalls + clockReads) / workPerMs;
   }
 
   private boolean expired() {
-    return stopRequested || System.currentTimeMillis() >= deadline;
+    return stopRequested || now() >= deadline;
   }
 
   private boolean timeUp() {
     if (stopRequested) {
       return true;
     }
-    if (System.currentTimeMillis() >= deadline) {
+    if (now() >= deadline) {
       return true;
     }
     if (sharedBound != null && boundRow >= 0) {
@@ -4244,6 +4267,7 @@ public final class LocalSearch {
     private double patienceFactor;
 
     private long patienceMinimumMillis;
+    private long workPerMs;
     private Collection<? extends Var> defined;
     private Collection<? extends IntVar> substituted = List.of();
     private Collection<? extends Constraint> extra;
@@ -4308,6 +4332,19 @@ public final class LocalSearch {
      */
     public Builder timeLimit(Duration limit) {
       this.timeLimitMillis = limit.toMillis();
+      return this;
+    }
+
+    /**
+     * Counts the time limit and the patience on a virtual clock of work instead of the wall clock:
+     * evaluations of constraints, steps, the stop queries of the scheduling searches and the
+     * readings of the clock, so that the search repeats whatever the load of the machine.
+     *
+     * @param workPerMs the work that counts as one millisecond, or 0 for the wall clock
+     * @return this builder.
+     */
+    public Builder virtualClock(long workPerMs) {
+      this.workPerMs = workPerMs;
       return this;
     }
 

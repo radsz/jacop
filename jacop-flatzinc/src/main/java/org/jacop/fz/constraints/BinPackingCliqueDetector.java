@@ -37,7 +37,9 @@ import java.util.List;
 import java.util.Map;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.binpacking.VectorBinpacking;
+import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.fz.FzConsole;
 
 /**
@@ -127,6 +129,16 @@ public class BinPackingCliqueDetector {
     return !"false".equalsIgnoreCase(System.getProperty("org.jacop.fz.binPackingSurrogate"));
   }
 
+  // the cliques are implied Alldistinct constraints, which keep arrays over the union of the
+  // domains of their bins: over var int bins (2^30 values) they ran out of memory
+  private static boolean wideBins(IntVar[] bin) {
+    IntDomain union = new IntervalDomain();
+    for (IntVar b : bin) {
+      union.unionAdapt(b.dom());
+    }
+    return union.getSize() > Support.ALLDISTINCT_MAX_VALUES;
+  }
+
   /**
    * It posts the surrogate dimensions and the cliques of each group of bin packing constraints over
    * the same bins.
@@ -150,7 +162,7 @@ public class BinPackingCliqueDetector {
         support.delayedConstraints.addAll(s);
         surrogate += s.size();
       }
-      if (!cliques || group.loads.size() < minDimensions) {
+      if (!cliques || group.loads.size() < minDimensions || wideBins(group.bin)) {
         continue;
       }
       List<Constraint> c =

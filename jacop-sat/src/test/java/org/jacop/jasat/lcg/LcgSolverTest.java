@@ -96,6 +96,7 @@ import org.jacop.constraints.SumInt;
 import org.jacop.constraints.Values;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
+import org.jacop.constraints.XexpYeqZ;
 import org.jacop.constraints.XgteqC;
 import org.jacop.constraints.XlteqC;
 import org.jacop.constraints.XlteqY;
@@ -8042,5 +8043,24 @@ class LcgSolverTest {
     solver.setSharedBound(() -> 20);
     assertThat(solver.minimize(cost)).isEqualTo(CdclSolver.SAT);
     assertThat(solver.value(cost)).isEqualTo(3);
+  }
+
+  /**
+   * x^y = z over a few pairs and a z of millions of values: once x is decided, the supported powers
+   * replaced z's domain, so every value between them became a {@code !=} atom with its own literals
+   * (int_pow with z in -6^11..6^12 ran out of memory). z now takes only their bounds.
+   */
+  @Test
+  void powerKeepsOnlyTheBoundsOfTheSparsePowersInALargeDomain() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -6, 6);
+    IntVar y = new IntVar(store, "y", 0, 12);
+    IntVar z = new IntVar(store, "z", -2_000_000, 2_000_000);
+    store.impose(new XexpYeqZ(x, y, z));
+    LcgSolver solver = new LcgSolver(store);
+    solver.setChecking(true);
+    assertThat(solver.minimize(z)).isEqualTo(CdclSolver.SAT);
+    assertThat(solver.value(z)).isEqualTo(-1_953_125);
+    assertThat(solver.atomLiterals).isLessThan(1_000);
   }
 }

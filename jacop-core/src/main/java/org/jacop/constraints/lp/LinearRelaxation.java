@@ -70,6 +70,7 @@ import org.jacop.lcg.LinearForm;
 import org.jacop.lcg.LinearReasons;
 import org.jacop.lcg.PbEncodable;
 import org.jacop.lcg.PbModel;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * The linear relaxation of the linear constraints of a store, solved by a dual simplex during
@@ -473,7 +474,7 @@ public class LinearRelaxation extends Constraint
    */
   public long solveNanosSoFar() {
     long since = solvingSince;
-    return solveNanos + (since == 0 ? 0 : Math.max(0, System.nanoTime() - since));
+    return solveNanos + (since == 0 ? 0 : Math.max(0, LpClock.nanoTime() - since));
   }
 
   /** Statistics: rows added to the simplex from the pool, as the simplex's solution broke them. */
@@ -1109,7 +1110,7 @@ public class LinearRelaxation extends Constraint
   static boolean rootRecutOn = ROOT_RECUT_PROPERTY;
   private static final double RESTART_SHARE =
       Double.parseDouble(System.getProperty("org.jacop.lp.restartShare", "0.05"));
-  private final long createdNanos = System.nanoTime();
+  private final long createdNanos = runClock();
   // the time spent in restart solves
   private long restartNanos;
   // the gap between the bound of the objective and the LP bound at the last restart solve
@@ -3225,6 +3226,18 @@ public class LinearRelaxation extends Constraint
   // the store of the last consistency call, whose interruption also ends the root work
   private Store deadlineStore;
 
+  // the clock of the shares of the time of the run that the solves may take: under the virtual
+  // clock the work of the simplex and the propagations of the store, at the rate free search counts
+  // them, so that the shares hold whatever the load of the machine
+  private long runClock() {
+    long t = LpClock.nanoTime();
+    Store s = deadlineStore;
+    if (FreeSearch.VIRTUAL_CLOCK && s != null) {
+      t += s.numberConsistencyCalls * 1_000_000L / FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
+    }
+    return t;
+  }
+
   /**
    * Returns whether the relaxation is large: over the size caps of the sparse simplex in search,
    * and so solved at the root only.
@@ -3661,7 +3674,7 @@ public class LinearRelaxation extends Constraint
     if (objective != null) {
       domainBound = maximize ? objective.max() : objective.min();
     }
-    long started = System.nanoTime();
+    long started = LpClock.nanoTime();
     solvingSince = started;
     try {
       if (refutation) {
@@ -3685,7 +3698,7 @@ public class LinearRelaxation extends Constraint
         }
       }
     } finally {
-      solveNanos += System.nanoTime() - started;
+      solveNanos += LpClock.nanoTime() - started;
       solvingSince = 0;
       long cost =
           simplex == Simplex.DENSE
@@ -3771,7 +3784,7 @@ public class LinearRelaxation extends Constraint
 
   // whether the restart solves stay within their share of the time since the relaxation was made
   private boolean restartTimeLeft() {
-    return restartNanos <= RESTART_SHARE * (System.nanoTime() - createdNanos);
+    return restartNanos <= RESTART_SHARE * (runClock() - createdNanos);
   }
 
   // propagates the root forms again on the current branch when the bound of the objective has
@@ -3898,7 +3911,7 @@ public class LinearRelaxation extends Constraint
     restartSolves++;
     restartAtRoot = store.level == rootLevel;
     largeDeadline = 0;
-    long started = System.nanoTime();
+    long started = LpClock.nanoTime();
     solvingSince = started;
     long pruned = prunings;
     restarting = true;
@@ -3918,9 +3931,9 @@ public class LinearRelaxation extends Constraint
       restartPeriod = prunings > pruned ? 1 : Math.min(restartPeriod * 2, 1 << 20);
     } finally {
       restarting = false;
-      solveNanos += System.nanoTime() - started;
+      solveNanos += LpClock.nanoTime() - started;
       solvingSince = 0;
-      restartNanos += System.nanoTime() - started;
+      restartNanos += LpClock.nanoTime() - started;
       scanned = 0;
     }
   }
@@ -4074,12 +4087,11 @@ public class LinearRelaxation extends Constraint
     }
     if (searchProbation && calls - extraCall == PROBATION_START) {
       probationSolveNanos = solveNanos;
-      probationStart = System.nanoTime();
+      probationStart = runClock();
     } else if (searchProbation && calls - extraCall >= OPTIMISATION_PROBATION) {
       searchProbation = false;
       probationShare =
-          (double) (solveNanos - probationSolveNanos)
-              / Math.max(1, System.nanoTime() - probationStart);
+          (double) (solveNanos - probationSolveNanos) / Math.max(1, runClock() - probationStart);
       if (beforeExtra != null
           && probationShare >= PROBATION_SHARE
           && !failingWithExtra()
@@ -4137,7 +4149,7 @@ public class LinearRelaxation extends Constraint
         && !restarting
         && ++mirWaited >= mirPeriod) {
       mirWaited = 0;
-      long t0 = System.nanoTime();
+      long t0 = LpClock.nanoTime();
       status = searchMirCuts(limit);
       timed("s-mir", t0);
     }
@@ -4149,7 +4161,7 @@ public class LinearRelaxation extends Constraint
         && !restarting
         && ++capacityWaited >= capacityPeriod) {
       capacityWaited = 0;
-      long t0 = System.nanoTime();
+      long t0 = LpClock.nanoTime();
       status = searchCapacityCuts(limit);
       timed("s-capacity", t0);
     }
@@ -4161,7 +4173,7 @@ public class LinearRelaxation extends Constraint
         && !restarting
         && ++hallWaited >= hallPeriod) {
       hallWaited = 0;
-      long t0 = System.nanoTime();
+      long t0 = LpClock.nanoTime();
       status = searchHallCuts(limit);
       timed("s-hall", t0);
     }
@@ -4173,7 +4185,7 @@ public class LinearRelaxation extends Constraint
         && !restarting
         && ++energyWaited >= energyPeriod) {
       energyWaited = 0;
-      long t0 = System.nanoTime();
+      long t0 = LpClock.nanoTime();
       status = searchEnergyCuts(limit);
       timed("s-energy", t0);
     }
@@ -4324,7 +4336,7 @@ public class LinearRelaxation extends Constraint
   // adds the time since start to the separation time of the source
   private void timed(String source, long start) {
     if (sources != null) {
-      sources.of(source).nanos += System.nanoTime() - start;
+      sources.of(source).nanos += LpClock.nanoTime() - start;
     }
   }
 
@@ -4636,7 +4648,7 @@ public class LinearRelaxation extends Constraint
         || s instanceof DualSimplex) {
       return status;
     }
-    long start = System.nanoTime();
+    long start = LpClock.nanoTime();
     if (extendDeadline == 0) {
       extendDeadline = start + (long) (largeRootNanos * rootExtendShare);
     }
@@ -4644,7 +4656,7 @@ public class LinearRelaxation extends Constraint
       return status;
     }
     int r = rootSolve(s, Integer.MAX_VALUE, Long.MAX_VALUE, extendDeadline - start);
-    long took = Math.max(1, System.nanoTime() - start);
+    long took = Math.max(1, LpClock.nanoTime() - start);
     rootExtendNanos = (Math.abs(rootExtendNanos) + took) * (r == LpSolver.LIMIT ? -1 : 1);
     return r;
   }
@@ -4701,7 +4713,7 @@ public class LinearRelaxation extends Constraint
       // the solves of the root (the first one, the trial of further rows and the cut rounds) share
       // the time, so that its rounds of cuts do not take it again each (wlp22 of the warehouse
       // MIP: 62 s of LP time in a 240 s run)
-      long now = System.nanoTime();
+      long now = LpClock.nanoTime();
       if (largeDeadline == 0) {
         largeDeadline = now + largeRootNanos;
       }
@@ -4720,11 +4732,11 @@ public class LinearRelaxation extends Constraint
   private static int solveWithin(LpSolver s, int pivots, long work, long nanos) {
     long startPivots = s.pivots();
     long startWork = s.work();
-    long startTime = System.nanoTime();
+    long startTime = LpClock.nanoTime();
     while (true) {
       long left = pivots - (s.pivots() - startPivots);
       long spent = s.work() - startWork;
-      if (left <= 0 || spent >= work || System.nanoTime() - startTime > nanos) {
+      if (left <= 0 || spent >= work || LpClock.nanoTime() - startTime > nanos) {
         return LpSolver.LIMIT;
       }
       long size = Math.max(1, s.pivotWork());
@@ -5179,7 +5191,7 @@ public class LinearRelaxation extends Constraint
       }
       // the capacity, energy and Hall cuts are made once, at the first solve
       if (!capacity.isEmpty() || !energy.isEmpty()) {
-        long t0 = System.nanoTime();
+        long t0 = LpClock.nanoTime();
         int status = capacityRounds();
         timed("capacity", t0);
         if (status != DualSimplex.OPTIMAL) {
@@ -5187,7 +5199,7 @@ public class LinearRelaxation extends Constraint
         }
       }
       if (!hall.isEmpty()) {
-        long t0 = System.nanoTime();
+        long t0 = LpClock.nanoTime();
         int status = hallRounds();
         timed("hall", t0);
         if (status != DualSimplex.OPTIMAL) {
@@ -5195,7 +5207,7 @@ public class LinearRelaxation extends Constraint
         }
       }
       if (!trees.isEmpty()) {
-        long t0 = System.nanoTime();
+        long t0 = LpClock.nanoTime();
         int status = treeRounds();
         timed("tree", t0);
         if (status != DualSimplex.OPTIMAL) {
@@ -5203,7 +5215,7 @@ public class LinearRelaxation extends Constraint
         }
       }
       if (!partitions.isEmpty()) {
-        long t0 = System.nanoTime();
+        long t0 = LpClock.nanoTime();
         int status = partitionRounds();
         timed(PARTITION, t0);
         if (status != LpSolver.OPTIMAL) {
@@ -5273,7 +5285,7 @@ public class LinearRelaxation extends Constraint
     }
     int status = DualSimplex.OPTIMAL;
     long cutsBefore = cuts;
-    long mirStart = System.nanoTime();
+    long mirStart = LpClock.nanoTime();
     boolean moved = !restarting && moveToSparse();
     boolean slack = slackGomory;
     double start = lp.value(0);
@@ -5290,7 +5302,7 @@ public class LinearRelaxation extends Constraint
       }
       if (round >= CUT_ROUNDS) {
         // further rounds only while the cuts still move the bound, and for a short time
-        long now = System.nanoTime();
+        long now = LpClock.nanoTime();
         if (extraDeadline == 0) {
           extraDeadline = now + CUT_EXTRA_NANOS;
         }
@@ -7283,11 +7295,11 @@ public class LinearRelaxation extends Constraint
           baseStatus == LpSolver.OPTIMAL && objective != null ? base.value(0) : Double.NaN;
       droppedPivots += base.pivots();
       long before0 = full.pivots();
-      long started = System.nanoTime();
+      long started = LpClock.nanoTime();
       int startStatus = rootSolve(full, pivots, rootWork());
       if (k == leadExtra && startStatus == LpSolver.LIMIT) {
         // as below: the value encodings alone get the time of a large root solve
-        extendDeadline = Math.max(extendDeadline, System.nanoTime() + largeRootNanos);
+        extendDeadline = Math.max(extendDeadline, LpClock.nanoTime() + largeRootNanos);
         startStatus = extendRootSolve(full, startStatus, true);
       }
       trialStatusAtStart = startStatus;
@@ -7304,7 +7316,7 @@ public class LinearRelaxation extends Constraint
         keep = maximize ? b < objective.max() : b > objective.min();
       }
       startPivots = Math.max(MIN_RESOLVE_PIVOTS, full.pivots() - before0);
-      startNanos = Math.max(MIN_RESOLVE_NANOS, System.nanoTime() - started);
+      startNanos = Math.max(MIN_RESOLVE_NANOS, LpClock.nanoTime() - started);
       for (int j = 0; j < n; j++) {
         setBounds(full, j);
       }
@@ -7332,7 +7344,7 @@ public class LinearRelaxation extends Constraint
       if (k == leadExtra && first == LpSolver.LIMIT) {
         // the value encodings alone are the model's own rows: their trial gets the time of a large
         // root solve, a share of the time limit of the run, from now
-        extendDeadline = Math.max(extendDeadline, System.nanoTime() + largeRootNanos);
+        extendDeadline = Math.max(extendDeadline, LpClock.nanoTime() + largeRootNanos);
       }
       withExtra = extendRootSolve(full, first, true);
     }
@@ -7399,7 +7411,7 @@ public class LinearRelaxation extends Constraint
     }
     long cap = nanos;
     if (large) {
-      long now = System.nanoTime();
+      long now = LpClock.nanoTime();
       if (largeDeadline == 0) {
         largeDeadline = now + largeRootNanos;
       }

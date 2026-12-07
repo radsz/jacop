@@ -140,6 +140,9 @@ final class Portfolio {
   /** The value shared for a variable that is not fixed in a solution. */
   static final int UNKNOWN = Integer.MIN_VALUE;
 
+  // what one thread prints when it runs out of memory
+  static final String OUT_OF_MEMORY = "%% Out of memory error; consider option -Xmx... for JVM";
+
   /** How long after the time-out the portfolio answers when a thread has not stopped yet. */
   private static final long STOP_MARGIN_MILLIS = 300;
 
@@ -219,6 +222,8 @@ final class Portfolio {
   private boolean rejected;
   // the error lines the threads printed, each printed once for all of them
   private final Set<String> errors = ConcurrentHashMap.newKeySet();
+  // a thread ran out of memory: with no answer the portfolio says so, as one thread does
+  private volatile boolean outOfMemory;
   // the factor the threads divided the objective by (ObjectiveScaling)
   private long objectiveScale = 1;
 
@@ -256,6 +261,9 @@ final class Portfolio {
       model = Files.readString(Path.of(options.getFileName()), StandardCharsets.ISO_8859_1);
     } catch (IOException _) {
       return "the model cannot be read";
+    } catch (OutOfMemoryError _) {
+      // the portfolio reads the model again and answers as one thread out of memory
+      return null;
     }
     if (FLOAT_VAR.matcher(model).find()) {
       return "the model has float variables";
@@ -395,8 +403,18 @@ final class Portfolio {
     long timeOutAt = timeOutAt(options, start);
     List<String> base = baseArguments(args);
     int threads = Math.min(options.threads(), MAX_THREADS);
-    boolean satisfaction = isSatisfaction(readModel(options));
-    SimpleNode model = "0".equals(options.freeConfig("portfolio-one-parse", "1")) ? null : parse();
+    boolean satisfaction;
+    SimpleNode model;
+    try {
+      satisfaction = isSatisfaction(readModel(options));
+      model = "0".equals(options.freeConfig("portfolio-one-parse", "1")) ? null : parse();
+    } catch (OutOfMemoryError _) {
+      // the model is too large to be read: the answer of one thread out of memory, not an
+      // uncaught error without one
+      out.println(OUT_OF_MEMORY);
+      printResult(out, false, start);
+      return 0;
+    }
     if (model == null && options.timeOutPassed()) {
       // the reading stopped at the time-out, and each thread would read the model again only to
       // stop there too
@@ -674,6 +692,9 @@ final class Portfolio {
     } else if (complete) {
       s.append(UNSATISFIABLE).append('\n');
     } else {
+      if (outOfMemory) {
+        s.append(OUT_OF_MEMORY).append('\n');
+      }
       s.append("=====UNKNOWN=====\n");
       if (timedOut) {
         s.append("%% =====TIME-OUT=====\n");
@@ -1139,6 +1160,14 @@ final class Portfolio {
         return "complete";
       }
       return stopped ? "stopped" : "done";
+    }
+
+    /**
+     * Records that the thread ran out of memory, which the portfolio prints when it has no answer;
+     * the thread's own output is not printed.
+     */
+    void outOfMemory() {
+      Portfolio.this.outOfMemory = true;
     }
 
     /**

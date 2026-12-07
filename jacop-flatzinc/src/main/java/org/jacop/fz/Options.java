@@ -40,6 +40,7 @@ import java.util.Objects;
 import org.jacop.constraints.lp.LinearRelaxation;
 import org.jacop.core.Store;
 import org.jacop.floats.core.FloatDomain;
+import org.jacop.jasat.cdcl.CdclSolver;
 import org.jacop.presolve.Derivation;
 import org.jacop.presolve.Probing;
 import org.jacop.presolve.Rule;
@@ -1127,12 +1128,44 @@ public class Options {
   }
 
   /**
-   * It checks whether the time-out has passed.
+   * It checks whether the time-out has passed; under the virtual clock, whether the time the set-up
+   * may take on the wall clock has passed ({@link #setUpDeadline()}).
    *
    * @return true if a time-out was set and it has passed.
    */
   public boolean timeOutPassed() {
-    return timeOut > 0 && System.currentTimeMillis() - startTime > timeOut;
+    return timeOut > 0 && System.currentTimeMillis() - startTime > setUpTimeOut();
+  }
+
+  /**
+   * How many times the time-out the run may take on the wall clock under the virtual clock ({@link
+   * CdclSolver#VIRTUAL_CLOCK}, system property {@code jacop.virtualClock.wallFactor}): the watchdog
+   * waits as long, and building the model and the steps at the root stop there.
+   */
+  static final long VIRTUAL_CLOCK_WALL_FACTOR = Long.getLong("jacop.virtualClock.wallFactor", 10);
+
+  // the wall-clock milliseconds that building the model and the steps at the root before the
+  // search may take: the time-out, or under the virtual clock, where the search counts its work
+  // only and gets the whole time-out whenever it starts, the time the watchdog waits, so that a
+  // loaded machine does not end the run before its search (celar graph11 at -t 10000 built for
+  // 14 s on the wall clock and ended without a search)
+  private long setUpTimeOut() {
+    return CdclSolver.VIRTUAL_CLOCK ? VIRTUAL_CLOCK_WALL_FACTOR * timeOut : timeOut;
+  }
+
+  /**
+   * The time, as given by {@link System#currentTimeMillis()}, at which building the model and the
+   * steps at the root before the search stop: the end of the time-out, or under the virtual clock
+   * that of the time the watchdog waits. At least a millisecond from now.
+   *
+   * @return the deadline, or 0 when there is no time-out
+   */
+  public long setUpDeadline() {
+    if (timeOut <= 0) {
+      return 0;
+    }
+    long now = System.currentTimeMillis();
+    return now + Math.max(1, setUpTimeOut() - (now - startTime));
   }
 
   /**

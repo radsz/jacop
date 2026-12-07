@@ -906,4 +906,55 @@ class XcspReaderTest {
     out = competitionOutput(beyond);
     assertTrue(out.contains("s SATISFIABLE") && !out.contains("OPTIMUM"), out);
   }
+
+  /**
+   * The load of a cumulative is 0 at a time no task covers, so its condition holds for 0: a task of
+   * height 0 took no resource and a capacity below 0 (or 0 with lt) was accepted.
+   */
+  @Test
+  void aCumulativeHasACapacityOfAtLeastZero() throws IOException {
+    String variables = vars(2, 0, 2) + "<var id=\"c\"> -2..1 </var>";
+    String[] ops = {"le", "lt"};
+    for (String op : ops) {
+      check(
+          variables,
+          "<cumulative><origins> x[] </origins><lengths> 2 1 </lengths><heights> 0 0 </heights>"
+              + "<condition> ("
+              + op
+              + ",c) </condition></cumulative>",
+          3,
+          -2,
+          2,
+          // c is printed before the array x
+          t ->
+              t[0] >= -2
+                  && t[0] <= 1
+                  && t[1] >= 0
+                  && t[2] >= 0
+                  && (op.equals("le") ? t[0] >= 0 : t[0] > 0));
+    }
+  }
+
+  /**
+   * A binPacking with one condition per bin puts the load of bin b under the b-th condition: the
+   * reader looked only for a single condition and stopped on a NullPointerException.
+   */
+  @Test
+  void binPackingWithAConditionPerBin() throws IOException {
+    int[] sizes = {2, 1, 1};
+    check(
+        vars(3, 0, 2),
+        "<binPacking><list> x[] </list><sizes> 2 1 1 </sizes>"
+            + "<conditions> (le,2) (in,1..2) </conditions></binPacking>",
+        3,
+        0,
+        2,
+        t -> {
+          int[] load = new int[3];
+          for (int i = 0; i < 3; i++) {
+            load[t[i]] += sizes[i];
+          }
+          return load[2] == 0 && load[0] <= 2 && load[1] >= 1 && load[1] <= 2;
+        });
+  }
 }

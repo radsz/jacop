@@ -774,7 +774,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     long start = timer.getCpuTime();
     DominanceNogoods dominance = new DominanceNogoods(store, objective, k == 1);
-    if (options.getTimeOut() > 0) {
+    // under the virtual clock its time budget counts its work alone: the time left on the wall
+    // clock depends on how long reading the model took (harmony canon checked no pair in a run that
+    // started 1.5 s later on a loaded processor)
+    if (options.getTimeOut() > 0 && !CdclSolver.VIRTUAL_CLOCK) {
       dominance.setDeadline(System.nanoTime() + options.getRemainingTimeOut() * 1_000_000L);
     }
     DominanceNogoods.Outcome o = dominance.run(sat.collectedClauses());
@@ -961,14 +964,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   /**
    * The time-out of the run as given by {@link System#currentTimeMillis()}, for {@link
-   * Store#consistencyUntil(long)}.
+   * Store#consistencyUntil(long)}; under the virtual clock the end of the set-up ({@link
+   * Options#setUpDeadline()}).
    *
    * @return the deadline, or 0 when there is no time-out
    */
   private long timeOutDeadline() {
-    return options.getTimeOut() > 0
-        ? System.currentTimeMillis() + options.getRemainingTimeOut()
-        : 0;
+    return options.setUpDeadline();
   }
 
   /**
@@ -3451,6 +3453,21 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   // the time root probing may take, in nanoseconds: its share of the time left, at most the cap
+  /**
+   * The time root probing takes its share of, in milliseconds: the time left, or under the virtual
+   * clock, which counts the solver's work only, the whole time-out. The time left on the wall clock
+   * depends on how long building the model took, so that runs with the same flags probed for
+   * different budgets (2021 mapping mesh_star_mpeg: 54 to 66 probes) and then searched differently.
+   *
+   * @return the time, or a minute without a time-out
+   */
+  private long probeTimeLeft() {
+    if (options.getTimeOut() <= 0) {
+      return 60_000L;
+    }
+    return CdclSolver.VIRTUAL_CLOCK ? options.getTimeOut() : options.getRemainingTimeOut();
+  }
+
   private long probeBudget(long leftMillis) {
     long nanos = (long) (lcgProbe * leftMillis * 1_000_000L);
     return lcgProbeCap > 0 ? Math.min(nanos, lcgProbeCap * 1_000_000L) : nanos;
@@ -3564,12 +3581,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     for (IntVar[][] clause : sat.collectedClauses()) {
       early.addClause(clause[0], clause[1]);
     }
-    if (options.getTimeOut() > 0) {
+    if (options.getTimeOut() > 0 && CdclSolver.VIRTUAL_CLOCK) {
+      early.sat().setDeadline(early.sat().now() + options.getTimeOut() * 1_000_000L);
+    } else if (options.getTimeOut() > 0) {
       early.sat().setDeadline(early.sat().now() + options.getRemainingTimeOut() * 1_000_000L);
     }
     early.keepProbeConflicts(Integer.getInteger("jacop.lcg.probe.conflicts", 100_000));
-    long left = options.getTimeOut() > 0 ? options.getRemainingTimeOut() : 60_000L;
-    probeRefuted = !early.probeRoot(probeBudget(left));
+    probeRefuted = !early.probeRoot(probeBudget(probeTimeLeft()));
     List<LinearForm> rows =
         probeRefuted
             ? List.of()
@@ -4199,11 +4217,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           (long) (lcgProbe * limit * 1_000_000L));
     } else if (lcgProbe > 0) {
       // root probing of the 0/1 variables: facts only, the model stays as it is
-      long left = options.getTimeOut() > 0 ? options.getRemainingTimeOut() : 60_000L;
       if (!"none".equals(lcgProbeLp)) {
         lcg.keepProbeConflicts(Integer.getInteger("jacop.lcg.probe.conflicts", 100_000));
       }
-      boolean feasible = lcg.probeRoot(probeBudget(left));
+      boolean feasible = lcg.probeRoot(probeBudget(probeTimeLeft()));
       printProbeStatistics(lcg);
       if (feasible && lcgProbeOnly && !"none".equals(lcgProbeLp)) {
         probedRootBound();
@@ -4405,6 +4422,23 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   /**
+   * The wall-clock deadline of a slice of free search without learning that runs for the given
+   * time. Under the virtual clock the slice ends on its time limit alone, counted in propagations,
+   * as the main free search does: a wall-clock deadline of the slice's own length fired first when
+   * propagation ran slower than the virtual rate, or the machine was loaded, so that runs with the
+   * same flags took different slices. The watchdog still stops a run that hangs.
+   *
+   * @param millis the time of the slice, in milliseconds
+   * @return the deadline as given by {@link System#currentTimeMillis()}, or 0 for none
+   */
+  private long sliceDeadline(long millis) {
+    if (FreeSearch.VIRTUAL_CLOCK) {
+      return 0;
+    }
+    return System.currentTimeMillis() + Math.min(millis, options.getRemainingTimeOut());
+  }
+
+  /**
    * Runs one slice of free search without learning for alternateUnsolved, in a store level of its
    * own lent by the LCG solver; when it finds the first solution it keeps the rest of the time.
    *
@@ -4421,16 +4455,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         store.impose(new BoolClause(clause[0], clause[1]));
       }
       freeSearchStatus =
-          sliceSearch.resume(
-              System.currentTimeMillis() + Math.min(cpMillis, options.getRemainingTimeOut()),
-              FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
+          sliceSearch.resume(sliceDeadline(cpMillis), FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
       long left = options.getRemainingTimeOut();
       if (numberSolutions > 0 && freeSearchStatus == FreeSearch.Status.SATISFIED && left > 0) {
         // search without learning found the first solution: it keeps the rest of the time, as
         // when LCG gave way for good
         freeSearchStatus =
-            sliceSearch.resume(
-                System.currentTimeMillis() + left, FreeSearch.VIRTUAL_CLOCK ? virtualLeft : 0);
+            sliceSearch.resume(sliceDeadline(left), FreeSearch.VIRTUAL_CLOCK ? virtualLeft : 0);
       }
     } finally {
       store.removeLevel(root + 1);
@@ -4532,9 +4563,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         }
         // every slice goes on with the same search: its restarts, dom/wdeg weights and saved phases
         freeSearchStatus =
-            sliceSearch.resume(
-                System.currentTimeMillis() + Math.min(cpMillis, options.getRemainingTimeOut()),
-                FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
+            sliceSearch.resume(sliceDeadline(cpMillis), FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
       } finally {
         store.removeLevel(root + 1);
         store.setLevel(root);
@@ -5744,9 +5773,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         store.impose(new BoolClause(clause[0], clause[1]));
       }
       long left = options.getRemainingTimeOut();
+      // under the virtual clock the rest of LCG's time, which counts work, not the wall clock
+      long virtualLeft = Math.max(1, (solver.sat().deadline() - solver.sat().now()) / 1_000_000L);
       freeSearchStatus =
-          sliceSearch.resume(
-              System.currentTimeMillis() + left, FreeSearch.VIRTUAL_CLOCK ? left : 0);
+          sliceSearch.resume(sliceDeadline(left), FreeSearch.VIRTUAL_CLOCK ? virtualLeft : 0);
     } finally {
       store.removeLevel(root + 1);
       store.setLevel(root);
@@ -5824,9 +5854,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           store.impose(new BoolClause(clause[0], clause[1]));
         }
         freeSearchStatus =
-            sliceSearch.resume(
-                System.currentTimeMillis() + Math.min(cpMillis, options.getRemainingTimeOut()),
-                FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
+            sliceSearch.resume(sliceDeadline(cpMillis), FreeSearch.VIRTUAL_CLOCK ? cpMillis : 0);
       } finally {
         store.removeLevel(root + 1);
         store.setLevel(root);
@@ -6945,6 +6973,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return select;
   }
 
+  /**
+   * The nodes of bin completion that count as one millisecond of the virtual clock (system property
+   * {@code jacop.virtualClock.binNodesPerMs}).
+   */
+  static final long VIRTUAL_BIN_NODES_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.binNodesPerMs", 1000));
+
   // the items of the bin packing that binCompletionHint packed, 0 when it did not run
   private int binCompletionItems;
 
@@ -7043,16 +7078,27 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     long start = System.currentTimeMillis();
     long budget = 30_000;
     if (options.getTimeOut() > 0) {
+      // under the virtual clock a share of the whole time-out: the time left on the wall clock
+      // depends on how long reading the model took
       budget =
           Math.min(
               budget,
               (long)
                   (Double.parseDouble(options.freeConfig("bin-completion-share", "0.05"))
-                      * options.getRemainingTimeOut()));
+                      * (CdclSolver.VIRTUAL_CLOCK
+                          ? options.getTimeOut()
+                          : options.getRemainingTimeOut())));
     }
     long deadline = start + budget;
     BinCompletion search = new BinCompletion(weights, capacity, k, options.getRandomSeed());
-    int[][] bins = search.run(() -> System.currentTimeMillis() > deadline);
+    // under the virtual clock the budget counts the nodes of the search, so that it makes the same
+    // runs whatever the load of the machine
+    long nodeBudget = budget * VIRTUAL_BIN_NODES_PER_MS;
+    int[][] bins =
+        search.run(
+            CdclSolver.VIRTUAL_CLOCK
+                ? () -> search.nodes() > nodeBudget
+                : () -> System.currentTimeMillis() > deadline);
     binCompletionItems = weights.length;
     binCompletionNodes = search.nodes();
     binCompletionTime = System.currentTimeMillis() - start;
@@ -8050,6 +8096,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private LocalSearch localSearch;
 
   /**
+   * The work of local search (evaluations of constraints and steps) that counts as one millisecond
+   * of the virtual clock (system property {@code jacop.virtualClock.lsWorkPerMs}).
+   */
+  static final long VIRTUAL_LS_WORK_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.lsWorkPerMs", 2000));
+
+  /**
    * Runs local search before free search when --free-config ls gives it a share of the time (ls-max
    * caps it in milliseconds). Its solutions are checked in the store; for optimisation each better
    * one is printed as it is found. The best becomes the hint of free search's phase saving, and the
@@ -8128,8 +8181,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     long budget = Long.parseLong(options.freeConfig("ls-max", "0"));
     if (options.getTimeOut() > 0) {
       // at least a millisecond: a time limit of 0 is none, and the time left is a millisecond once
-      // the time-out has passed, so the local search ran until its patience ran out
-      long part = Math.max(1, (long) (share * options.getRemainingTimeOut()));
+      // the time-out has passed, so the local search ran until its patience ran out; under the
+      // virtual clock a share of the whole time-out, as for LCG: the time left on the wall clock
+      // depends on how long reading the model took
+      long part =
+          Math.max(
+              1,
+              (long)
+                  (share
+                      * (CdclSolver.VIRTUAL_CLOCK
+                          ? options.getTimeOut()
+                          : options.getRemainingTimeOut())));
       budget = budget > 0 ? Math.min(budget, part) : part;
     } else if (budget <= 0) {
       budget = 10_000;
@@ -8143,6 +8205,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
             // the block sums of sums split under LCG: a move changes the whole sum at once
             .substituted(splitSums())
             .timeLimit(Duration.ofMillis(budget))
+            // under the virtual clock the time limit and the patience count work, so that the
+            // search stops at the same step whatever the load
+            .virtualClock(CdclSolver.VIRTUAL_CLOCK ? VIRTUAL_LS_WORK_PER_MS : 0)
             .patience(
                 Duration.ofMillis(
                     Long.parseLong(options.freeConfig("ls-patience", auto ? "5000" : "1000"))))
@@ -8231,6 +8296,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // the cost of the best project schedule, printed before the solver starts
   private int scheduledCost;
 
+  /**
+   * The tasks placed by the schedules of the project scheduling heuristic that count as one
+   * millisecond of the virtual clock (system property {@code jacop.virtualClock.sgsTasksPerMs}).
+   */
+  static final long VIRTUAL_SGS_TASKS_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.sgsTasksPerMs", 2000));
+
   // the project schedule of the cumulative resources, or null
   private ProjectSchedule projectSchedule;
   private long projectScheduleMillis;
@@ -8265,9 +8337,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               budget,
               (long)
                   (Double.parseDouble(options.freeConfig("sgs-share", "0.03"))
-                      * options.getRemainingTimeOut()));
+                      * (CdclSolver.VIRTUAL_CLOCK
+                          ? options.getTimeOut()
+                          : options.getRemainingTimeOut())));
     }
-    long deadline = begin + budget;
+    // under the virtual clock the budget counts the tasks the schedules placed, from here: the
+    // detection took part of the wall-clock budget
+    LongSupplier clock =
+        CdclSolver.VIRTUAL_CLOCK
+            ? () -> ps.schedules() * ps.tasks() / VIRTUAL_SGS_TASKS_PER_MS
+            : System::currentTimeMillis;
+    long deadline = (CdclSolver.VIRTUAL_CLOCK ? clock.getAsLong() : begin) + budget;
     long patience = Long.parseLong(options.freeConfig("sgs-patience", "20000"));
     IntVar[] starts = ps.starts();
     IntVar[] hinted = hintedVariables();
@@ -8292,7 +8372,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
           @Override
           public boolean stop() {
-            return stopped[0] || System.currentTimeMillis() > deadline;
+            return stopped[0] || clock.getAsLong() > deadline;
           }
 
           @Override
@@ -8489,6 +8569,23 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // (--free-config maxsat-sat=0 turns it off)
   private long maxSatSatMillis;
   private long maxSatProposals;
+
+  /**
+   * The flips of MaxSAT local search that count as one millisecond of the virtual clock (system
+   * property {@code jacop.virtualClock.flipsPerMs}).
+   */
+  static final long VIRTUAL_FLIPS_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.flipsPerMs", 1000));
+
+  // the clock of the MaxSAT local search phase, in milliseconds: the wall clock, or under the
+  // virtual clock its flips, so that the phase stops at the same flip whatever the load
+  private static LongSupplier maxSatClock(MaxSatLocalSearch ls) {
+    if (!CdclSolver.VIRTUAL_CLOCK) {
+      return System::currentTimeMillis;
+    }
+    return () -> ls.steps() / VIRTUAL_FLIPS_PER_MS;
+  }
+
   private SymmetryCanonicalizer maxSatCanonical;
 
   // the values of the 0/1 variables of the MaxSAT model, moved onto a symmetric assignment that
@@ -8539,12 +8636,16 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     maxSatSearch = ls;
     long budget = Long.parseLong(options.freeConfig("maxsat-max", "60000"));
     if (options.getTimeOut() > 0) {
+      // under the virtual clock a share of the whole time-out, as for LCG: the time left on the
+      // wall clock depends on how long reading the model took
       budget =
           Math.min(
               budget,
               (long)
                   (Double.parseDouble(options.freeConfig("maxsat-share", "0.05"))
-                      * options.getRemainingTimeOut()));
+                      * (CdclSolver.VIRTUAL_CLOCK
+                          ? options.getTimeOut()
+                          : options.getRemainingTimeOut())));
     }
     // without an assignment of the hard clauses after this time and no fewer falsified ones in the
     // last half of it, the solver's solutions start the slices
@@ -8563,7 +8664,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // 1.3 to 2.8 s on security-witness, RBAC role_university and haplotyping-pedigrees (MaxSAT
     // Evaluation 2021, 0.8 to 3.9 million clauses), which used up the patience of 1 s before the
     // first flip, so the search never ran
-    long started = System.currentTimeMillis();
+    LongSupplier clock = maxSatClock(ls);
+    long started = clock.getAsLong();
     long deadline = started + budget;
     long best = Long.MAX_VALUE;
     long improvedAt = started;
@@ -8573,7 +8675,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     long hardAt = hardSince(jasat, started);
     int[] hintValues = null;
     while (!stopped[0]) {
-      long now = System.currentTimeMillis();
+      long now = clock.getAsLong();
       if (now > deadline
           || (best == Long.MAX_VALUE
               && now - started > feasiblePatience
@@ -8583,20 +8685,20 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               && now - improvedAt > (now - started) / 2)) {
         break;
       }
-      long found = ls.run(100_000, () -> stopped[0] || System.currentTimeMillis() > deadline);
+      long found = ls.run(100_000, () -> stopped[0] || clock.getAsLong() > deadline);
       if (found < best) {
         best = found;
-        improvedAt = System.currentTimeMillis();
+        improvedAt = clock.getAsLong();
       }
       if (ls.lowestFalsifiedHard() < fewestHard) {
         fewestHard = ls.lowestFalsifiedHard();
-        hardAt = hardSince(jasat, System.currentTimeMillis());
+        hardAt = hardSince(jasat, clock.getAsLong());
       }
       if (ls.falsifiedHard() == 0 && ls.cost() == 0) {
         break;
       }
     }
-    best = jasatStart(model, ls, stopped, started, deadline, best, jasat);
+    best = jasatStart(model, ls, clock, stopped, started, deadline, best, jasat);
     if (best < Long.MAX_VALUE && model.cost(best) < bestPrintedCost.get()) {
       int[] values = canonical(model.values(ls.bestAssignment()));
       long expected = model.cost(best);
@@ -8634,6 +8736,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private long jasatStart(
       MaxSatModel model,
       MaxSatLocalSearch ls,
+      LongSupplier clock,
       boolean[] stopped,
       long started,
       long deadline,
@@ -8649,10 +8752,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // clauses in 7 to 15 s, JaSAT finds one of the optimal cost in 0.7 s; on mqc-10tree of the
     // MaxSAT Evaluation 2024 the search went on for 4 s from the JaSAT start of cost 123 and
     // ended far from the optimum 2, which the solver then found in 1 s)
-    long asked = System.currentTimeMillis();
+    long askedWall = System.currentTimeMillis();
+    // the clock of the local search: JaSAT's own deadline is on the virtual clock of its solver
+    long asked = clock.getAsLong();
     boolean[] start = deadline <= asked ? null : model.hardModel(deadline - asked);
-    long from = System.currentTimeMillis();
-    maxSatSatMillis = from - asked;
+    long from = clock.getAsLong();
+    maxSatSatMillis = System.currentTimeMillis() - askedWall;
     if (start == null) {
       return bestSoFar;
     }
@@ -8665,12 +8770,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         && now <= deadline
         && now - from <= (from - started) / 2
         && (now - from <= 200 || now - improvedAt <= (now - from) / 2)) {
-      long found = ls.run(100_000, () -> stopped[0] || System.currentTimeMillis() > deadline);
+      long found = ls.run(100_000, () -> stopped[0] || clock.getAsLong() > deadline);
       if (found < best) {
         best = found;
-        improvedAt = System.currentTimeMillis();
+        improvedAt = clock.getAsLong();
       }
-      now = System.currentTimeMillis();
+      now = clock.getAsLong();
     }
     return best;
   }
@@ -8718,6 +8823,23 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private Hint tabuHint;
 
   /**
+   * The moves of the tabu search of a functional model that count as one millisecond of the virtual
+   * clock (system property {@code jacop.virtualClock.tabuMovesPerMs}).
+   */
+  static final long VIRTUAL_TABU_MOVES_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.tabuMovesPerMs", 300));
+
+  // the clock of the tabu search of a functional model, in milliseconds: the wall clock, or under
+  // the virtual clock the moves it evaluated, so that the search stops at the same step whatever
+  // the load
+  private static LongSupplier tabuClock(FunctionalTabuSearch ts) {
+    if (!CdclSolver.VIRTUAL_CLOCK) {
+      return System::currentTimeMillis;
+    }
+    return () -> ts.evaluations() / VIRTUAL_TABU_MOVES_PER_MS;
+  }
+
+  /**
    * Runs tabu search ({@link FunctionalTabuSearch}) when the cost is a function of a few decision
    * variables ({@link FunctionalModel}): every constraint defines one variable from others. The
    * best assignment it finds in its share of the time is checked in the store and printed, and
@@ -8749,22 +8871,29 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     long budget = Long.parseLong(options.freeConfig("tabu-max", "0"));
     if (options.getTimeOut() > 0) {
+      // under the virtual clock a share of the whole time-out, as for LCG: the time left on the
+      // wall clock depends on how long reading the model took
       long part =
           (long)
               (Double.parseDouble(options.freeConfig("tabu-share", "0.9"))
-                  * options.getRemainingTimeOut());
+                  * (CdclSolver.VIRTUAL_CLOCK
+                      ? options.getTimeOut()
+                      : options.getRemainingTimeOut()));
       budget = budget > 0 ? Math.min(budget, part) : part;
     } else if (budget <= 0) {
       budget = 10_000;
     }
-    long deadline = begin + budget;
+    LongSupplier clock = tabuClock(ts);
+    // the detection took part of the wall-clock budget; the moves of the virtual clock start here
+    long started = CdclSolver.VIRTUAL_CLOCK ? clock.getAsLong() : begin;
+    long deadline = started + budget;
     boolean[] stopped = {false};
     if (worker != null) {
       worker.onStop(() -> stopped[0] = true);
     }
     int[] hintValues = null;
     long best = Long.MAX_VALUE;
-    long improvedAt = begin;
+    long improvedAt = started;
     double stall = Double.parseDouble(options.freeConfig("tabu-stall", "0.9"));
     // and no improvement for this many generations of the population
     long stallSteps =
@@ -8779,24 +8908,24 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       functional = model;
       functionalSearch = ts;
       while (!stopped[0]) {
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         if (now > deadline
-            || (now - begin > 1000
-                && now - improvedAt > stall * (now - begin)
+            || (now - started > 1000
+                && now - improvedAt > stall * (now - started)
                 && ts.steps() - improvedStep > stallSteps)) {
           break;
         }
-        long found = ts.run(1000, () -> stopped[0] || System.currentTimeMillis() > deadline);
+        long found = ts.run(1000, () -> stopped[0] || clock.getAsLong() > deadline);
         if (found < best) {
           best = found;
-          improvedAt = System.currentTimeMillis();
+          improvedAt = clock.getAsLong();
           improvedStep = ts.steps();
           if (options.debug()) {
             IO.println(
                 "% tabu search: "
                     + found
                     + " at "
-                    + (improvedAt - begin)
+                    + (improvedAt - started)
                     + " ms, "
                     + ts.steps()
                     + " steps");
