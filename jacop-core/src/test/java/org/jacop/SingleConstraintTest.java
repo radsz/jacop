@@ -18077,4 +18077,16 @@ class SingleConstraintTest extends TestHelper {
             new AffineView(store, "x", u0, -2, 0), new AffineView(store, "y", u1, -2, -1), u1));
     assertThat(countAllSolutions(store, new IntVar[] {u0, u1})).isEqualTo(1);
   }
+
+  @Test
+  void lexChainOverTwoViewsOfOneVariableSeesTheRepetition() {
+    // repeated variables were found by identity only, so x = u - 1 and y = u - 1 were taken for two
+    // variables and [x] <lex [y] stopped short of its fixpoint at the root and accepted u = 2
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", 1, 3);
+    IntVar x = new AffineView(store, "x", u, 1, -1);
+    IntVar y = new AffineView(store, "y", u, 1, -1);
+    store.impose(new LexChain(new IntVar[][] {{x}, {y}}, true));
+    assertThat(store.consistency()).isFalse();
+  }
 }
