@@ -407,6 +407,12 @@ final class Goals implements MultiObjective.Subsolver<String> {
     for (int i = 0; i < maximize.length; i++) {
       maximize[i] = goals.get(i).kind() != Kind.MIN;
     }
+    if (options.gap() >= 0) {
+      print("%% --gap ignored: it is not supported for several objectives\n");
+    }
+    if (options.proof() != null) {
+      print("%% --proof ignored: it is not supported for several objectives\n");
+    }
     mo = new MultiObjective<>(this, maximize);
     boolean all = options.getAll();
     if (pareto || all) {
@@ -752,7 +758,17 @@ final class Goals implements MultiObjective.Subsolver<String> {
     String[] given = Options.splitValues(args);
     for (int i = 0; i < given.length - 1; i++) {
       switch (given[i]) {
-        case "-t", "--time-out", "-n", "--num-solutions", "-o", "--outputfile" -> i++;
+        // --gap would stop a subproblem short of its optimum, and --proof would write the proof of
+        // each subproblem in turn over the same files
+        case "-t",
+            "--time-out",
+            "-n",
+            "--num-solutions",
+            "-o",
+            "--outputfile",
+            "--gap",
+            "--proof" ->
+            i++;
         case "-a", "--all", "--all-solutions" -> {
           // added below
         }
