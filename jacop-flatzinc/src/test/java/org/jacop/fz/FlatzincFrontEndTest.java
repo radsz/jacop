@@ -14579,4 +14579,38 @@ class FlatzincFrontEndTest {
       System.setOut(originalOut);
     }
   }
+
+  // The portfolio keeps a float model in one thread, and took var for a float declaration only
+  // with white space or a comment after it: var-10e-1..3e0, which the lexer reads as var and a
+  // negative float, let the threads share the static float precision, and -p 2 printed k = 9 as
+  // optimal where one thread proves k = 8.
+  @Test
+  void portfolioSeesAFloatDeclarationWithoutASpaceAfterVar() throws IOException {
+    String floats =
+        """
+        var-10e-1..3e0: x0 :: output_var;
+        var-10e-1..2e0: x1 :: output_var;
+        var-10e-1..10e-1: x2 :: output_var;
+        var-2e0..2e0: x3 :: output_var;
+        var 0..30: k :: output_var;
+        var-0e0..300e-1: fk;
+        var-1e1..1e1: t;
+        constraint int2float(k, fk);
+        constraint float_lin_le([2.0,1.0],[x1,x0],2.88);
+        constraint float_lin_le([1.0,0.5,0.5,3.0],[x1,x2,x3,x0],-0.14);
+        constraint float_lin_le([0.5,2.0,3.0,3.0],[x2,x1,x3,x0],2.14);
+        constraint float_lin_le([1.0,-6.0,-6.0,-6.0],[fk,x0,x3,x1],0.0);
+        constraint float_times(x2,x0,t);
+        constraint float_le(t,0.48);
+        solve :: seq_search([int_search([k],input_order,indomain_max,complete),\
+         float_search([x2], 0.001, input_order, indomain_reverse_split, complete),\
+         float_search([x3], 0.1, input_order, indomain_split, complete),\
+         float_search([x1], 1.0e-7, input_order, indomain_split, complete),\
+         float_search([x0], 0.001, input_order, indomain_split, complete)]) maximize k;
+        """;
+    String out = run(floats, "-p", "2", "--lcg", "off")[0];
+    assertTrue(out.contains("%% -p ignored: the model has float variables"), out);
+    assertTrue(out.contains("k = 8;"), out);
+    assertTrue(out.contains("=========="), out);
+  }
 }
