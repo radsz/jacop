@@ -972,4 +972,34 @@ class XcspReaderTest {
         2,
         t -> t[0] < t[1]);
   }
+
+  /**
+   * An instance whose reading stops, here on an unsupported constraint, leaves no temporary file of
+   * the model behind: the files of the constraints and parameters were kept in the directory.
+   */
+  @Test
+  void readingStoppedLeavesNoTemporaryFile() throws IOException {
+    Path in = tmp.resolve("model.xml");
+    Path fzn = tmp.resolve("model.fzn");
+    Files.writeString(
+        in,
+        "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0..3 </var></variables>"
+            + "<constraints><intension> le(x,2) </intension><unknownConstraint> x </unknownConstraint>"
+            + "</constraints></instance>",
+        StandardCharsets.UTF_8);
+    PrintStream originalOut = System.out;
+    ByteArrayOutputStream captured = new ByteArrayOutputStream();
+    try {
+      System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+      Xcsp2jacop.run(new String[] {"--fzn", fzn.toString(), "--fzn-only", in.toString()});
+    } finally {
+      System.setOut(originalOut);
+    }
+    assertTrue(captured.toString(StandardCharsets.UTF_8).contains("s UNSUPPORTED"));
+    try (var files = Files.list(tmp)) {
+      List<String> left =
+          files.map(f -> f.getFileName().toString()).filter(f -> f.startsWith("xcsp")).toList();
+      assertEquals(List.of(), left);
+    }
+  }
 }
