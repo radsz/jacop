@@ -40,6 +40,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.jacop.fz.Fz2jacop;
+import org.jacop.fz.Options;
 
 /**
  * Solves an XCSP3 instance with JaCoP and prints the answer in the format of the XCSP3 competition.
@@ -104,19 +105,6 @@ public final class Xcsp2jacop {
     return w;
   }
 
-  // the value of -t in milliseconds, 0 without one
-  private static long timeLimit(List<String> fzArgs) {
-    int i = fzArgs.indexOf("-t");
-    if (i < 0 || i + 1 >= fzArgs.size()) {
-      return 0;
-    }
-    try {
-      return Long.parseLong(fzArgs.get(i + 1));
-    } catch (NumberFormatException e) {
-      return 0;
-    }
-  }
-
   /**
    * Runs the solver without exiting the JVM.
    *
@@ -131,18 +119,40 @@ public final class Xcsp2jacop {
       return 1;
     }
     long t0 = System.nanoTime();
-    String file = args[args.length - 1];
+    // --name=value and the last of several time-outs, as the FlatZinc options are read
+    String[] given = Options.splitValues(args);
+    String file = given[given.length - 1];
     List<String> fzArgs = new ArrayList<>();
     Path keep = null;
     boolean only = false;
-    for (int i = 0; i < args.length - 1; i++) {
-      switch (args[i]) {
-        case "--fzn" -> keep = Path.of(args[++i]);
+    String timeOut = null;
+    for (int i = 0; i < given.length - 1; i++) {
+      switch (given[i]) {
+        case "--fzn" -> keep = Path.of(given[++i]);
         case "--fzn-only" -> only = true;
-        default -> fzArgs.add(args[i]);
+        case "-t", "--time-out" -> {
+          if (i + 2 < given.length) {
+            timeOut = given[++i];
+          } else {
+            fzArgs.add(given[i]); // without its value: the options report it
+          }
+        }
+        default -> fzArgs.add(given[i]);
       }
     }
-    long limit = timeLimit(fzArgs);
+    long limit = 0;
+    if (timeOut != null) {
+      try {
+        limit = Long.parseLong(timeOut);
+      } catch (NumberFormatException _) {
+        // not a number: the options report it
+      }
+      if (limit <= 0) {
+        // the options read it, or report it
+        fzArgs.add("-t");
+        fzArgs.add(timeOut);
+      }
+    }
     Thread dog =
         watchdog && limit > 0
             ? startWatchdog(stdout, t0 + (limit + WATCHDOG_MARGIN_MS) * 1_000_000)
@@ -219,9 +229,9 @@ public final class Xcsp2jacop {
       }
       if (limit > 0) {
         // the time limit runs from the start, reading included
-        int i = fzArgs.indexOf("-t");
         long left = limit - (System.nanoTime() - t0) / 1_000_000;
-        fzArgs.set(i + 1, Long.toString(Math.max(1, left)));
+        fzArgs.add("-t");
+        fzArgs.add(Long.toString(Math.max(1, left)));
       }
       fzArgs.add(fzn.toAbsolutePath().toString());
       int status;

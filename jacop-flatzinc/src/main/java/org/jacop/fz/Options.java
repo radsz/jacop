@@ -496,8 +496,13 @@ public class Options {
     fileName = args[args.length - 1];
   }
 
-  // --name=value before the file name is the same as --name value
-  static String[] splitValues(String[] args) {
+  /**
+   * Splits each --name=value before the file name into --name and value, as the options are read.
+   *
+   * @param args the command line, the file name last
+   * @return the command line with every --name=value split
+   */
+  public static String[] splitValues(String[] args) {
     List<String> split = new ArrayList<>();
     for (int i = 0; i < args.length - 1; i++) {
       int eq = args[i].indexOf('=');
