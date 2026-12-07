@@ -74,7 +74,22 @@ public class Fz2jacop {
    *     rejected or solving failed with an error
    */
   public int callMain(String[] args) {
-    return run(args);
+    try {
+      return run(args);
+    } finally {
+      // a run in process leaves the float settings as a fresh JVM has them: a model read after it
+      // with FlatzincLoader, which keeps the precision its caller set, was built at the precision
+      // of
+      // this run's float_search (float_ne of 0.0 and 0.05 failed after a precision of 0.1)
+      resetFloatSettings();
+    }
+  }
+
+  private static void resetFloatSettings() {
+    FloatDomain.setPrecision(FloatDomain.DEFAULT_PRECISION);
+    FloatDomain.setFormat(FloatDomain.DEFAULT_FORMAT);
+    FloatDomain.setStep(0.0d);
+    FloatDomain.intervalPrint(false);
   }
 
   /**
@@ -98,10 +113,7 @@ public class Fz2jacop {
 
     // The float settings are static: a model solved earlier in the same JVM (its float_search
     // precision, or --precision, --format, --step, -i) must not change this one.
-    FloatDomain.setPrecision(FloatDomain.DEFAULT_PRECISION);
-    FloatDomain.setFormat(FloatDomain.DEFAULT_FORMAT);
-    FloatDomain.setStep(0.0d);
-    FloatDomain.intervalPrint(false);
+    resetFloatSettings();
     // without -r the seed is 0, so that the random choices (neighbourhoods of free search,
     // indomain_random, on_restart) repeat from run to run
     Store.setSeed(0);

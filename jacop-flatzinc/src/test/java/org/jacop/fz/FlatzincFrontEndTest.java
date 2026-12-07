@@ -79,12 +79,14 @@ import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
+import org.jacop.core.Var;
 import org.jacop.floats.core.FloatDomain;
 import org.jacop.fz.constraints.AlldifferentDetector;
 import org.jacop.fz.constraints.CommonSubexpressions;
 import org.jacop.fz.constraints.LinearOverlapDetector;
 import org.jacop.fz.constraints.PartialCopyDetector;
 import org.jacop.fz.constraints.Support;
+import org.jacop.search.DepthFirstSearch;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -14536,5 +14538,45 @@ class FlatzincFrontEndTest {
     double obj =
         Double.parseDouble(objs[objs.length - 1].substring(0, objs[objs.length - 1].indexOf(';')));
     assertEquals(-17.5, obj, 0.001, out);
+  }
+
+  // FlatzincLoader keeps the float settings its caller made, so a run in the same JVM must not
+  // leave its own: after a float_search of precision 0.1, float_ne of 0.0 and 0.05 failed when
+  // the loader read the model. A missing model file ended the JVM instead of the load.
+  @Test
+  void aModelLoadedAfterARunIsReadAtTheDefaultFloatSettings() throws Exception {
+    run(
+        """
+        var 0.0..1.0: z :: output_var;
+        solve :: float_search([z],0.1,input_order,indomain_split,complete) satisfy;
+        """);
+    Path fzn = tmp.resolve("loaded.fzn");
+    Files.writeString(
+        fzn,
+        """
+        var -1.0..1.0: x :: output_var;
+        var -1.0..1.0: y :: output_var;
+        constraint float_eq(x,0.0);
+        constraint float_eq(y,0.05);
+        constraint float_ne(x,y);
+        solve satisfy;
+        """,
+        StandardCharsets.UTF_8);
+    PrintStream originalOut = System.out;
+    try (PrintStream quiet =
+        new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8)) {
+      System.setOut(quiet);
+      FlatzincLoader loader = new FlatzincLoader(new String[] {fzn.toString()});
+      loader.load();
+      DepthFirstSearch<Var> label = loader.getDfs();
+      assertNotNull(label);
+      label.setPrintInfo(false);
+      assertTrue(label.labeling(loader.getStore(), loader.getSelectChoicePoint()));
+      FlatzincLoader missing =
+          new FlatzincLoader(new String[] {tmp.resolve("missing.fzn").toString()});
+      assertThrows(IllegalArgumentException.class, missing::load);
+    } finally {
+      System.setOut(originalOut);
+    }
   }
 }
