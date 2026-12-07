@@ -62,6 +62,20 @@ class Model extends org.jacop.core.Store {
       this.constr.foreach(println(_))
     this.constr.clear()
   }
+
+  /**
+    * Removes a constraint that was posted to this model and is not imposed yet, so that it is imposed only
+    * inside the constraint that uses it (a reification or an implication). The constraint posted last is
+    * not always this one: the argument of such an operator, such as ~b or b /\ c, may post its own
+    * constraints after it.
+    *
+    * @param c the constraint to remove.
+    */
+  def unpost(c: Constraint): Unit = {
+    val i = constr.lastIndexWhere(_ eq c)
+    if (i >= 0)
+      constr.remove(i)
+  }
 }
 
 /**
@@ -1488,7 +1502,7 @@ class BoolVar(name: String, min1: Int, max1: Int) extends org.jacop.core.Boolean
     // val c: Constraint = new IfThen(new XeqC(this, 1), thenConstr)
     // getModel.constr.remove(getModel.constr.length - 1)
     val c: Constraint = new Implies(this, thenConstr)
-    getModel.constr.remove(getModel.constr.length - 1)
+    getModel.unpost(thenConstr)
     getModel.constr += c
     c
   }
@@ -1501,7 +1515,7 @@ class BoolVar(name: String, min1: Int, max1: Int) extends org.jacop.core.Boolean
     */
   def <=>(reifC: PrimitiveConstraint): Constraint = {
     val c: Constraint = new Reified(reifC, this)
-    getModel.constr.remove(getModel.constr.length - 1)
+    getModel.unpost(reifC)
     getModel.constr += c
     c
   }
@@ -1707,7 +1721,7 @@ class ScalaSolutionListener[T <: org.jacop.core.Var] extends org.jacop.search.Si
 class Reifier[T <: PrimitiveConstraint](reifC: T) {
   def <=>(b: BoolVar): Constraint = {
     val c: Constraint = new Reified(reifC, b)
-    getModel.constr.remove(getModel.constr.length - 1)
+    getModel.unpost(reifC)
     getModel.constr += c
     c
   }

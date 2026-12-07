@@ -266,4 +266,33 @@ class ScalaDslTest extends jacop {
       assertEquals(expected, found, s"seed $seed, domains ${lo.zip(hi).mkString(",")}: ${forms.map(_._2).mkString("; ")}")
     }
   }
+
+  /** A reification or implication whose Boolean argument posts constraints of its own keeps them. */
+  @Test
+  def reifyWithExpressionArgument(): Unit = {
+    fresh()
+    val x = new IntVar("x", 1, 4)
+    val b = new BoolVar("b")
+    // ~b posted its constraint after x #= 3, and <=> dropped it instead of x #= 3
+    (x #= 3) <=> ~b
+    assertEquals(4, countAll(List[CoreIntVar](x, b)))
+
+    fresh()
+    val y = new IntVar("y", 1, 4)
+    val c = new BoolVar("c")
+    val d = new BoolVar("d")
+    (y #= 3) <=> (c /\ d)
+    assertEquals(10, countAll(List[CoreIntVar](y, c, d)))
+
+    fresh()
+    val z = new IntVar("z", 1, 4)
+    val e = new BoolVar("e")
+    val f = new BoolVar("f")
+    val g = new BoolVar("g")
+    // a constraint posted between the reified one and the operator is kept
+    val pc = z #> 2
+    f #= g
+    e <=> pc
+    assertEquals(8, countAll(List[CoreIntVar](z, e, f, g)))
+  }
 }
