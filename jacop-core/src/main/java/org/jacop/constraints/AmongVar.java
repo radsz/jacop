@@ -45,6 +45,7 @@ import org.jacop.api.SatisfiedPresent;
 import org.jacop.api.Stateful;
 import org.jacop.api.UsesQueueVariable;
 import org.jacop.api.VarMap;
+import org.jacop.core.AffineView;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Interval;
@@ -128,7 +129,9 @@ public class AmongVar extends Constraint
    * @param listOfX the list of variables whose equality to other set of variables we count
    * @param listOfY the list of variable to which equality is counted.
    * @param n how many variables from list x are equal to at least one variable from list y. The
-   *     lists and n must not share variables.
+   *     lists and n must not share variables, nor hold a variable and an affine view of it or two
+   *     views of one variable: the pruning of one would change the other within a pass.
+   * @throws IllegalArgumentException if the lists and n share a variable or the base of a view.
    */
   public AmongVar(IntVar[] listOfX, IntVar[] listOfY, IntVar n) {
 
@@ -139,6 +142,11 @@ public class AmongVar extends Constraint
     checkInputForDuplication(
         "listOfX, listOfY and n",
         Stream.concat(Stream.concat(Arrays.stream(listOfX), Arrays.stream(listOfY)), Stream.of(n))
+            .toArray());
+    checkInputForDuplication(
+        "listOfX, listOfY and n (a view stands for its base)",
+        Stream.concat(Stream.concat(Arrays.stream(listOfX), Arrays.stream(listOfY)), Stream.of(n))
+            .map(v -> v instanceof AffineView view ? view.base() : v)
             .toArray());
 
     this.queueIndex = 1;

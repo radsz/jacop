@@ -18119,4 +18119,19 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new Among(list, new IntervalDomain(0, 1), new AffineView(store, "n", u2, -1, 1)));
     assertThat(countAllSolutions(store, new IntVar[] {u0, u1, u2})).isEqualTo(expected);
   }
+
+  @Test
+  void amongVarRejectsTwoViewsOfOneVariable() {
+    // AmongVar does not take a variable twice; a view and its base, or two views of one base,
+    // change
+    // together within a pass and lost solutions (y0 = 1 - u and y1 = -1 - u)
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", -3, -1);
+    IntVar[] x = {new IntVar(store, "x0", 0, 2), new IntVar(store, "x1", 0, 2)};
+    IntVar[] y = {new AffineView(store, "y0", u, -1, 1), new AffineView(store, "y1", u, -1, -1)};
+    IntVar n = new IntVar(store, "n", 0, 2);
+    assertThatThrownBy(() -> new AmongVar(x, y, n)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new AmongVar(x, new IntVar[] {u, y[0]}, n))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
 }
