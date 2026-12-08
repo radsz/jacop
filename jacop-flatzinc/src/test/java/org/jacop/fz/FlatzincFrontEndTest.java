@@ -9217,18 +9217,37 @@ class FlatzincFrontEndTest {
   }
 
   @Test
-  void nvalueWithAConstantBeyondTheIntegersReportsUnknown() throws IOException {
+  void nvalueWithAConstantBeyondTheIntegersFindsAllSolutions() throws IOException {
     // Values restricted the constant 536870910 to 536870910..MAX_INT, an empty interval, and an
-    // assertion failed (IllegalStateException) instead of the failure the constant leads to
+    // assertion failed (IllegalStateException). Every solution has n = |{c, x2, x3}|: 16 of them,
+    // and the search, over a constant beyond the range, is reported neither complete nor UNSAT
     for (String c : new String[] {"536870910", "2147483647"}) {
       String model =
           "var 0..3: x2 :: output_var;\nvar 0..3: x3 :: output_var;\nvar 1..4: n :: output_var;\n"
               + "constraint jacop_nvalue(n, ["
               + c
               + ", x2, x3]);\nsolve satisfy;\n";
+      Set<String> expected = new TreeSet<>();
+      for (int x2 = 0; x2 <= 3; x2++) {
+        for (int x3 = 0; x3 <= 3; x3++) {
+          expected.add(x2 + " " + x3 + " " + (x2 == x3 ? 2 : 3));
+        }
+      }
       for (String lcg : new String[] {"on", "off"}) {
         String out = run(model, "-a", "--lcg", lcg)[0];
-        assertTrue(out.contains("=====UNKNOWN====="), out);
+        assertFalse(out.contains("=========="), out);
+        assertFalse(out.contains("UNSATISFIABLE"), out);
+        Set<String> found = new TreeSet<>();
+        int count = 0;
+        for (String sol : out.split("----------")) {
+          Matcher m = Pattern.compile("x2 = (\\d+);\\s*x3 = (\\d+);\\s*n = (\\d+);").matcher(sol);
+          if (m.find()) {
+            found.add(m.group(1) + " " + m.group(2) + " " + m.group(3));
+            count++;
+          }
+        }
+        assertEquals(16, count, out);
+        assertEquals(expected, found, out);
       }
     }
   }

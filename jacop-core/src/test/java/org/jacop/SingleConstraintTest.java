@@ -18303,4 +18303,46 @@ class SingleConstraintTest extends TestHelper {
     assertThat(fresh.returnSolution()).isNull();
     assertThat(fresh.toString()).isEqualTo("\nSolution : []\n");
   }
+
+  // the complement of a domain ends at MIN_INT..MAX_INT, and a variable keeps values beyond them
+  // (1b3da3430): Not(In(x, {5})), Values and CountValues pruned with a complement and removed them
+  // all, failing on x = MAX_INT + 1..MAX_INT + 10
+  @Test
+  void complementPruningKeepsValuesBeyondTheIntRange() {
+    int[][] ranges = {
+      {IntDomain.MAX_INT + 1, IntDomain.MAX_INT + 10},
+      {IntDomain.MIN_INT - 10, IntDomain.MIN_INT - 1},
+      {IntDomain.MAX_INT - 2, IntDomain.MAX_INT + 3}
+    };
+    for (int[] r : ranges) {
+      for (int kind = 0; kind < 4; kind++) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", r[0], r[1]);
+        if (kind == 3) {
+          // a counted value in x, so that the rest of CountValues has to remove it
+          x.addDom(new IntervalDomain(5, 5));
+        }
+        switch (kind) {
+          case 0 -> store.impose(new Not(new In(x, new IntervalDomain(5, 5))));
+          case 1 -> store.impose(new Values(new IntVar[] {x}, new IntVar(store, 1, 1)));
+          case 2 ->
+              store.impose(
+                  new Values(
+                      new IntVar[] {x, new IntVar(store, "y", r[0], r[0])},
+                      new IntVar(store, 2, 2)));
+          default ->
+              store.impose(
+                  new CountValues(
+                      new IntVar[] {x, new IntVar(store, "y", 7, 7)},
+                      new IntVar[] {new IntVar(store, 0, 0)},
+                      new int[] {5}));
+        }
+        assertThat(store.consistency()).as("kind " + kind + " " + x).isTrue();
+        int expectedMin = kind == 2 ? r[0] + 1 : r[0];
+        assertThat(x.min()).as("kind " + kind).isEqualTo(expectedMin);
+        assertThat(x.max()).as("kind " + kind).isEqualTo(r[1]);
+        assertThat(x.getSize()).as("kind " + kind).isEqualTo(r[1] - expectedMin + 1);
+      }
+    }
+  }
 }

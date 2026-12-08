@@ -58,9 +58,6 @@ public abstract class AbstractCountValues extends Constraint implements Satisfie
   /** Domain consisting of all counted values. */
   final IntDomain valuesDomain;
 
-  /** Complement of valuesDomain. */
-  final IntDomain valuesDomainComplement;
-
   /** Length of the list. */
   final int n;
 
@@ -173,7 +170,6 @@ public abstract class AbstractCountValues extends Constraint implements Satisfie
               + " has repeated values "
               + Arrays.toString(values));
     }
-    this.valuesDomainComplement = valuesDomain.complement();
 
     this.sortedValues = values.clone();
     Arrays.sort(sortedValues);
@@ -849,7 +845,9 @@ public abstract class AbstractCountValues extends Constraint implements Satisfie
       for (int j = start; j < n; j++) {
         IntVar v = list[j];
         if (!valuesDomain.contains(v.domain)) {
-          v.domain.in(store.level, v, valuesDomainComplement);
+          // removes the counted values: a complement ends at MIN_INT..MAX_INT, and v may hold
+          // values beyond them
+          v.domain.inComplement(store.level, v, valuesDomain);
         }
       }
     } else if (this.restEq == getCounterRestMax()) {
