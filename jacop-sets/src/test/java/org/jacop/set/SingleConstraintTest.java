@@ -79,6 +79,7 @@ import org.jacop.set.constraints.XeqA;
 import org.jacop.set.constraints.XinA;
 import org.jacop.set.core.BoundSetDomain;
 import org.jacop.set.core.SetDomain;
+import org.jacop.set.core.SetDomainValueEnumeration;
 import org.jacop.set.core.SetVar;
 import org.junit.jupiter.api.Test;
 
@@ -1656,5 +1657,19 @@ class SingleConstraintTest {
       assertThat(store.consistency()).as("%s..%s", range[0], range[1]).isTrue();
       assertThat(s.domain.glb().contains(7)).isTrue();
     }
+  }
+
+  @Test
+  void setValueEnumerationAfterDomainHasChangedListsEachSetOnce() {
+    // domainHasChanged restarted at place 0 instead of 1, so the greatest lower bound came twice
+    BoundSetDomain d = new BoundSetDomain(new IntervalDomain(5, 5), new IntervalDomain(5, 7));
+    SetDomainValueEnumeration e = (SetDomainValueEnumeration) d.valueEnumeration();
+    e.nextSetElement();
+    e.domainHasChanged();
+    List<String> sets = new ArrayList<>();
+    while (e.hasMoreElements()) {
+      sets.add(e.nextSetElement().toString());
+    }
+    assertThat(sets).hasSize(4).doesNotHaveDuplicates();
   }
 }
