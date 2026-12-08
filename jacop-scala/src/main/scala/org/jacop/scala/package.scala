@@ -1489,12 +1489,11 @@ package object scala {
 
       lastLabel.setPrintInfo(false)
       lastLabel.setSolutionListener(new ScalaSolutionListener[T])
-
-      if (limitOnSolutions > 0) {
-        lastLabel.getSolutionListener().setSolutionLimit(limitOnSolutions)
-        lastLabel.respectSolutionListenerAdvice = true
-      }
     }
+
+    // every search of the sequence counts the solutions below it and stops at the limit
+    if (limitOnSolutions > 0)
+      labels.foreach(_.getSolutionListener().setSolutionLimit(limitOnSolutions))
 
     masterLabel.labeling(impModel, select(0), cost)
   }
@@ -1579,10 +1578,11 @@ package object scala {
       lastLabel.setSolutionListener(new ScalaSolutionListener[T]);
       if (allSolutions)
         lastLabel.getSolutionListener().searchAll(true)
-
-      if (limitOnSolutions > 0)
-        lastLabel.getSolutionListener().setSolutionLimit(limitOnSolutions)
     }
+
+    // every search of the sequence counts the solutions below it and stops at the limit
+    if (limitOnSolutions > 0)
+      labels.foreach(_.getSolutionListener().setSolutionLimit(limitOnSolutions))
 
     lastLabel.getSolutionListener().recordSolutions(recordSolutions)
 

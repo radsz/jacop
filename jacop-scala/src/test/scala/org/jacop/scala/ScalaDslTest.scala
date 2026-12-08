@@ -410,4 +410,38 @@ class ScalaDslTest extends jacop {
       setPrecision(p)
     }
   }
+
+  /** numberSolutions limits the solutions of satisfy_seq and minimize_seq, with or without printers. */
+  @Test
+  def sequenceSearchesKeepTheSolutionLimitWithoutPrinters(): Unit = {
+    fresh()
+    val x = new IntVar("x", 1, 3)
+    val y = new IntVar("y", 1, 3)
+    numberSolutions(2)
+    allSolutions = true
+    // the limit was set only on the branch with printers: all 9 solutions were found
+    satisfy_seq(List(search(List(x), input_order, indomain_min), search(List(y), input_order, indomain_min)))
+    allSolutions = false
+    assertEquals(2, labels(1).getSolutionListener().solutionsNo())
+
+    fresh()
+    val p = new IntVar("p", 1, 3)
+    val q = new IntVar("q", 1, 3)
+    numberSolutions(2)
+    var n = 0
+    // with a printer the last search stopped at the limit, but the first one went on
+    satisfyAll_seq(List(search(List(p), input_order, indomain_min), search(List(q), input_order, indomain_min)), () => n += 1)
+    allSolutions = false
+    assertEquals(2, n)
+
+    fresh()
+    val u = new IntVar("u", 1, 3)
+    val v = new IntVar("v", 1, 3)
+    val cost = new IntVar("cost", -10, 10)
+    cost #= u * 0 - v
+    numberSolutions(2)
+    // the search stops at the second improving solution (v = 2); it stopped at the first one
+    minimize_seq(List(search(List(u), input_order, indomain_min), search(List(v), input_order, indomain_min)), cost)
+    assertEquals(-2, cost.value())
+  }
 }
