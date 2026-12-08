@@ -763,6 +763,8 @@ public abstract class Constraint extends DecomposedConstraint<Constraint> {
       store.markEntailed(this);
       return;
     }
+    // a first call owed since a level was removed is not made any more
+    setFirstRunOwed(false);
     // Stream version is not used due to large performance overhead.
     for (Var v : localScope) {
       if (!v.singleton()) {

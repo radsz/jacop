@@ -61,7 +61,13 @@ public class GeometricCalculator extends Calculator {
    */
   public void newLimit() {
     // scale * base^n rounded down, as in Gecode; the cast saturates at Long.MAX_VALUE
-    startRun((long) (scale * Math.pow(base, ++n)));
+    long next = (long) (scale * Math.pow(base, ++n));
+    startRun(grows() ? next : failLimit);
+  }
+
+  @Override
+  public boolean grows() {
+    return base > 1 && scale > 0;
   }
 
   @Override

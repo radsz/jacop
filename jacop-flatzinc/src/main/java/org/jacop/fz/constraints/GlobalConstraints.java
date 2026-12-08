@@ -4377,14 +4377,14 @@ class GlobalConstraints implements ParserTreeConstants {
     FloatVar p2 = support.getFloatVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
     FloatVar[] p1 = support.getFloatVarArray((SimpleNode) node.jjtGetChild(0));
 
-    support.pose(new org.jacop.floats.constraints.Max(p1, p2));
+    support.pose(new org.jacop.floats.constraints.Max(support.decimalConstants(p1), p2));
   }
 
   void gen_jacop_float_minimum(SimpleNode node) {
     FloatVar p2 = support.getFloatVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
     FloatVar[] p1 = support.getFloatVarArray((SimpleNode) node.jjtGetChild(0));
 
-    support.pose(new org.jacop.floats.constraints.Min(p1, p2));
+    support.pose(new org.jacop.floats.constraints.Min(support.decimalConstants(p1), p2));
   }
 
   void gen_jacop_geost(SimpleNode node) {
@@ -4754,7 +4754,8 @@ class GlobalConstraints implements ParserTreeConstants {
 
   void gen_jacop_if_then_else_float(SimpleNode node) {
     IntVar[] b = support.getVarArray((SimpleNode) node.jjtGetChild(0));
-    FloatVar[] x = support.getFloatVarArray((SimpleNode) node.jjtGetChild(1));
+    FloatVar[] x =
+        support.decimalConstants(support.getFloatVarArray((SimpleNode) node.jjtGetChild(1)));
     FloatVar y = support.getFloatVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
 
     PrimitiveConstraint[] cs = createFloatEqualityConstraints(x, y);
@@ -4773,10 +4774,11 @@ class GlobalConstraints implements ParserTreeConstants {
   private PrimitiveConstraint[] createFloatEqualityConstraints(FloatVar[] x, FloatVar y) {
     PrimitiveConstraint[] cs = new PrimitiveConstraint[x.length];
     for (int i = 0; i < x.length; i++) {
-      if (y.singleton()) {
-        cs[i] = new PeqC(x[i], y.value());
-      } else if (x[i].singleton()) {
-        cs[i] = new PeqC(y, x[i].value());
+      // a point only: a widened constant is a singleton within the precision but holds its decimal
+      if (y.min() == y.max()) {
+        cs[i] = new PeqC(x[i], y.min());
+      } else if (x[i].min() == x[i].max()) {
+        cs[i] = new PeqC(y, x[i].min());
       } else {
         cs[i] = new PeqQ(y, x[i]);
       }

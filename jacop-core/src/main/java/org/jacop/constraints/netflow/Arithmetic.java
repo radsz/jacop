@@ -112,7 +112,8 @@ public class Arithmetic extends DecomposedConstraint<Constraint> {
   }
 
   /**
-   * Adds a linear equation to the arithmetic system.
+   * Adds a linear equation to the arithmetic system: the sum of coeffs[i] * vars[i] plus the
+   * constant is zero.
    *
    * @param vars the variables in the equation.
    * @param coeffs the coefficients corresponding to each variable.
@@ -192,14 +193,15 @@ public class Arithmetic extends DecomposedConstraint<Constraint> {
     List<IntVar> variables = new ArrayList<>();
     List<Integer> weights = new ArrayList<>();
 
-    for (int i = 0; i < eqn.length; i++) {
+    // position 0 holds the constant term, not a variable
+    for (int i = 1; i < eqn.length; i++) {
       if (eqn[i] != 0) {
         variables.add(vars.get(i));
         weights.add(eqn[i]);
       }
     }
 
-    return new LinearInt(variables, weights, "==", 0);
+    return new LinearInt(variables, weights, "==", -eqn[0]);
   }
 
   /**
@@ -325,7 +327,7 @@ public class Arithmetic extends DecomposedConstraint<Constraint> {
     private Node[] createEquationNodes(int[][] eqns) {
       Node[] nodes = new Node[eqns.length];
       for (int i = 0; i < nodes.length; i++) {
-        nodes[i] = addNode("Equation " + (i + 1), -eqns[i][0]);
+        nodes[i] = addNode("Equation " + (i + 1), eqns[i][0]);
       }
       return nodes;
     }

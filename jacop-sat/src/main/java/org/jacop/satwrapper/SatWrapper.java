@@ -92,8 +92,10 @@ public final class SatWrapper extends Constraint implements Stateful, SatisfiedP
   // model clauses waiting to be added to the SAT core
   private final ArrayDeque<int[]> modelClausesToAdd = new ArrayDeque<>();
 
-  // literals to assert at the next call to consistency()
+  // literals to assert at the next call to consistency(), with the CP levels of their changes (in
+  // nondecreasing order)
   private int[] toAssert = new int[16];
+  private int[] toAssertLevel = new int[16];
   private int numToAssert;
 
   // trail positions below this one have been reported to CP
@@ -173,7 +175,6 @@ public final class SatWrapper extends Constraint implements Stateful, SatisfiedP
   }
 
   private void propagate(Store store) {
-    markLevels(store.level);
     satChangesListener.clear();
 
     if (!settle()) {
@@ -199,6 +200,9 @@ public final class SatWrapper extends Constraint implements Stateful, SatisfiedP
       if (value < 0) {
         fail();
       }
+      // a change of a lower CP level (made before the first run at this level) goes below the SAT
+      // level of the levels above it, so that removing them keeps it
+      markLevels(toAssertLevel[i]);
       sat.newLevel();
       sat.assume(literal);
       sat.propagateUnits();
@@ -207,6 +211,7 @@ public final class SatWrapper extends Constraint implements Stateful, SatisfiedP
       }
     }
     numToAssert = 0;
+    markLevels(store.level);
 
     // report the literals assigned by the SAT core to the CP domains
     int size = sat.trailSize();
@@ -232,7 +237,7 @@ public final class SatWrapper extends Constraint implements Stateful, SatisfiedP
   }
 
   private void fail() {
-    numToAssert = 0;
+    // the literals still to assert go with the levels removed after the failure (see removeLevel)
     satChangesListener.clear();
     throw Store.failException;
   }
@@ -254,7 +259,10 @@ public final class SatWrapper extends Constraint implements Stateful, SatisfiedP
 
   @Override
   public void removeLevel(int cpLevel) {
-    numToAssert = 0;
+    // literals of lower levels not asserted yet (a failure cut their run short) stay to assert
+    while (numToAssert > 0 && toAssertLevel[numToAssert - 1] >= cpLevel) {
+      numToAssert--;
+    }
     if (cpLevel > markLevel) {
       return;
     }
@@ -273,24 +281,26 @@ public final class SatWrapper extends Constraint implements Stateful, SatisfiedP
     if (intVar.singleton()) {
       int eqLit = cpVarToBoolVar(intVar, intVar.domain.value(), true);
       if (eqLit != 0 && sat.value(eqLit) <= 0) {
-        setBoolVariable(eqLit, true);
+        setBoolVariable(eqLit, true, level);
       }
     } else {
       int lowerLit = cpVarToBoolVar(intVar, intVar.domain.min() - 1, false);
       int upperLit = cpVarToBoolVar(intVar, intVar.domain.max(), false);
       if (lowerLit != 0 && sat.value(lowerLit) == 0) {
-        setBoolVariable(lowerLit, false);
+        setBoolVariable(lowerLit, false, level);
       }
       if (upperLit != 0 && sat.value(upperLit) == 0) {
-        setBoolVariable(upperLit, true);
+        setBoolVariable(upperLit, true, level);
       }
     }
   }
 
-  private void setBoolVariable(int variable, boolean value) {
+  private void setBoolVariable(int variable, boolean value, int level) {
     if (numToAssert == toAssert.length) {
       toAssert = Arrays.copyOf(toAssert, 2 * numToAssert);
+      toAssertLevel = Arrays.copyOf(toAssertLevel, 2 * numToAssert);
     }
+    toAssertLevel[numToAssert] = level;
     toAssert[numToAssert++] = value ? variable : -variable;
   }
 

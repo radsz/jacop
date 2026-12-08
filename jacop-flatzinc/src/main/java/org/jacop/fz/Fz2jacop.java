@@ -138,7 +138,16 @@ public class Fz2jacop {
     // several objectives: each subproblem is solved by this method in turn
     Goals goals = Goals.of(opt, args);
     if (goals != null) {
-      return goals.solve();
+      if (!watchdog) {
+        return goals.solve();
+      }
+      // the subproblems run in process, without the watchdog and the shutdown hook of a run
+      return goals.solveOnCommandLine(
+          watchdogDelay(opt),
+          () -> {
+            VeriPbProof.abandon();
+            Runtime.getRuntime().halt(0);
+          });
     }
 
     if (opt.threads() > 1) {
@@ -368,13 +377,10 @@ public class Fz2jacop {
       // a search too deep for the JVM's stack (one recursion per refuted value of a large
       // domain) ended before it was complete: as at a time-out, the best solution kept so far is
       // printed, or UNKNOWN when none was printed
-      print(
-          opt,
-          () ->
-              printKeptOrUnknown(
-                  opt,
-                  parser,
-                  "%% Stack overflow exception error; consider option -Xss... for JVM"));
+      if (opt.portfolioWorker() != null) {
+        opt.portfolioWorker().stackOverflow();
+      }
+      print(opt, () -> printKeptOrUnknown(opt, parser, Portfolio.STACK_OVERFLOW));
       status = 0;
     } catch (TrivialSolution _) {
       removeHook(t);

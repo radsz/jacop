@@ -1236,8 +1236,6 @@ public class AmongSeq extends Constraint
         }
       }
       if (last < 0) {
-        System.err.println(
-            "NOCYCLE " + Arrays.toString(state) + " q=" + q + " " + min + ".." + max + " " + this);
         return false;
       }
     }

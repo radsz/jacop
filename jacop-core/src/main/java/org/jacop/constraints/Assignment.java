@@ -400,6 +400,8 @@ public class Assignment extends Constraint
   @Override
   public void impose(Store store) {
 
+    // imposed again after a removal: the domains may have changed while it was detached
+    init.reset();
     super.impose(store);
 
     store.raiseLevelBeforeConsistency = true;

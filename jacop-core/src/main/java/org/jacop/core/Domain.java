@@ -248,6 +248,22 @@ public abstract class Domain {
   public abstract void putSearchConstraint(int storeLevel, Var v, Constraint constraint);
 
   /**
+   * Returns whether a constraint is one of the search constraints this domain evaluates. The list
+   * past searchConstraintsToEvaluate holds constraints removed earlier, which are not attached.
+   *
+   * @param constraint the constraint looked for.
+   * @return true if the constraint is attached to this domain as a search constraint.
+   */
+  protected boolean isActiveSearchConstraint(Constraint constraint) {
+    for (int i = searchConstraintsToEvaluate - 1; i >= 0; i--) {
+      if (searchConstraints.get(i) == constraint) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Returns the number of model constraints attached to the domain, the ones entailed during search
    * included, in time proportional to the number of pruning events.
    *

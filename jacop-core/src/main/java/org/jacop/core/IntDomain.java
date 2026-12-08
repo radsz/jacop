@@ -1617,7 +1617,7 @@ public abstract class IntDomain extends Domain {
   @Override
   public void putSearchConstraint(int storeLevel, Var v, Constraint c) {
 
-    if (!searchConstraints.contains(c)) {
+    if (!isActiveSearchConstraint(c)) {
 
       if (stamp < storeLevel) {
         IntDomain result = cloneAndInstallForSearch(storeLevel, v);
@@ -1625,7 +1625,9 @@ public abstract class IntDomain extends Domain {
         return;
       }
 
-      if (searchConstraints.size() == searchConstraintsToEvaluate) {
+      // a list not cloned is shared with the domains below, whose constraints a later removal
+      // would move if it grew here
+      if (searchConstraintsCloned && searchConstraints.size() == searchConstraintsToEvaluate) {
         searchConstraints.add(c);
       } else {
         // Exchange the first satisfied constraint with just added
@@ -1634,8 +1636,14 @@ public abstract class IntDomain extends Domain {
 
         if (searchConstraintsCloned) {
           Constraint firstSatisfied = searchConstraints.get(searchConstraintsToEvaluate);
+          // a constraint removed earlier is still in the tail: swap it in, not copy it
+          int removedAt = searchConstraints.lastIndexOf(c);
           searchConstraints.set(searchConstraintsToEvaluate, c);
-          searchConstraints.add(firstSatisfied);
+          if (removedAt > searchConstraintsToEvaluate) {
+            searchConstraints.set(removedAt, firstSatisfied);
+          } else if (removedAt < searchConstraintsToEvaluate) {
+            searchConstraints.add(firstSatisfied);
+          }
         } else {
           searchConstraints =
               new ArrayList<>(searchConstraints.subList(0, searchConstraintsToEvaluate));

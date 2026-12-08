@@ -121,6 +121,10 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
       last.addChildSearch(linkingSearch);
       linkingSearch.setMasterSearch(last);
     }
+    if (n == 0) {
+      // nothing to choose from: the linking search alone reports the solution of the store
+      search.add(new LinkingSearch<>(this));
+    }
     this.allVars = getVariables(this);
   }
 
@@ -174,7 +178,12 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
    */
   private boolean initializeSearch(Store store) {
     this.store = store;
-    ((SimpleSolutionListener<T>) solutionListener).setVariables(allVars);
+    branchesCut = false;
+    if (solutionListener.getVariables() == null) {
+      // set once: setting them again drops the solutions recorded by an earlier labeling, as of
+      // the runs of a restart search, and the next record overflows
+      ((SimpleSolutionListener<T>) solutionListener).setVariables(allVars);
+    }
 
     for (DepthFirstSearch<T> dfs : search) {
       dfs.setStore(store);
@@ -214,7 +223,11 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     if (result) {
       try {
         search.get(2 * subSearch).labeling();
-      } catch (SolutionsLimitReached _) {
+        branchesCut |= search.get(2 * subSearch).branchesCut;
+      } catch (SolutionsLimitReached e) {
+        if (e.owner != this) {
+          throw e;
+        }
         removeLevelsAbove(searchLevel);
         if (collectStatistics) {
           getStatistics();
@@ -257,7 +270,11 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     if (result) {
       try {
         result = search.get(2 * subSearch).labeling();
-      } catch (SolutionsLimitReached _) {
+        branchesCut |= search.get(2 * subSearch).branchesCut;
+      } catch (SolutionsLimitReached e) {
+        if (e.owner != this) {
+          throw e;
+        }
         removeLevelsAbove(searchLevel);
         if (collectStatistics) {
           getStatistics();
@@ -295,14 +312,15 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
    *
    * @param raisedLevel whether level was raised during initialization
    * @param exitSolutionCount the solution count to pass to exit listener
-   * @return true if solutions were found, false otherwise
+   * @param solutionsBefore the solutions found before this labeling, by earlier ones (restarts)
+   * @return true if this labeling found solutions, false otherwise
    */
-  private boolean finalizeSearch(boolean raisedLevel, int exitSolutionCount) {
+  private boolean finalizeSearch(boolean raisedLevel, int exitSolutionCount, int solutionsBefore) {
     getStatistics();
     notifyExitListener(exitSolutionCount);
     aggregateTimeoutFromSubSearches();
     logTimeoutIfOccurred();
-    if (noSolutions > 0) {
+    if (noSolutions > solutionsBefore) {
       return finalizeWithSolutionsFound(raisedLevel);
     }
     return finalizeWithNoSolutions(raisedLevel);
@@ -391,9 +409,10 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
       optimize = false;
     }
 
+    int solutionsBefore = noSolutions;
     executeSubSearch(false);
 
-    return finalizeSearch(raisedLevel, noSolutions);
+    return finalizeSearch(raisedLevel, noSolutions, solutionsBefore);
   }
 
   /**
@@ -442,21 +461,25 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     optimize = true;
     cost = null;
 
+    int solutionsBefore = noSolutions;
     executeSubSearch(true);
 
-    return finalizeSearch(raisedLevel, noSolutions);
+    return finalizeSearch(raisedLevel, noSolutions, solutionsBefore);
   }
 
   /** {@inheritDoc} */
   public boolean labeling() {
 
-    final boolean raisedLevel = initializeSearch(allVars.getFirst().getStore());
+    // a master search sets the store of a child search with no variables
+    final boolean raisedLevel =
+        initializeSearch(allVars.isEmpty() ? store : allVars.getFirst().getStore());
     configureCostVariableForLabeling();
     depth = store.level;
     cost = null;
 
+    int solutionsBefore = noSolutions;
     boolean result = executeSubSearchWithResult(true);
-    return labelingPostExecution(raisedLevel, result);
+    return labelingPostExecution(raisedLevel, result, solutionsBefore);
   }
 
   private void configureCostVariableForLabeling() {
@@ -477,13 +500,18 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     }
   }
 
-  private boolean labelingPostExecution(boolean raisedLevel, boolean result) {
+  private boolean labelingPostExecution(boolean raisedLevel, boolean result, int solutionsBefore) {
     getStatistics();
     notifyExitListener(solutionListener.solutionsNo());
     aggregateTimeoutFromSubSearches();
     logTimeoutIfOccurred();
-    if (noSolutions > 0) {
+    // only the solutions of this labeling: as a child search, the earlier ones belong to other
+    // nodes of the master search, and assigning the last of them can fail
+    if (noSolutions > solutionsBefore) {
       return labelingWithSolutionsFound(raisedLevel, result);
+    }
+    if (noSolutions > 0) {
+      ((SimpleSolutionListener<?>) solutionListener).setSolutionsNo(noSolutions);
     }
     return labelingWithNoSolutions(raisedLevel);
   }
@@ -520,11 +548,24 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
   }
 
   private int getStatistic(java.util.function.ToIntFunction<Search<?>> getter) {
+    // every search of each sub-search, as a chain of searches (seq_search) of any length, once;
+    // the linking searches count nothing and the child searches of this search count on their own
     int result = 0;
-    for (DepthFirstSearch<T> l : search) {
-      result += getter.applyAsInt(l);
-      if (l.childSearches != null) {
-        result += getter.applyAsInt(l.childSearches[0]);
+    for (int i = 0; i < n; i++) {
+      result += subSearchStatistic(search.get(2 * i), getter);
+    }
+    return result;
+  }
+
+  private static int subSearchStatistic(
+      Search<?> s, java.util.function.ToIntFunction<Search<?>> getter) {
+    if (s instanceof PrioritySearch<?>.LinkingSearch<?>) {
+      return 0;
+    }
+    int result = getter.applyAsInt(s);
+    if (s instanceof DepthFirstSearch<?> dfs && dfs.childSearches != null) {
+      for (Search<?> child : dfs.childSearches) {
+        result += subSearchStatistic(child, getter);
       }
     }
     return result;
@@ -701,10 +742,14 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
   public String toString() {
     StringBuilder b = new StringBuilder();
 
-    b.append("PrioritySearch(")
-        .append(Arrays.asList(priority))
-        .append(", ")
-        .append(comparator.getClass().getName());
+    b.append("PrioritySearch(").append(Arrays.asList(priority));
+
+    // input order has no comparator
+    if (comparator == null) {
+      b.append(", null");
+    } else {
+      b.append(", ").append(comparator.getClass().getName());
+    }
 
     if (tieBreak == null) {
       b.append(", null");
@@ -732,7 +777,13 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
 
   static final class SolutionsLimitReached extends RuntimeException {
 
-    SolutionsLimitReached() {}
+    // the priority search whose solution limit was reached; a priority search nested in it passes
+    // the exception on, so that the search stops where the limit belongs
+    final transient PrioritySearch<?> owner;
+
+    SolutionsLimitReached(PrioritySearch<?> owner) {
+      this.owner = owner;
+    }
   }
 
   class LinkingSearch<T extends Var> extends DepthFirstSearch<T> {
@@ -776,7 +827,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
 
         for (int i = 0; i < n; i++) {
           DepthFirstSearch<T> ls = (DepthFirstSearch<T>) lastSearch(search.get(2 * i));
-          ls.costValueFloat = costHandler.getCostValue(search.get(2 * i).costVariable);
+          ls.costValueFloat = newCost;
           ls.cost = costHandler.createCostConstraint(search.get(2 * i).costVariable, newCost);
         }
       }
@@ -785,8 +836,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     @SuppressWarnings("unchecked")
     void constraineCost() {
       if (costVariable instanceof IntVar v) {
-        int newCost = v.dom().max();
-        updateIntVarCost(newCost, v.dom().max());
+        // the cost of the solution, as a depth first search takes it when the search variables
+        // leave the cost open: the maximum let the next solutions be worse than this one can be
+        updateIntVarCost(v.dom().min());
       } else {
         CostVariableHandler costHandler =
             SearchHandlerRegistry.getInstance().findCostHandler(costVariable);
@@ -814,6 +866,8 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
 
     @SuppressWarnings("unchecked")
     public boolean labeling() {
+      branchesCut = false;
+      timeOutOccured = false;
       int index = getSubSearch();
       if (index < n) {
         return runSubSearchLabeling(index);
@@ -824,6 +878,8 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     private boolean runSubSearchLabeling(int index) {
       visited.set(index);
       boolean result = search.get(2 * index).labeling();
+      branchesCut |= search.get(2 * index).branchesCut;
+      timeOutOccured |= search.get(2 * index).timeOutOccured;
       visited.set(index, false);
       return result;
     }
@@ -880,16 +936,25 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         int currentChildSolutionNo = child.getSolutionListener().solutionsNo();
         lastChildSolutionsBefore = currentChildSolutionNo;
         boolean result = child.labeling();
+        branchesCut |= child.branchesCut;
+        // a child cut short by its time-out stops the search that runs this one, as a child of a
+        // depth first search does, so the priority search does not report a complete search
+        timeOutOccured |= child.timeOutOccured;
+        // a child that links to an enclosing priority search reports the solutions there, not
+        // in its own listener, but its cost is still the bound for the searches of this one
+        constraineCostFromChild(child);
         if (result) {
           break;
         }
         if (child.getSolutionListener().solutionsNo() > currentChildSolutionNo) {
-          noSolutions = child.getSolutionListener().solutionsNo();
-          constraineCostFromChild(child);
-          if (noSolutions >= solutionsLimit) {
-            throw new SolutionsLimitReached();
-          }
+          // the count of this child covers only its own solutions, not those of an alternative
+          // child at other nodes
+          noSolutions += child.getSolutionListener().solutionsNo() - currentChildSolutionNo;
+          // the solution is recorded before the limit stops the search, which assigns it
           master.solutionListener.executeAfterSolution(this, null);
+          if (noSolutions >= solutionsLimit) {
+            throw new SolutionsLimitReached(PrioritySearch.this);
+          }
           visited.set(index, false);
           return Optional.of(Boolean.FALSE);
         }
@@ -914,15 +979,22 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         int currentChildSolutionNo = child.getSolutionListener().solutionsNo();
         lastChildSolutionsBefore = currentChildSolutionNo;
         boolean result = child.labeling();
+        branchesCut |= child.branchesCut;
+        // a child cut short by its time-out stops the search that runs this one, as a child of a
+        // depth first search does, so the priority search does not report a complete search
+        timeOutOccured |= child.timeOutOccured;
         if (result) {
           break;
         }
         if (child.getSolutionListener().solutionsNo() > currentChildSolutionNo) {
-          noSolutions = child.getSolutionListener().solutionsNo();
-          if (noSolutions >= solutionsLimit) {
-            throw new SolutionsLimitReached();
-          }
+          // the count of this child covers only its own solutions, not those of an alternative
+          // child at other nodes
+          noSolutions += child.getSolutionListener().solutionsNo() - currentChildSolutionNo;
+          // the solution is recorded before the limit stops the search, which assigns it
           master.solutionListener.executeAfterSolution(this, null);
+          if (noSolutions >= solutionsLimit) {
+            throw new SolutionsLimitReached(PrioritySearch.this);
+          }
           visited.set(index, false);
           return Optional.of(Boolean.FALSE);
         }
@@ -931,10 +1003,11 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     }
 
     private boolean finishLabelingAfterSolution(int index) {
-      if (noSolutions >= solutionsLimit) {
-        throw new SolutionsLimitReached();
-      }
+      // the solution is recorded before the limit stops the search, which assigns it
       master.solutionListener.executeAfterSolution(this, null);
+      if (noSolutions >= solutionsLimit) {
+        throw new SolutionsLimitReached(PrioritySearch.this);
+      }
       visited.set(index, false);
       return false;
     }
@@ -952,10 +1025,11 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         return false;
       }
       noSolutions += found;
-      if (noSolutions >= solutionsLimit) {
-        throw new SolutionsLimitReached();
-      }
+      // the solution is recorded before the limit stops the search, which assigns it
       master.solutionListener.executeAfterSolution(this, null);
+      if (noSolutions >= solutionsLimit) {
+        throw new SolutionsLimitReached(PrioritySearch.this);
+      }
       visited.set(index, false);
       return false;
     }
@@ -964,7 +1038,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
       noSolutions++;
       master.solutionListener.executeAfterSolution(this, null);
       if (noSolutions >= solutionsLimit) {
-        throw new SolutionsLimitReached();
+        throw new SolutionsLimitReached(PrioritySearch.this);
       }
       visited.set(index, false);
       return false;

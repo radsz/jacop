@@ -1072,6 +1072,25 @@ final class FznModel {
   }
 
   /**
+   * Closes and deletes the temporary files of the model; called when the model is not written, for
+   * example when reading the instance stopped on an unsupported constraint.
+   */
+  void discard() {
+    try {
+      cons.close();
+      params.close();
+    } catch (IOException e) {
+      // nothing to keep: the files are deleted below
+    }
+    try {
+      Files.deleteIfExists(consFile);
+      Files.deleteIfExists(paramsFile);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /**
    * True once a domain was cut to JaCoP's integer range [{@link #MIN}, {@link #MAX}]: the model
    * then may have lost solutions, so unsatisfiability and optimality are not proved.
    */

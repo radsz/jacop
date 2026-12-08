@@ -81,6 +81,8 @@ public class SimpleImprovementSearch<T extends IntVar> implements ImproveSolutio
    * The cost produced by last search
    */
   int searchCost;
+
+  /** The time-out of each search in milliseconds; 0, the default, sets none. */
   long timeOut;
 
   /**
@@ -113,7 +115,9 @@ public class SimpleImprovementSearch<T extends IntVar> implements ImproveSolutio
     failCalculator = new SgmpcsCalculator<>(failLimit);
     label.setConsistencyListener(failCalculator);
     label.setPrintInfo(false);
-    label.setTimeOut(timeOut);
+    if (timeOut > 0) {
+      label.setTimeOutMilliseconds(timeOut);
+    }
 
     SelectChoicePoint<IntVar> select =
         new SimpleSelect<>(vars, new SmallestMin<>(), new IndomainMin<>());
@@ -152,7 +156,9 @@ public class SimpleImprovementSearch<T extends IntVar> implements ImproveSolutio
     failCalculator = new SgmpcsCalculator<>(failLimit);
     label.setConsistencyListener(failCalculator);
     label.setPrintInfo(false);
-    label.setTimeOut(timeOut);
+    if (timeOut > 0) {
+      label.setTimeOutMilliseconds(timeOut);
+    }
 
     SelectChoicePoint<IntVar> select =
         new RandomSelect<>(vars, new IndomainDefaultValue<>(mapping, new IndomainMin<>()));

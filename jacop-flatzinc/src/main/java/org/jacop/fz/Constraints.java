@@ -208,7 +208,7 @@ public class Constraints implements ParserTreeConstants {
     ObjectiveScaling.apply(support, astTree);
     if (dictionary.domainsClamped()) {
       if (dictionary.boundedDomainsClamped()) {
-        System.err.println(dictionary.clampedDomainsWarning());
+        FzConsole.printlnWarningErr(dictionary.clampedDomainsWarning());
       }
       dictionary.recordDeclaredDomains();
       dictionary.setSaturationCandidates(
@@ -1093,9 +1093,18 @@ public class Constraints implements ParserTreeConstants {
         FzConsole.println(e);
       } catch (java.lang.reflect.InvocationTargetException e) {
         Throwable cause = e.getCause();
+        if (cause instanceof ModelTimeOut) {
+          // the time-out (or the stop of a thread of a portfolio) is no problem of the constraint:
+          // the run answers as at a time-out elsewhere
+          throw cause;
+        }
+        if (cause instanceof FailException && store.isInterrupted()) {
+          // the propagation of a stopped thread of a portfolio fails at once: no proof either
+          throw new ModelTimeOut();
+        }
         if (cause instanceof FailException) {
           // the comment explains an unsatisfiable model; other errors go to stderr
-          FzConsole.println("%% problem detected for " + p);
+          FzConsole.printlnWarning("%% problem detected for " + p);
         } else {
           FzConsole.printlnErr("%% problem detected for " + p);
         }

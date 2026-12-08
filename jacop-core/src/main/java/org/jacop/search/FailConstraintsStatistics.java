@@ -53,6 +53,8 @@ public class FailConstraintsStatistics implements ConsistencyListener {
   final Store store;
   public long otherFails;
 
+  private ConsistencyListener[] consistencyListeners;
+
   /**
    * Creates a new fail constraints statistics listener for the given store.
    *
@@ -75,30 +77,36 @@ public class FailConstraintsStatistics implements ConsistencyListener {
    * Records statistics about failed constraints after a consistency check.
    *
    * @param consistent whether the consistency check succeeded.
-   * @return the value of {@code consistent}.
+   * @return the value of {@code consistent}, combined with the answers of the child listeners.
    */
   public boolean executeAfterConsistency(boolean consistent) {
 
-    if (consistent) {
-      return true;
-    } else { // consistency failed
+    if (!consistent) {
       if (store.recentlyFailedConstraint != null) {
         collectFailStatistics(store.recentlyFailedConstraint);
       } else {
         otherFails++;
       }
-      return false;
     }
+
+    if (consistencyListeners != null) {
+      boolean code = false;
+      for (ConsistencyListener child : consistencyListeners) {
+        code |= child.executeAfterConsistency(consistent);
+      }
+      return consistent && code;
+    }
+    return consistent;
   }
 
   /** {@inheritDoc} */
   public void setChildrenListeners(ConsistencyListener[] children) {
-    // No-op: this listener does not use child listeners.
+    consistencyListeners = children;
   }
 
   /** {@inheritDoc} */
   public void setChildrenListeners(ConsistencyListener child) {
-    // No-op: this listener does not use child listeners.
+    consistencyListeners = new ConsistencyListener[] {child};
   }
 
   void collectFailStatistics(Constraint currentConstraint) {

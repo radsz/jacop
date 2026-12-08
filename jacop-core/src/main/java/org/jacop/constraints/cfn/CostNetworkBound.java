@@ -41,6 +41,7 @@ import org.jacop.api.Copyable;
 import org.jacop.api.Stateful;
 import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
+import org.jacop.core.AffineView;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
@@ -56,7 +57,7 @@ import org.jacop.search.free.FreeSearch;
  * (radio link frequency assignment, satellite photograph selection, protein design), with the hard
  * binary constraints between their variables.
  *
- * <p>At the first propagation the network is reparametrised over the domains of then ({@link
+ * <p>At the first propagation the network is reparametrised over the root domains ({@link
  * CostNetwork#solve}): the result is a constant c<sub>0</sub>, unary costs u<sub>i</sub> and binary
  * costs f<sub>ij</sub> &ge; 0 with the same cost as the network for every assignment. During search
  * each variable x<sub>j</sub> contributes the least, over its domain, of u<sub>j</sub> plus the
@@ -267,6 +268,21 @@ public final class CostNetworkBound extends Constraint
     return s == HARD ? Long.MAX_VALUE : Math.ceilDiv(s, r.scale);
   }
 
+  // whether v is in the root domain of t (level 0), which the first propagation may be above: a
+  // value that only decisions removed is back after a backtrack, so the reparametrisation must not
+  // take it as absent. A view reads the root domain of its base
+  private static boolean inRoot(IntVar t, long v) {
+    if (t instanceof AffineView view) {
+      long u = v - view.offset();
+      return u % view.factor() == 0 && inRoot(view.base(), u / view.factor());
+    }
+    IntDomain d = t.domain;
+    while (d.stamp > 0 && d.previousDomain != null) {
+      d = d.previousDomain;
+    }
+    return v >= IntDomain.MIN_INT && v <= IntDomain.MAX_INT && d.contains((int) v);
+  }
+
   private synchronized void reparametrise() {
     if (r != null) {
       return;
@@ -276,7 +292,7 @@ public final class CostNetworkBound extends Constraint
     List<int[]> removed = new ArrayList<>();
     for (int i = 0; i < x.length; i++) {
       for (int a = 0; a < values[i].length; a++) {
-        if (!x[i].domain.contains(values[i][a])) {
+        if (!inRoot(x[i], values[i][a])) {
           net.unary[i][a] = HARD;
           removed.add(new int[] {i, values[i][a]});
         }
@@ -632,6 +648,9 @@ public final class CostNetworkBound extends Constraint
   private int changedSize;
   private int[] pushedLevel;
   private boolean evaluatedAll;
+  // the level of the evaluation of all contributions: the changes made before the first
+  // propagation are not recorded, so removing that level evaluates them all again
+  private int evaluatedLevel;
 
   private void touch(int j) {
     if (!dirty[j]) {
@@ -664,6 +683,9 @@ public final class CostNetworkBound extends Constraint
 
   @Override
   public void removeLevel(int level) {
+    if (level <= evaluatedLevel) {
+      evaluatedAll = false;
+    }
     while (changedSize > 0 && changedLevel[changedSize - 1] >= level) {
       int j = changedVar[--changedSize];
       pushedLevel[j] = -1;
@@ -733,12 +755,22 @@ public final class CostNetworkBound extends Constraint
   }
 
   @Override
+  public void impose(Store store) {
+    // imposed again after a removal: the variables fixed while it was detached were not told
+    evaluatedAll = false;
+    super.impose(store);
+  }
+
+  @Override
   public void consistency(Store store) {
     if (r == null) {
       reparametrise();
     }
     if (indexOf == null) {
       initIncremental();
+    }
+    if (!evaluatedAll) {
+      evaluatedLevel = store.level;
     }
     // fixing a variable with binary costs changes the costs of its neighbours: again until none is
     while (bound(store)) {

@@ -307,6 +307,8 @@ public class Routes extends Constraint implements SatisfiedPresent, Copyable<Rou
   public void impose(Store store) {
     super.impose(store);
     state = new TrailedInts(store, 4 * n);
+    // the fresh path state is built by the first call, also when the same object is imposed again
+    init.reset();
   }
 
   @Override

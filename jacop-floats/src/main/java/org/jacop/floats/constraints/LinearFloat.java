@@ -30,6 +30,7 @@
 
 package org.jacop.floats.constraints;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
 import org.jacop.api.Copyable;
@@ -67,6 +68,35 @@ public class LinearFloat extends Linear
   public LinearFloat(FloatVar[] list, double[] weights, String rel, double sum) {
 
     super(storeOf(list), list, weights, rel, sum);
+  }
+
+  /**
+   * Constructs a LinearFloat constraint with a constant sum whose weights and sum stand for decimal
+   * constants, as in a FlatZinc model: the row is widened by its rounding error so that it keeps
+   * the solutions of the decimal relation (see {@link Linear#Linear(Store, FloatVar[], double[],
+   * String, double, boolean)}).
+   *
+   * @param list variables which are being multiplied by weights.
+   * @param weights weight for each variable.
+   * @param rel the relation, one of "==", "{@literal <}", "{@literal >}", "{@literal <=}",
+   *     "{@literal >=}", "{@literal !=}"
+   * @param sum the sum of weighted variables.
+   * @param decimal whether the weights and the sum stand for decimal constants.
+   */
+  public LinearFloat(FloatVar[] list, double[] weights, String rel, double sum, boolean decimal) {
+
+    super(storeOf(list), list, weights, rel, sum, decimal);
+  }
+
+  private LinearFloat(
+      FloatVar[] list,
+      double[] weights,
+      String rel,
+      double sum,
+      BigDecimal[] decimalWeights,
+      BigDecimal decimalSum) {
+
+    super(storeOf(list), list, weights, rel, sum, decimalWeights, decimalSum);
   }
 
   /**
@@ -146,6 +176,6 @@ public class LinearFloat extends Linear
 
   @Override
   public LinearFloat copy(VarMap map) {
-    return new LinearFloat(map.get(list), weights, rel2String(), sum);
+    return new LinearFloat(map.get(list), weights, rel2String(), sum, decimalWeights, decimalSum);
   }
 }

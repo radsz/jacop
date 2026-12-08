@@ -35,15 +35,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jacop.constraints.CountValuesBounds;
+import org.jacop.constraints.LinearInt;
+import org.jacop.constraints.Min;
+import org.jacop.constraints.Reified;
+import org.jacop.constraints.XgteqY;
+import org.jacop.constraints.XltY;
+import org.jacop.constraints.XneqY;
+import org.jacop.core.BooleanVar;
+import org.jacop.core.IntDomain;
+import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
+import org.jacop.core.Store;
+import org.jacop.core.ValueEnumeration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -261,5 +277,102 @@ class DecompositionBoundFlatzincTest {
       }
     }
     return last;
+  }
+
+  /**
+   * The reduced cost of a pricing problem whose multipliers times the coefficients of a linking row
+   * reach 2^57 (an objective defined by 2147483647 obj = sum ..., found by a random model): the
+   * costs of single values overflow a long, and the propagator failed although the domains hold an
+   * assignment of reduced cost far below the best one, so that the block's minimum was wrong.
+   */
+  @Test
+  void theReducedCostDoesNotFailOnCostsBeyondALong() {
+    Store store = new Store();
+    IntVar[] x = {
+      new IntVar(store, "x0", domain(-100000000, -98460051, 0, 1, 100000000)),
+      new IntVar(store, "x1", domain(-100000000, -98460051, 1, 100000000)),
+      new IntVar(store, "x2", domain(-98460051, 100000000))
+    };
+    long[] w = {-400000788L, -214748787754278459L, 214748787754278459L};
+    @SuppressWarnings("unchecked")
+    Map<Integer, Long>[] vc = new Map[3];
+    vc[1] = new HashMap<>(Map.of(-100000000, -100000200L));
+    DecompositionBound.ReducedCost rc = new DecompositionBound.ReducedCost(x, w, vc);
+    store.impose(rc);
+    rc.best = 40000078699999800L;
+    // the least reduced cost over the domains, exactly
+    BigInteger least = BigInteger.ZERO;
+    for (int i = 0; i < x.length; i++) {
+      BigInteger m = null;
+      for (ValueEnumeration e = x[i].dom().valueEnumeration(); e.hasMoreElements(); ) {
+        int v = e.nextElement();
+        BigInteger c = BigInteger.valueOf(w[i]).multiply(BigInteger.valueOf(v));
+        if (vc[i] != null && vc[i].containsKey(v)) {
+          c = c.add(BigInteger.valueOf(vc[i].get(v)));
+        }
+        m = m == null || c.compareTo(m) < 0 ? c : m;
+      }
+      least = least.add(m);
+    }
+    assertTrue(least.compareTo(BigInteger.valueOf(rc.best)) < 0, least.toString());
+    assertTrue(store.consistency());
+    assertEquals(Long.MIN_VALUE, rc.least());
+  }
+
+  private static IntDomain domain(int... values) {
+    IntervalDomain d = new IntervalDomain();
+    for (int v : values) {
+      d.unionAdapt(v, v);
+    }
+    return d;
+  }
+
+  /**
+   * A pricing problem whose clause, posted in the store at the root, starts a propagation of three
+   * million steps (x &lt; y, z = min(y, c), x &gt;= z climb one unit per pass up to c): the search
+   * of the pricing problem cut it at its budget, and since that search started at the root, the
+   * failure of the cut stayed there and failed every later propagation of the store, so that the
+   * run ended =====UNSATISFIABLE=====.
+   */
+  @Test
+  void aPricingSearchCutAtItsBudgetLeavesTheRootConsistent() {
+    Store store = new Store();
+    IntVar[][] x = new IntVar[2][3];
+    for (int b = 0; b < 2; b++) {
+      for (int i = 0; i < 3; i++) {
+        x[b][i] = new IntVar(store, "x" + b + i, 0, 2);
+      }
+      store.impose(new XneqY(x[b][0], x[b][1]));
+      store.impose(new XneqY(x[b][1], x[b][2]));
+      store.impose(new XneqY(x[b][0], x[b][2]));
+    }
+    IntVar obj = new IntVar(store, "obj", 0, 100);
+    store.impose(
+        new CountValuesBounds(
+            new IntVar[] {x[0][0], x[1][0]}, new int[] {0}, new int[] {1}, new int[] {0}));
+    store.impose(
+        new LinearInt(new IntVar[] {x[0][0], x[1][0], obj}, new int[] {2, 2, -1}, "==", 0));
+    // the chain of block 0, which its clause b starts
+    BooleanVar b = new BooleanVar(store, "b");
+    IntVar u = new IntVar(store, "u", 0, 2_000_000);
+    IntVar v = new IntVar(store, "v", 0, 2_000_000);
+    IntVar z = new IntVar(store, "z", 0, 2_000_000);
+    IntVar c = new IntVar(store, "c", 1_000_000, 1_000_000);
+    store.impose(new Reified(new XltY(u, v), b));
+    store.impose(new Min(new IntVar[] {v, c}, z));
+    store.impose(new XgteqY(u, z));
+    store.impose(new XneqY(x[0][1], b));
+    assertTrue(store.consistency());
+    List<IntVar[][]> clauses = new ArrayList<>();
+    clauses.add(new IntVar[][] {{b}, {}});
+    System.setProperty("org.jacop.fz.decomposition.large", "2");
+    try {
+      DecompositionBound.run(store, clauses, obj, false, List.of(), 1000);
+    } finally {
+      System.clearProperty("org.jacop.fz.decomposition.large");
+    }
+    // the pricing search stopped at its budget during the propagation at the root: no failure is
+    // left there
+    assertTrue(store.consistency(), "a propagation cut by the budget is no failure of the root");
   }
 }

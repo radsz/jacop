@@ -52,6 +52,16 @@ public class NoGoodsCollector<T extends IntVar>
   /** It specifies if the timeout has occurred and search is being terminated. */
   public boolean timeOut;
 
+  /** True once a labeling has exited; the next one starts without the time-out of that one. */
+  private boolean exited;
+
+  private void startIfExited() {
+    if (exited) {
+      exited = false;
+      timeOut = false;
+    }
+  }
+
   List<List<T>> noGoodsVariables;
   List<List<Integer>> noGoodsValues;
   ExitChildListener<T>[] exitChildListeners;
@@ -62,6 +72,7 @@ public class NoGoodsCollector<T extends IntVar>
 
   /** It is executed right after time out is determined. */
   public void executedAtTimeOut(int noSolutions) {
+    startIfExited();
 
     if (noSolutions == 0) {
       timeOut = true;
@@ -82,6 +93,7 @@ public class NoGoodsCollector<T extends IntVar>
    * to exit the parent node of the left child.
    */
   public boolean leftChild(T v, int value, boolean status) {
+    startIfExited();
 
     if (timeOut) {
       return handleLeftChildOnTimeOut(v, value, status);
@@ -149,6 +161,7 @@ public class NoGoodsCollector<T extends IntVar>
    * @param status true if a solution was found, false otherwise.
    */
   public void rightChild(T v, int value, boolean status) {
+    startIfExited();
 
     if (timeOut) {
       List<T> newNoGoodVar = new ArrayList<>();
@@ -188,16 +201,19 @@ public class NoGoodsCollector<T extends IntVar>
    * @param solutionsNo the number of solutions found during search.
    */
   public void executedAtExit(Store store, int solutionsNo) {
+    startIfExited();
 
     if (timeOut && solutionsNo == 0) {
       for (int i = 0; i < noGoodsVariables.size(); i++) {
         store.impose(new NoGood(noGoodsVariables.get(i), noGoodsValues.get(i)));
       }
     }
+    // the next labeling collects from its own time-out on; timeOut stays readable until then
+    exited = true;
 
     if (exitListeners != null) {
-      for (int i = 0; i < exitChildListeners.length; i++) {
-        exitListeners[i].executedAtExit(store, solutionsNo);
+      for (ExitListener exitListener : exitListeners) {
+        exitListener.executedAtExit(store, solutionsNo);
       }
     }
   }

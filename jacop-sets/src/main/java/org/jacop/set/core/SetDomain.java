@@ -375,12 +375,12 @@ public abstract class SetDomain extends Domain {
 
       boolean alreadyImposed = false;
 
-      if (modelConstraintsToEvaluate[pruningEvent] > 0) {
-        for (int i = pruningEventConstraints.length - 1; i >= 0; i--) {
-          if (pruningEventConstraints[i] == constraint) {
-            alreadyImposed = true;
-            break;
-          }
+      // only the constraints to evaluate are imposed; the ones past them were removed or are
+      // satisfied, and a removed constraint imposed again must be attached again
+      for (int i = modelConstraintsToEvaluate[pruningEvent] - 1; i >= 0; i--) {
+        if (pruningEventConstraints[i] == constraint) {
+          alreadyImposed = true;
+          break;
         }
       }
 
@@ -435,7 +435,7 @@ public abstract class SetDomain extends Domain {
   @Override
   public void putSearchConstraint(int storeLevel, Var v, Constraint constraint) {
 
-    if (!searchConstraints.contains(constraint)) {
+    if (!isActiveSearchConstraint(constraint)) {
 
       if (stamp < storeLevel) {
         SetDomain result = cloneAndInstallForSearch(storeLevel, v);
@@ -443,7 +443,9 @@ public abstract class SetDomain extends Domain {
         return;
       }
 
-      if (searchConstraints.size() == searchConstraintsToEvaluate) {
+      // a list not cloned is shared with the domains below, whose constraints a later removal
+      // would move if it grew here
+      if (searchConstraintsCloned && searchConstraints.size() == searchConstraintsToEvaluate) {
         searchConstraints.add(constraint);
       } else {
         // Exchange the first satisfied constraint with just added
@@ -452,8 +454,14 @@ public abstract class SetDomain extends Domain {
 
         if (searchConstraintsCloned) {
           Constraint firstSatisfied = searchConstraints.get(searchConstraintsToEvaluate);
+          // a constraint removed earlier is still in the tail: swap it in, not copy it
+          int removedAt = searchConstraints.lastIndexOf(constraint);
           searchConstraints.set(searchConstraintsToEvaluate, constraint);
-          searchConstraints.add(firstSatisfied);
+          if (removedAt > searchConstraintsToEvaluate) {
+            searchConstraints.set(removedAt, firstSatisfied);
+          } else if (removedAt < searchConstraintsToEvaluate) {
+            searchConstraints.add(firstSatisfied);
+          }
         } else {
           searchConstraints =
               new ArrayList<>(searchConstraints.subList(0, searchConstraintsToEvaluate));
@@ -599,15 +607,12 @@ public abstract class SetDomain extends Domain {
       return;
     }
 
-    if (removeConstraintFromPruningEvent(GROUND, constraint)) {
-      return;
+    // every event a constraint can be attached to, GLB, LUB and CARDINALITY included
+    for (int pruningEvent = 0; pruningEvent < modelConstraints.length; pruningEvent++) {
+      if (removeConstraintFromPruningEvent(pruningEvent, constraint)) {
+        return;
+      }
     }
-
-    if (removeConstraintFromPruningEvent(BOUND, constraint)) {
-      return;
-    }
-
-    removeConstraintFromPruningEvent(ANY, constraint);
   }
 
   /**

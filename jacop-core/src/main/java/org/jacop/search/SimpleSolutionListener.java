@@ -123,11 +123,14 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   /**
    * Checks whether the solution limit has been reached.
    *
-   * @return true if the number of solutions found equals the solution limit, false otherwise.
+   * @return true if the number of solutions found reaches a solution limit that is set, false
+   *     otherwise.
    */
   public boolean solutionLimitReached() {
 
-    return solutionLimit == noSolutions;
+    // a master search counts all the solutions of a child search below one of its nodes, so its
+    // count can pass its limit
+    return solutionLimit >= 0 && noSolutions >= solutionLimit;
   }
 
   /** It returns the solution number no. The first solution has an index 1. */
@@ -223,9 +226,11 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   private void updateParentAfterOverwriteSolution() {
     if (parentSolutionListener != null) {
       parentSolutionNo[0] = parentSolutionListener.solutionsNo();
-      // a parent that records its solutions keeps its own count, the size of its records
+      // a parent that records its solutions keeps its own count, the size of its records; one
+      // that does not counts the solutions of this search, the last one of which it counts itself
+      // when this search returns to it
       if (!parentSolutionListener.isRecordingSolutions()) {
-        ((SimpleSolutionListener<?>) parentSolutionListener).noSolutions = noSolutions;
+        ((SimpleSolutionListener<?>) parentSolutionListener).noSolutions = noSolutions - 1;
       }
     }
   }
@@ -272,6 +277,14 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   private boolean executeChildrenAndCheckLimit(Search<T> search, SelectChoicePoint<T> select) {
     boolean code = false;
     for (SolutionListener<T> childrenSolutionListener : childrenSolutionListeners) {
+      // a priority search reports its solutions without a selector: a child listener records the
+      // variables of this listener then
+      if (select == null
+          && vars != null
+          && childrenSolutionListener instanceof SimpleSolutionListener<T> child
+          && child.vars == null) {
+        child.setVariables(vars);
+      }
       code |= childrenSolutionListener.executeAfterSolution(search, select);
     }
     return code && (solutionLimit <= noSolutions);
@@ -417,6 +430,13 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
 
     if (!isRecordingSolutions()) {
 
+      // the one solution kept belongs to one solution of a parent that records its solutions
+      if (noSolutions > 0
+          && parentSolutionListener != null
+          && parentSolutionListener.isRecordingSolutions()
+          && parentSolutionNo[0] != parentNo) {
+        return -1;
+      }
       return 0;
     }
 

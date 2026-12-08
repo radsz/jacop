@@ -761,18 +761,62 @@ public class EnergyPrecedence extends Constraint
     return result.append("])").toString();
   }
 
+  /**
+   * A copy over other variables with the same relation: the precedences the rule uses and its
+   * closure, which the constructor picked by the durations of then, are taken as they are, since a
+   * copy made over narrower durations (a scratch copy at a node, or over root domains that the
+   * search fixed later) would drop precedences and state a weaker constraint.
+   */
+  private EnergyPrecedence(EnergyPrecedence original, VarMap map) {
+    this.numberId = idNumber.incrementAndGet();
+    this.starts = map.get(original.starts);
+    this.durations = map.get(original.durations);
+    this.heights = map.get(original.heights);
+    this.limit = map.get(original.limit);
+    this.lag = original.lag;
+    this.n = original.n;
+    // only the points the rule uses are in the scope: the task starts and the ends of the pairs
+    this.points = new IntVar[original.points.length];
+    for (int i = 0; i < n; i++) {
+      points[original.pointOfTask[i]] = starts[i];
+    }
+    for (int[] p : original.pairs) {
+      for (int e = 0; e < 2; e++) {
+        if (points[p[e]] == null) {
+          points[p[e]] = map.get(original.points[p[e]]);
+        }
+      }
+    }
+    for (int[] targets : new int[][] {original.forwardTargets, original.backwardTargets}) {
+      for (int v : targets) {
+        if (points[v] == null) {
+          points[v] = map.get(original.points[v]);
+        }
+      }
+    }
+    this.pointOfTask = original.pointOfTask;
+    this.after = original.after;
+    this.before = original.before;
+    this.forwardTargets = original.forwardTargets;
+    this.backwardTargets = original.backwardTargets;
+    this.feasible = original.feasible;
+    this.pairs = original.pairs;
+    this.keys = new long[n];
+    this.byStart = new int[n];
+    this.byEnd = new int[n];
+    this.est = new long[n];
+    this.lct = new long[n];
+    this.queueIndex = original.queueIndex;
+    setScope(
+        Stream.concat(
+            Stream.of(starts, durations, heights, new IntVar[] {limit}).flatMap(Arrays::stream),
+            Stream.concat(
+                    Arrays.stream(forwardTargets).boxed(), Arrays.stream(backwardTargets).boxed())
+                .map(v -> points[v])));
+  }
+
   @Override
   public EnergyPrecedence copy(VarMap map) {
-    // only the points the rule bounds are in the scope, so the copy keeps the precedences it uses
-    IntVar[] f = new IntVar[pairs.length];
-    IntVar[] t = new IntVar[pairs.length];
-    int[] l = new int[pairs.length];
-    for (int k = 0; k < pairs.length; k++) {
-      f[k] = map.get(points[pairs[k][0]]);
-      t[k] = map.get(points[pairs[k][1]]);
-      l[k] = pairs[k][2];
-    }
-    return new EnergyPrecedence(
-        map.get(starts), map.get(durations), map.get(heights), map.get(limit), f, t, l);
+    return new EnergyPrecedence(this, map);
   }
 }

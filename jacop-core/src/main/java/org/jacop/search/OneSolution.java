@@ -58,6 +58,11 @@ public class OneSolution<T extends Var> extends SimpleSolutionListener<T>
   @Override
   public void executedAtInitialize(Store store) {
     solutionFound = false;
+    if (childrenInitializeListeners != null) {
+      for (InitializeListener child : childrenInitializeListeners) {
+        child.executedAtInitialize(store);
+      }
+    }
   }
 
   /**
@@ -126,6 +131,14 @@ public class OneSolution<T extends Var> extends SimpleSolutionListener<T>
    */
   @Override
   public boolean executeAfterConsistency(boolean consistent) {
+
+    if (childrenConsistencyListeners != null) {
+      boolean code = false;
+      for (ConsistencyListener child : childrenConsistencyListeners) {
+        code |= child.executeAfterConsistency(consistent);
+      }
+      consistent &= code;
+    }
 
     if (solutionFound) {
       return false;

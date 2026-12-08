@@ -270,6 +270,8 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
   public void impose(Store store) {
 
     this.store = store;
+    // imposed again after a removal, the boxes fixed while it was detached were never checked
+    prunedOnce = false;
     super.impose(store);
 
     candidates = new TimeStamp[box.length];

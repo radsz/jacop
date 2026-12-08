@@ -49,6 +49,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -2114,6 +2115,9 @@ class FlatzincFrontEndTest {
   private int allSolutions(String model) throws IOException, ParseException {
     Path fzn = tmp.resolve("declared.fzn");
     Files.writeString(fzn, model, StandardCharsets.UTF_8);
+    // as Fz2jacop does at the start of a run: a float_search of an earlier test leaves its
+    // precision
+    FloatDomain.setPrecision(FloatDomain.DEFAULT_PRECISION);
     String out;
     try {
       out =
@@ -13193,7 +13197,10 @@ class FlatzincFrontEndTest {
             solve satisfy;
             """)[
             0];
-    assertTrue(out.contains("x = 1.0E100;"), out);
+    // 1.0e100 is not its double: x is one of the doubles next to the decimal
+    Matcher x = Pattern.compile("x = ([^;]*);").matcher(out);
+    assertTrue(x.find(), out);
+    assertEquals(1.0e100, Double.parseDouble(x.group(1)), 1.0e85, out);
     assertTrue(out.contains("----------"), out);
   }
 
@@ -13238,5 +13245,1232 @@ class FlatzincFrontEndTest {
     assertEquals(1, allSolutions(model.formatted(2)));
     assertEquals(2, allSolutions(model.formatted(3)));
     assertEquals(0, allSolutions(model.formatted(4)));
+  }
+
+  /**
+   * Both threads of a portfolio that divide one depth-first search overflow their stacks: each
+   * thread's message went to its captured output, and the portfolio printed UNKNOWN alone, where
+   * one thread prints the stack overflow line before it.
+   */
+  @Test
+  void aPortfolioWhoseThreadsOverflowTheirStacksPrintsTheStackOverflowLine() throws IOException {
+    String model =
+        "var bool: b0;\nvar bool: b1;\nvar bool: b2 :: output_var;\nvar 1..3: x0 :: output_var;\n"
+            + "var bool: h0;\nvar bool: h1;\nvar bool: h2;\nvar 0..0: u0 :: output_var;\n"
+            + "var 1..400000000: u1 :: output_var;\n"
+            + "constraint bool_eq_reif(h1,h2,h2);\nconstraint bool_eq(h1,false);\n"
+            + "constraint int_le_reif(x0,3,b1);\nconstraint bool_clause([h0],[h0,b0]);\n"
+            + "constraint bool_lin_eq([1,1],[b2,h0],2);\n"
+            + "solve :: int_search([u0,u1,x0], smallest, indomain_min, complete) satisfy;\n";
+    String out =
+        run(
+            model,
+            "--lcg",
+            "off",
+            "-t",
+            "120000",
+            "-p",
+            "2",
+            "--free-config",
+            "portfolio-dfs-split=2")[0];
+    assertTrue(out.contains("%% Stack overflow exception error"), out);
+    assertTrue(out.endsWith("=====UNKNOWN=====\n"), out);
+    assertEquals(0, lastStatus);
+  }
+
+  /**
+   * Each thread of a portfolio read the options again and repeated every message about them on
+   * stderr: a wrong option was reported once per thread and once more by the run.
+   */
+  @Test
+  void aPortfolioReportsAWrongOptionOnce() throws IOException {
+    String model = "var 1..3: x :: output_var;\nconstraint int_ne(x, 2);\nsolve minimize x;\n";
+    for (String threads : new String[] {"2", "4"}) {
+      String[] out = run(model, "-p", threads, "--symmetry", "xx", "--presolve-rounds", "0");
+      assertTrue(out[0].contains("x = 1;\n----------\n=========="), out[0]);
+      for (String message :
+          new String[] {
+            "%% Symmetry mode xx not known; ignored",
+            "%% Presolve rounds must be at least 1; 0 ignored"
+          }) {
+        assertEquals(1, out[1].split(Pattern.quote(message), -1).length - 1, out[1]);
+      }
+    }
+  }
+
+  /**
+   * The threads of a portfolio printed their warnings about the model on stdout into their captured
+   * output, which keeps only status and statistics lines: the portfolio dropped the warning that
+   * one thread prints about a warm start value outside its domain, and the comment on the
+   * constraint that failed as the model was built.
+   */
+  @Test
+  void aPortfolioPrintsTheWarningsAboutTheModelOnce() throws IOException {
+    String warm =
+        "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\nconstraint int_lt(x,y);\n"
+            + "solve :: warm_start([x,y],[7,3]) minimize y;\n";
+    String warning = "% Warning: warm_start value 7 is not in domain of x::{1..2}; ignored\n";
+    String failing =
+        "var 1..3: x :: output_var;\nvar 0..9: y :: output_var;\n"
+            + "constraint int_lin_eq([5,1],[x,y],2);\nsolve satisfy;\n";
+    String problem = "%% problem detected for int_lin_eq\n";
+    for (String threads : new String[] {"1", "2", "4"}) {
+      String out = run(warm, "-p", threads)[0];
+      assertEquals(1, out.split(Pattern.quote(warning), -1).length - 1, out);
+      assertTrue(out.startsWith(warning), out);
+      assertTrue(out.endsWith("y = 2;\n----------\n==========\n"), out);
+      out = run(failing, "-p", threads)[0];
+      assertEquals(problem + "=====UNSATISFIABLE=====\n", out, out);
+    }
+  }
+
+  /**
+   * Each thread of a portfolio printed its warnings about the model on stderr: a domain narrowed to
+   * JaCoP's range and an unsupported search annotation were reported once per thread, where one
+   * thread reports them once.
+   */
+  @Test
+  void aPortfolioPrintsTheWarningsAboutTheModelOnStderrOnce() throws IOException {
+    String narrowed =
+        "var 1..3: x :: output_var;\nvar 0..2000000000: y :: output_var;\n"
+            + "constraint int_lin_le([1,1],[x,y],1500000000);\nsolve maximize x;\n";
+    String clamped = "%% Warning: 1 variable domain reaches beyond JaCoP's integer range";
+    String search =
+        "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\nconstraint int_lt(x,y);\n"
+            + "solve :: bogus_search([x,y]) minimize y;\n";
+    String ignored = "%% Warning: Not supported search annotation: \"bogus_search\"; ignored";
+    for (String threads : new String[] {"1", "2", "4"}) {
+      String[] out = run(narrowed, "-p", threads);
+      assertTrue(out[0].contains("x = 3;"), out[0]);
+      assertEquals(1, out[1].split(Pattern.quote(clamped), -1).length - 1, out[1]);
+      out = run(search, "-p", threads);
+      assertTrue(out[0].endsWith("y = 2;\n----------\n==========\n"), out[0]);
+      assertEquals(1, out[1].split(Pattern.quote(ignored), -1).length - 1, out[1]);
+    }
+  }
+
+  // float_lin rows of decimal constants over integers lost solutions: 0.1 a + 0.2 b = 0.3 lost
+  // a = b = 1 since 0.1 + 0.2 != 0.3 in doubles; the rows are now widened by their rounding error,
+  // and every relation and reification counts the solutions of the decimal relation
+  @Test
+  void aFloatRowOfDecimalConstantsKeepsTheSolutionsOfTheDecimalRelation()
+      throws IOException, ParseException {
+    String[][] rows = {
+      {"0.1", "0.2", "1", "1"},
+      {"0.3", "-0.7", "2", "-1"},
+      {"1.1", "0.123", "-2", "2"},
+      {"-0.1", "0.3", "1", "-2"},
+      {"0.7", "0.7", "-1", "2"},
+      {"3.3", "-1e-3", "2", "2"}
+    };
+    String[] relations = {"eq", "le", "lt", "ne"};
+    for (String[] row : rows) {
+      BigDecimal c1 = new BigDecimal(row[0]);
+      BigDecimal c2 = new BigDecimal(row[1]);
+      BigDecimal rhs = c1.multiply(new BigDecimal(row[2])).add(c2.multiply(new BigDecimal(row[3])));
+      String head =
+          """
+          var -2..2: a :: output_var;
+          var -2..2: b :: output_var;
+          var bool: r :: output_var;
+          var float: x;
+          var float: y;
+          constraint int2float(a,x);
+          constraint int2float(b,y);
+          """;
+      String args = "[%s,%s],[x,y],%s".formatted(row[0], row[1], rhs.toPlainString());
+      for (String rel : relations) {
+        int expected = 0;
+        for (int a = -2; a <= 2; a++) {
+          for (int b = -2; b <= 2; b++) {
+            int cmp =
+                c1.multiply(BigDecimal.valueOf(a))
+                    .add(c2.multiply(BigDecimal.valueOf(b)))
+                    .compareTo(rhs);
+            boolean holds =
+                switch (rel) {
+                  case "eq" -> cmp == 0;
+                  case "le" -> cmp <= 0;
+                  case "lt" -> cmp < 0;
+                  default -> cmp != 0;
+                };
+            expected += holds ? 1 : 0;
+          }
+        }
+        String plain = head + "constraint bool_eq(r,true);\nconstraint float_lin_%s(%s);\n";
+        String reified = head + "constraint float_lin_%s_reif(%s,r);\nconstraint bool_eq(r,%s);\n";
+        String what = rel + " " + args;
+        assertEquals(expected, allSolutions(plain.formatted(rel, args) + "solve satisfy;\n"), what);
+        assertEquals(
+            expected,
+            allSolutions(reified.formatted(rel, args, "true") + "solve satisfy;\n"),
+            what + " reified true");
+        assertEquals(
+            25 - expected,
+            allSolutions(reified.formatted(rel, args, "false") + "solve satisfy;\n"),
+            what + " reified false");
+      }
+    }
+  }
+
+  /**
+   * The handler of Fz2jacop for an out of memory error gives back a reserve of memory to print the
+   * answer; in a portfolio another thread can take it, and the handler ran out of memory again. The
+   * error escaped the thread, which printed a stack trace and was not counted as run: with every
+   * thread so, the portfolio printed no answer and ended with status 1, where one thread prints the
+   * out of memory message and UNKNOWN. Likewise for a stack overflow.
+   */
+  @Test
+  void aPortfolioThreadEndedByAnErrorOutOfItsHandlerAnswersAsOneThread() throws IOException {
+    String model = "var 1..3: x :: output_var;\nconstraint int_ne(x, 2);\nsolve satisfy;\n";
+    String[][] cases = {
+      {"oom", "%% Out of memory error; consider option -Xmx... for JVM\n=====UNKNOWN=====\n"},
+      {"so", Portfolio.STACK_OVERFLOW + "\n=====UNKNOWN=====\n"}
+    };
+    for (String[] c : cases) {
+      Portfolio.workerErrorForTest =
+          c[0].equals("oom") ? new OutOfMemoryError("test") : new StackOverflowError("test");
+      String[] out;
+      try {
+        out = run(model, "-p", "2", "-t", "10000");
+      } finally {
+        Portfolio.workerErrorForTest = null;
+      }
+      assertEquals(c[1], out[0], out[0] + out[1]);
+      assertFalse(out[1].contains("Exception in thread"), out[1]);
+      assertEquals(0, lastStatus);
+    }
+  }
+
+  /**
+   * A time-out while a constraint was posted (here the propagation of three linear rows that creep
+   * through domains of a billion values) printed "problem detected" for the constraint on stderr,
+   * as for an error in it; a thread of a portfolio stopped there printed it too. The run answers as
+   * at a time-out elsewhere: UNKNOWN and the time-out line, without it.
+   */
+  @Test
+  void aTimeOutWhilePostingAConstraintIsNoProblemOfTheConstraint() throws IOException {
+    String model =
+        "var -500000000..500000000: x :: output_var;\n"
+            + "var -500000000..500000000: y :: output_var;\n"
+            + "var -500000000..500000000: z :: output_var;\n"
+            + "constraint int_lin_le([2,-2],[x,y],-1);\nconstraint int_lin_le([2,-2],[y,z],-1);\n"
+            + "constraint int_lin_le([2,-2],[z,x],-1);\nsolve satisfy;\n";
+    String[] out = run(model, "-t", "500");
+    assertEquals("=====UNKNOWN=====\n%% =====TIME-OUT=====\n", out[0], out[0] + out[1]);
+    assertFalse(out[1].contains("problem detected"), out[1]);
+    assertEquals(0, lastStatus);
+  }
+
+  /**
+   * Common subexpressions made the second variable of each equality an alias of the first and moved
+   * the aliases of the second to the first: in a chain y = x, z = y, ... each equality moved all
+   * the aliases before it, and 40,000 equalities took 40 s. The variable with fewer aliases becomes
+   * the alias.
+   */
+  @Test
+  void aLongChainOfEqualitiesIsAliasedInLinearTime() throws IOException {
+    int n = 60000;
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      model.append("var 0..10: x").append(i).append(i == 0 ? " :: output_var;\n" : ";\n");
+    }
+    for (int i = 0; i + 1 < n; i++) {
+      model.append("constraint int_eq(x").append(i + 1).append(",x").append(i).append(");\n");
+    }
+    model.append("constraint int_le(3,x").append(n - 1).append(");\nsolve satisfy;\n");
+    String[] out = run(model.toString(), "-t", "30000");
+    assertEquals("x0 = 3;\n----------\n", out[0], out[0] + out[1]);
+  }
+
+  /**
+   * The variables that common subexpressions made aliases of others are in no constraint, but LCG
+   * branched on each of them once every other variable was fixed, with a scan of the variables per
+   * decision: a chain of 40,000 equalities under an objective took 10 s in 39,998 decisions. LCG
+   * takes them as unused, as the variables the other reformulations replace.
+   */
+  @Test
+  void lcgDoesNotBranchOnTheAliasesOfAChainOfEqualities() throws IOException {
+    int n = 3000;
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      model.append("var 0..10: x").append(i).append(i == n - 1 ? " :: output_var;\n" : ";\n");
+    }
+    for (int i = 0; i + 1 < n; i++) {
+      model.append("constraint int_eq(x").append(i).append(",x").append(i + 1).append(");\n");
+    }
+    model.append("constraint int_le(3,x0);\nsolve minimize x0;\n");
+    String[] out = run(model.toString(), "--lcg", "on", "-s");
+    assertTrue(out[0].startsWith("x2999 = 3;\n----------\n==========\n"), out[0]);
+    Matcher nodes = Pattern.compile("%%%mzn-stat: nodes=(\\d+)").matcher(out[0]);
+    assertTrue(nodes.find(), out[0]);
+    assertTrue(Integer.parseInt(nodes.group(1)) < 10, out[0]);
+  }
+
+  // float_plus and float_times by a decimal constant, and float_lin_eq of two terms of weights +-1,
+  // were posted as PplusCeqR, PmulCeqR and PplusQeqR on the double of the constant: a + 0.1 is
+  // not a + 1/10, so 10 (a + 0.1) <= 1 lost a = 0, and x - y = -2.9699997 failed while the model
+  // was read; they are rows widened by the rounding error now, like the other float_lin rows
+  @Test
+  void aFloatSumOrProductByADecimalConstantKeepsTheSolutionsOfTheDecimalRelation()
+      throws IOException, ParseException {
+    // the definition of y from x, and y as a decimal function of a
+    String[][] definitions = {
+      {"float_plus(x,0.1,y)", "1", "0.1"},
+      {"float_plus(0.9,x,y)", "1", "0.9"},
+      {"float_times(x,0.1,y)", "0.1", "0"},
+      {"float_times(-1.1,x,y)", "-1.1", "0"},
+      {"float_times(x,0.7,y)", "0.7", "0"},
+      {"float_lin_eq([1.0,-1.0],[y,x],0.3)", "1", "0.3"},
+      {"float_lin_eq([-1.0,1.0],[x,y],3.3)", "1", "3.3"},
+      {"float_lin_eq([1.0,1.0],[y,x],2.1)", "-1", "2.1"},
+      {"float_lin_eq([1.0,1.0],[x,y],-0.7)", "-1", "-0.7"}
+    };
+    // the ties of a strict relation are left out: y is then an interval of one ulp around the
+    // decimal, and a strict row on it is decided within the precision
+    String[] relations = {"eq", "le", "ge"};
+    for (String[] definition : definitions) {
+      BigDecimal slope = new BigDecimal(definition[1]);
+      BigDecimal offset = new BigDecimal(definition[2]);
+      for (int at = -3; at <= 3; at++) {
+        // 10 y = k, with k the integer 10 y takes at a = at
+        BigDecimal k = BigDecimal.TEN.multiply(slope.multiply(BigDecimal.valueOf(at)).add(offset));
+        for (String rel : relations) {
+          int expected = 0;
+          for (int a = -3; a <= 3; a++) {
+            int cmp =
+                BigDecimal.TEN
+                    .multiply(slope.multiply(BigDecimal.valueOf(a)).add(offset))
+                    .compareTo(k);
+            expected +=
+                (rel.equals("eq") ? cmp == 0 : rel.equals("le") ? cmp <= 0 : cmp >= 0) ? 1 : 0;
+          }
+          String row =
+              rel.equals("ge")
+                  ? "float_lin_le([-10.0],[y],%s)".formatted(k.negate().toPlainString())
+                  : "float_lin_%s([10.0],[y],%s)".formatted(rel, k.toPlainString());
+          String model =
+              """
+              var -3..3: a :: output_var;
+              var float: x;
+              var float: y;
+              constraint int2float(a,x);
+              constraint %s;
+              constraint %s;
+              solve satisfy;
+              """
+                  .formatted(definition[0], row);
+          assertEquals(expected, allSolutions(model), model);
+        }
+      }
+    }
+  }
+
+  // a constant among the variables of a float_lin row was moved into the right-hand side at its
+  // double, not at the decimal it stands for: 0.6 x + 1.1 = -1.3 lost x = -4 and 1.0 * -0.7 +
+  // 0.05 * 2.5 = -0.575 failed, since 0.7 and 1.1 are not their doubles
+  @Test
+  void aConstantInAFloatRowOfDecimalConstantsIsItsDecimal() throws IOException, ParseException {
+    // weight of x, weight of the constant, the constant
+    String[][] rows = {
+      {"0.6", "1.0", "1.1"},
+      {"0.3", "-0.3", "-0.7"},
+      {"1.0", "0.05", "2.5"},
+      {"-0.1", "0.7", "0.3"},
+      {"1.1", "1.0", "-0.7"}
+    };
+    String[] relations = {"eq", "le", "lt", "ne"};
+    for (String[] row : rows) {
+      BigDecimal w = new BigDecimal(row[0]);
+      BigDecimal v = new BigDecimal(row[1]).multiply(new BigDecimal(row[2]));
+      for (int at = -4; at <= 3; at += 7) {
+        BigDecimal rhs = w.multiply(BigDecimal.valueOf(at)).add(v);
+        String args = "[%s,%s],[x,%s],%s".formatted(row[0], row[1], row[2], rhs.toPlainString());
+        for (String rel : relations) {
+          int expected = 0;
+          for (int a = -4; a <= 3; a++) {
+            int cmp = w.multiply(BigDecimal.valueOf(a)).add(v).compareTo(rhs);
+            boolean holds =
+                switch (rel) {
+                  case "eq" -> cmp == 0;
+                  case "le" -> cmp <= 0;
+                  case "lt" -> cmp < 0;
+                  default -> cmp != 0;
+                };
+            expected += holds ? 1 : 0;
+          }
+          String model =
+              """
+              var -4..3: a :: output_var;
+              var float: x;
+              constraint int2float(a,x);
+              constraint float_lin_%s(%s);
+              solve satisfy;
+              """
+                  .formatted(rel, args);
+          assertEquals(expected, allSolutions(model), model);
+        }
+      }
+    }
+    assertEquals(
+        1,
+        allSolutions(
+            "var 0..1: a :: output_var;\nconstraint int_eq(a,1);\n"
+                + "constraint float_lin_eq([1.0,0.05],[-0.7,2.5],-0.575);\nsolve satisfy;\n"));
+  }
+
+  /**
+   * float_lin_eq rows x + y = 2.3 of a constant that is not its decimal were posted as LinearFloat
+   * rows widened by the rounding error, beside the PplusQeqR of the rows of an exact constant: the
+   * mix converged in three times as many consistency calls as PplusQeqR alone (numerica_p24, 6.7
+   * million against 2.1 million in the same 143 nodes). The constant is now the interval of the
+   * doubles next to it in PplusQeqR.
+   */
+  @Test
+  void floatRowsOfTwoUnitWeightsAndAnInexactConstantPropagateAsPlusConstraints()
+      throws IOException {
+    String model =
+        """
+        array [1..2] of float: X12 = [1.0,1.0];
+        var float: X0;
+        var float: X1;
+        var float: X2;
+        var float: X3;
+        var float: X4;
+        var float: X5;
+        var float: X6 ::var_is_introduced :: is_defined_var;
+        var float: X7 ::var_is_introduced :: is_defined_var;
+        var float: X8 ::var_is_introduced :: is_defined_var;
+        var float: X9 ::var_is_introduced :: is_defined_var;
+        var float: X10 ::var_is_introduced :: is_defined_var;
+        var float: X11 ::var_is_introduced :: is_defined_var;
+        var float: X14 ::var_is_introduced :: is_defined_var;
+        var float: X15 ::var_is_introduced :: is_defined_var;
+        var float: X16 ::var_is_introduced :: is_defined_var;
+        var float: X17 ::var_is_introduced :: is_defined_var;
+        var float: X18 ::var_is_introduced :: is_defined_var;
+        var float: X20 ::var_is_introduced :: is_defined_var;
+        var float: X21 ::var_is_introduced :: is_defined_var;
+        var float: X23 ::var_is_introduced :: is_defined_var;
+        var float: X24 ::var_is_introduced :: is_defined_var;
+        var float: X25 ::var_is_introduced :: is_defined_var;
+        var float: X26 ::var_is_introduced :: is_defined_var;
+        var float: X28 ::var_is_introduced :: is_defined_var;
+        var float: X29 ::var_is_introduced :: is_defined_var;
+        var float: X31 ::var_is_introduced :: is_defined_var;
+        var float: X32 ::var_is_introduced :: is_defined_var;
+        array [1..6] of var float: x:: output_array([1..6]) = [X0,X1,X2,X3,X4,X5];
+        constraint float_lin_eq(X12,[X11,X8],2.3);
+        constraint float_lin_eq(X12,[X18,X16],3.1);
+        constraint float_lin_eq(X12,[X21,X20],4.3);
+        constraint float_lin_eq(X12,[X26,X23],5.1);
+        constraint float_lin_eq(X12,[X29,X28],1.0);
+        constraint float_lin_eq(X12,[X32,X31],1.0);
+        constraint float_times(X5,X1,X6):: defines_var(X6);
+        constraint float_times(X6,X1,X7):: defines_var(X7);
+        constraint float_times(X7,X3,X8):: defines_var(X8);
+        constraint float_times(X4,X0,X9):: defines_var(X9);
+        constraint float_times(X9,X0,X10):: defines_var(X10);
+        constraint float_times(X10,X2,X11):: defines_var(X11);
+        constraint float_times(X5,X3,X14):: defines_var(X14);
+        constraint float_times(X14,X3,X15):: defines_var(X15);
+        constraint float_times(X15,X1,X16):: defines_var(X16);
+        constraint float_times(X9,X2,X17):: defines_var(X17);
+        constraint float_times(X17,X2,X18):: defines_var(X18);
+        constraint float_times(X7,X1,X20):: defines_var(X20);
+        constraint float_times(X10,X0,X21):: defines_var(X21);
+        constraint float_times(X15,X3,X23):: defines_var(X23);
+        constraint float_times(X4,X2,X24):: defines_var(X24);
+        constraint float_times(X24,X2,X25):: defines_var(X25);
+        constraint float_times(X25,X2,X26):: defines_var(X26);
+        constraint float_times(X3,X3,X28):: defines_var(X28);
+        constraint float_times(X1,X1,X29):: defines_var(X29);
+        constraint float_times(X2,X2,X31):: defines_var(X31);
+        constraint float_times(X0,X0,X32):: defines_var(X32);
+        solve :: float_search(x,0.001,input_order,indomain_split,complete) satisfy;
+        """;
+    String[] out = run(model, "-s");
+    assertTrue(out[0].startsWith("x = array1d(1..6, [-0.841372509868991, "), out[0]);
+    Matcher propagations = Pattern.compile("%%%mzn-stat: propagations=(\\d+)").matcher(out[0]);
+    assertTrue(propagations.find(), out[0]);
+    assertTrue(Long.parseLong(propagations.group(1)) < 4_000_000, out[0]);
+  }
+
+  /**
+   * The declared bounds of a float variable were the doubles of the decimals written: 2.1 is above
+   * the double 2.1, so x + 0.1 = y with x = 2 and y declared in 2.1..3.0 lost x = 2 (and 3 - 0.1 =
+   * y with y in 2.0..2.9 lost x = 3) once the sum keeps the solutions of the decimal relation: y -
+   * x then misses the doubles next to 0.1. The bounds are widened to the doubles on the outer side
+   * of their decimals.
+   */
+  @Test
+  void aDeclaredFloatBoundIsTheDecimalWritten() throws IOException, ParseException {
+    String[][] cases = {
+      {"var 2.1..3.0: y;", "y", "0.1", "2"},
+      {"var 2.0..2.9: y;", "y", "-0.1", "3"},
+      {"array [1..2] of var 2.1..3.0: a;", "a[2]", "0.1", "2"},
+      {"array [1..2] of var 2.0..2.9: a;", "a[1]", "-0.1", "3"}
+    };
+    for (String[] c : cases) {
+      for (String sum :
+          new String[] {"float_plus(x,%s,%s)", "float_lin_eq([1.0,-1.0],[%2$s,x],%1$s)"}) {
+        String model =
+            "var %s..%s: i :: output_var;\nvar float: x;\n%s\nconstraint int2float(i,x);\n"
+                    .formatted(c[3], Integer.parseInt(c[3]) + 1, c[0])
+                + "constraint %s;\nsolve satisfy;\n".formatted(sum.formatted(c[2], c[1]));
+        assertEquals(1, allSolutions(model), model);
+      }
+    }
+  }
+
+  /**
+   * A comparison of a float variable with a constant that is not its decimal compared with the
+   * double: float_eq(y, 2.1) fixed y to the double 2.1, above the decimal 2.1 = x + 0.1, so x = 2
+   * was lost, and 2.0 - 0.1 = 1.9 lost 1.9 &lt;= y, float_le_reif(1.999997, y, true) with y = 2 -
+   * 0.000003 and y = -20.8 in 7 * 2 + 0.5 * y = 3.6 the same way. The constant is now the decimal:
+   * equal to it are the doubles next to it, a bound is the double on the outer side of it and a
+   * reified comparison is a float_lin row of decimal constants.
+   */
+  @Test
+  void aFloatComparisonWithAnInexactConstantComparesWithItsDecimal()
+      throws IOException, ParseException {
+    String[][] cases = {
+      {"float_plus(x,0.1,y)", "float_eq(y,2.1)", "1"},
+      {"float_plus(x,0.1,y)", "float_eq(2.1,y)", "1"},
+      {"float_plus(x,0.1,y)", "float_eq_reif(y,2.1,true)", "1"},
+      {"float_plus(x,0.1,y)", "float_ne_reif(2.1,y,false)", "1"},
+      {"float_plus(x,-0.1,y)", "float_le(1.9,y)", "2"},
+      {"float_plus(x,-0.1,y)", "float_le(y,1.9)", "1"},
+      {"float_plus(x,-0.1,y)", "float_le_reif(1.9,y,true)", "2"},
+      {"float_plus(x,-0.000003,y)", "float_le_reif(1.999997,y,true)", "2"},
+      {"float_plus(x,-0.000003,y)", "float_lt_reif(y,1.999997,false)", "2"},
+      {"float_lin_eq([7.0,0.5],[x,y],3.6)", "float_eq(y,-20.8)", "1"},
+      {"float_lin_eq([7.0,0.5],[x,y],3.6)", "float_le(y,-20.8)", "2"},
+      {"float_lin_eq([7.0,0.5],[x,y],3.6)", "float_lt(-20.80001,y)", "1"}
+    };
+    for (String[] c : cases) {
+      String model =
+          "var 2..3: i :: output_var;\nvar float: x;\nvar float: y;\nconstraint int2float(i,x);\n"
+              + "constraint %s;\nconstraint %s;\nsolve satisfy;\n".formatted(c[0], c[1]);
+      assertEquals(Integer.parseInt(c[2]), allSolutions(model), model);
+    }
+  }
+
+  /**
+   * A float_lin row of two variables, one of them a literal that is not its decimal, took the
+   * dedicated constraints at the double of the literal: x - 0.98 = 0.02 was PplusQeqR over the
+   * doubles next to 0.02 and the double 0.98, and 1 - 0.98 misses them, so x = 1 was lost (on
+   * develop through PplusCeqR too). Such a row is now LinearFloat of decimal constants, which moves
+   * the literal into its sum at its decimal.
+   */
+  @Test
+  void aTwoTermFloatRowWithAnInexactLiteralKeepsTheDecimalSolution()
+      throws IOException, ParseException {
+    String[][] cases = {
+      {"float_lin_eq([1.0,-1.0],[x,0.98],0.02)", "1"},
+      {"float_lin_eq([-1.0,1.0],[0.98,x],0.02)", "1"},
+      {"float_lin_eq([1.0,1.0],[x,-0.98],0.02)", "1"},
+      {"float_lin_eq([1.0,-1.0],[x,0.7],0.3)", "1"},
+      {"float_lin_le([-1.0,1.0],[x,1.3],0.3)", "2"},
+      {"float_lin_lt([1.0,-1.0],[x,0.98],0.02)", "1"}
+    };
+    for (String[] c : cases) {
+      String model =
+          "var 0..2: i :: output_var;\nvar float: x;\nconstraint int2float(i,x);\n"
+              + "constraint %s;\nsolve satisfy;\n".formatted(c[0]);
+      assertEquals(Integer.parseInt(c[1]), allSolutions(model), model);
+    }
+  }
+
+  /**
+   * float_div by a literal that is not its decimal divided by its double: with y = -2 + 0.074 =
+   * -1.926 widened to hold the decimal, y / 0.009 lay below -214 and the declared bound -214.0 lost
+   * i = -2. The literal is now the interval of the doubles next to it, as in float_times.
+   */
+  @Test
+  void floatDivisionByAnInexactDecimalKeepsTheDecimalSolution() throws IOException, ParseException {
+    String model =
+        """
+        var -2..-1: i :: output_var;
+        var float: x;
+        var float: y;
+        var -214.0..0.0: z;
+        constraint int2float(i,x);
+        constraint float_plus(x,0.074,y);
+        constraint float_div(y,0.009,z);
+        solve satisfy;
+        """;
+    assertEquals(2, allSolutions(model), model);
+  }
+
+  // the warnings about the search come from the portfolio thread with the options given, as it
+  // starts its search; another thread that answered first stopped it while it read the model, and
+  // the warning was missing in about one run of nine
+  @Test
+  void aPortfolioPrintsTheWarningsAboutTheSearchWhenAnotherThreadAnswersFirst() throws IOException {
+    String search =
+        "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\nconstraint int_lt(x,y);\n"
+            + "solve :: bogus_search([x,y]) minimize y;\n";
+    String ignored = "%% Warning: Not supported search annotation: \"bogus_search\"; ignored";
+    for (int k = 0; k < 40; k++) {
+      String[] out = run(search, "-p", k % 2 == 0 ? "4" : "2");
+      assertTrue(out[0].endsWith("y = 2;\n----------\n==========\n"), out[0]);
+      assertEquals(1, out[1].split(Pattern.quote(ignored), -1).length - 1, k + ": " + out[1]);
+    }
+  }
+
+  /**
+   * A float comparison of a literal with a float parameter took the parameter as a variable fixed
+   * to its double and the literal as a constant whose bound moves to the double on the other side
+   * of its decimal: float_lt(0.1,c) with c = 0.1 moved the bound to the double of 0.1 itself and
+   * held. Two constants (literals or parameters) are now compared as their doubles, which are
+   * ordered as their decimals, and a parameter is compared as a literal.
+   */
+  @Test
+  void aFloatComparisonOfALiteralWithAFloatParameterComparesTheDecimals()
+      throws IOException, ParseException {
+    String[][] cases = {
+      {"float_lt(0.1,c)", "0"},
+      {"float_lt(c,0.1)", "0"},
+      {"float_le(0.1,c)", "3"},
+      {"float_ne(c,0.1)", "0"},
+      {"float_lt(d,c)", "0"},
+      {"float_lt_reif(0.1,c,b)", "0"},
+      {"float_le_reif(c,0.1,b)", "3"},
+      {"float_lt(y,c)", "0"},
+      {"float_le(c,y)", "3"}
+    };
+    for (String[] c : cases) {
+      String model =
+          "var bool: b :: output_var;\nfloat: c = 0.1;\nfloat: d = 0.3;\n"
+              + "var 1..3: i :: output_var;\nvar float: y;\nconstraint int2float(i,y);\n"
+              + "constraint bool_eq(b,true);\nconstraint %s;\nsolve satisfy;\n".formatted(c[0]);
+      assertEquals(Integer.parseInt(c[1]), allSolutions(model), model);
+    }
+  }
+
+  /**
+   * A float literal or parameter that is not its decimal, as an argument of a float constraint
+   * other than a float_lin row or a comparison, was a variable fixed to its double: with y = -0.8 +
+   * -0.02 widened to hold -0.82, y + y missed the double of -1.64 (develop held it with the double
+   * of -0.02 instead), and -0.36 + 4.193 missed the double of 3.833 also on develop. Such a
+   * constant is now the interval of the doubles next to it, as the constants of float_plus,
+   * float_times and float_div already were.
+   */
+  @Test
+  void anInexactFloatConstantInAnyArgumentHoldsItsDecimal() throws IOException, ParseException {
+    String[][] cases = {
+      {"float_plus(-0.02,-0.8,y)", "float_plus(y,y,-1.64)", "2"},
+      {"float_plus(-0.36,4.193,y)", "float_abs(y,3.833)", "2"},
+      {"float_plus(c,4.193,y)", "float_abs(y,3.833)", "2"},
+      {"float_plus(-0.02,-0.8,y)", "float_min(y,-0.8,z)", "2"}
+    };
+    for (String[] c : cases) {
+      String model =
+          "float: c = -0.36;\nvar 0..1: i :: output_var;\nvar float: y;\nvar float: z;\n"
+              + "constraint %s;\nconstraint %s;\nconstraint float_plus(z,z,-1.64);\n"
+                  .formatted(c[0], c[1])
+              + "solve satisfy;\n";
+      assertEquals(Integer.parseInt(c[2]), allSolutions(model), model);
+    }
+  }
+
+  /**
+   * A float variable declared equal to a constant that is not its decimal was fixed to its double:
+   * y = -0.8 and z = -1.64 with y + -0.02 = w, -0.02 widened to hold its decimal, missed w + w = z
+   * (develop held it with the double of -0.02). Such a variable now lies between the doubles next
+   * to the constant, which hold its decimal and print as it.
+   */
+  @Test
+  void aFloatVariableDeclaredEqualToAnInexactConstantHoldsItsDecimal()
+      throws IOException, ParseException {
+    for (String z : new String[] {"var float: z", "var -2.0..0.0: z :: output_var"}) {
+      String model =
+          "var float: y = -0.8;\n%s = -1.64;\nvar float: w;\n".formatted(z)
+              + "constraint float_plus(y,-0.02,w);\nconstraint float_plus(w,w,z);\nsolve satisfy;\n";
+      assertEquals(1, allSolutions(model), model);
+    }
+    String model =
+        "var -2.0..0.0: z :: output_var = -1.64;\nconstraint float_le(z,0.0);\nsolve satisfy;\n";
+    assertTrue(run(model)[0].startsWith("z = -1.64;\n----------"), model);
+  }
+
+  /**
+   * The float constants of array_float_element, array_var_float_element, the float maximum and
+   * minimum of an array and jacop_if_then_else_float were their doubles: y = -0.8 from the array
+   * and y + -0.02 = w, with -0.02 widened to hold its decimal, missed w + w = z for z = -1.64 from
+   * another array (develop held it with the double of -0.02). A constant that is not its decimal is
+   * now the interval of the doubles next to it there too.
+   */
+  @Test
+  void inexactFloatConstantsOfArraysHoldTheirDecimals() throws IOException, ParseException {
+    String[][] cases = {
+      {"array_float_element(i,[-0.8,-0.7],y)", "1"},
+      {"array_var_float_element(i,[-0.8,-0.7],y)", "1"},
+      {"jacop_float_maximum([-0.8,-0.9],y)", "2"},
+      {"jacop_float_minimum([-0.8,-0.7],y)", "2"},
+      {"int_eq_reif(i,1,b);\nconstraint jacop_if_then_else_float([b,true],[-0.8,-0.7],y)", "1"}
+    };
+    for (String[] c : cases) {
+      String model =
+          "var 1..2: i :: output_var;\nvar 1..2: j :: output_var;\nvar bool: b;\nvar float: y;\n"
+              + "var float: w;\nvar float: z;\nconstraint %s;\n".formatted(c[0])
+              + "constraint array_float_element(j,[-1.64,-1.0],z);\n"
+              + "constraint float_plus(y,-0.02,w);\nconstraint float_plus(w,w,z);\nsolve satisfy;\n";
+      assertEquals(Integer.parseInt(c[1]), allSolutions(model), model);
+    }
+  }
+
+  @Test
+  void aStoreStoppedWhileTheModelIsPostedEndsAsATimeOut() {
+    // a portfolio stops a thread with Store.interrupt(): the propagation of a constraint posted
+    // after it fails, which is no problem of the constraint and no proof of unsatisfiability
+    Parser parser =
+        new Parser(
+            new java.io.StringReader(
+                """
+                var 0..9: x :: output_var;
+                var 0..9: y :: output_var;
+                constraint int_lin_eq([1,1],[x,y],5);
+                solve satisfy;
+                """));
+    parser.setOptions(new Options(new String[] {"-t", "3000", "model.fzn"}));
+    parser.getStore().interrupt();
+    PrintStream originalOut = System.out;
+    ByteArrayOutputStream printed = new ByteArrayOutputStream();
+    try (PrintStream capture = new PrintStream(printed, true, StandardCharsets.UTF_8)) {
+      System.setOut(capture);
+      assertThrows(ModelTimeOut.class, parser::model);
+    } finally {
+      System.setOut(originalOut);
+    }
+    assertFalse(
+        printed.toString(StandardCharsets.UTF_8).contains("problem detected"), printed::toString);
+  }
+
+  /**
+   * An element a[i] of a float parameter array, or a constant of a var float array literal, was the
+   * point of its double where the literal is widened: x - 0.00036 * x = 3.99856 for x = 4 failed
+   * with the constant written as q[1] or as v[2] (and the index check read the float of the node,
+   * so a negative index escaped it). Such an element is now the interval of the doubles next to it.
+   */
+  @Test
+  void inexactFloatArrayElementsHoldTheirDecimals() throws IOException, ParseException {
+    for (String c : new String[] {"3.99856", "q[1]", "v[2]"}) {
+      String model =
+          "array [1..1] of float: q = [3.99856];\nvar 0..5: i :: output_var;\nvar float: x;\n"
+              + "var float: y;\narray [1..2] of var float: v = [x,3.99856];\n"
+              + "constraint int2float(i,x);\nconstraint float_times(-0.00036,x,y);\n"
+              + "constraint float_plus(x,y,%s);\nsolve satisfy;\n".formatted(c);
+      assertEquals(1, allSolutions(model), model);
+    }
+  }
+
+  /**
+   * float_pow with a constant exponent that is not its decimal (0.3) took the double of the
+   * exponent, and x^c on it is off by |ln x| times its rounding error, more than the one ulp
+   * PowPeqR allows: (1e10 * i)^0.3 = y with y * y = 1e6 had no solution (develop too). The exponent
+   * is now the interval of the doubles next to the decimal.
+   */
+  @Test
+  void floatPowWithAnInexactConstantExponentHoldsThePowerOfTheDecimal()
+      throws IOException, ParseException {
+    String[][] cases = {{"0.3", "1.0e6"}, {"-0.3", "1.0e-6"}, {"p", "1.0e6"}, {"q[1]", "1.0e6"}};
+    for (String[] c : cases) {
+      String model =
+          "float: p = 0.3;\narray [1..1] of float: q = [0.3];\nvar 1..3: i :: output_var;\n"
+              + "var float: x;\nvar float: t;\nvar float: y;\nconstraint int2float(i,x);\n"
+              + "constraint float_times(x,1.0e10,t);\nconstraint float_pow(t,%s,y);\n"
+                  .formatted(c[0])
+              + "constraint float_times(y,y,%s);\nsolve satisfy;\n".formatted(c[1]);
+      assertEquals(1, allSolutions(model), model);
+    }
+  }
+
+  /**
+   * The warnings that a float domain beyond JaCoP's range is narrowed and that float_pow of a
+   * negative base and a variable exponent prunes the base went to stderr straight from each thread
+   * of a portfolio, once per thread. A comment between var and the float domain hides the float
+   * variables from the portfolio, which then runs the model.
+   */
+  @Test
+  void aPortfolioPrintsTheFloatDomainAndFloatPowWarningsOnce() throws IOException {
+    String model =
+        "var %\n -1.0e200..1.0e200: x :: output_var;\nvar %\n -2.0..2.0: b;\n"
+            + "var %\n 1.0..2.0: y;\nvar %\n 0.0..10.0: z;\nvar 1..3: i :: output_var;\n"
+            + "constraint float_pow(b,y,z);\nconstraint float_eq(b,1.0);\n"
+            + "constraint float_lin_eq([1.0],[x],1.0);\nsolve satisfy;\n";
+    for (String threads : new String[] {"1", "2", "4"}) {
+      String[] out = run(model, "-p", threads);
+      assertTrue(out[0].contains("x = 1.0;"), out[0]);
+      for (String warning :
+          new String[] {
+            "Minimal value for float variable x too low",
+            "Maximal value for float variable x too high",
+            "constraint float_pow is not defined"
+          }) {
+        assertEquals(1, out[1].split(Pattern.quote(warning), -1).length - 1, out[1]);
+      }
+    }
+  }
+
+  @Test
+  void floatVariablesWithACommentAfterVarAreSolvedInOneThread() throws IOException {
+    // the portfolio looked for float variables by "var" and a float type or range separated by
+    // white space only, so a comment between them let it run a float model in several threads
+    String model =
+        "var %% a comment\n float: x :: output_var;\n"
+            + "array [1..1] of var %% another\n -1.5..2.5: y :: output_array([1..1]);\n"
+            + "var 0..30: k :: output_var;\n"
+            + "constraint float_lin_le([1.0,1.0],[x,y[1]],2.0);\n"
+            + "constraint float_le(-2.0,x);\n"
+            + "constraint float_le(x,2.0);\n"
+            + "constraint int_le(k,3);\n"
+            + "solve maximize k;\n";
+    String out = run(model, "-p", "2", "--lcg", "off")[0];
+    assertTrue(out.contains("%% -p ignored: the model has float variables"), out);
+    assertTrue(out.contains("k = 3;"), out);
+  }
+
+  /**
+   * With -debug the search keeps the fail statistics as its consistency listener, which drops child
+   * listeners: a credit search set below it got no consistency call, so it lost its depth (an array
+   * index of -2) or, counting from no node, explored no right branch and found no solution. Here x
+   * = 1 fails at once and its credits go to x = 2.
+   */
+  @Test
+  void aCreditSearchUnderDebugSeesEveryNode() throws IOException {
+    String model =
+        """
+        var 1..3: x :: output_var;
+        var 1..2: y :: output_var;
+        constraint int_lin_ne([1,1],[x,y],2);
+        constraint int_lin_ne([1,1],[x,y],3);
+        solve :: int_search([x,y],input_order,indomain_min,credit(4,bbs(0))) satisfy;
+        """;
+    for (String debug : new String[] {"-s", "-debug"}) {
+      String[] out = run(model, "--lcg", "off", debug);
+      assertTrue(out[0].contains("x = 2;\ny = 2;\n----------"), debug + ": " + out[0] + out[1]);
+    }
+  }
+
+  /**
+   * A credit search inside a sequence labels once for every solution of the searches before it,
+   * each time with all its credits. When y is fixed at the root of its search (x = 1), no child
+   * exit closed that root, so for x = 2 the next root was taken as its child and got half the
+   * credits: x = 2, y = 2 was lost.
+   */
+  @Test
+  void aCreditSubSearchStartsEachLabelingWithAllItsCredits() throws IOException {
+    String model =
+        """
+        var 1..2: x :: output_var;
+        var 1..2: y :: output_var;
+        constraint int_lin_ne([1,1],[x,y],2);
+        solve :: seq_search([int_search([x],input_order,indomain_min,complete),\
+        int_search([y],input_order,indomain_min,credit(2,bbs(0)))]) satisfy;
+        """;
+    String[] out = run(model, "--lcg", "off", "-a");
+    assertTrue(
+        out[0].contains(
+            "x = 1;\ny = 2;\n----------\nx = 2;\ny = 1;\n----------\nx = 2;\ny = 2;\n----------"),
+        out[0] + out[1]);
+  }
+
+  @Test
+  void annotationNumbersOfTheOtherLiteralTypeKeepTheirValue() throws IOException {
+    // an int literal where the annotation takes a float (restart_geometric(2, 1)) or a float
+    // literal where it takes an int (lds(2.0)) was read as 0: every restart run was cut after one
+    // failure and the optimum was never proved, lds(2.0) searched without discrepancies
+    String model =
+        """
+        array [1..6] of var 1..6: x :: output_array([1..6]);
+        var -100..100: c :: output_var;
+        constraint int_ne(x[1], x[2]);
+        constraint int_ne(x[1], x[3]);
+        constraint int_ne(x[2], x[3]);
+        constraint int_ne(x[3], x[4]);
+        constraint int_ne(x[4], x[5]);
+        constraint int_ne(x[5], x[6]);
+        constraint int_ne(x[4], x[6]);
+        constraint int_ne(x[1], x[6]);
+        constraint int_lin_eq([-3,2,-1,4,-2,1,-1],[x[1],x[2],x[3],x[4],x[5],x[6],c],0);
+        solve :: int_search(x,input_order,indomain_min,complete) :: %s minimize c;
+        """;
+    for (String restart :
+        List.of(
+            "restart_geometric(2,1)",
+            "restart_geometric(2.0,1.0)",
+            "restart_luby(1.0)",
+            "restart_linear(2.0)")) {
+      List<String> lines = run(model.formatted(restart), "-t", "5000")[0].lines().toList();
+      assertTrue(lines.contains("c = -27;"), restart + ":\n" + lines);
+      assertTrue(lines.contains("=========="), restart + ":\n" + lines);
+    }
+
+    String lds =
+        """
+        array [1..3] of var 1..3: x :: output_array([1..3]);
+        solve :: int_search(x, input_order, indomain_min, lds(%s)) satisfy;
+        """;
+    assertEquals(run(lds.formatted("2"), "-a")[0], run(lds.formatted("2.0"), "-a")[0]);
+
+    String floats =
+        """
+        var 0.0..10.0: x :: output_var;
+        var 0.0..10.0: y :: output_var;
+        constraint float_lin_eq([1.0,1.0],[x,y],7.3);
+        solve :: float_search([x,y], %s, input_order, indomain_split, complete) satisfy;
+        """;
+    assertEquals(run(floats.formatted("1.0"))[0], run(floats.formatted("1"))[0]);
+
+    String[] rejected = run(lds.formatted("1.5"), "-a");
+    assertTrue(rejected[1].contains("an integer is expected in search annotation"), rejected[1]);
+    assertEquals(1, lastStatus);
+  }
+
+  @Test
+  void prioritySearchUnderConstantRestartsEnds() throws IOException {
+    // A priority search said that each run found a solution once one run had found one, since it
+    // counted the solutions of all its labelings, so the restart search never saw that the runs
+    // repeated the same cut and restarted forever at cost -11 (the optimum is -22).
+    String model =
+        """
+        var {0,1,2,3}: x0 :: output_var;
+        var {0,1,3}: x1 :: output_var;
+        var {1,2,3}: x2 :: output_var;
+        var {0,2,3}: x3 :: output_var;
+        var {0,1,2,3}: x4 :: output_var;
+        var {0,2}: x5 :: output_var;
+        var -23..-1: obj :: output_var;
+        constraint int_ne(x5,x0);
+        constraint int_ne(x0,x3);
+        constraint int_ne(x4,x2);
+        constraint int_le(x1,x0);
+        constraint int_le(x2,x4);
+        constraint int_lin_eq([-3,-3,-1,0,0,-1,-1],[x0,x1,x2,x3,x4,x5,obj],0);
+        solve :: priority_search([x3,x4,x0],[int_search([x5,x3],input_order,indomain_split,complete),\
+        int_search([x0,x2,x4],input_order,indomain_min,complete),\
+        int_search([x1],first_fail,indomain_reverse_split,complete)],input_order,complete)\
+         :: restart_constant(1) minimize obj;
+        """;
+    String out = run(model, "--lcg", "off", "-t", "10000")[0];
+    assertTrue(out.contains("obj = -22;"), out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void aPrioritySearchNestedInAnotherLetsTheOuterSolutionLimitStopTheSearch() throws IOException {
+    // The nested priority search caught the solution limit of the outer one, which the first
+    // solution reached in its last sub-search, and the search went on with that sub-search marked
+    // as visited: the outer search then took a node with x0 open for a solution and threw
+    // "Variable is not grounded in the solution".
+    String model =
+        """
+        var {0,1,2,3}: x0 :: output_var;
+        var {0,1,2,3}: x1 :: output_var;
+        var {0,1,2,3}: x2 :: output_var;
+        var {0,1,2,3}: x3 :: output_var;
+        var {0,1,2,3}: x4 :: output_var;
+        var -12..9: obj :: output_var;
+        constraint int_ne(x0,x1);
+        constraint int_ne(x0,x3);
+        constraint int_ne(x2,x4);
+        constraint int_ne(x3,x4);
+        constraint int_le(x3,x1);
+        constraint int_lin_eq([2,1,-3,-1,0,-1],[x0,x1,x2,x3,x4,obj],0);
+        solve :: priority_search([x0,x2,x1],[int_search([x1,x3],input_order,indomain_max,complete),\
+        priority_search([x2,x4],[int_search([x2],input_order,indomain_min,complete),\
+        int_search([x4],input_order,indomain_min,complete)],input_order,complete),\
+        int_search([x0],input_order,indomain_min,complete)],input_order,complete) satisfy;
+        """;
+    String out = run(model, "--lcg", "off")[0];
+    assertEquals("x0 = 0;\nx1 = 3;\nx2 = 0;\nx3 = 3;\nx4 = 1;\nobj = 0;\n----------\n", out);
+    String three = run(model, "--lcg", "off", "-n", "3")[0];
+    assertEquals(3, three.split("----------", -1).length - 1, three);
+    assertTrue(three.contains("x0 = 2;"), three);
+  }
+
+  @Test
+  void fixedSearchFirstUnderPrioritySearchStopsAtItsSlice() throws IOException {
+    // The slice of the annotation's search that runs before LCG (fixedSearchFirst, 25 ms at -t 5 s)
+    // set its time-out on the priority search and its child searches only, not on the searches it
+    // chooses from, so the slice ran to the time-out with a poor solution (1547) and LCG never ran;
+    // LCG proves the optimum 6930 at once.
+    StringBuilder model = new StringBuilder();
+    StringBuilder vars = new StringBuilder();
+    StringBuilder volumes = new StringBuilder();
+    StringBuilder weights = new StringBuilder();
+    int volume = 0;
+    for (int i = 0; i < 50; i++) {
+      model.append("var 0..3: c").append(i).append(";\n");
+      String sep = i == 0 ? "" : ",";
+      vars.append(sep).append('c').append(i);
+      volumes.append(sep).append(10 + i * 53 % 90);
+      weights.append(sep).append(10 + i * 37 % 90);
+      volume += 10 + i * 53 % 90;
+    }
+    String[] c = vars.toString().split(",");
+    String first = String.join(",", Arrays.copyOfRange(c, 0, 25));
+    String second = String.join(",", Arrays.copyOfRange(c, 25, 50));
+    model
+        .append("var 0..1: p1;\nvar 0..1: p2;\nvar 0..100000: obj :: output_var;\n")
+        .append("constraint int_lin_le([%s],[%s],%d);\n".formatted(volumes, vars, volume * 3 / 2))
+        .append("constraint int_lin_eq([%s,-1],[%s,obj],0);\n".formatted(weights, vars))
+        .append(
+            "solve :: priority_search([p1,p2],[int_search([p1,%s],input_order,indomain_min,complete),"
+                .formatted(first))
+        .append(
+            "int_search([p2,%s],input_order,indomain_min,complete)],input_order,complete) maximize obj;\n"
+                .formatted(second));
+    String out = run(model.toString(), "--lcg", "on", "-t", "5000")[0];
+    assertTrue(out.endsWith("obj = 6930;\n----------\n==========\n"), out);
+  }
+
+  @Test
+  void debugPrintsAPrioritySearchInInputOrder() throws IOException {
+    // -debug prints the search, and PrioritySearch.toString threw a NullPointerException for the
+    // comparator of input_order, which is null.
+    String fzn =
+        """
+        var 1..2: a:: output_var;
+        var 1..2: b:: output_var;
+        solve :: priority_search([a,b],[int_search([a],input_order,indomain_min,complete),\
+        int_search([b],input_order,indomain_max,complete)],input_order,complete) satisfy;
+        """;
+    String out = run(fzn, "--lcg", "off", "-debug")[0];
+    assertTrue(out.contains("PrioritySearch(") && out.contains("a = 1;\nb = 2;\n----------"), out);
+  }
+
+  @Test
+  void restartLimitsThatNeverGrowEnd() {
+    // only restart_constant grew its limit when a run repeated the last one: restart_geometric
+    // with a base of at most 1, restart_luby(0), restart_linear(0) and --restart-base 1 kept a
+    // limit that the same fixed search hit at the same node in every run, and restarted for ever
+    StringBuilder fzn = new StringBuilder();
+    for (int i = 0; i < 7; i++) {
+      fzn.append("var 1..6: x").append(i).append(" :: output_var;\n");
+    }
+    fzn.append("array [1..7] of var int: x = [x0,x1,x2,x3,x4,x5,x6];\n");
+    for (int i = 0; i < 7; i++) {
+      for (int j = i + 1; j < 7; j++) {
+        fzn.append("constraint int_ne(x").append(i).append(",x").append(j).append(");\n");
+      }
+    }
+    String model =
+        fzn + "solve :: int_search(x,input_order,indomain_min,complete) :: %s satisfy;\n";
+    // the disequalities would become an all-different, which proves at once that the pigeons do
+    // not fit
+    System.setProperty("org.jacop.fz.alldifferent", "false");
+    try {
+      for (String restart :
+          List.of(
+              "restart_geometric(1.0,2)",
+              "restart_geometric(0.5,8)",
+              "restart_luby(0)",
+              "restart_linear(0)")) {
+        String out =
+            assertTimeoutPreemptively(
+                Duration.ofSeconds(30),
+                () -> run(model.formatted(restart), "--lcg", "off", "-t", "5000"))[0];
+        assertTrue(out.contains("=====UNSATISFIABLE====="), restart + ": " + out);
+      }
+      String out =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(30),
+              () ->
+                  run(
+                      fzn + "solve :: int_search(x,input_order,indomain_min,complete) satisfy;\n",
+                      "--lcg",
+                      "off",
+                      "-t",
+                      "5000",
+                      "--restart",
+                      "geometric",
+                      "--restart-base",
+                      "1",
+                      "--restart-scale",
+                      "2"))[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+    } finally {
+      System.clearProperty("org.jacop.fz.alldifferent");
+    }
+  }
+
+  @Test
+  void prioritySearchOverFloatSearchesKeepsTheirPrecisions() throws IOException {
+    // the priority search recorded its solution at the precision of its last float search
+    // (0.000001), below which x, split by its own search only down to 0.1, was no longer
+    // singleton: "Variable is not grounded in the solution"; and a sub-search left its precision
+    // in force for the one it ran under, so x of the 0.001 search was split only down to the 0.3
+    // of y after the first solutions
+    String model =
+        """
+        var 0.0..1.0: x :: output_var;
+        var 0.0..1.0: y :: output_var;
+        var 1..2: p1;
+        var 1..2: p2;
+        var -10.0..10.0: obj :: output_var;
+        constraint float_lin_le([1.0,1.0],[x,y],1.5);
+        constraint float_lin_le([-1.0,-1.0],[x,y],-0.7);
+        constraint float_lin_eq([1.0,-3.0,-1.0],[x,y,obj],0.0);
+        solve :: %s %s;
+        """;
+    String priority =
+        "priority_search([p1,p2],[float_search([x],%s,input_order,indomain_split,complete),"
+            + "float_search([y],%s,input_order,indomain_split,complete)],input_order,complete)";
+    String seq =
+        "seq_search([float_search([x],%s,input_order,indomain_split,complete),"
+            + "float_search([y],%s,input_order,indomain_split,complete)])";
+    String out =
+        run(model.formatted(priority.formatted("0.1", "0.000001"), "minimize obj"), "--lcg", "off")[
+            0];
+    assertTrue(out.contains("----------\n=========="), out);
+    String noCost = model.replace("var -10.0..10.0: obj :: output_var;\n", "");
+    noCost = noCost.replace("constraint float_lin_eq([1.0,-3.0,-1.0],[x,y,obj],0.0);\n", "");
+    String first =
+        run(
+            noCost.formatted(priority.formatted("0.001", "0.3"), "satisfy"),
+            "--lcg",
+            "off",
+            "-n",
+            "8")[0];
+    String reference =
+        run(noCost.formatted(seq.formatted("0.001", "0.3"), "satisfy"), "--lcg", "off", "-n", "8")[
+            0];
+    assertEquals(reference, first);
+  }
+
+  @Test
+  void prioritySearchWithLdsOfItsOwnIsComplete() throws IOException {
+    // SearchItem warned that the lds or credit of a priority_search is not recognized and that
+    // complete is used, but Solve then hung an Lds on the priority search, which never calls it,
+    // and took the complete search for an incomplete one: =====UNKNOWN===== for unsatisfiable
+    // pigeons and no ========== after the optimum
+    StringBuilder fzn = new StringBuilder("var 1..2: p;\n");
+    for (int i = 0; i < 5; i++) {
+      fzn.append("var 1..4: x").append(i).append(" :: output_var;\n");
+    }
+    fzn.append("var 0..20: c :: output_var;\n");
+    fzn.append("array [1..5] of var int: x = [x0,x1,x2,x3,x4];\n");
+    String header = fzn.toString();
+    for (int i = 0; i < 5; i++) {
+      for (int j = i + 1; j < 5; j++) {
+        fzn.append("constraint int_ne(x").append(i).append(",x").append(j).append(");\n");
+      }
+    }
+    String search =
+        "priority_search([p],[int_search(x,input_order,indomain_min,complete)],input_order,%s)";
+    // the disequalities would become an all-different, which proves at once that the pigeons do
+    // not fit
+    System.setProperty("org.jacop.fz.alldifferent", "false");
+    try {
+      for (String exploration : List.of("complete", "lds(1)", "credit(3,bbs(1))")) {
+        String out =
+            run(
+                fzn + "solve :: " + search.formatted(exploration) + " satisfy;\n",
+                "--lcg",
+                "off",
+                "--presolve",
+                "off",
+                "--symmetry",
+                "off",
+                "--lp",
+                "off")[0];
+        assertTrue(out.contains("=====UNSATISFIABLE====="), exploration + ": " + out);
+      }
+    } finally {
+      System.clearProperty("org.jacop.fz.alldifferent");
+    }
+    String optimum =
+        header
+            + "constraint int_lin_eq([1,1,1,1,1,-1],[x0,x1,x2,x3,x4,c],0);\n"
+            + "solve :: "
+            + search.formatted("lds(1)")
+            + " minimize c;\n";
+    String out = run(optimum, "--lcg", "off")[0];
+    assertTrue(out.contains("c = 5;\n----------\n=========="), out);
+  }
+
+  /**
+   * restart_none, which has no arguments, is read as an identifier: it was warned about as the
+   * ignored annotation "$expr", and alone as the solve annotation a second time as not supported,
+   * though no restarts is what the search without it does.
+   */
+  @Test
+  void restartNoneIsNoIgnoredAnnotation() throws IOException {
+    String[] annotations = {
+      "restart_none",
+      "int_search([x],input_order,indomain_max,complete) :: restart_none",
+      "seq_search([restart_none, int_search([x],input_order,indomain_max,complete)])"
+    };
+    for (int i = 0; i < annotations.length; i++) {
+      String model = "var 1..3: x :: output_var;\nsolve :: " + annotations[i] + " maximize x;\n";
+      String[] outErr = run(model, "--lcg", "off");
+      assertFalse(outErr[0].contains("Warning"), annotations[i] + ": " + outErr[0]);
+      assertFalse(outErr[1].contains("Warning"), annotations[i] + ": " + outErr[1]);
+      assertTrue(outErr[0].contains("x = 3;\n----------\n=========="), outErr[0]);
+    }
+  }
+
+  /**
+   * A FlatZinc comment ends at a carriage return as well as at a line feed, but the portfolio found
+   * the end of a comment at a line feed only. In a file with carriage returns alone, a comment
+   * between var and float hid the float variables, and the threads, sharing the static float
+   * precision, printed k = 9 as optimal (k = 8 in one thread); and a comment before the solve item
+   * hid that the model is a satisfaction, of which -a printed one solution and no ==========.
+   */
+  @Test
+  void portfolioEndsACommentAtACarriageReturn() throws IOException {
+    String floats =
+        "var % c\n-10e-1..3e0: x0 :: output_var;\n"
+            + "var % c\n-10e-1..2e0: x1 :: output_var;\n"
+            + "var % c\n-10e-1..10e-1: x2 :: output_var;\n"
+            + "var % c\n-2e0..2e0: x3 :: output_var;\n"
+            + "var 0..30: k :: output_var;\n"
+            + "var % c\n0e0..300e-1: fk;\n"
+            + "var % c\nfloat: t;\n"
+            + "constraint int2float(k, fk);\n"
+            + "constraint float_lin_le([2.0,1.0],[x1,x0],2.88);\n"
+            + "constraint float_lin_le([1.0,0.5,0.5,3.0],[x1,x2,x3,x0],-0.14);\n"
+            + "constraint float_lin_le([0.5,2.0,3.0,3.0],[x2,x1,x3,x0],2.14);\n"
+            + "constraint float_lin_le([1.0,-6.0,-6.0,-6.0],[fk,x0,x3,x1],0.0);\n"
+            + "constraint float_times(x2,x0,t);\n"
+            + "constraint float_le(t,0.48);\n"
+            + "solve :: seq_search([int_search([k],input_order,indomain_max,complete),"
+            + " float_search([x2], 0.001, input_order, indomain_reverse_split, complete),"
+            + " float_search([x3], 0.1, input_order, indomain_split, complete),"
+            + " float_search([x1], 1.0e-7, input_order, indomain_split, complete),"
+            + " float_search([x0], 0.001, input_order, indomain_split, complete)]) maximize k;\n";
+    String out = run(floats.replace('\n', '\r'), "-p", "2", "--lcg", "off")[0];
+    assertTrue(out.contains("%% -p ignored: the model has float variables"), out);
+    assertTrue(out.contains("k = 8;"), out);
+    assertTrue(out.contains("=========="), out);
+
+    String satisfaction =
+        "% a comment\rvar 1..3: x :: output_var;\rvar 1..3: y :: output_var;\r"
+            + "constraint int_lt(x,y);\rsolve satisfy;\r";
+    out = run(satisfaction, "-a", "-p", "2", "--lcg", "off")[0];
+    assertEquals(3, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  // the portfolio read a % in a string literal of the solve item as the start of a comment, took
+  // the satisfaction model for an optimisation and printed its first solution only under -a
+  @Test
+  void portfolioReadsAPercentInAStringAsPartOfTheString() throws IOException {
+    String model =
+        "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\n"
+            + "constraint int_lt(x,y);\nsolve :: mzn_note(\"50%\") satisfy;\n";
+    String out = run(model, "-a", "-p", "2", "--lcg", "off")[0];
+    assertEquals(3, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+
+    String oneLine =
+        "var 1..3: x :: output_var; var 1..3: y :: output_var;"
+            + " constraint int_lt(x,y) :: mzn_note(\"%\"); solve satisfy;\n";
+    out = run(oneLine, "-a", "-p", "2", "--lcg", "off")[0];
+    assertEquals(3, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
   }
 }

@@ -110,9 +110,12 @@ final class NetworkFlowExplanation {
 
   /**
    * Returns the explanations of a network with constant arc costs, or null when the network has
-   * variable weights or structure handlers.
+   * variable weights or structure handlers. A weight counts as constant only when it is fixed in
+   * the trail's root domains: the explanations are built on first use, during search, and are kept
+   * for every later node, so a weight fixed by the search must stay a variable.
    */
   static NetworkFlowExplanation of(
+      AtomicTrail trail,
       int[] balances,
       int[][] arcs,
       IntVar[] flows,
@@ -126,8 +129,8 @@ final class NetworkFlowExplanation {
     for (int a = 0; a < arcs.length; a++) {
       if (weights[a] == null) {
         cost[a] = arcs[a][2];
-      } else if (weights[a].singleton()) {
-        cost[a] = weights[a].value();
+      } else if (trail.rootDomain(weights[a]).singleton()) {
+        cost[a] = trail.rootDomain(weights[a]).min();
       } else {
         return null;
       }

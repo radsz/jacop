@@ -142,6 +142,18 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
    */
   private boolean childSearchTimedOut;
 
+  /**
+   * The index of the child search that found the last solution of this search, or -1: of
+   * alternative child searches, the one whose solution {@link #assignSolution(int)} assigns.
+   */
+  private int lastSolutionChild = -1;
+
+  /**
+   * It specifies that the last labeling left out a right branch that an exit child listener such as
+   * {@link Lds} or {@link CreditCalculator} refused, here or in a child search.
+   */
+  boolean branchesCut;
+
   /** It specifies the id of the search. */
   public String searchId;
 
@@ -324,6 +336,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   private boolean setupLabeling(Store store, SelectChoicePoint<T> select) {
     this.store = store;
     childSearchTimedOut = false;
+    branchesCut = false;
 
     if (store.raiseLevelBeforeConsistency) {
       store.raiseLevelBeforeConsistency = false;
@@ -724,12 +737,17 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
       int currentChildSolutionNo =
           childSearches[currentChildSearch].getSolutionListener().solutionsNo();
       childResult = childSearches[currentChildSearch].labeling();
+      if (childSearches[currentChildSearch] instanceof DepthFirstSearch<?> child
+          && child.branchesCut) {
+        branchesCut = true;
+      }
       // checked before the time-out: a child cut short after finding solutions still needs this
       // search to record its own part of them, or the last solution pairs the child's part with
       // the part of an earlier node
       if (childSearches[currentChildSearch].getSolutionListener().solutionsNo()
           > currentChildSolutionNo) {
         childFoundSolution = true;
+        lastSolutionChild = currentChildSearch;
       }
       if (childSearches[currentChildSearch] instanceof DepthFirstSearch<?> child
           && child.timeOutOccured) {
@@ -753,7 +771,9 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     boolean stopMasterSearch = false;
     if (childResult || childFoundSolution) {
       stopMasterSearch = solutionListener.executeAfterSolution(this, heuristic);
-      if (!childResult) {
+      // a child that searches all its solutions returns false; this search goes on unless its
+      // own solution limit is reached
+      if (!childResult && !solutionListener.solutionLimitReached()) {
         stopMasterSearch = false;
       }
     }
@@ -996,6 +1016,8 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
 
     if (shouldExitAfterLeftChild(fdv, val, choice, consistent)) {
       store.removeLevel(depth);
+      // the right branch the listener refused is left unexplored
+      branchesCut |= !consistent && (choice != null || !fdv.dom().singleton());
       store.setLevel(--depth);
       depthExcludePaths--;
       return false;
@@ -1029,17 +1051,45 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   private boolean doRightBranch(PrimitiveConstraint choice, T fdv, int val, int firstVariable) {
     if (choice != null) {
       if (decisionListener != null && !decisionListener.rightDecision(null, choice, depth)) {
+        // the exit child listeners, which allowed the right branch, close the node as after a
+        // right branch without a solution
+        if (exitChildListener != null) {
+          exitChildListener.rightChild(choice, false);
+        }
         return false;
       }
       return doRightBranchChoice(choice, firstVariable);
     }
     if (!fdv.dom().singleton()) {
       if (decisionListener != null && !decisionListener.rightDecision(fdv, null, depth)) {
+        if (exitChildListener != null) {
+          exitChildListener.rightChild(fdv, val, false);
+        }
         return false;
       }
       return doRightBranchVariable(fdv, val, firstVariable);
     }
+    // a decision on a fixed variable has no right branch
+    if (exitChildListener != null) {
+      exitChildListener.rightChild(fdv, val, false);
+    }
     return false;
+  }
+
+  /**
+   * Returns whether the last labeling explored its whole search space, so that its answer (no
+   * solution, or the last solution optimal) holds for the model: it did not stop at a time-out or
+   * another exit limit, and no exit child listener, such as {@link Lds} or {@link
+   * CreditCalculator}, refused a right branch, here or in a child search. The nodes a consistency
+   * listener refuses, as {@link Shaving} does, are taken as pruned soundly; a restart calculator's
+   * cut is reported by {@link org.jacop.search.restart.RestartSearch#complete()}. A search stopped
+   * by its solution listener after the solutions it asked for is not complete either, but this
+   * method does not tell.
+   *
+   * @return true if no time-out and no exit child listener cut the last labeling.
+   */
+  public boolean exploredCompletely() {
+    return !timeOutOccured && !branchesCut;
   }
 
   /**
@@ -1062,6 +1112,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
 
     boolean raisedLevel = false;
     childSearchTimedOut = false;
+    branchesCut = false;
 
     if (store.raiseLevelBeforeConsistency) {
       store.raiseLevelBeforeConsistency = false;
@@ -1459,11 +1510,12 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
    */
   public boolean assignSolution() {
 
-    if (solutionListener.solutionsNo() != 0) {
-      return assignSolution(solutionListener.solutionsNo() - 1);
-    } else {
-      return assignSolution(0);
+    if (solutionListener.solutionsNo() == 0) {
+      // no solution to assign: a listener that knows its variables before the first solution
+      // holds no domains yet
+      return false;
     }
+    return assignSolution(solutionListener.solutionsNo() - 1);
   }
 
   /**
@@ -1488,11 +1540,31 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
 
     if (childSearches != null) {
       int match = -1;
+      // a child records the number of this search's solution, which a search that keeps only its
+      // last solution is given as 0
+      int parentNo =
+          solutionListener.isRecordingSolutions() ? no : solutionListener.solutionsNo() - 1;
 
       currentChildSearch = 0;
+      // the last solution comes from the child that found it, which a child that keeps only its
+      // last solution cannot tell, and of which an earlier alternative child can have a worse one
+      // under the same solution of this search
+      if (lastSolutionChild >= 0
+          && lastSolutionChild < childSearches.length
+          && parentNo == solutionListener.solutionsNo() - 1) {
+        match =
+            childSearches[lastSolutionChild]
+                .getSolutionListener()
+                .findSolutionMatchingParent(parentNo);
+        if (match != -1) {
+          currentChildSearch = lastSolutionChild + 1;
+        }
+      }
       for (; currentChildSearch < childSearches.length && match == -1; currentChildSearch++) {
         match =
-            childSearches[currentChildSearch].getSolutionListener().findSolutionMatchingParent(no);
+            childSearches[currentChildSearch]
+                .getSolutionListener()
+                .findSolutionMatchingParent(parentNo);
       }
 
       if (match == -1) {

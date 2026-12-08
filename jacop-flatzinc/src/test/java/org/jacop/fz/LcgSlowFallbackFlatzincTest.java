@@ -49,6 +49,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.jacop.jasat.lcg.LcgSolver;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -1682,5 +1684,339 @@ class LcgSlowFallbackFlatzincTest {
       System.out.flush();
       Runtime.getRuntime().halt(0);
     }
+  }
+
+  /**
+   * Under the virtual clock the sampling dives of a float cost started once the wall time left
+   * reached 90 % of the time-out, and a batch of dives stopped after the wall time of the run of
+   * branch and bound before it: ex2_1_1 made 66,937 and 66,022 dives in two runs with the same
+   * flags. Both now count the work of the search, so a run that starts 5 s later makes the same
+   * dives and the same search.
+   */
+  @Test
+  void virtualClockFloatDivesCountWork() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("ex2_1_1.fzn");
+    try (java.io.InputStream in = getClass().getResourceAsStream("floats/ex2_1_1.fzn")) {
+      Files.copy(in, fzn);
+    }
+    List<String> runs = new ArrayList<>();
+    for (String earlier : List.of("0", "5000")) {
+      String out =
+          runInJvm(
+              List.of(
+                  "-Djacop.virtualClock=true", "-Dorg.jacop.fz.floatDiveStart=0.05", "-Xss100m"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-s",
+                  "--search-statistics",
+                  "-t",
+                  "30000",
+                  fzn.toString()));
+      assertTrue(out.contains("=========="), out);
+      Matcher m = Pattern.compile("%%%mzn-stat: floatDives=[1-9]\\d*").matcher(out);
+      assertTrue(m.find(), out);
+      runs.add(m.group() + " " + searchCounts(out));
+    }
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  // the counts of the search of a model of the upTo5sec set under the virtual clock, in a JVM
+  // that compiles as usual and in one that compiles with C1 only, which runs at another speed
+  private static List<String> virtualClockRuns(String model, String... flags)
+      throws IOException, InterruptedException {
+    return virtualClockRuns(
+        Path.of("../jacop-benchmarks/src/test/fz/upTo5sec", model), List.of(), flags);
+  }
+
+  private static List<String> virtualClockRuns(Path model, List<String> properties, String... flags)
+      throws IOException, InterruptedException {
+    List<String> runs = new ArrayList<>();
+    for (String jit : List.of("-XX:TieredStopAtLevel=4", "-XX:TieredStopAtLevel=1")) {
+      List<String> command = new ArrayList<>(List.of(Fz2jacop.class.getName()));
+      command.addAll(List.of(flags));
+      command.add(model.toString());
+      List<String> jvm = new ArrayList<>(List.of("-Djacop.virtualClock=true", "-Xss100m", jit));
+      jvm.addAll(properties);
+      String out = runInJvm(jvm, command);
+      assertTrue(out.contains("----------"), out);
+      Matcher probes = Pattern.compile("%%%mzn-stat: probeProbes=\\d+").matcher(out);
+      runs.add(searchCounts(out) + (probes.find() ? " " + probes.group() : ""));
+    }
+    return runs;
+  }
+
+  /**
+   * Under the virtual clock a layered graph (regular, MDD) chose between its counters and support
+   * search on the time each took during a probe. Both prune the same, but with different calls of
+   * consistency, which the virtual clock counts: nonogram non_fast_9 made 547,155, 547,138 and
+   * 547,254 propagations in three runs. The probe now compares the edges and slots both visit.
+   */
+  @Test
+  void virtualClockLayeredGraphProbeCountsWork() throws IOException, InterruptedException {
+    List<String> runs =
+        virtualClockRuns("nonogram/non_fast_9.fzn", "-s", "--lcg", "off", "-t", "10000");
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  /**
+   * Under the virtual clock the taste of the annotation's search without learning, which LCG gives
+   * a share of its time, ran until System.currentTimeMillis() passed that share, and a time-out of
+   * 0 stopped it only once the wall clock had moved on by a millisecond: on nonogram non_fast_9 the
+   * search without learning made 7,820 and 7,912 nodes in two runs. Both now count the calls of
+   * consistency.
+   */
+  @Test
+  void virtualClockFixedTasteCountsWork() throws IOException, InterruptedException {
+    List<String> runs = virtualClockRuns("nonogram/non_fast_9.fzn", "-s", "-v", "-t", "10000");
+    assertTrue(runs.get(0).contains("propagations"), runs.get(0));
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  /**
+   * Under the virtual clock probing in presolve stopped at its budget of a second on the wall
+   * clock: rotation2 with --presolve on made 14,198 probes in a JVM that compiles as usual and
+   * 11,878 in one that compiles with C1 only. The budget now counts the calls of consistency.
+   */
+  @Test
+  void virtualClockPresolveProbingCountsWork() throws IOException, InterruptedException {
+    List<String> runs =
+        virtualClockRuns("rotation2/rotation2.fzn", "-s", "-v", "--presolve", "on", "-t", "30000");
+    assertTrue(runs.get(0).contains("probeProbes"), runs.get(0));
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  /**
+   * Under the virtual clock the rounds of presolve stopped at a twentieth of the wall time left:
+   * life with --presolve on made 5 rounds in a run alone and 4 rounds, without probing, in a slow
+   * JVM. Only the rounds end presolve now, so a run that starts 25 s later presolves as far.
+   */
+  @Test
+  void virtualClockPresolveRoundsIgnoreTheWallTimeLeft() throws IOException, InterruptedException {
+    Path fzn = Path.of("../jacop-benchmarks/src/test/fz/upTo5sec/life/life.fzn");
+    List<String> runs = new ArrayList<>();
+    for (String earlier : List.of("0", "25000")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true", "-Xss100m"),
+              List.of(
+                  LateStart.class.getName(),
+                  earlier,
+                  "-s",
+                  "-v",
+                  "--presolve",
+                  "on",
+                  "--presolve-probe-budget",
+                  "100",
+                  "-t",
+                  "30000",
+                  fzn.toString()));
+      Matcher m = Pattern.compile("%%%mzn-stat: (presolveRounds|probeProbes)=\\d+").matcher(out);
+      StringBuilder counts = new StringBuilder(searchCounts(out).toString());
+      while (m.find()) {
+        counts.append(' ').append(m.group());
+      }
+      assertTrue(counts.toString().contains("probeProbes"), out);
+      runs.add(counts.toString());
+    }
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  /**
+   * Under the virtual clock the probes of the successor forest detector stopped at its time on the
+   * wall clock: prize-collecting 15-3-5-1 with a time of 30 ms found its forest (nodes=409) in a
+   * JVM that compiles with C1 only and none (nodes=434) in one that compiles as usual. The time now
+   * counts the calls of consistency of the probes.
+   */
+  @Test
+  void virtualClockSuccessorForestCountsWork() throws IOException, InterruptedException {
+    List<String> runs =
+        virtualClockRuns(
+            Path.of("../jacop-benchmarks/src/test/fz/upTo5sec/prize-collecting/15-3-5-1.fzn"),
+            List.of("-Dorg.jacop.fz.successorForest=true", "-Dorg.jacop.fz.successorForestMs=30"),
+            "-s",
+            "-t",
+            "30000");
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  /**
+   * Under the virtual clock a cardinality network (GCC, count of values) gave the generic reason
+   * once its flow explanations had taken their share of the wall time: gcc_magic_sequence made 276
+   * and 273 nodes in a run alone and in a slow JVM. Both times are now counted in work; without the
+   * grace of half a second the share applies at once, in a JVM of either speed.
+   */
+  @Test
+  void virtualClockCardinalityExplanationsCountWork() throws IOException, InterruptedException {
+    List<String> runs =
+        virtualClockRuns(
+            Path.of(
+                "../jacop-benchmarks/src/test/fz/upTo5sec/gcc_magic_sequence/gcc_magic_sequence.fzn"),
+            List.of("-Djacop.lcg.flowGraceMs=0", "-Djacop.lcg.flowShare=0.05"),
+            "-s",
+            "-t",
+            "30000");
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  /**
+   * Under the virtual clock the flow explanations of same (and used_by, symmetric_gcc and
+   * cardinality_matrix) gave the generic reason once they had taken their share of the wall time,
+   * so a random model with same made, for example, 1,758 and 1,484 nodes in a JVM of either speed.
+   * They now count the work of their flow networks as the explanations of GCC do.
+   */
+  @Test
+  void virtualClockSameExplanationsCountWork() throws IOException, InterruptedException {
+    java.util.Random random = new java.util.Random(1);
+    int n = 14;
+    StringBuilder model = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    StringBuilder ys = new StringBuilder();
+    StringBuilder weights = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      StringBuilder values = new StringBuilder();
+      for (int v = 1; v <= n; v++) {
+        if (v == i + 1 || random.nextInt(3) > 0) {
+          values.append(values.isEmpty() ? "" : ",").append(v);
+        }
+      }
+      model.append("var {").append(values).append("}: x").append(i).append(";\n");
+      model.append("var 1..").append(n).append(": y").append(i).append(";\n");
+      xs.append(i == 0 ? "" : ",").append("x").append(i);
+      ys.append(i == 0 ? "" : ",").append("y").append(i);
+      weights.append(1 + random.nextInt(9)).append(",");
+    }
+    model.append("array [1..").append(n).append("] of var int: X = [").append(xs).append("];\n");
+    model.append("array [1..").append(n).append("] of var int: Y = [").append(ys).append("];\n");
+    model.append("var 0..100000: obj :: output_var;\n");
+    model.append("constraint jacop_same(X,Y);\n");
+    for (int i = 0; i + 1 < n; i++) {
+      String relation = random.nextInt(10) < 3 ? "int_lt" : "int_le";
+      model.append("constraint ").append(relation).append("(y").append(i).append(",y");
+      model.append(i + 1).append(");\n");
+    }
+    for (int k = 0; k < 2 * n; k++) {
+      int a = random.nextInt(n);
+      int b = (a + 1 + random.nextInt(n - 1)) % n;
+      model.append("constraint int_ne(x").append(a).append(",x").append(b).append(");\n");
+    }
+    model.append("constraint int_lin_eq([").append(weights).append("-1],[").append(xs);
+    model.append(",obj],0);\n");
+    model.append("solve :: int_search(X,first_fail,indomain_split,complete) minimize obj;\n");
+    Path fzn = tmp.resolve("same.fzn");
+    Files.writeString(fzn, model.toString(), StandardCharsets.UTF_8);
+    List<String> runs =
+        virtualClockRuns(
+            fzn,
+            List.of("-Djacop.lcg.flowGraceMs=0", "-Djacop.lcg.flowShare=0.05"),
+            "-s",
+            "-t",
+            "30000");
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  /**
+   * Under the virtual clock the first run of a fixed search without the large linear relaxation
+   * (org.jacop.fz.lpProbe, 200 ms) was cut on System.nanoTime(): a knapsack model with the probe
+   * forced on made 56,822, 14,982 and 73,612 nodes in three runs. The probe now counts the calls of
+   * consistency.
+   */
+  @Test
+  void virtualClockLpProbeCountsWork() throws IOException, InterruptedException {
+    String xs =
+        IntStream.rangeClosed(1, 18).mapToObj(i -> "x[" + i + "]").collect(Collectors.joining(","));
+    Path fzn = tmp.resolve("probe.fzn");
+    Files.writeString(
+        fzn,
+        (""
+                + "array [1..18] of var 0..9: x :: output_array([1..18]);\n"
+                + "var -100000..100000: obj :: output_var;\n"
+                + "constraint int_lin_le([8,10,4,13,16,5,3,3,1,13,18,10,2,8,17,18,12,9],[%1$s],340);\n"
+                + "constraint int_lin_le([6,4,9,7,1,9,9,7,6,10,10,12,3,20,11,13,17,8],[%1$s],324);\n"
+                + "constraint int_lin_le([6,8,16,9,3,18,10,1,10,19,10,17,7,14,14,20,10,14],[%1$s],412);\n"
+                + "constraint int_lin_le([15,6,8,10,9,2,3,2,15,9,17,18,16,11,5,7,3,14],[%1$s],340);\n"
+                + "constraint int_lin_eq([-17,-33,-22,-16,-27,-32,-25,-40,-17,-25,-11,-8,-19,-22,"
+                + "-20,-12,-26,-16,-1],[%1$s,obj],0);\n"
+                + "solve :: int_search(x, input_order, indomain_max, complete) minimize obj;\n")
+            .formatted(xs));
+    List<String> runs =
+        virtualClockRuns(
+            fzn,
+            List.of("-Dorg.jacop.fz.lpProbeSize=1"),
+            "-s",
+            "--lcg",
+            "off",
+            "--lp",
+            "on",
+            "-t",
+            "60000");
+    assertTrue(runs.get(0).contains("propagations"), runs.get(0));
+    assertEquals(runs.get(0), runs.get(1));
+  }
+
+  /**
+   * Under the virtual clock the TSP edge elimination of the giant tour detector stopped at its
+   * budget (org.jacop.fz.tspEliminationMs, 2 s) on System.nanoTime(): a random Euclidean TSP of 450
+   * cities lost 27,735 edges in a JVM that compiles as usual and 15,286 in one that compiles with
+   * C1 only, so the posted model depended on the load. The budget now counts work.
+   */
+  @Test
+  void virtualClockTspEdgeEliminationCountsWork() throws IOException, InterruptedException {
+    int n = 200;
+    java.util.Random random = new java.util.Random(1);
+    int[][] p = new int[n][2];
+    for (int[] point : p) {
+      point[0] = random.nextInt(1001);
+      point[1] = random.nextInt(1001);
+    }
+    StringBuilder f = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      final int from = i;
+      f.append("var {")
+          .append(
+              IntStream.rangeClosed(1, n)
+                  .filter(j -> j != from + 1)
+                  .mapToObj(Integer::toString)
+                  .collect(Collectors.joining(",")))
+          .append("}: s")
+          .append(i + 1)
+          .append(";\n");
+      f.append("array [1..").append(n).append("] of int: c").append(i + 1).append(" = [");
+      f.append(
+          IntStream.range(0, n)
+              .mapToObj(
+                  j ->
+                      Long.toString(
+                          Math.round(Math.hypot(p[from][0] - p[j][0], p[from][1] - p[j][1]))))
+              .collect(Collectors.joining(",")));
+      f.append("];\nvar 0..2000: d").append(i + 1).append(";\n");
+    }
+    String succ =
+        IntStream.rangeClosed(1, n).mapToObj(i -> "s" + i).collect(Collectors.joining(","));
+    String ds = IntStream.rangeClosed(1, n).mapToObj(i -> "d" + i).collect(Collectors.joining(","));
+    f.append(
+        "array [1..%d] of var int: succ :: output_array([1..%d]) = [%s];\n".formatted(n, n, succ));
+    f.append("var 0..%d: len :: output_var;\n".formatted(2000 * n));
+    f.append("constraint jacop_circuit(succ);\n");
+    for (int i = 1; i <= n; i++) {
+      f.append(
+          "constraint jacop_array_var_int_element_nonshifted(s%d,c%d,d%d,1);\n".formatted(i, i, i));
+    }
+    f.append("constraint int_lin_eq([").append("1,".repeat(n)).append("-1],[").append(ds);
+    f.append(
+        ",len],0);\nsolve :: int_search(succ,first_fail,indomain_min,complete) minimize len;\n");
+    Path fzn = tmp.resolve("tsp.fzn");
+    Files.writeString(fzn, f.toString());
+    List<String> removed = new ArrayList<>();
+    for (String jit : List.of("-XX:TieredStopAtLevel=4", "-XX:TieredStopAtLevel=1")) {
+      String out =
+          runInJvm(
+              List.of("-Djacop.virtualClock=true", "-Dorg.jacop.fz.tspEliminationMs=50", jit),
+              List.of(Fz2jacop.class.getName(), "-debug", "-t", "300", fzn.toString()));
+      Matcher m = Pattern.compile("% TSP edge elimination: \\d+ of \\d+").matcher(out);
+      assertTrue(m.find(), out);
+      removed.add(m.group());
+    }
+    assertEquals(removed.get(0), removed.get(1));
   }
 }

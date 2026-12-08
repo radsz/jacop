@@ -40,6 +40,14 @@ public class VarWeightNode extends VariableNode {
 
   final double weight;
 
+  // the bounds of the weight: the weight itself, or for a row of decimal constants the doubles
+  // around the decimal the weight stands for
+  final double weightMin;
+  final double weightMax;
+
+  // a decimal weight around zero bounds nothing by division
+  final boolean prunes;
+
   // bounds for this node
   final BoundsVar bound;
 
@@ -51,6 +59,19 @@ public class VarWeightNode extends VariableNode {
    * @param w the weight coefficient for this variable
    */
   public VarWeightNode(Store store, FloatVar v, double w) {
+    this(store, v, w, w, w);
+  }
+
+  /**
+   * Constructs a weighted variable node whose weight is known to lie between two bounds.
+   *
+   * @param store the constraint store
+   * @param v the FloatVar associated with this node
+   * @param w the weight coefficient for this variable
+   * @param wMin the lower bound of the weight
+   * @param wMax the upper bound of the weight
+   */
+  public VarWeightNode(Store store, FloatVar v, double w, double wMin, double wMax) {
 
     id = n.incrementAndGet();
     this.store = store;
@@ -58,6 +79,9 @@ public class VarWeightNode extends VariableNode {
 
     this.v = v;
     weight = w;
+    weightMin = wMin;
+    weightMax = wMax;
+    prunes = !(wMin <= 0 && wMax >= 0 && (wMin != wMax || w != 0));
 
     // unbounded at first, like the inner nodes: a product may exceed the largest double
     bound.value.setValue(
@@ -78,7 +102,7 @@ public class VarWeightNode extends VariableNode {
   }
 
   private void propagateInternal(boolean andPrune) {
-    FloatIntervalDomain mul = FloatDomain.mulBounds(v.min(), v.max(), weight, weight);
+    FloatIntervalDomain mul = FloatDomain.mulBounds(v.min(), v.max(), weightMin, weightMax);
     double min = mul.min();
     double max = mul.max();
 
@@ -88,10 +112,14 @@ public class VarWeightNode extends VariableNode {
   @Override
   void prune() {
 
+    if (!prunes) {
+      return;
+    }
+
     double lMin = min();
     double lMax = max();
 
-    FloatIntervalDomain d = FloatDomain.divBounds(lMin, lMax, weight, weight);
+    FloatIntervalDomain d = FloatDomain.divBounds(lMin, lMax, weightMin, weightMax);
     double divMin = d.min();
     double divMax = d.max();
 

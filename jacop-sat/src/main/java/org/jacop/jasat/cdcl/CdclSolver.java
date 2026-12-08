@@ -4738,7 +4738,9 @@ public final class CdclSolver {
       factored = true;
       long begin = System.nanoTime();
       Factorizer f = new Factorizer(numVars, input, n, proof, factorEffort);
-      f.setDeadline(deadline);
+      // the factoring reads System.nanoTime(): under the virtual clock, whose deadline is a time of
+      // the solver's work, its effort limit alone stops it, as for the elimination below
+      f.setDeadline(virtualClock ? Long.MAX_VALUE : deadline);
       if (f.run() > 0) {
         input = f.clauses();
         factoredClauses = n - (long) input.length;

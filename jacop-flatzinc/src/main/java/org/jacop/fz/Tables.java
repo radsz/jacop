@@ -908,7 +908,7 @@ public class Tables {
         && generatingConstraint > 0
         && !constantBeyondRange) {
       constantBeyondRange = true;
-      System.err.println(
+      FzConsole.printlnWarningErr(
           "%% Warning: the constant "
               + c
               + " lies beyond JaCoP's integer range "
@@ -966,7 +966,7 @@ public class Tables {
       putAlias(v, b);
       aliasTargets.add(b);
     } else {
-      System.err.println("%% Double int var alias for bool var");
+      FzConsole.printlnWarningErr("%% Double int var alias for bool var");
     }
   }
 

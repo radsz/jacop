@@ -672,6 +672,10 @@ public class LinearRelaxation extends Constraint
 
   // made by refutation(): solved once at the root, then removed
   private boolean refutation;
+  // a copy made by copyWithCuts for a checker: checkGround also checks the rows over auxiliary
+  // columns that its variables fix, which the relaxation leaves to its solves (they back off, and
+  // an infeasible solve fails only with an integer certificate)
+  private boolean checkingCopy;
   // a refutation whose objective is a free column of the longest inequality of the model
   private boolean pseudoObjective;
   private int refutationStatus = -1;
@@ -1077,6 +1081,8 @@ public class LinearRelaxation extends Constraint
   private static final boolean RESTART_CUTS =
       !FALSE.equals(System.getProperty("org.jacop.lp.restartCuts"));
   private int rootLevel = -1;
+  // the root level before searchRoot raised it, or -1 while it is not raised
+  private int rootBeforeSearch = -1;
   private long rootObjective;
   private boolean restarting;
   private long[] rootLo;
@@ -3740,12 +3746,17 @@ public class LinearRelaxation extends Constraint
    * stays there until it ends, such as free search without learning after LCG gave way: that search
    * restarts to its own root, never to the level of the first solve, so with org.jacop.lp.rootRecut
    * the restart solves and their cuts over the root bounds go on at its root (unit-commitment L10
-   * of the MiniZinc Challenge 2023, -f 240 s: bound 1.621M to 1.662M, optimum 1,703,450).
+   * of the MiniZinc Challenge 2023, -f 240 s: bound 1.621M to 1.662M, optimum 1,703,450). When that
+   * level is removed the root level goes back to where it was: the levels above it are then
+   * decisions of the next search (lazy clause generation after a slice of free search).
    *
    * @param level the root level of the search, above the current root level
    */
   public void searchRoot(int level) {
     if (rootRecutOn && rootLevel >= 0 && level > rootLevel) {
+      if (rootBeforeSearch < 0) {
+        rootBeforeSearch = rootLevel;
+      }
       rootLevel = level;
       rootObjective = objectiveBound();
       restartPeriod = 1;
@@ -3949,13 +3960,15 @@ public class LinearRelaxation extends Constraint
     for (int i = 0; i < checked; i++) {
       int[] cs = rowColumns[i];
       long[] ws = rowWeights[i];
-      if (anyLpOnly && overLpOnly(cs)) {
+      if (anyLpOnly && overLpOnly(cs) && !(checkingCopy && lpOnlyFixed(cs))) {
         continue; // the auxiliary columns have no value; the certificates check such rows
       }
       long sum = 0;
       try {
         for (int k = 0; k < cs.length; k++) {
-          sum = Math.addExact(sum, Math.multiplyExact(ws[k], x[cs[k]].value()));
+          int j = cs[k];
+          int value = lpOnly[j] ? ((LpColumn) x[j]).lower() : x[j].value();
+          sum = Math.addExact(sum, Math.multiplyExact(ws[k], value));
         }
       } catch (ArithmeticException _) {
         continue;
@@ -3992,6 +4005,17 @@ public class LinearRelaxation extends Constraint
     } else {
       solver.setBounds(j, x[j].min(), x[j].max());
     }
+  }
+
+  // whether the auxiliary columns of a row are fixed by their variables: a value column [x = v]
+  // once x is fixed, an arc column whose value left the domain
+  private boolean lpOnlyFixed(int[] cs) {
+    for (int j : cs) {
+      if (lpOnly[j] && ((LpColumn) x[j]).lower() != ((LpColumn) x[j]).upper()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private boolean overLpOnly(int[] cs) {
@@ -7849,8 +7873,10 @@ public class LinearRelaxation extends Constraint
       same = !used[j] || lpOnly[j] || x[j].min() >= firstLo[j] && x[j].max() <= firstHi[j];
     }
     if (same) {
-      // the first solve holds at the level below as well
+      // the first solve holds at the level below as well, which is the root's now: a restart
+      // solve at the removed level would take the decisions of a later search as root bounds
       firstBoundsLevel = level - 1;
+      rootLevel = Math.min(rootLevel, level - 1);
     } else {
       firstSolveLost = true;
     }
@@ -7865,6 +7891,13 @@ public class LinearRelaxation extends Constraint
   public void removeLevel(int level) {
     if (tightFrom >= 0 && level <= rootLevel) {
       tightLost = true;
+    }
+    if (rootBeforeSearch >= 0 && level <= rootLevel) {
+      // the search that raised the root level ended: the levels above the root below it are
+      // decisions of another search (lazy clause generation after a slice of free search), whose
+      // bounds a restart solve and its cuts must not take as the root's
+      rootLevel = rootBeforeSearch;
+      rootBeforeSearch = -1;
     }
     while (rootBoundsSize > 0 && rootBoundsLevel[rootBoundsSize - 1] >= level) {
       rootBoundsSize--;
@@ -7968,7 +8001,10 @@ public class LinearRelaxation extends Constraint
    * the bounds of the first solve and the integrality of the auxiliary columns, so they hold over
    * the whole search; an explanation that cites a cut is implied by the constraint, but the rows of
    * {@link #copy(VarMap)} alone, whose auxiliary columns are free to take fractional values in its
-   * relaxation, need not imply it. A checker of explanations copies the constraint with this.
+   * relaxation, need not imply it. The rows of the other constraints that the relaxation kept are
+   * rows of the copy too, which its search never drops. An assignment of the copy's variables also
+   * fails on a row over the value columns that it breaks, which the relaxation leaves to its
+   * solves. A checker of explanations copies the constraint with this.
    *
    * @param map the copies of the variables
    * @return the copy, with the cuts as rows
@@ -8007,10 +8043,13 @@ public class LinearRelaxation extends Constraint
     for (LinearForm f : firstSolveLost ? List.<LinearForm>of() : capacityForms) {
       copies.add(new LinearForm(copied(f.vars(), map, columns), f.weights(), f.c(), f.relation()));
     }
+    // the copy of a checker holds the kept rows of the other constraints as its own rows: its
+    // search must not judge and drop them, as the explanations it checks may cite them
+    boolean keptAsRows = withCuts && !keptExtraForms.isEmpty();
     List<LinearForm> extraCopies = new ArrayList<>();
     for (LinearForm f : keptExtraForms.isEmpty() ? extraForms : keptExtraForms) {
-      extraCopies.add(
-          new LinearForm(copied(f.vars(), map, columns), f.weights(), f.c(), f.relation()));
+      (keptAsRows ? copies : extraCopies)
+          .add(new LinearForm(copied(f.vars(), map, columns), f.weights(), f.c(), f.relation()));
     }
     LinearRelaxation c =
         new LinearRelaxation(
@@ -8026,6 +8065,7 @@ public class LinearRelaxation extends Constraint
     c.extraBinds = extraBinds;
     c.searchProbation = searchProbation;
     c.refutation = refutation;
+    c.checkingCopy = withCuts;
     for (CapacityCuts cc : capacity) {
       c.capacity.add(cc.copy(map));
     }

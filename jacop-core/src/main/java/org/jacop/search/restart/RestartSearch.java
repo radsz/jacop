@@ -30,7 +30,15 @@
 
 package org.jacop.search.restart;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.XltC;
@@ -100,7 +108,6 @@ public class RestartSearch<T extends Var> {
    * @param calculator the calculator for computing restart limits.
    * @param cost the cost variable for optimization, or null for satisfaction search.
    */
-  @SuppressWarnings("unchecked")
   public RestartSearch(
       Store store, DepthFirstSearch<T> s, SelectChoicePoint<T> sel, Calculator calculator, T cost) {
     this.search = s;
@@ -109,10 +116,7 @@ public class RestartSearch<T extends Var> {
     this.select = sel;
     this.store = store;
 
-    DepthFirstSearch<T> ns = search;
-    lastNotNullSearch = ns;
-
-    do {
+    for (DepthFirstSearch<T> ns : searches()) {
       if (ns instanceof PrioritySearch<T> prioritySearch) {
         prioritySearch.addRestartCalculator(prioritySearch, calculator);
       }
@@ -121,20 +125,86 @@ public class RestartSearch<T extends Var> {
       ns.setConsistencyListener(calculator.on(ns.getConsistencyListener()));
       ns.setAssignSolution(false);
       ns.setPrintInfo(false);
-      lastNotNullSearch = ns;
+    }
 
-      // find next search
-      if (ns.childSearches == null) {
-        ns = null;
-      } else {
-        ns = (DepthFirstSearch<T>) ns.childSearches[0];
-      }
-    } while (ns != null);
+    // the last search of the chain of first child searches
+    DepthFirstSearch<T> ns = search;
+    lastNotNullSearch = ns;
+    while (ns != null) {
+      lastNotNullSearch = ns;
+      ns = firstChild(ns);
+    }
 
     if (cost != null) {
       lastSolutionListener = lastNotNullSearch.getSolutionListener();
-      lastSolutionListener.setChildrenListeners(new CostListener<>());
+      // a solution is found by a search without child searches, which can be an alternative child
+      // search of a search (setChildSearch with several searches) and not only the last search of
+      // the chain of first children
+      for (DepthFirstSearch<T> s1 : searches()) {
+        if (s1.childSearches == null) {
+          addCostListener(s1.getSolutionListener());
+        }
+      }
     }
+  }
+
+  /**
+   * Adds a cost listener to the child listeners of a solution listener. The child listeners a
+   * caller set are kept; a cost listener of an earlier restart search over the same search is
+   * replaced.
+   *
+   * @param listener the solution listener of a search that finds solutions.
+   */
+  @SuppressWarnings("unchecked")
+  private void addCostListener(SolutionListener<T> listener) {
+    if (!(listener instanceof SimpleSolutionListener<T> simple)
+        || simple.childrenSolutionListeners == null) {
+      listener.setChildrenListeners(new CostListener<>());
+      return;
+    }
+    List<SolutionListener<T>> children = new ArrayList<>();
+    for (SolutionListener<T> child : simple.childrenSolutionListeners) {
+      if (!(child instanceof RestartSearch<?>.CostListener<?>)) {
+        children.add(child);
+      }
+    }
+    children.add(new CostListener<>());
+    listener.setChildrenListeners(children.toArray(new SolutionListener[0]));
+  }
+
+  /**
+   * The searches of the tree of child searches below the master search, each once, in preorder.
+   *
+   * @return the searches.
+   */
+  @SuppressWarnings("unchecked")
+  private List<DepthFirstSearch<T>> searches() {
+    List<DepthFirstSearch<T>> result = new ArrayList<>();
+    Set<DepthFirstSearch<T>> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    Deque<DepthFirstSearch<T>> stack = new ArrayDeque<>();
+    stack.push(search);
+    while (!stack.isEmpty()) {
+      DepthFirstSearch<T> ns = stack.pop();
+      if (!seen.add(ns)) {
+        continue;
+      }
+      result.add(ns);
+      if (ns.childSearches != null) {
+        for (int i = ns.childSearches.length - 1; i >= 0; i--) {
+          if (ns.childSearches[i] instanceof DepthFirstSearch<?> child) {
+            stack.push((DepthFirstSearch<T>) child);
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  @SuppressWarnings("unchecked")
+  private DepthFirstSearch<T> firstChild(DepthFirstSearch<T> ns) {
+    return ns.childSearches != null && ns.childSearches[0] instanceof DepthFirstSearch<?> child
+        ? (DepthFirstSearch<T>) child
+        : null;
   }
 
   /**
@@ -154,7 +224,9 @@ public class RestartSearch<T extends Var> {
    * Performs the restart search, iteratively restarting until a solution is found or limits are
    * reached.
    *
-   * @return true if a solution was found, false otherwise.
+   * @return true if the search ended without being stopped and found a solution; false if it found
+   *     none, and also when its solution limit or its time-out stopped it, whether or not it found
+   *     solutions before: {@link #atLeastOneSolution()} tells whether it found one.
    */
   public boolean labeling() {
 
@@ -181,7 +253,7 @@ public class RestartSearch<T extends Var> {
       }
 
       restart = computeNextResult(result);
-      complete = !restart;
+      complete = !restart && !stoppedIncomplete;
       if (restart && restartsLimit > 0 && numberRestarts >= restartsLimit) {
         // the search is incomplete only when it would restart once more
         restartsLimitReached = true;
@@ -213,9 +285,14 @@ public class RestartSearch<T extends Var> {
   }
 
   /**
-   * Whether the run that just ended repeated the one before: a constant limit cut both without a
-   * solution after as many nodes and wrong decisions. A search that takes the same decisions in
-   * each run, as one without weights or random values does, then never gets past the cut.
+   * Whether the run that just ended repeated an earlier one: a limit that does not grow (see {@link
+   * Calculator#grows()}) cut both without a solution after as many nodes and wrong decisions, with
+   * no solution and no growth of the limit between them. A search that takes the same decisions in
+   * each run, as one without weights or random values does, then never gets past the cut. A search
+   * with a state of its own that carries over from run to run, such as shaving, may take a few runs
+   * in turn and repeat them in a cycle, so every cut since the last solution or growth counts, not
+   * only the last one. A constant limit allows only finitely many such cuts, so the limit grows in
+   * the end also when the runs differ by random values or weights.
    *
    * @param solution whether the run found a solution.
    * @return true if the limit of the next run must grow.
@@ -227,32 +304,30 @@ public class RestartSearch<T extends Var> {
     if (solution
         || hook != null
         || rarVars != null
-        || !(calculator instanceof ConstantCalculator)
+        || calculator.grows()
         || !calculator.pointsExhausted()) {
-      lastCutNodes = -1;
+      cuts.clear();
       return false;
     }
-    boolean same = nodes == lastCutNodes && wrong == lastCutWrong;
-    lastCutNodes = nodes;
-    lastCutWrong = wrong;
+    boolean same = !cuts.add(List.of(nodes, wrong));
+    if (same) {
+      cuts.clear();
+    }
     return same;
   }
 
-  // the nodes and wrong decisions of the last run that a constant limit cut, or -1
-  private long lastCutNodes = -1;
-  private long lastCutWrong = -1;
+  // the nodes and wrong decisions of the runs that a constant limit cut since the last solution or
+  // growth of the limit
+  private final Set<List<Long>> cuts = new HashSet<>();
   // the nodes and wrong decisions of the searches before the current run
   private long[] workBefore = new long[2];
 
-  @SuppressWarnings("unchecked")
   private long[] work() {
     long nodes = 0;
     long wrong = 0;
-    DepthFirstSearch<T> ns = search;
-    while (ns != null) {
+    for (DepthFirstSearch<T> ns : searches()) {
       nodes += ns.getNodes();
       wrong += ns.getWrongDecisions();
-      ns = ns.childSearches == null ? null : (DepthFirstSearch<T>) ns.childSearches[0];
     }
     return new long[] {nodes, wrong};
   }
@@ -352,11 +427,27 @@ public class RestartSearch<T extends Var> {
     return Optional.empty();
   }
 
+  // whether the restarts end after a run that was cut by something else than the calculator
+  private boolean stoppedIncomplete;
+
+  /** Whether no search of the chain stopped at a time-out or skipped a branch in the last run. */
+  private boolean runExploredCompletely() {
+    for (DepthFirstSearch<T> ns : searches()) {
+      if (!ns.exploredCompletely()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private boolean computeNextResult(boolean result) {
     // the run explored the whole search space: it was not cut by its fail limit and relax and
     // reconstruct fixed no variable
     // the hook fixes variables in every run, so only the hook can end the search
     boolean exhausted = !calculator.pointsExhausted() && fixedInRun == 0 && hook == null;
+    // a run that LDS, credit search or a time-out of a search cut ends the restarts as one that
+    // explored everything, but the search is not complete
+    stoppedIncomplete = exhausted && (cost != null || !result) && !runExploredCompletely();
     if (result) {
       if (cost == null || exhausted) {
         return false;

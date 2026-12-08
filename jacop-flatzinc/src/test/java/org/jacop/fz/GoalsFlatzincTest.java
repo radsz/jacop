@@ -31,6 +31,7 @@
 package org.jacop.fz;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -41,10 +42,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -360,5 +364,213 @@ class GoalsFlatzincTest {
         solve :: goal_hierarchy([max_goal(a)]) satisfy;
         """;
     assertEquals("a = 1;\nX_JACOP_GOAL_0_ = 3;\n----------\n==========\n", run(model));
+  }
+
+  // a space between pareto and its parenthesis, which the parser takes, hid the annotation from
+  // the look at the end of the model: it was solved as a plain satisfaction, one solution
+  @Test
+  void aSpaceBeforeTheParenthesisOfParetoKeepsTheFront() throws IOException {
+    String model =
+        """
+        var 1..3: x :: output_var;
+        var 1..3: y :: output_var;
+        constraint int_ne(x,y);
+        solve :: pareto ([min_goal(x), min_goal(y)]) satisfy;
+        """;
+    String front = "x = 1;\ny = 2;\n----------\nx = 2;\ny = 1;\n----------\n==========\n";
+    assertEquals(front, run(model.replace("pareto (", "pareto(")));
+    assertEquals(front, run(model));
+  }
+
+  // the solve item was read from the text: it had to start a line, and a comment after it with a
+  // semicolon, or one inside the goal list, made the annotation look unsupported, so the model was
+  // solved as a plain satisfaction; a comment before satisfy ended up in the solve item of every
+  // subproblem, where it hid the objective
+  @Test
+  void theSolveItemIsReadAsTheParserReadsIt() throws IOException {
+    String front = "x = 1;\ny = 2;\n----------\nx = 2;\ny = 1;\n----------\n==========\n";
+    String declarations = "var 1..3: x :: output_var; var 1..3: y :: output_var;";
+    String[] models = {
+      declarations
+          + " constraint int_ne(x,y); solve :: pareto([min_goal(x), min_goal(y)]) satisfy;\n",
+      declarations
+          + "\nconstraint int_ne(x,y);\nsolve :: pareto([min_goal(x), min_goal(y)]) satisfy; % a;\n",
+      declarations
+          + "\nconstraint int_ne(x,y);\nsolve :: pareto([min_goal(x), % a\nmin_goal(y)]) satisfy;\n",
+      declarations
+          + "\nconstraint int_ne(x,y);\nsolve :: pareto([min_goal(x), min_goal(y)]) % a\rsatisfy;\n",
+      declarations
+          + "\nconstraint int_ne(x,y) :: mzn_note(\"a;b\");\n"
+          + "solve :: pareto([min_goal(x), min_goal(y)]) satisfy;\n"
+    };
+    for (String model : models) {
+      assertEquals(front, run(model), model);
+    }
+  }
+
+  // option -n was dropped for the subproblems and never applied to the goals: all improving
+  // solutions and every point of the front were printed, with ==========, as without -n
+  @Test
+  void optionNPrintsAtMostThatManySolutions() throws IOException {
+    String model =
+        """
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        constraint int_lin_le([1,1],[x,y],6);
+        solve :: int_search([x,y],input_order,indomain_min,complete) \
+        :: goal_hierarchy([max_goal(x), max_goal(y)]) satisfy;
+        """;
+    assertEquals("x = 0;\ny = 0;\n----------\nx = 1;\ny = 0;\n----------\n", run(model, "-n", "2"));
+    assertEquals("x = 5;\ny = 1;\n----------\n==========\n", run(model, "-n", "1"));
+    String pareto = model.replace("goal_hierarchy", "pareto");
+    assertEquals(2, run(pareto, "-n", "2").split("----------\n", -1).length - 1);
+    assertTrue(run(pareto, "-n", "2").endsWith("----------\n"));
+    assertTrue(run(pareto, "-n", "6").endsWith("x = 1;\ny = 5;\n----------\n==========\n"));
+  }
+
+  // the subproblems were given the options as typed, so --num-solutions=5 went to each of them as
+  // its own -n 5 and stopped it after five solutions: a dominated point came out with a time-out
+  @Test
+  void optionsWithAnEqualsSignAreReadForTheSubproblems() throws IOException {
+    String model =
+        """
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        constraint int_lin_le([1,1],[x,y],6);
+        solve :: int_search([x,y],input_order,indomain_min,complete) \
+        :: pareto([max_goal(x), max_goal(y)]) satisfy;
+        """;
+    String front = run(model);
+    assertTrue(front.endsWith("x = 1;\ny = 5;\n----------\n==========\n"), front);
+    // the five points of the front, the most the option allows, so without ==========
+    String five = front.substring(0, front.length() - "==========\n".length());
+    assertEquals(five, run(model, "-n", "5"));
+    assertEquals(five, run(model, "--num-solutions=5"));
+  }
+
+  // the goals were looked for in the last 1 MB of the model only: a search annotation of more
+  // than 1 MB after goal_hierarchy hid it, and the model was solved as a plain satisfaction
+  @Test
+  void aGoalAnnotationBeforeALongSearchAnnotationIsRead() throws IOException {
+    String v = "v".repeat(600);
+    String vars = String.join(",", Collections.nCopies(2000, v));
+    String model =
+        "var 0..1: "
+            + v
+            + ";\nvar 1..3: x :: output_var;\nvar 1..3: y :: output_var;\n"
+            + "constraint int_ne(x,y);\n"
+            + "solve :: goal_hierarchy([max_goal(x), max_goal(y)]) :: int_search(["
+            + vars
+            + "], input_order, indomain_min, complete) satisfy;\n";
+    assertTrue(model.length() > 1 << 20);
+    assertEquals("x = 3;\ny = 2;\n----------\n==========\n", run(model, "--lcg", "off"));
+  }
+
+  // option -o was dropped for the subproblems and not applied to the goals: no file was written
+  @Test
+  void optionOWritesTheSolutionsToTheFile() throws IOException {
+    String model =
+        """
+        var 1..3: x :: output_var;
+        var 1..3: y :: output_var;
+        constraint int_ne(x,y);
+        solve :: int_search([x,y],input_order,indomain_min,complete) \
+        :: goal_hierarchy([max_goal(x), max_goal(y)]) satisfy;
+        """;
+    Path file = tmp.resolve("out.txt");
+    String best = "x = 3;\ny = 2;\n----------\n";
+    run(model, "-o", file.toString());
+    assertEquals(best, Files.readString(file));
+    // with -a every solution printed, as for one objective
+    String all = run(model, "-a", "-o", file.toString());
+    assertEquals(all.replace("==========\n", ""), Files.readString(file));
+    assertTrue(all.endsWith(best + "==========\n"), all);
+    String front = run(model.replace("goal_hierarchy", "pareto"), "-o", file.toString());
+    assertEquals(front.replace("==========\n", ""), Files.readString(file));
+    assertEquals(
+        "=====UNSATISFIABLE=====\n",
+        run(model.replace("int_ne(x,y)", "int_lt(x,1)"), "-o", file.toString()));
+    assertEquals("=====UNSATISFIABLE=====", Files.readString(file));
+  }
+
+  // a run with goals returned before the command line set up its shutdown hook and watchdog: killed
+  // by SIGTERM it printed nothing, though the best solution so far is kept back to be printed at
+  // its end, and a run past its time-out went on until its search stopped
+  @Test
+  void aRunOfGoalsKilledOrPastItsTimeOutPrintsItsKeptSolution() throws Exception {
+    // a dense knapsack: a first solution at once, no proof of the optimum for minutes
+    StringBuilder model = new StringBuilder();
+    int n = 80;
+    StringJoiner xs = new StringJoiner(",");
+    for (int i = 0; i < n; i++) {
+      model.append("var 0..20: x").append(i).append(" :: output_var;\n");
+      xs.add("x" + i);
+    }
+    model.append("var 0..100000: obj :: output_var;\n");
+    for (int r = 0; r < n; r++) {
+      StringJoiner c = new StringJoiner(",");
+      long sum = 0;
+      for (int i = 0; i < n; i++) {
+        int w = 1 + (i * 37 + r * 11 + i * r) % 49;
+        c.add(Integer.toString(w));
+        sum += w;
+      }
+      model.append("constraint int_lin_le([" + c + "],[" + xs + "]," + sum * 5 + ");\n");
+    }
+    StringJoiner w = new StringJoiner(",");
+    for (int i = 0; i < n; i++) {
+      w.add(Integer.toString(1 + (i * 23) % 49));
+    }
+    model.append("constraint int_lin_eq([" + w + ",-1],[" + xs + ",obj],0);\n");
+    model.append("solve :: goal_hierarchy([max_goal(obj), min_goal(x0)]) satisfy;\n");
+    Path fzn = tmp.resolve("killed.fzn");
+    Files.writeString(fzn, model, StandardCharsets.UTF_8);
+    Path javaBin = Path.of(System.getProperty("java.home"), "bin", "java");
+    String out = "";
+    // killed: later kills only when the run had no solution yet (a slow machine)
+    for (long delay : new long[] {2500, 6000}) {
+      Process p = start(javaBin, "-Dx=x", "-1", fzn);
+      assertFalse(p.waitFor(delay, TimeUnit.MILLISECONDS), "the run ended before it was killed");
+      p.destroy(); // SIGTERM
+      assertTrue(p.waitFor(30, TimeUnit.SECONDS));
+      out = Files.readString(tmp.resolve("killed.out")).replace("\r\n", "\n");
+      if (!out.isEmpty() && !out.startsWith("=====UNKNOWN=====")) {
+        break;
+      }
+    }
+    assertTrue(out.endsWith("----------\n%% =====TIME-OUT=====\n"), out);
+    assertEquals(1, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("\nobj = "), out);
+    // past its time-out: the watchdog fires 2 s after the start (a grace of -28 s), the search
+    // stops at 30 s
+    Process p = start(javaBin, "-Djacop.fz.timeOutGrace=-28000", "30000", fzn);
+    assertTrue(p.waitFor(20, TimeUnit.SECONDS), "the watchdog did not end the run");
+    out = Files.readString(tmp.resolve("killed.out")).replace("\r\n", "\n");
+    assertTrue(out.endsWith("%% =====TIME-OUT=====\n"), out);
+    assertTrue(out.split("----------", -1).length - 1 <= 1, out);
+  }
+
+  // a run of the model from the command line, with a JVM property and the time-out (-1 for none)
+  private Process start(Path javaBin, String property, String timeOut, Path fzn)
+      throws IOException {
+    List<String> command =
+        new ArrayList<>(
+            List.of(
+                javaBin.toString(),
+                property,
+                "-cp",
+                System.getProperty("java.class.path"),
+                "org.jacop.fz.Fz2jacop",
+                "--lcg",
+                "off"));
+    if (!timeOut.startsWith("-")) {
+      command.addAll(List.of("-t", timeOut));
+    }
+    command.add(fzn.toString());
+    ProcessBuilder pb = new ProcessBuilder(command);
+    pb.redirectError(tmp.resolve("killed.err").toFile());
+    // a file, not a pipe: destroy() closes the pipe before the hook has written to it
+    pb.redirectOutput(tmp.resolve("killed.out").toFile());
+    return pb.start();
   }
 }

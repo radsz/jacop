@@ -287,9 +287,19 @@ public class CommonSubexpressions implements ParserTreeConstants {
         if (eq[0] == eq[1]) {
           replaced.add(node);
           duplicates++;
-        } else if (merge(eq[0], eq[1], i) || merge(eq[1], eq[0], i)) {
-          aliases++;
-          aliased = true;
+        } else {
+          // the variable with fewer aliases becomes an alias, so that a chain of equalities
+          // moves each alias a few times, not once per equality (quadratic in its length)
+          IntVar a = eq[0];
+          IntVar b = eq[1];
+          if (aliasCount(b) > aliasCount(a)) {
+            a = eq[1];
+            b = eq[0];
+          }
+          if (merge(a, b, i) || merge(b, a, i)) {
+            aliases++;
+            aliased = true;
+          }
         }
         continue;
       }
@@ -319,6 +329,11 @@ public class CommonSubexpressions implements ParserTreeConstants {
       }
     }
     return aliased;
+  }
+
+  private int aliasCount(IntVar v) {
+    List<IntVar> of = aliasesOf.get(v);
+    return of == null ? 0 : of.size();
   }
 
   // makes out2 an alias of out1 and drops the constraint `drop` defining out2
