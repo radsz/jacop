@@ -40,6 +40,7 @@ import java.util.Random;
 import org.jacop.core.Store;
 import org.jacop.floats.constraints.LinearFloatRelaxation;
 import org.jacop.floats.constraints.PmulQeqR;
+import org.jacop.floats.constraints.linear.Linear;
 import org.jacop.floats.core.FloatDomain;
 import org.jacop.floats.core.FloatVar;
 import org.junit.jupiter.api.Test;
@@ -213,6 +214,45 @@ class LinearFloatRelaxationTest {
       assertTrue(
           cost.min() <= costValue + eps,
           "bound " + cost.min() + " above the cost " + costValue + " of " + model);
+    }
+  }
+
+  @Test
+  void repeatedVariableKeepsTheExactSumOfItsWeights() {
+    // the weights of a repeated variable were added in doubles and a column whose rounded sum was 0
+    // left the row: c = 2^-60 x with x in 2^61..2^62 became c = 0, and the relaxation failed a
+    // model
+    // whose optimum is c = 2; a decimal row 0.1 x + 0.2 x - 0.3 x - c = -1 became 5.55e-17 x - c =
+    // -1, which no c in -10..10 meets
+    for (int kind = 0; kind < 3; kind++) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 0x1p61, 0x1p62);
+      // the relaxation alone (kind 1) has no row that gives c its bounds 2..4
+      FloatVar c = new FloatVar(store, "c", kind == 1 ? 2 : -10, kind == 1 ? 4 : 10);
+      FloatVar y = new FloatVar(store, "y", -10, 10);
+      FloatVar[] xs = {x, x, x, c};
+      FloatVar[][] rowVars = {xs, {c, y}};
+      double[][] rowWeights = {{1, 0x1p-60, -1, -1}, {1, 1}};
+      double optimum = 2;
+      switch (kind) {
+        case 0 -> {
+          store.impose(new Linear(store, xs, rowWeights[0], "==", 0));
+          store.impose(new Linear(store, rowVars[1], rowWeights[1], "<=", 13));
+          store.impose(LinearFloatRelaxation.ofModel(store, c, 5000));
+        }
+        case 1 ->
+            store.impose(
+                new LinearFloatRelaxation(
+                    rowVars, rowWeights, new double[] {0, -INF}, new double[] {0, 13}, c));
+        default -> {
+          store.impose(new Linear(store, xs, new double[] {0.1, 0.2, -0.3, -1}, "==", -1, true));
+          store.impose(new Linear(store, rowVars[1], rowWeights[1], "<=", 13, true));
+          store.impose(LinearFloatRelaxation.ofModel(store, c, 5000));
+          optimum = 1;
+        }
+      }
+      assertTrue(store.consistency(), "kind " + kind);
+      assertTrue(c.min() <= optimum, "kind " + kind + ": " + c);
     }
   }
 }

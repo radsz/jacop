@@ -14660,4 +14660,25 @@ class FlatzincFrontEndTest {
       assertFalse(Files.exists(tmp.resolve("swallowed.fzn.opb")), option);
     }
   }
+
+  @Test
+  void floatRelaxationKeepsTheExactWeightOfARepeatedVariable() throws IOException {
+    // the LP relaxation of a float objective added the weights of x in doubles (1 + 2^-60 - 1 = 0)
+    // and dropped x from its row: c = 0 against c in 2..4, UNSATISFIABLE for a model with optimum 2
+    String out =
+        run(
+            """
+            var 2305843009213693952.0..4611686018427387904.0: x :: output_var;
+            var -10.0..10.0: c :: output_var;
+            var -10.0..10.0: y :: output_var;
+            constraint float_lin_eq([1.0, 8.67361737988403547205962240695953369140625e-19, -1.0, \
+            -1.0], [x, x, x, c], 0.0);
+            constraint float_lin_le([1.0, 1.0], [c, y], 13.0);
+            solve :: float_search([x, c, y], 0.001, input_order, indomain_split, complete) \
+            minimize c;
+            """)[
+            0];
+    assertFalse(out.contains("UNSATISFIABLE"), out);
+    assertTrue(out.contains("=========="), out);
+  }
 }

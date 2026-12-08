@@ -28,9 +28,11 @@
 
 package org.jacop.floats.constraints;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -94,6 +96,13 @@ public class LinearFloatRelaxation extends Constraint {
   private int[][] rowColumns;
 
   private double[][] rowWeights;
+
+  // the doubles around the exact weight of each linear row, which rowWeights only approximates (a
+  // row of decimal constants, or one whose repeated variable has weights that add up exactly only
+  // as decimals); the bounds take these
+  private final double[][] rowWeightLo;
+
+  private final double[][] rowWeightHi;
 
   private double[] rowLo;
 
@@ -174,6 +183,20 @@ public class LinearFloatRelaxation extends Constraint {
       double[] rowHi,
       FloatVar[][] products,
       FloatVar cost) {
+    this(rowVars, rowWeights, rowWeights, rowWeights, rowLo, rowHi, products, cost);
+  }
+
+  // each weight of a row is about its double in weights (which the simplex takes) and lies between
+  // its bounds in weightLo and weightHi (which the bounds take)
+  private LinearFloatRelaxation(
+      FloatVar[][] rowVars,
+      double[][] weights,
+      double[][] weightLo,
+      double[][] weightHi,
+      double[] rowLo,
+      double[] rowHi,
+      FloatVar[][] products,
+      FloatVar cost) {
     checkInputForNullness("cost", new Object[] {cost});
     numberId = idNumber.incrementAndGet();
     Map<FloatVar, Integer> index = new IdentityHashMap<>();
@@ -183,9 +206,12 @@ public class LinearFloatRelaxation extends Constraint {
     int m = rowVars.length;
     this.rowColumns = new int[m][];
     this.rowWeights = new double[m][];
+    this.rowWeightLo = new double[m][];
+    this.rowWeightHi = new double[m][];
     for (int i = 0; i < m; i++) {
-      // merge repeated variables of a row
-      Map<Integer, Double> merged = new java.util.LinkedHashMap<>();
+      // merge repeated variables of a row exactly: adding their weights in doubles rounds (1 +
+      // 2^-60 - 1 is 0), and a column whose rounded sum was 0 was dropped from the row
+      Map<Integer, BigDecimal[]> merged = new LinkedHashMap<>();
       for (int k = 0; k < rowVars[i].length; k++) {
         FloatVar v = rowVars[i][k];
         Integer j = index.get(v);
@@ -194,11 +220,27 @@ public class LinearFloatRelaxation extends Constraint {
           index.put(v, j);
           cols.add(v);
         }
-        merged.merge(j, rowWeights[i][k], Double::sum);
+        BigDecimal[] w = {exact(weightLo[i][k]), exact(weightHi[i][k]), exact(weights[i][k])};
+        merged.merge(
+            j, w, (a, b) -> new BigDecimal[] {a[0].add(b[0]), a[1].add(b[1]), a[2].add(b[2])});
       }
-      merged.values().removeIf(w -> w == 0);
+      merged.values().removeIf(w -> w[0].signum() == 0 && w[1].signum() == 0);
       rowColumns[i] = merged.keySet().stream().mapToInt(Integer::intValue).toArray();
-      this.rowWeights[i] = merged.values().stream().mapToDouble(Double::doubleValue).toArray();
+      int size = rowColumns[i].length;
+      this.rowWeights[i] = new double[size];
+      this.rowWeightLo[i] = new double[size];
+      this.rowWeightHi[i] = new double[size];
+      int k = 0;
+      for (BigDecimal[] w : merged.values()) {
+        double lo = doubleDown(w[0]);
+        double hi = doubleUp(w[1]);
+        double nominal = w[2].doubleValue();
+        this.rowWeightLo[i][k] = lo;
+        this.rowWeightHi[i][k] = hi;
+        // a weight whose double sum rounded out of its bounds (1 + 2^-60 - 1 = 0) takes a bound
+        this.rowWeights[i][k] = nominal < lo ? lo : Math.min(nominal, hi);
+        k++;
+      }
     }
     this.products = new int[products.length][3];
     for (int i = 0; i < products.length; i++) {
@@ -245,7 +287,7 @@ public class LinearFloatRelaxation extends Constraint {
    */
   public static LinearFloatRelaxation ofModel(Store store, FloatVar cost, int maxRows) {
     List<FloatVar[]> vars = new ArrayList<>();
-    List<double[]> weights = new ArrayList<>();
+    List<double[][]> weights = new ArrayList<>();
     List<double[]> sides = new ArrayList<>();
     List<FloatVar[]> products = new ArrayList<>();
     boolean allRows = true;
@@ -279,7 +321,9 @@ public class LinearFloatRelaxation extends Constraint {
     LinearFloatRelaxation relaxation =
         new LinearFloatRelaxation(
             vars.toArray(new FloatVar[0][]),
-            weights.toArray(new double[0][]),
+            weights.stream().map(w -> w[0]).toArray(double[][]::new),
+            weights.stream().map(w -> w[1]).toArray(double[][]::new),
+            weights.stream().map(w -> w[2]).toArray(double[][]::new),
             lo,
             hi,
             products.toArray(new FloatVar[0][]),
@@ -314,9 +358,10 @@ public class LinearFloatRelaxation extends Constraint {
     return constraints;
   }
 
-  // adds the row of a constraint, and tells whether it had one
+  // adds the row of a constraint, its weights as {doubles, lower bounds, upper bounds}, and tells
+  // whether it had one
   private static boolean addRow(
-      Constraint c, List<FloatVar[]> vars, List<double[]> weights, List<double[]> sides) {
+      Constraint c, List<FloatVar[]> vars, List<double[][]> weights, List<double[]> sides) {
     double inf = Double.POSITIVE_INFINITY;
     switch (c) {
       case Linear l -> {
@@ -324,38 +369,47 @@ public class LinearFloatRelaxation extends Constraint {
         double hi;
         switch (l.relationType) {
           case Linear.EQ -> {
-            lo = l.sum;
-            hi = l.sum;
+            lo = l.sumLow();
+            hi = l.sumHigh();
           }
           case Linear.LE, Linear.LT -> {
             lo = -inf;
-            hi = l.sum;
+            hi = l.sumHigh();
           }
           case Linear.GE, Linear.GT -> {
-            lo = l.sum;
+            lo = l.sumLow();
             hi = inf;
           }
           default -> {
             return false;
           }
         }
+        // the weights of a row of decimal constants, or one that repeats a variable, are the
+        // decimals they stand for, which l.weights only rounds
+        int n = l.list.length;
+        double[][] w = new double[3][n];
+        for (int k = 0; k < n; k++) {
+          w[0][k] = l.weights[k];
+          w[1][k] = l.weightLow(k);
+          w[2][k] = l.weightHigh(k);
+        }
         vars.add(l.list.clone());
-        weights.add(l.weights.clone());
+        weights.add(w);
         sides.add(new double[] {lo, hi});
       }
       case PplusQeqR p -> {
         vars.add(new FloatVar[] {p.p, p.q, p.r});
-        weights.add(new double[] {1, 1, -1});
+        weights.add(exactWeights(1, 1, -1));
         sides.add(new double[] {0, 0});
       }
       case PmulCeqR p -> {
         vars.add(new FloatVar[] {p.p, p.r});
-        weights.add(new double[] {p.c, -1});
+        weights.add(exactWeights(p.c, -1));
         sides.add(new double[] {0, 0});
       }
       case PplusCeqR p -> {
         vars.add(new FloatVar[] {p.p, p.r});
-        weights.add(new double[] {1, -1});
+        weights.add(exactWeights(1, -1));
         sides.add(new double[] {-p.c, -p.c});
       }
       default -> {
@@ -364,6 +418,11 @@ public class LinearFloatRelaxation extends Constraint {
       }
     }
     return true;
+  }
+
+  // weights that are their own doubles and bounds
+  private static double[][] exactWeights(double... w) {
+    return new double[][] {w, w, w};
   }
 
   @Override
@@ -527,6 +586,26 @@ public class LinearFloatRelaxation extends Constraint {
     return simplex;
   }
 
+  // the exact value of a weight; an infinite one, which no row has, as the largest double
+  private static BigDecimal exact(double w) {
+    if (Double.isNaN(w)) {
+      throw new IllegalArgumentException("LinearFloatRelaxation has a weight that is not a number");
+    }
+    return new BigDecimal(Math.max(-Double.MAX_VALUE, Math.min(Double.MAX_VALUE, w)));
+  }
+
+  // the largest double not above d
+  private static double doubleDown(BigDecimal d) {
+    double v = d.doubleValue();
+    return new BigDecimal(v).compareTo(d) > 0 ? Math.nextDown(v) : v;
+  }
+
+  // the smallest double not below d
+  private static double doubleUp(BigDecimal d) {
+    double v = d.doubleValue();
+    return new BigDecimal(v).compareTo(d) < 0 ? Math.nextUp(v) : v;
+  }
+
   private static boolean finite(double v) {
     return v >= -HUGE && v <= HUGE;
   }
@@ -537,6 +616,16 @@ public class LinearFloatRelaxation extends Constraint {
 
   private static double up(double v) {
     return Double.isInfinite(v) ? v : Math.nextUp(v);
+  }
+
+  // the bounds of the weight at k of row i: the envelope rows that follow the linear rows have
+  // exact weights
+  private double weightLo(int i, int k) {
+    return i < linearRows ? rowWeightLo[i][k] : rowWeights[i][k];
+  }
+
+  private double weightHi(int i, int k) {
+    return i < linearRows ? rowWeightHi[i][k] : rowWeights[i][k];
   }
 
   // the Neumaier-Shcherbina bound on the objective over the box for the multipliers y
@@ -560,10 +649,11 @@ public class LinearFloatRelaxation extends Constraint {
       bound = Math.nextDown(bound + side);
       for (int k = 0; k < rowColumns[i].length; k++) {
         int j = rowColumns[i][k];
-        double t = yi * rowWeights[i][k];
+        double t1 = yi * weightLo(i, k);
+        double t2 = yi * weightHi(i, k);
         // r_j = c_j - sum y_i a_ij
-        rLo[j] = Math.nextDown(rLo[j] - Math.nextUp(t));
-        rHi[j] = Math.nextUp(rHi[j] - Math.nextDown(t));
+        rLo[j] = Math.nextDown(rLo[j] - Math.max(Math.nextUp(t1), Math.nextUp(t2)));
+        rHi[j] = Math.nextUp(rHi[j] - Math.min(Math.nextDown(t1), Math.nextDown(t2)));
       }
     }
     for (int j = 0; j < n; j++) {
@@ -595,9 +685,10 @@ public class LinearFloatRelaxation extends Constraint {
       sHi = Math.nextUp(sHi + b);
       for (int k = 0; k < rowColumns[i].length; k++) {
         int j = rowColumns[i][k];
-        double t = yi * rowWeights[i][k];
-        gLo[j] = Math.nextDown(gLo[j] + Math.nextDown(t));
-        gHi[j] = Math.nextUp(gHi[j] + Math.nextUp(t));
+        double t1 = yi * weightLo(i, k);
+        double t2 = yi * weightHi(i, k);
+        gLo[j] = Math.nextDown(gLo[j] + Math.min(Math.nextDown(t1), Math.nextDown(t2)));
+        gHi[j] = Math.nextUp(gHi[j] + Math.max(Math.nextUp(t1), Math.nextUp(t2)));
       }
     }
     double xLo = 0;

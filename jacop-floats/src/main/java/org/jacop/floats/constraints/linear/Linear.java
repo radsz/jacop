@@ -453,6 +453,49 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     }
   }
 
+  /**
+   * Returns the largest double not above the weight at position i of {@link #list}: the weight
+   * itself, or for a row of decimal constants or one that repeats a variable, the double below the
+   * decimal it stands for (whose double in {@link #weights} is only its nearest).
+   *
+   * @param i the position in list
+   * @return the lower bound of the weight
+   */
+  public double weightLow(int i) {
+    return weightLow == null ? weights[i] : weightLow[i];
+  }
+
+  /**
+   * Returns the smallest double not below the weight at position i of {@link #list}.
+   *
+   * @param i the position in list
+   * @return the upper bound of the weight
+   * @see #weightLow(int)
+   */
+  public double weightHigh(int i) {
+    return weightHigh == null ? weights[i] : weightHigh[i];
+  }
+
+  /**
+   * Returns the largest double not above the sum the row stands for.
+   *
+   * @return the lower bound of the sum
+   * @see #weightLow(int)
+   */
+  public double sumLow() {
+    return decimalWeights == null ? sum : sumLow;
+  }
+
+  /**
+   * Returns the smallest double not below the sum the row stands for.
+   *
+   * @return the upper bound of the sum
+   * @see #weightLow(int)
+   */
+  public double sumHigh() {
+    return decimalWeights == null ? sum : sumHigh;
+  }
+
   /** Whether a variable takes two nonzero weights in list. */
   private static boolean repeatsVariable(FloatVar[] list, double[] weights) {
     Set<FloatVar> seen = new HashSet<>();
