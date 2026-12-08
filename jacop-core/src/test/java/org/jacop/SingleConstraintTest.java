@@ -18421,4 +18421,25 @@ class SingleConstraintTest extends TestHelper {
       assertThat(free.consistency()).as("kind " + kind).isTrue();
     }
   }
+
+  @Test
+  void extensionalSupportStrRejectsTwoVariablesOfOneViewFamily() {
+    // the constraint keeps the domains of its variables between calls and does not see the
+    // changes of its own pruning: over [u, 1 - u, u + 1] it threw ArrayIndexOutOfBoundsException
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", -1, 2);
+    IntVar x = new AffineView(store, "x", u, -1, 1);
+    IntVar y = new AffineView(store, "y", u, 1, 1);
+    int[][] tuples = {{0, -1, 0}, {1, 0, -1}};
+    assertThatThrownBy(() -> new ExtensionalSupportStr(new IntVar[] {u, x, y}, tuples))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new ExtensionalSupportStr(new IntVar[] {x, y}, new int[][] {{0, 1}}))
+        .isInstanceOf(IllegalArgumentException.class);
+    // a fixed view of a fixed base is accepted
+    IntVar c = new IntVar(store, "c", 3, 3);
+    IntVar d = new AffineView(store, "d", c, 2, 0);
+    store.impose(new ExtensionalSupportStr(new IntVar[] {c, d, u}, new int[][] {{3, 6, 1}}));
+    assertThat(store.consistency()).isTrue();
+    assertThat(u.value()).isEqualTo(1);
+  }
 }
