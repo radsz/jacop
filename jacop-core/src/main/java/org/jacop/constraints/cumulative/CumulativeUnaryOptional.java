@@ -198,6 +198,9 @@ public class CumulativeUnaryOptional extends CumulativeUnary {
     if (!doProfile) {
       // the profile bounds the resource use by the limit; edge finding assumes each task fits
       fitTasksInLimit(store);
+      if (!doUnaryEdgeFind) {
+        checkCompulsoryParts(opt);
+      }
     }
 
     do {

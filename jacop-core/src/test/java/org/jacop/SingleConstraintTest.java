@@ -18382,4 +18382,43 @@ class SingleConstraintTest extends TestHelper {
       assertThat(x[1].value()).isEqualTo(2);
     }
   }
+
+  @Test
+  void cumulativeUnaryWithoutProfileAndEdgeFindingRejectsAnOverload() {
+    // with doProfile and doEdgeFind false no rule ran, so two fixed tasks at the same time on a
+    // unary resource were accepted; the optional variant also with the optional overload off
+    for (int kind = 0; kind < 3; kind++) {
+      Store store = new Store();
+      IntVar[] starts = {new IntVar(store, "s0", 0, 0), new IntVar(store, "s1", 1, 1)};
+      IntVar[] durations = {new IntVar(store, "d0", 2, 2), new IntVar(store, "d1", 1, 1)};
+      IntVar[] resources = {new IntVar(store, "r0", 1, 1), new IntVar(store, "r1", 1, 1)};
+      IntVar limit = new IntVar(store, "limit", 1, 1);
+      IntVar[] present = {new IntVar(store, "o0", 1, 1), new IntVar(store, "o1", 1, 1)};
+      if (kind == 0) {
+        store.impose(new CumulativeUnary(starts, durations, resources, limit, false, false));
+      } else {
+        CumulativeUnaryOptional c =
+            new CumulativeUnaryOptional(starts, durations, resources, limit, present, false, false);
+        c.doOptionalOverload(kind == 2);
+        store.impose(c);
+      }
+      assertThat(store.consistency()).as("kind " + kind).isFalse();
+
+      // an absent task or one of use 0 may overlap
+      Store free = new Store();
+      IntVar[] s = {new IntVar(free, "s0", 0, 0), new IntVar(free, "s1", 1, 1)};
+      IntVar[] d = {new IntVar(free, "d0", 2, 2), new IntVar(free, "d1", 1, 1)};
+      IntVar[] r = {new IntVar(free, "r0", 1, 1), new IntVar(free, "r1", 0, 1)};
+      IntVar[] o = {new IntVar(free, "o0", 1, 1), new IntVar(free, "o1", 0, 1)};
+      IntVar l = new IntVar(free, "limit", 1, 1);
+      if (kind == 0) {
+        free.impose(new CumulativeUnary(s, d, r, l, false, false));
+      } else {
+        CumulativeUnaryOptional c = new CumulativeUnaryOptional(s, d, r, l, o, false, false);
+        c.doOptionalOverload(kind == 2);
+        free.impose(c);
+      }
+      assertThat(free.consistency()).as("kind " + kind).isTrue();
+    }
+  }
 }
