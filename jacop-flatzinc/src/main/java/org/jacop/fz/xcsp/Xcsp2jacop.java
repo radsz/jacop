@@ -129,7 +129,16 @@ public final class Xcsp2jacop {
     String timeOut = null;
     for (int i = 0; i < given.length - 1; i++) {
       switch (given[i]) {
-        case "--fzn" -> keep = Path.of(given[++i]);
+        case "--fzn" -> {
+          if (i + 2 < given.length) {
+            keep = Path.of(given[++i]);
+          } else {
+            // without its file name: the instance would be read and written over
+            stdout.println("c option --fzn: no file name before the instance " + file);
+            stdout.println("c usage: Xcsp2jacop [FlatZinc options] instance.xml");
+            return 1;
+          }
+        }
         case "--fzn-only" -> only = true;
         case "-t", "--time-out" -> {
           if (i + 2 < given.length) {

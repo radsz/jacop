@@ -14613,4 +14613,51 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("k = 8;"), out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void aStringOptionWithoutItsValueDoesNotTakeTheModelFile() throws IOException {
+    // -o model.fzn took the model file as the output file: the model was solved and then written
+    // over by its solution; --proof model.fzn wrote model.fzn.opb/.pbp and the other string options
+    // read the path as a setting, while a numeric option without its value is reported
+    String model = "var 1..3: x :: output_var;\nconstraint int_le(2, x);\nsolve satisfy;\n";
+    String[] options = {
+      "-o",
+      "--outputfile",
+      "--proof",
+      "--free-engine",
+      "--free-config",
+      "--default-search",
+      "--lp",
+      "--presolve",
+      "--presolve-implied",
+      "--symmetry",
+      "--presolve-dual",
+      "--components",
+      "--presolve-level",
+      "--presolve-probe"
+    };
+    for (String option : options) {
+      Path fzn = tmp.resolve("swallowed.fzn");
+      Files.writeString(fzn, model, StandardCharsets.UTF_8);
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      PrintStream originalOut = System.out;
+      PrintStream originalErr = System.err;
+      int status;
+      try (PrintStream capture = new PrintStream(out, true, StandardCharsets.UTF_8)) {
+        System.setOut(capture);
+        System.setErr(capture);
+        status = new Fz2jacop().callMain(new String[] {"-a", option, fzn.toString()});
+      } finally {
+        System.setOut(originalOut);
+        System.setErr(originalErr);
+      }
+      String printed = out.toString(StandardCharsets.UTF_8);
+      assertEquals(model, Files.readString(fzn, StandardCharsets.UTF_8), option);
+      assertEquals(1, status, option + ": " + printed);
+      assertTrue(
+          printed.contains("%% Error: option " + option + ": no value before the file name " + fzn),
+          option + ": " + printed);
+      assertFalse(Files.exists(tmp.resolve("swallowed.fzn.opb")), option);
+    }
+  }
 }

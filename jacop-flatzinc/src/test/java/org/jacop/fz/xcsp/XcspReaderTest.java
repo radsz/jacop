@@ -1119,4 +1119,30 @@ class XcspReaderTest {
       assertTrue(out.endsWith("s UNKNOWN\n"), out);
     }
   }
+
+  /**
+   * --fzn without its file name took the instance as the FlatZinc file: the instance was read and
+   * then written over by its FlatZinc translation.
+   */
+  @Test
+  void fznWithoutItsFileNameDoesNotWriteOverTheInstance() throws IOException {
+    Path in = tmp.resolve("model.xml");
+    String instance =
+        "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0..3 </var></variables>"
+            + "<constraints><intension> le(x,2) </intension></constraints></instance>";
+    Files.writeString(in, instance, StandardCharsets.UTF_8);
+    PrintStream originalOut = System.out;
+    ByteArrayOutputStream captured = new ByteArrayOutputStream();
+    int status;
+    try {
+      System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+      status = Xcsp2jacop.run(new String[] {"--fzn", in.toString()});
+    } finally {
+      System.setOut(originalOut);
+    }
+    String out = captured.toString(StandardCharsets.UTF_8);
+    assertEquals(instance, Files.readString(in, StandardCharsets.UTF_8), out);
+    assertEquals(1, status, out);
+    assertTrue(out.contains("c option --fzn: no file name before the instance " + in), out);
+  }
 }
