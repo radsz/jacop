@@ -18442,4 +18442,32 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isTrue();
     assertThat(u.value()).isEqualTo(1);
   }
+
+  @Test
+  void networkFlowKeepsTheSolutionsOfAFlowThatIsAlsoAStructureVariable() {
+    // x3 is the flow of an arc and the variable of the structure of another arc (x3 = 3 makes it
+    // active, at its upper flow 2): the solution x3 = 3 was lost
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", 1, 2);
+    IntVar x1 = new IntVar(store, "x1", 1, 3);
+    IntVar x2 = new IntVar(store, "x2", 0, 1);
+    IntVar x3 = new IntVar(store, "x3", 1, 3);
+    IntVar cost = new IntVar(store, "cost", -20, 20);
+    NetworkBuilder net = new NetworkBuilder(cost);
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    org.jacop.constraints.netflow.simplex.Arc arc = net.addArc(b, a, 0, x0);
+    net.addArc(b, a, 2, x1);
+    net.addArc(b, a, 0, x2);
+    net.addArc(a, b, -2, x3);
+    net.handlerList.add(
+        new org.jacop.constraints.netflow.DomainStructure(
+            x3,
+            new IntDomain[] {new IntervalDomain(3, 3)},
+            new org.jacop.constraints.netflow.simplex.Arc[] {arc},
+            org.jacop.constraints.netflow.DomainStructure.Behavior.PRUNE_ACTIVE));
+    store.impose(new NetworkFlow(net));
+    // x0 + x1 + x2 = x3, and x3 = 3 forces x0 = 2: (1, 1, 0, 2) and (2, 1, 0, 3)
+    assertThat(countAllSolutions(store, new IntVar[] {x0, x1, x2, x3, cost})).isEqualTo(2);
+  }
 }
