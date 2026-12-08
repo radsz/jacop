@@ -32,6 +32,7 @@ package org.jacop.util.fsm;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -272,9 +273,27 @@ public class Fsm {
 
   /**
    * It resizes the Finite State Machine. All states get a new id between 0..n-1, where n is the
-   * number of states.
+   * number of states. The initial state, the final states and every state reached by a transition
+   * belong to the automaton and are added to allStates when they were not added to it.
    */
   public void resize() {
+
+    Deque<FsmState> toVisit = new ArrayDeque<>(this.allStates);
+    if (this.initState != null) {
+      toVisit.add(this.initState);
+    }
+    toVisit.addAll(this.finalStates);
+    Set<FsmState> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    while (!toVisit.isEmpty()) {
+      FsmState s = toVisit.poll();
+      if (visited.add(s)) {
+        // a state with the id of a state of allStates is taken for that state, as before
+        this.allStates.add(s);
+        for (FsmTransition t : s.transitions) {
+          toVisit.add(t.successor);
+        }
+      }
+    }
 
     int id = 0;
 
@@ -301,6 +320,7 @@ public class Fsm {
   private IntervalDomain[][][] computeOutarc(IntVar[] vars) {
 
     int levels = vars.length;
+    resize();
     int stateNumber = this.allStates.size();
 
     IntervalDomain[][][] outarc = new IntervalDomain[levels + 1][stateNumber][stateNumber];
@@ -310,7 +330,6 @@ public class Fsm {
 
     int level = 0;
 
-    resize();
     FsmState[] array = new FsmState[stateNumber];
     for (FsmState s : this.allStates) {
       array[s.id] = s;

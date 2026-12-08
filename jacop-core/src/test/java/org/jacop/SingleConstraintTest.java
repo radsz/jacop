@@ -18345,4 +18345,41 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void regularTakesTheStatesThatAreNotInAllStates() {
+    // a final state reached by a transition but not added to allStates kept its global id when
+    // Fsm.resize numbered allStates: Regular threw ArrayIndexOutOfBoundsException (the Scala DSL
+    // builds such automata with init and addFinalStates)
+    for (int mode = 0; mode < 3; mode++) {
+      Fsm fsm = new Fsm();
+      FsmState s0 = new FsmState();
+      FsmState s1 = new FsmState();
+      fsm.initState = s0;
+      fsm.allStates.add(s0);
+      fsm.finalStates.add(s1);
+      s0.addTransition(new FsmTransition(new IntervalDomain(1, 1), s1));
+      s1.addTransition(new FsmTransition(new IntervalDomain(2, 2), s1));
+      Store store = new Store();
+      IntVar[] x = {new IntVar(store, "x0", 0, 2), new IntVar(store, "x1", 0, 2)};
+      if (mode == 0) {
+        store.impose(new Regular(fsm, x));
+      } else if (mode == 1) {
+        store.imposeDecomposition(new Regular(fsm, x));
+      } else {
+        store.impose(new ExtensionalSupportMdd(fsm.transformIntoMdd(x)));
+      }
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      search.getSolutionListener().searchAll(true);
+      search.getSolutionListener().recordSolutions(true);
+      assertThat(search.labeling(store, new SimpleSelect<>(x, null, new IndomainMin<>())))
+          .as("mode " + mode)
+          .isTrue();
+      // the only word of length 2 is 1 2
+      assertThat(search.getSolutionListener().solutionsNo()).as("mode " + mode).isEqualTo(1);
+      assertThat(x[0].value()).isEqualTo(1);
+      assertThat(x[1].value()).isEqualTo(2);
+    }
+  }
 }
