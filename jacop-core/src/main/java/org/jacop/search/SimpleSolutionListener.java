@@ -379,7 +379,8 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
       solutionIndex = noSolutions - 1;
     }
 
-    if (vars != null) {
+    // without a solution there are no values to show
+    if (vars != null && noSolutions > 0) {
       for (int i = 0; i < vars.length; i++) {
         buf.append(vars[i].id()).append("=").append(solutions[solutionIndex][i]);
         if (i < vars.length - 1) {
@@ -396,10 +397,14 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   /**
    * Returns the most recent solution as an array of primitive constraints.
    *
-   * @return array of primitive constraints enforcing the last solution, or null if no variables.
+   * @return array of primitive constraints enforcing the last solution, or null if no variables or
+   *     no solution.
    */
   public PrimitiveConstraint[] returnSolution() {
 
+    if (noSolutions == 0) {
+      return null;
+    }
     return returnSolution(noSolutions - 1);
   }
 
@@ -498,7 +503,7 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   /** Prints all recorded solutions, or the last solution if solutions were not recorded. */
   public void printAllSolutions() {
 
-    if (recordSolutions) {
+    if (recordSolutions && noSolutions > 0) {
       printRecordedSolutionsContent();
     } else {
       printLastOrNoSolutionContent();
@@ -511,7 +516,7 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
     log.info("{}", appendVarIds(new StringBuilder()));
     for (int s = 0; s < noSolutions; s++) {
       StringBuilder solutionLine = new StringBuilder();
-      for (int i = 0; i < solutions[0].length; i++) {
+      for (int i = 0; vars != null && i < vars.length; i++) {
         solutionLine.append(solutions[s][i]).append(" ");
       }
       log.info("{}", solutionLine);
@@ -524,7 +529,7 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
       log.info("Number of Solutions: {}", noSolutions);
       log.info("{}", appendVarIds(new StringBuilder()));
       StringBuilder solutionLine = new StringBuilder();
-      for (int i = 0; i < solutions[0].length; i++) {
+      for (int i = 0; vars != null && i < vars.length; i++) {
         solutionLine.append(solutions[0][i]).append(" ");
       }
       log.info("{}", solutionLine);
@@ -534,7 +539,7 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   }
 
   private StringBuilder appendVarIds(StringBuilder sb) {
-    for (int i = 0; i < solutions[0].length; i++) {
+    for (int i = 0; vars != null && i < vars.length; i++) {
       sb.append(vars[i].id()).append(" ");
     }
     return sb;
@@ -548,7 +553,9 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
    */
   public int getParentSolution(int childSolutionNo) {
 
-    if (parentSolutionNo == null || parentSolutionNo.length < childSolutionNo) {
+    if (parentSolutionNo == null
+        || childSolutionNo < 1
+        || parentSolutionNo.length < childSolutionNo) {
       return -1;
     }
 

@@ -18272,4 +18272,35 @@ class SingleConstraintTest extends TestHelper {
     assertThatThrownBy(() -> new HybridTable(new IntVar[] {x, y}, other))
         .isInstanceOf(IllegalArgumentException.class);
   }
+
+  // returnSolution(), toString(), printAllSolutions() and getParentSolution(0) of a search without
+  // a
+  // solution read solutions[-1] (recording), a row of null domains (not recording) or
+  // parentSolutionNo[-1], and threw instead of answering
+  @Test
+  void solutionListenerAnswersWithoutASolution() {
+    for (boolean record : new boolean[] {false, true}) {
+      Store s = new Store();
+      IntVar a = new IntVar(s, "a", 0, 2);
+      s.impose(new XneqY(a, a));
+      DepthFirstSearch<IntVar> label = new DepthFirstSearch<>();
+      label.setPrintInfo(false);
+      label.getSolutionListener().recordSolutions(record);
+      assertThat(label.labeling(s, new SimpleSelect<>(new IntVar[] {a}, null, new IndomainMin<>())))
+          .isFalse();
+      SimpleSolutionListener<IntVar> listener =
+          (SimpleSolutionListener<IntVar>) label.getSolutionListener();
+      assertThat(listener.solutionsNo()).isZero();
+      assertThat(listener.returnSolution()).isNull();
+      assertThat(listener.toString()).isEqualTo("\nSolution : []\n");
+      assertThat(label.toStringFull()).contains("Solution : []");
+      listener.printAllSolutions();
+      assertThat(listener.getParentSolution(0)).isEqualTo(-1);
+    }
+    SimpleSolutionListener<IntVar> fresh = new SimpleSolutionListener<>();
+    fresh.recordSolutions(true);
+    fresh.printAllSolutions();
+    assertThat(fresh.returnSolution()).isNull();
+    assertThat(fresh.toString()).isEqualTo("\nSolution : []\n");
+  }
 }
