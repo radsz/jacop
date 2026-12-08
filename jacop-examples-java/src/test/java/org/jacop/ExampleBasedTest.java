@@ -31,6 +31,7 @@
 package org.jacop;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -121,14 +122,24 @@ class ExampleBasedTest {
   @Test
   void testCrossWord() {
 
+    // The default dictionary must be found wherever the example runs from (it ships as a resource).
     CrossWord crossWord = new CrossWord();
-    crossWord.defaultDictionary = "src/test/resources/words";
 
     crossWord.model();
 
-    crossWord.searchAllAtOnceNoRecord();
+    assertThat(crossWord.searchAllAtOnceNoRecord()).isTrue();
 
     assertThat(crossWord.searchLabel.getSolutionListener().solutionsNo()).isEqualTo(129);
+    assertThat(crossWord.solutionToString()).matches("(?s)(([a-z*] ){5}\\n){5}").startsWith("* ");
+  }
+
+  @Test
+  void testCrossWordMissingDictionary() {
+
+    CrossWord crossWord = new CrossWord();
+    crossWord.defaultDictionary = "no-such-dictionary";
+
+    assertThatThrownBy(crossWord::model).hasMessageContaining("no-such-dictionary");
   }
 
   @Test
