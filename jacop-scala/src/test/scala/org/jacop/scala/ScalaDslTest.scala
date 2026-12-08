@@ -476,4 +476,27 @@ class ScalaDslTest extends jacop {
     OR(List[PrimitiveConstraint](new org.jacop.constraints.XeqC(w, 0), new org.jacop.constraints.XeqC(w, 1)))
     assertEquals(2, countAll(List[CoreIntVar](w)))
   }
+
+  /** Two nodes of a network with the same name and balance are two nodes. */
+  @Test
+  def networkKeepsNodesWithEqualNameAndBalanceApart(): Unit = {
+    fresh()
+    val net = new network
+    val source = node("s", 2)
+    val t1 = node("t", 0)
+    val t2 = node("t", 0)
+    val sink1 = node("k1", -1)
+    val sink2 = node("k2", -1)
+    net + source + t1 + t2 + sink1 + sink2
+    val x = Array.tabulate(4)(i => new IntVar("x" + i, 0, 2))
+    // the nodes were the keys of a map by value: the arcs of t1 went to t2, which merged them
+    net.arc(source, t1, 0, x(0))
+    net.arc(t1, sink1, 0, x(1))
+    net.arc(source, t2, 0, x(2))
+    net.arc(t2, sink2, 0, x(3))
+    net.cost(new IntVar("cost", 0, 0))
+    network_flow(net)
+    // one unit through each transit node
+    assertEquals(1, countAll(x.toList))
+  }
 }

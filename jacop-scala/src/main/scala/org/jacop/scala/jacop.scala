@@ -1682,6 +1682,14 @@ class network extends org.jacop.constraints.netflow.NetworkBuilder {
   */
 case class node(var name: String, var balance: Int) { //extends org.jacop.constraints.netflow.simplex.Node(name, balance) {
 
+  // a network maps its nodes to the nodes it builds: two nodes with the same name and balance are
+  // two nodes, and a node whose name or balance changes stays the same node
+  override def equals(that: Any): Boolean = that match {
+    case n: node => this eq n
+    case _ => false
+  }
+
+  override def hashCode(): Int = System.identityHashCode(this)
 }
 
 
