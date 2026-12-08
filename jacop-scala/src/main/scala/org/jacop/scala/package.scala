@@ -951,7 +951,7 @@ package object scala {
     */
   def OR(list: PrimitiveConstraint*): PrimitiveConstraint = {
     val c = new Or(list.toArray)
-    list.foreach(e => impModel.constr.remove(impModel.constr.indexOf(e)))
+    list.foreach(e => impModel.unpost(e))
     impModel.constr += c
     c
   }
@@ -964,7 +964,7 @@ package object scala {
     */
   def OR(list: List[PrimitiveConstraint]): PrimitiveConstraint = {
     val c = new Or(list.toArray)
-    list.foreach(e => impModel.constr.remove(impModel.constr.indexOf(e)))
+    list.foreach(e => impModel.unpost(e))
     impModel.constr += c
     c
   }
@@ -977,7 +977,7 @@ package object scala {
     */
   def AND(list: PrimitiveConstraint*): PrimitiveConstraint = {
     val c = new And(list.toArray)
-    list.foreach(e => impModel.constr.remove(impModel.constr.indexOf(e)))
+    list.foreach(e => impModel.unpost(e))
     impModel.constr += c
     c
   }
@@ -990,7 +990,7 @@ package object scala {
     */
   def AND(list: List[PrimitiveConstraint]): PrimitiveConstraint = {
     val c = new And(list.toArray)
-    list.foreach(e => impModel.constr.remove(impModel.constr.indexOf(e)))
+    list.foreach(e => impModel.unpost(e))
     impModel.constr += c
     c
   }
@@ -1003,7 +1003,7 @@ package object scala {
     */
   def NOT(constr: PrimitiveConstraint): PrimitiveConstraint = {
     val c = new Not(constr)
-    impModel.constr.remove(impModel.constr.indexOf(constr))
+    impModel.unpost(constr)
     impModel.constr += c
     c
   }

@@ -444,4 +444,36 @@ class ScalaDslTest extends jacop {
     minimize_seq(List(search(List(u), input_order, indomain_min), search(List(v), input_order, indomain_min)), cost)
     assertEquals(-2, cost.value())
   }
+
+  /** OR, AND and NOT accept a constraint that is no longer pending, or that occurs twice. */
+  @Test
+  def logicalOperatorsAcceptConstraintsNotPending(): Unit = {
+    fresh()
+    val x = new IntVar("x", 0, 3)
+    val y = new IntVar("y", 0, 3)
+    val c = x #= 1
+    val d = y #= 2
+    val e = x #= 3
+    // c was removed from the pending list by the first OR: the second threw IndexOutOfBoundsException
+    OR(c, d)
+    OR(c, e)
+    // brute force: (x = 1 or y = 2) and (x = 1 or x = 3)
+    var expected = 0
+    for (a <- 0 to 3; b <- 0 to 3) if ((a == 1 || b == 2) && (a == 1 || a == 3)) expected += 1
+    assertEquals(expected, countAll(List[CoreIntVar](x, y)))
+
+    fresh()
+    val z = new IntVar("z", 0, 3)
+    val f = z #= 1
+    // a constraint listed twice
+    AND(f, f)
+    assertEquals(1, countAll(List[CoreIntVar](z)))
+
+    fresh()
+    val w = new IntVar("w", 0, 3)
+    // a constraint built outside the DSL was never pending
+    NOT(new org.jacop.constraints.XeqC(w, 2))
+    OR(List[PrimitiveConstraint](new org.jacop.constraints.XeqC(w, 0), new org.jacop.constraints.XeqC(w, 1)))
+    assertEquals(2, countAll(List[CoreIntVar](w)))
+  }
 }
