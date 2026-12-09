@@ -1454,11 +1454,17 @@ public class SmallDenseDomain extends IntDomain {
 
       final int previousMin = minBound;
       final int previousMax = max;
+      final int previousSize = size;
 
       setDomain(result);
 
       if (isEmpty()) {
         return GROUND;
+      }
+
+      if (size == previousSize) {
+        // the result is a subset of this domain: nothing was removed
+        return NONE;
       }
 
       return computeEventType(singleton, previousMin, minBound, previousMax, max);
@@ -1468,16 +1474,10 @@ public class SmallDenseDomain extends IntDomain {
 
       BoundDomain input = (BoundDomain) domain;
 
-      final int previousMin = minBound;
-      final int previousMax = max;
+      // NONE when the bounds keep every value
+      int event = intersectAdapt(input.min(), input.max());
 
-      intersectAdapt(input.min(), input.max());
-
-      if (isEmpty()) {
-        return GROUND;
-      }
-
-      return computeEventType(singleton, previousMin, minBound, previousMax, max);
+      return isEmpty() ? GROUND : event;
     }
 
     // any other domain, such as an affine view, through the values within the bit window

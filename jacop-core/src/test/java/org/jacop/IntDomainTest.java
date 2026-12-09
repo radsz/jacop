@@ -48,6 +48,7 @@ import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
 import org.jacop.constraints.XneqC;
 import org.jacop.core.AffineView;
+import org.jacop.core.BooleanVar;
 import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
@@ -1389,5 +1390,23 @@ class IntDomainTest {
     IntervalDomain mid = new IntervalDomain(71, 115);
     mid.unionAdapt(119, 167);
     assertThatThrownBy(() -> w.domain.in(store2.level, w, mid)).isInstanceOf(FailException.class);
+  }
+
+  @Test
+  void smallDenseDomainIntersectAdaptReportsNoEventWhenNothingIsRemoved() {
+    // with an interval domain or bounds that kept every value it reported ANY, or GROUND for a
+    // singleton, as if values had been removed
+    long bits = 0b1011L << 60;
+    SmallDenseDomain d = new SmallDenseDomain(0, bits);
+    assertThat(d.intersectAdapt(new IntervalDomain(-5, 20))).isEqualTo(IntDomain.NONE);
+    assertThat(d.intersectAdapt(new BooleanVar(new Store()).dom())).isEqualTo(IntDomain.GROUND);
+    assertThat(d.getSize()).isEqualTo(1);
+    assertThat(d.intersectAdapt(new BooleanVar(new Store()).dom())).isEqualTo(IntDomain.NONE);
+    assertThat(d.intersectAdapt(new IntervalDomain(0, 3))).isEqualTo(IntDomain.NONE);
+    SmallDenseDomain e = new SmallDenseDomain(0, bits);
+    IntervalDomain holes = new IntervalDomain(0, 0);
+    holes.unionAdapt(3, 3);
+    assertThat(e.intersectAdapt(holes)).isEqualTo(IntDomain.ANY);
+    assertThat(e.getSize()).isEqualTo(2);
   }
 }
