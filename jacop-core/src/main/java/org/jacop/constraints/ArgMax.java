@@ -143,7 +143,7 @@ public class ArgMax extends AbstractArgMinMax implements Copyable<ArgMax> {
       int cp = e.nextElement();
       int i = cp - 1 - indexOffset;
       int vDomMin = list[i].min();
-      if (lb < vDomMin) {
+      if (pos < 0 || lb < vDomMin) {
         lb = vDomMin;
         pos = i;
       }
@@ -161,7 +161,7 @@ public class ArgMax extends AbstractArgMinMax implements Copyable<ArgMax> {
     for (ValueEnumeration e = extremeIndex.dom().valueEnumeration(); e.hasMoreElements(); ) {
       int i = e.nextElement() - 1 - indexOffset;
       int vDomMax = list[i].max();
-      if (ub < vDomMax) {
+      if (pos < 0 || ub < vDomMax) {
         ub = vDomMax;
         pos = i;
       }
@@ -175,6 +175,9 @@ public class ArgMax extends AbstractArgMinMax implements Copyable<ArgMax> {
     for (int i = 0; i < list.length; i++) {
       IntVar x = list[i];
       if (i < idx) {
+        if (y.max() == Integer.MIN_VALUE || x.min() == Integer.MAX_VALUE) {
+          throw Store.failException;
+        }
         x.domain.inMax(store.level, x, y.max() - 1);
         y.domain.inMin(store.level, y, x.min() + 1);
       } else {

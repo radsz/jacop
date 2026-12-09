@@ -19037,4 +19037,41 @@ class SingleConstraintTest extends TestHelper {
         new Binpacking(new IntVar[] {c, c}, wide, new int[] {1_500_000_000, 1_500_000_000}, 0));
     assertThat(countAllSolutions(other, new IntVar[] {c})).isZero();
   }
+
+  @Test
+  void argMinAndArgMaxKeepTheSolutionsAtTheIntExtremes() {
+    // the first position was compared with a sentinel equal to Integer.MIN_VALUE, -MIN_VALUE
+    // wrapped
+    // for the minimum, and a list at MAX_VALUE (MIN_VALUE for the maximum) found no position
+    int[][] ranges = {
+      {Integer.MIN_VALUE, Integer.MIN_VALUE + 1}, {Integer.MAX_VALUE - 1, Integer.MAX_VALUE}
+    };
+    for (int[] range : ranges) {
+      for (boolean max : new boolean[] {false, true}) {
+        Store store = new Store();
+        IntVar x0 = new IntVar(store, "x0", range[0], range[1]);
+        IntVar x1 = new IntVar(store, "x1", range[0], range[1]);
+        IntVar i = new IntVar(store, "i", 1, 2);
+        IntVar[] list = {x0, x1};
+        store.impose(max ? new ArgMax(list, i) : new ArgMin(list, i));
+        assertThat(countAllSolutions(store, new IntVar[] {x0, x1, i}))
+            .as(range[0] + " " + max)
+            .isEqualTo(4);
+      }
+    }
+    // the first maximum of [MIN_VALUE + 1, MIN_VALUE] is at 1, the first minimum of
+    // [MAX_VALUE - 1, MAX_VALUE] too: index 2 is no solution
+    Store store = new Store();
+    IntVar two = new IntVar(store, "two", 2, 2);
+    IntVar[] low = {
+      new IntVar(store, Integer.MIN_VALUE + 1, Integer.MIN_VALUE + 1),
+      new IntVar(store, Integer.MIN_VALUE, Integer.MIN_VALUE)
+    };
+    IntVar[] high = {
+      new IntVar(store, Integer.MAX_VALUE - 1, Integer.MAX_VALUE - 1),
+      new IntVar(store, Integer.MAX_VALUE, Integer.MAX_VALUE)
+    };
+    assertThat(new ArgMax(low, two).satisfied()).isFalse();
+    assertThat(new ArgMin(high, two).satisfied()).isFalse();
+  }
 }

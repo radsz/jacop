@@ -145,7 +145,7 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
         lb = vDomMin;
       }
       int vDomMax = list[i].dom().max();
-      if (ub > vDomMax) {
+      if (pos < 0 || ub > vDomMax) {
         ub = vDomMax;
         pos = i;
       }
@@ -159,7 +159,7 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
     for (ValueEnumeration e = extremeIndex.dom().valueEnumeration(); e.hasMoreElements(); ) {
       int i = e.nextElement() - 1 - indexOffset;
       int vDomMin = list[i].dom().min();
-      if (lb > vDomMin) {
+      if (pos < 0 || lb > vDomMin) {
         lb = vDomMin;
         pos = i;
       }
@@ -173,6 +173,9 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
     for (int i = 0; i < list.length; i++) {
       IntVar x = list[i];
       if (i < idx) {
+        if (y.min() == Integer.MAX_VALUE || x.max() == Integer.MIN_VALUE) {
+          throw Store.failException;
+        }
         x.domain.inMin(store.level, x, y.min() + 1);
         y.domain.inMax(store.level, y, x.max() - 1);
       } else {
@@ -215,7 +218,11 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
         if (bound > v.max()) {
           throw Store.failException;
         }
-        v.domain.inMin(store.level, v, (int) Math.max(bound, cp < im ? lb + 1L : lb));
+        long min = Math.max(bound, cp < im ? lb + 1L : lb);
+        if (min > v.max()) {
+          throw Store.failException;
+        }
+        v.domain.inMin(store.level, v, (int) min);
       }
     }
   }

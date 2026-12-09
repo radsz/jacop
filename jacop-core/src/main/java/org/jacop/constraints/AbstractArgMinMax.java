@@ -67,10 +67,10 @@ public abstract class AbstractArgMinMax extends Constraint
   final InitOnce init = new InitOnce();
 
   /** Scratch array: prefixWorst[i] is the best of the worst values of list[0..i-1]. */
-  private final int[] prefixWorst;
+  private final long[] prefixWorst;
 
   /** Scratch array: suffixWorst[i] is the best of the worst values of list[i..n-1]. */
-  private final int[] suffixWorst;
+  private final long[] suffixWorst;
 
   /**
    * Constructs an arg-min/max constraint.
@@ -92,8 +92,8 @@ public abstract class AbstractArgMinMax extends Constraint
     this.indexOffset = 0;
     this.extremeIndex = extremeIndex;
     this.list = Arrays.copyOf(list, list.length);
-    this.prefixWorst = new int[list.length + 1];
-    this.suffixWorst = new int[list.length + 1];
+    this.prefixWorst = new long[list.length + 1];
+    this.suffixWorst = new long[list.length + 1];
 
     setScope(Stream.concat(Arrays.stream(list), Stream.of(extremeIndex)));
   }
@@ -116,7 +116,7 @@ public abstract class AbstractArgMinMax extends Constraint
     int extreme = list[idx].value();
     int strict = max ? -1 : 1;
     for (int i = 0; i < list.length; i++) {
-      int bound = i < idx ? extreme + strict : extreme;
+      long bound = i < idx ? (long) extreme + strict : extreme;
       if (max ? list[i].max() > bound : list[i].min() < bound) {
         return false;
       }
@@ -136,12 +136,12 @@ public abstract class AbstractArgMinMax extends Constraint
    */
   protected void pruneIndexToFirstExtremum(Store store, boolean max) {
     int n = list.length;
-    // below every value, so that the first position can be first with its variable at MIN_INT
-    prefixWorst[0] = Integer.MIN_VALUE;
+    // below every value, so that the first position can be first with its variable at MIN_VALUE
+    prefixWorst[0] = Long.MIN_VALUE;
     for (int i = 0; i < n; i++) {
       prefixWorst[i + 1] = Math.max(prefixWorst[i], worst(i, max));
     }
-    suffixWorst[n] = Integer.MIN_VALUE;
+    suffixWorst[n] = Long.MIN_VALUE;
     for (int i = n - 1; i >= 0; i--) {
       suffixWorst[i] = Math.max(suffixWorst[i + 1], worst(i, max));
     }
@@ -175,17 +175,17 @@ public abstract class AbstractArgMinMax extends Constraint
   }
 
   private boolean canBeFirst(int i, boolean max) {
-    int best = best(i, max);
+    long best = best(i, max);
     return best > prefixWorst[i] && best >= suffixWorst[i + 1];
   }
 
   // Values are negated for the minimum, so that larger is always better.
-  private int best(int i, boolean max) {
-    return max ? list[i].max() : -list[i].min();
+  private long best(int i, boolean max) {
+    return max ? list[i].max() : -(long) list[i].min();
   }
 
-  private int worst(int i, boolean max) {
-    return max ? list[i].min() : -list[i].max();
+  private long worst(int i, boolean max) {
+    return max ? list[i].min() : -(long) list[i].max();
   }
 
   @Override
