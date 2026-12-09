@@ -647,7 +647,7 @@ public class Cumulative extends CumulativeBasic {
 
     // t1 by non-increasing release date (est), t2 by non-decreasing est; ties by lct order
     for (int k = 0; k < n; k++) {
-      q.keys[k] = ((long) -q.est[k] << 32) | k;
+      q.keys[k] = ((long) ~q.est[k] << 32) | k;
     }
     Arrays.sort(q.keys, 0, n);
     for (int k = 0; k < n; k++) {

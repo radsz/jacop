@@ -655,10 +655,10 @@ public class UnaryTransition extends Constraint
       a.lct[k] = sMax + durations[i].max();
       a.ect[k] = sMin + dMin;
       a.dur[k] = dMin;
-      // the reversed task runs from -(sMax + dMax) to -sMin
+      // the reversed task runs from ~(sMax + dMax) to ~sMin: -sMin wraps for Integer.MIN_VALUE
       b.fam[k] = famOfTask[i];
-      b.est[k] = -a.lct[k];
-      b.lct[k] = -sMin;
+      b.est[k] = ~a.lct[k];
+      b.lct[k] = ~sMin;
       b.dur[k] = dMin;
       b.lst[k] = b.lct[k] - dMin;
       b.ect[k] = b.est[k] + dMin;
@@ -760,7 +760,7 @@ public class UnaryTransition extends Constraint
   private void applyReversedEst(Store store) {
     for (int k = 0; k < loaded; k++) {
       int i = taskAt[k];
-      long max = -reversed.update[k] - durations[i].min();
+      long max = ~reversed.update[k] - durations[i].min();
       if (max < starts[i].max()) {
         starts[i].domain.inMax(store.level, starts[i], clamp(max));
       }
@@ -771,7 +771,7 @@ public class UnaryTransition extends Constraint
   private void applyReversedLct(Store store) {
     for (int k = 0; k < loaded; k++) {
       int i = taskAt[k];
-      long min = -reversed.update[k];
+      long min = ~reversed.update[k];
       if (min > starts[i].min()) {
         starts[i].domain.inMin(store.level, starts[i], clamp(min));
       }

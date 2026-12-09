@@ -46,7 +46,7 @@ class TaskReversedView extends TaskView {
   }
 
   int lct() {
-    return -start.min();
+    return ~start.min();
   }
 
   int ect() {
@@ -54,7 +54,7 @@ class TaskReversedView extends TaskView {
   }
 
   int est() {
-    return -start.max() - dur.max();
+    return ~start.max() - dur.max();
   }
 
   // last start time
@@ -67,21 +67,21 @@ class TaskReversedView extends TaskView {
   }
 
   void updateEdgeFind(int storeLevel, int lct) {
-    int max = -lct - dur.min();
+    int max = ~lct - dur.min();
     if (max < start.max()) {
       start.domain.inMax(storeLevel, start, max);
     }
   }
 
   void updateNotFirstNotLast(int storeLevel, int lct) {
-    int min = -lct;
+    int min = ~lct;
     if (min > start.min()) {
       start.domain.inMin(storeLevel, start, min);
     }
   }
 
   void updateDetectable(int storeLevel, int lct) {
-    int max = -lct - dur.min();
+    int max = ~lct - dur.min();
     if (max < start.max()) {
       start.domain.inMax(storeLevel, start, max);
     }

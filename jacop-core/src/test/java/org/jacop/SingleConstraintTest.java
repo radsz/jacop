@@ -19213,4 +19213,70 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(expected);
     }
   }
+
+  @Test
+  void cumulativeKeepsTheSchedulesOfTasksThatStartAtIntegerMinValue() {
+    // the reversed time line negated the starts, and -Integer.MIN_VALUE wraps: a task that may
+    // start at Integer.MIN_VALUE got a latest end before its earliest start there, and the edge
+    // finding and unary rules removed solutions or failed
+    Random r = new Random(1);
+    for (int run = 0; run < 200; run++) {
+      int n = 2 + r.nextInt(3);
+      boolean unary = run % 2 == 1;
+      int[][] box = new int[n][];
+      for (int i = 0; i < n; i++) {
+        int lo = Integer.MIN_VALUE + r.nextInt(5);
+        int dur = r.nextInt(3);
+        int use = unary ? 1 : 1 + r.nextInt(2);
+        box[i] = new int[] {lo, lo + r.nextInt(4), dur, dur + r.nextInt(2), use};
+      }
+      int capacity = unary ? 1 : 1 + r.nextInt(3);
+      int expected = countCumulativeSchedules(box, capacity, new long[n], new long[n], 0);
+      Store store = new Store();
+      IntVar[] s = new IntVar[n];
+      IntVar[] d = new IntVar[n];
+      IntVar[] u = new IntVar[n];
+      for (int i = 0; i < n; i++) {
+        s[i] = new IntVar(store, "s" + i, new IntervalDomain(box[i][0], box[i][1]));
+        d[i] = new IntVar(store, "d" + i, box[i][2], box[i][3]);
+        u[i] = new IntVar(store, "u" + i, box[i][4], box[i][4]);
+      }
+      IntVar b = new IntVar(store, "b", capacity, capacity);
+      store.impose(unary ? new CumulativeUnary(s, d, u, b, false) : new Cumulative(s, d, u, b));
+      IntVar[] all = new IntVar[2 * n];
+      for (int i = 0; i < n; i++) {
+        all[2 * i] = s[i];
+        all[2 * i + 1] = d[i];
+      }
+      assertThat(countAllSolutions(store, all)).as("run %d", run).isEqualTo(expected);
+    }
+  }
+
+  private static int countCumulativeSchedules(
+      int[][] box, int capacity, long[] start, long[] dur, int i) {
+    int n = box.length;
+    if (i == n) {
+      for (int k = 0; k < n; k++) {
+        long load = 0;
+        for (int j = 0; j < n; j++) {
+          if (dur[k] > 0 && dur[j] > 0 && start[j] <= start[k] && start[k] < start[j] + dur[j]) {
+            load += box[j][4];
+          }
+        }
+        if (load > capacity) {
+          return 0;
+        }
+      }
+      return 1;
+    }
+    int count = 0;
+    for (long v = box[i][0]; v <= box[i][1]; v++) {
+      for (long w = box[i][2]; w <= box[i][3]; w++) {
+        start[i] = v;
+        dur[i] = w;
+        count += countCumulativeSchedules(box, capacity, start, dur, i + 1);
+      }
+    }
+    return count;
+  }
 }
