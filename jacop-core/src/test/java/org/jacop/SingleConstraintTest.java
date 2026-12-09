@@ -135,6 +135,7 @@ import org.jacop.constraints.Increasing;
 import org.jacop.constraints.IncreasingNValue;
 import org.jacop.constraints.IncreasingSum;
 import org.jacop.constraints.InterDistance;
+import org.jacop.constraints.LateCount;
 import org.jacop.constraints.Lex;
 import org.jacop.constraints.LexChain;
 import org.jacop.constraints.LexOrder;
@@ -18719,5 +18720,31 @@ class SingleConstraintTest extends TestHelper {
             }));
     // y = x + 1 (5 pairs) or x = far + 3 (6 pairs), with one pair in both
     assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(10);
+  }
+
+  /**
+   * LateCount failed when the last on-time start of a task that must be late lay at MAX_INT or
+   * beyond, although the start can still exceed it up to the int range.
+   */
+  @Test
+  void lateCountKeepsStartsBeyondTheDomainRange() {
+    int[] counts = new int[2];
+    int[] offsets = {0, 600_000_000};
+    for (int k = 0; k < 2; k++) {
+      int o = offsets[k];
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", o, o);
+      x0.addDom(o + 2, o + 3);
+      IntVar x1 = new IntVar(store, "x1", o, o + 3);
+      IntVar x2 = new IntVar(store, "x2", o, o);
+      x2.addDom(o + 2, o + 5);
+      IntVar late = new IntVar(store, "late", 0, 3);
+      IntVar[] starts = {x0, x1, x2};
+      store.impose(
+          new LateCount(starts, new int[] {1, 2, 1}, new int[] {o + 2, o + 4, o + 3}, late));
+      counts[k] = countAllSolutions(store, new IntVar[] {x0, x1, x2, late});
+    }
+    assertThat(counts[0]).isPositive();
+    assertThat(counts[1]).isEqualTo(counts[0]);
   }
 }
