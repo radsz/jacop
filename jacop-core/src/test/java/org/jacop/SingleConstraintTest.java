@@ -19115,4 +19115,24 @@ class SingleConstraintTest extends TestHelper {
     };
     assertThat(new Sort(zeros, zeros, ends, Integer.MAX_VALUE).satisfied()).isFalse();
   }
+
+  @Test
+  void xexpYeqZKeepsThePowerIntegerMinValue() {
+    // "no power" was marked by MIN_VALUE, which is (-2)^31: that solution was lost, and satisfied()
+    // took a power outside z for z = MIN_VALUE
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -2, -2);
+    IntVar y = new IntVar(store, "y", 0, 0);
+    y.addDom(31, 31);
+    IntVar z = new IntVar(store, "z", Integer.MIN_VALUE, Integer.MIN_VALUE);
+    z.addDom(-2, -2);
+    z.addDom(1, 1);
+    store.impose(new XexpYeqZ(x, y, z));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, z})).isEqualTo(2);
+    Store fixed = new Store();
+    IntVar one = new IntVar(fixed, 1, 1);
+    IntVar minusOne = new IntVar(fixed, -1, -1);
+    IntVar min = new IntVar(fixed, Integer.MIN_VALUE, Integer.MIN_VALUE);
+    assertThat(new XexpYeqZ(one, minusOne, min).satisfied()).isFalse();
+  }
 }
