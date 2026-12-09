@@ -19574,4 +19574,22 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void linearIntDomEndsItsValueWalkAtIntegerMaxValue() {
+    // the support search walked each interval of a domain with an int, which never passes
+    // Integer.MAX_VALUE: consistency() hung
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntervalDomain d = new IntervalDomain(-2, 0);
+          d.unionAdapt(2147483645, 2147483647);
+          IntVar x = new IntVar(store, "x", d);
+          IntVar y = new IntVar(store, "y", 0, 3);
+          store.impose(new LinearIntDom(new IntVar[] {x, y}, new int[] {1, 2}, "==", 2147483647));
+          // x = 2147483647, y = 0 and x = 2147483645, y = 1
+          assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(2);
+        });
+  }
 }

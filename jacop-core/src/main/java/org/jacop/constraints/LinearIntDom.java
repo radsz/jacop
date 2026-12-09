@@ -709,8 +709,9 @@ public class LinearIntDom extends LinearInt {
       int eMin = ((IntervalDomain) currentDom).leftElement(k);
       int eMax = ((IntervalDomain) currentDom).rightElement(k);
 
-      for (int element = eMin; element <= eMax; element++) {
-        if (processElement(element, w, lb, ub, partialSum, positive, index, newIndex)) {
+      // in long: an int element never passes eMax = Integer.MAX_VALUE
+      for (long element = eMin; element <= eMax; element++) {
+        if (processElement((int) element, w, lb, ub, partialSum, positive, index, newIndex)) {
           break outerloop;
         }
       }
