@@ -237,15 +237,18 @@ public abstract class IntDomain extends Domain {
     Interval result;
 
     if (a <= 0 && b >= 0 && c <= 0 && d >= 0) { // case 1
-      min = MIN_INT;
-      max = MAX_INT;
+      // every int, also those beyond MIN_INT..MAX_INT that a variable may hold
+      min = Integer.MIN_VALUE;
+      max = Integer.MAX_VALUE;
       result = new Interval(min, max);
     } else if (c == 0 && d == 0) { // case 2
       throw Store.failException; // can happen if a..b or c..d are not proper intervals
 
     } else if (c < 0 && d > 0) { // case 3
-      max = Math.max(Math.abs(a), Math.abs(b));
-      min = -max;
+      // in long: |Integer.MIN_VALUE| is no int, and a / 1 = Integer.MIN_VALUE is a quotient
+      long m = Math.max(Math.abs((long) a), Math.abs((long) b));
+      min = (int) Math.max(-m, Integer.MIN_VALUE);
+      max = (int) Math.min(m, Integer.MAX_VALUE);
       result = new Interval(min, max);
     } else if (c == 0 && (a > 0 || b < 0)) { // case 4 a
       result = divBounds(a, b, 1, d); // can happen if a..b or c..d are not proper intervals
@@ -254,12 +257,13 @@ public abstract class IntDomain extends Domain {
       result = divBounds(a, b, c, -1); // can happen if a..b or c..d are not proper intervals
 
     } else if (c <= d) { // case 5
-      int ac = a / c;
-      int ad = a / d;
-      int bc = b / c;
-      int bd = b / d;
-      min = Math.min(Math.min(ac, ad), Math.min(bc, bd));
-      max = Math.max(Math.max(ac, ad), Math.max(bc, bd));
+      // in long: Integer.MIN_VALUE / -1 is no int
+      long ac = (long) a / c;
+      long ad = (long) a / d;
+      long bc = (long) b / c;
+      long bd = (long) b / d;
+      min = (int) Math.max(Math.min(Math.min(ac, ad), Math.min(bc, bd)), Integer.MIN_VALUE);
+      max = (int) Math.min(Math.max(Math.max(ac, ad), Math.max(bc, bd)), Integer.MAX_VALUE);
       result = new Interval(min, max);
     } else {
       throw Store.failException; // can happen if a..b or c..d are not proper intervals
@@ -283,15 +287,18 @@ public abstract class IntDomain extends Domain {
     Interval result;
 
     if (a <= 0 && b >= 0 && c <= 0 && d >= 0) { // case 1
-      min = MIN_INT;
-      max = MAX_INT;
+      // every int, also those beyond MIN_INT..MAX_INT that a variable may hold
+      min = Integer.MIN_VALUE;
+      max = Integer.MAX_VALUE;
       result = new Interval(min, max);
     } else if (c == 0 && d == 0) { // case 2
       throw Store.failException; // can happen if a..b or c..d are not proper intervals
 
     } else if (c < 0 && d > 0) { // case 3
-      max = Math.max(Math.abs(a), Math.abs(b));
-      min = -max;
+      // in long: |Integer.MIN_VALUE| is no int, and a / 1 = Integer.MIN_VALUE is a quotient
+      long m = Math.max(Math.abs((long) a), Math.abs((long) b));
+      min = (int) Math.max(-m, Integer.MIN_VALUE);
+      max = (int) Math.min(m, Integer.MAX_VALUE);
       result = new Interval(min, max);
     } else if (c == 0 && (a > 0 || b < 0)) { // case 4 a
       result = divIntBounds(a, b, 1, d); // can happen if a..b or c..d are not proper intervals
@@ -349,12 +356,13 @@ public abstract class IntDomain extends Domain {
     double bd = (double) b / d;
     double low = Math.min(Math.min(ac, ad), Math.min(bc, bd));
     double high = Math.max(Math.max(ac, ad), Math.max(bc, bd));
-    int min = (int) Math.round(Math.ceil(low));
-    int max = (int) Math.round(Math.floor(high));
+    // clamped before the cast: Integer.MIN_VALUE / -1 = 2^31 is no int
+    long min = Math.max(Math.round(Math.ceil(low)), Integer.MIN_VALUE);
+    long max = Math.min(Math.round(Math.floor(high)), Integer.MAX_VALUE);
     if (min > max) {
       throw Store.failException;
     }
-    return new Interval(min, max);
+    return new Interval((int) min, (int) max);
   }
 
   /**

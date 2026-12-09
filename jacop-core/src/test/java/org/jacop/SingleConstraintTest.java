@@ -19458,4 +19458,36 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void xmulYeqZKeepsFactorsAtTheEndsOfTheIntRange() {
+    // the quotient bounds of a factor stopped at MIN_INT..MAX_INT when they are unbounded, took
+    // Math.abs(Integer.MIN_VALUE) < 0, and cast 2^31 = Integer.MIN_VALUE / -1 to an int: factors
+    // near the ends of the int range were lost
+    int[][] boxes = {
+      {2147483642, 2147483647, 0, 0, 0, 5},
+      {0, 5, -2147483648, -2147483643, -3, 1},
+      {2147483645, 2147483646, -2, 2, -2147483648, -2147483643},
+      {-3, 1, 2147483646, 2147483647, -2147483648, -2147483643}
+    };
+    for (int k = 0; k < boxes.length; k++) {
+      int[] b = boxes[k];
+      int expected = 0;
+      for (long x = b[0]; x <= b[1]; x++) {
+        for (long y = b[2]; y <= b[3]; y++) {
+          for (long z = b[4]; z <= b[5]; z++) {
+            expected += x * y == z ? 1 : 0;
+          }
+        }
+      }
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", b[0], b[1]);
+      IntVar y = new IntVar(store, "y", b[2], b[3]);
+      IntVar z = new IntVar(store, "z", b[4], b[5]);
+      store.impose(new XmulYeqZ(x, y, z));
+      assertThat(countAllSolutions(store, new IntVar[] {x, y, z}))
+          .as("box %d", k)
+          .isEqualTo(expected);
+    }
+  }
 }
