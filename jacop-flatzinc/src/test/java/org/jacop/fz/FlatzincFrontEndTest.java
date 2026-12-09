@@ -14852,4 +14852,21 @@ class FlatzincFrontEndTest {
             "off")[0];
     assertTrue(out.contains("----------"), out);
   }
+
+  @Test
+  void timeIndexedCumulativeKeepsATaskThatStartsAtIntegerMinValue() throws IOException {
+    // the time-indexed cumulative posts end = start + duration, and XplusYeqZ shifted by -start,
+    // which wraps for a start at Integer.MIN_VALUE: the constraint failed when it was posted
+    String out =
+        run(
+            """
+            var 1..3: b :: output_var;
+            var 1..3: d :: output_var;
+            constraint jacop_cumulative([-2147483648, -2147483647], [d, 1], [1, 1], b);
+            solve minimize b;
+            """,
+            "--lcg",
+            "on")[0];
+    assertTrue(out.contains("b = 1;"), out);
+  }
 }

@@ -19182,4 +19182,35 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void xplusYeqZKeepsTheSumsAtTheEndsOfTheIntRange() {
+    // the bounds were differences in int, which wrap near the ends of the int range, and a fixed x
+    // = Integer.MIN_VALUE shifted z by -x, which is Integer.MIN_VALUE again: solutions were lost
+    int bottom = Integer.MIN_VALUE;
+    int top = Integer.MAX_VALUE;
+    int[][] boxes = {
+      {bottom, bottom, 1, 3, bottom + 1, bottom + 3},
+      {0, 5, bottom + 2, bottom + 4, bottom + 3, bottom + 6},
+      {top - 5, top, -6, -1, top - 4, top},
+      {bottom, bottom + 1, top - 2, top, -3, 1},
+      {top - 3, top, bottom, bottom, -3, 0}
+    };
+    for (int[] b : boxes) {
+      int expected = 0;
+      for (long x = b[0]; x <= b[1]; x++) {
+        for (long y = b[2]; y <= b[3]; y++) {
+          expected += x + y >= b[4] && x + y <= b[5] ? 1 : 0;
+        }
+      }
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", new IntervalDomain(b[0], b[1]));
+      IntVar y = new IntVar(store, "y", new IntervalDomain(b[2], b[3]));
+      IntVar z = new IntVar(store, "z", new IntervalDomain(b[4], b[5]));
+      store.impose(new XplusYeqZ(x, y, z));
+      assertThat(countAllSolutions(store, new IntVar[] {x, y, z}))
+          .as(Arrays.toString(b))
+          .isEqualTo(expected);
+    }
+  }
 }

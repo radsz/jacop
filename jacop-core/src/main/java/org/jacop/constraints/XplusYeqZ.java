@@ -93,7 +93,8 @@ public class XplusYeqZ extends AbstractConstraintXandYandZ
 
       // with x (or y) fixed the two shifts make y and z equal up to the shift, which is a fixpoint
       // unless the first variable shifted only keeps its bounds
-      if (shifts && x.singleton()) {
+      // the shift by -x is an int unless x is Integer.MIN_VALUE
+      if (shifts && x.singleton() && x.value() != Integer.MIN_VALUE) {
 
         y.domain.inShiftFast(store.level, y, z.domain, -x.value());
         z.domain.inShiftFast(store.level, z, y.domain, x.value());
@@ -101,7 +102,7 @@ public class XplusYeqZ extends AbstractConstraintXandYandZ
           return;
         }
 
-      } else if (shifts && y.singleton()) {
+      } else if (shifts && y.singleton() && y.value() != Integer.MIN_VALUE) {
 
         x.domain.inShiftFast(store.level, x, z.domain, -y.value());
         z.domain.inShiftFast(store.level, z, x.dom(), y.value());
@@ -117,20 +118,33 @@ public class XplusYeqZ extends AbstractConstraintXandYandZ
 
         // the bounds kept on the variables tell whether a bound changes, so a domain is only read
         // when it is pruned; on road-cons most calls prune nothing
-        int lo = z.min() - y.max();
-        int hi = z.max() - y.min();
+        // in long: a difference of two ints near the ends of the int range is no int
+        long lo = (long) z.min() - y.max();
+        long hi = (long) z.max() - y.min();
         if (lo > x.min() || hi < x.max()) {
-          x.domain.in(store.level, x, lo, hi);
+          x.domain.in(
+              store.level,
+              x,
+              Math.clamp(lo, Integer.MIN_VALUE, Integer.MAX_VALUE),
+              Math.clamp(hi, Integer.MIN_VALUE, Integer.MAX_VALUE));
         }
-        lo = z.min() - x.max();
-        hi = z.max() - x.min();
+        lo = (long) z.min() - x.max();
+        hi = (long) z.max() - x.min();
         if (lo > y.min() || hi < y.max()) {
-          y.domain.in(store.level, y, lo, hi);
+          y.domain.in(
+              store.level,
+              y,
+              Math.clamp(lo, Integer.MIN_VALUE, Integer.MAX_VALUE),
+              Math.clamp(hi, Integer.MIN_VALUE, Integer.MAX_VALUE));
         }
-        lo = x.min() + y.min();
-        hi = x.max() + y.max();
+        lo = (long) x.min() + y.min();
+        hi = (long) x.max() + y.max();
         if (lo > z.min() || hi < z.max()) {
-          z.domain.in(store.level, z, lo, hi);
+          z.domain.in(
+              store.level,
+              z,
+              Math.clamp(lo, Integer.MIN_VALUE, Integer.MAX_VALUE),
+              Math.clamp(hi, Integer.MIN_VALUE, Integer.MAX_VALUE));
         }
       }
 
