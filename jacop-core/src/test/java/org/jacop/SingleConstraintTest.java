@@ -19772,4 +19772,22 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new LinearInt(new IntVar[] {x, y}, new int[] {min, 1}, "==", min));
     assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(1);
   }
+
+  @Test
+  void linearIntDomFindsSupportsWhenEveryWeightIsNegative() {
+    // the support search started its walk as if the first term had a positive weight; with only
+    // negative weights its bounds read the wrong ends of the domain and passed the long range for
+    // terms near 2^62, so x = 1, y = -1 (-2^31 + 2^31 - 1 = -1) lost its support
+    Store store = new Store();
+    IntervalDomain dx = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE);
+    dx.unionAdapt(1, 1);
+    IntervalDomain dy = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE);
+    dy.unionAdapt(-1, -1);
+    IntVar x = new IntVar(store, "x", dx);
+    IntVar y = new IntVar(store, "y", dy);
+    store.impose(
+        new LinearIntDom(
+            new IntVar[] {x, y}, new int[] {Integer.MIN_VALUE, -Integer.MAX_VALUE}, "==", -1));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(1);
+  }
 }

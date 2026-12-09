@@ -616,7 +616,10 @@ public class LinearIntDom extends LinearInt {
 
   void findSupport(int index, long sum) {
 
-    findSupportPositive(index, sum);
+    // the terms of positive weights come first; with none, the walk starts with a negative weight,
+    // whose bounds read the other bound of its domain (read as positive they also pass the long
+    // range for terms near 2^62)
+    findSupport(index < pos, index, sum);
   }
 
   /**
@@ -662,10 +665,6 @@ public class LinearIntDom extends LinearInt {
     } else {
       processValueEnumeration(currentDom, index, newIndex, w, lb, ub, partialSum, positive);
     }
-  }
-
-  void findSupportPositive(int index, long partialSum) {
-    findSupport(true, index, partialSum);
   }
 
   private void storeAssignmentsToSupport() {
