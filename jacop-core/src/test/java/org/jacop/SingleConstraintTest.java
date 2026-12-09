@@ -18470,4 +18470,16 @@ class SingleConstraintTest extends TestHelper {
     // x0 + x1 + x2 = x3, and x3 = 3 forces x0 = 2: (1, 1, 0, 2) and (2, 1, 0, 3)
     assertThat(countAllSolutions(store, new IntVar[] {x0, x1, x2, x3, cost})).isEqualTo(2);
   }
+
+  @Test
+  void elementIntegerKeepsConstantsBeyondTheDomainRange() {
+    // a variable keeps values beyond MIN_INT..MAX_INT, but the positions holding such constants
+    // were removed from the index: no solution was left
+    int top = IntDomain.MAX_INT;
+    Store store = new Store();
+    IntVar i = new IntVar(store, "i", 1, 3);
+    IntVar v = new IntVar(store, "v", top + 1, top + 3);
+    store.impose(new ElementInteger(i, new int[] {top + 2, 5, top + 1}, v, 0));
+    assertThat(countAllSolutions(store, new IntVar[] {i, v})).isEqualTo(2);
+  }
 }
