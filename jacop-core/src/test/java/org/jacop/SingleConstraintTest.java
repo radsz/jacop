@@ -19317,4 +19317,39 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(expected);
     }
   }
+
+  @Test
+  void xplusYlteqZComputesItsBoundsInLong() {
+    // the bounds z - y, z - x and x + y wrapped near the ends of the int range: the constraint
+    // accepted x + y > z and lost solutions, alone and reified
+    int[][] boxes = {
+      {2147483642, 2147483646, -2, 2, -1073741826, -1073741821},
+      {4, 5, -2147483647, -2147483642, 46338, 46338},
+      {-1073741826, -1073741823, -2147483643, -2147483640, -2147483648, -2147483648}
+    };
+    for (int k = 0; k < boxes.length; k++) {
+      int[] b = boxes[k];
+      int expected = 0;
+      for (long x = b[0]; x <= b[1]; x++) {
+        for (long y = b[2]; y <= b[3]; y++) {
+          for (long z = b[4]; z <= b[5]; z++) {
+            expected += x + y <= z ? 1 : 0;
+          }
+        }
+      }
+      for (int reified = 0; reified < 3; reified++) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", b[0], b[1]);
+        IntVar y = new IntVar(store, "y", b[2], b[3]);
+        IntVar z = new IntVar(store, "z", b[4], b[5]);
+        IntVar r = new IntVar(store, "r", reified == 2 ? 0 : 1, 1);
+        XplusYlteqZ c = new XplusYlteqZ(x, y, z);
+        store.impose(reified == 0 ? c : new Reified(c, r));
+        int all = (b[1] - b[0] + 1) * (b[3] - b[2] + 1) * (b[5] - b[4] + 1);
+        assertThat(countAllSolutions(store, new IntVar[] {r, x, y, z}))
+            .as("box %d reified %d", k, reified)
+            .isEqualTo(reified == 2 ? all : expected);
+      }
+    }
+  }
 }

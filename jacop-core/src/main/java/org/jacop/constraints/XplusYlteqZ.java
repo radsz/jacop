@@ -114,9 +114,10 @@ public class XplusYlteqZ extends AbstractConstraintXandYandZ
       other.domain.inMax(store.level, other, 0);
       return;
     }
-    x.domain.inMax(store.level, x, z.max() - y.min());
-    y.domain.inMax(store.level, y, z.max() - x.min());
-    z.domain.inMin(store.level, z, x.min() + y.min());
+    // in long: a sum or difference of two ints near the ends of the int range is no int
+    x.domain.inMax(store.level, x, upTo((long) z.max() - y.min()));
+    y.domain.inMax(store.level, y, upTo((long) z.max() - x.min()));
+    z.domain.inMin(store.level, z, from((long) x.min() + y.min()));
     // entailed: further bound changes cannot prune, so the constraint is not woken again
     if ((long) x.max() + y.max() <= z.min()) {
       removeConstraint();
@@ -131,11 +132,39 @@ public class XplusYlteqZ extends AbstractConstraintXandYandZ
       return;
     }
 
-    x.domain.inMin(store.level, x, z.min() - y.max() + 1);
+    x.domain.inMin(store.level, x, from((long) z.min() - y.max() + 1));
 
-    y.domain.inMin(store.level, y, z.min() - x.max() + 1);
+    y.domain.inMin(store.level, y, from((long) z.min() - x.max() + 1));
 
-    z.domain.inMax(store.level, z, x.max() + y.max() - 1);
+    z.domain.inMax(store.level, z, upTo((long) x.max() + y.max() - 1));
+  }
+
+  /**
+   * Returns a maximum as an int: Integer.MAX_VALUE for a larger one, which bounds no int.
+   *
+   * @param max the maximum
+   * @return max clamped to the int range
+   * @throws org.jacop.core.FailException when max is below every int
+   */
+  private static int upTo(long max) {
+    if (max < Integer.MIN_VALUE) {
+      throw Store.failException;
+    }
+    return (int) Math.min(max, Integer.MAX_VALUE);
+  }
+
+  /**
+   * Returns a minimum as an int: Integer.MIN_VALUE for a smaller one, which bounds no int.
+   *
+   * @param min the minimum
+   * @return min clamped to the int range
+   * @throws org.jacop.core.FailException when min is above every int
+   */
+  private static int from(long min) {
+    if (min > Integer.MAX_VALUE) {
+      throw Store.failException;
+    }
+    return (int) Math.max(min, Integer.MIN_VALUE);
   }
 
   @Override
@@ -143,7 +172,7 @@ public class XplusYlteqZ extends AbstractConstraintXandYandZ
     if (x == z || y == z) {
       return (x == z ? y : x).min() > 0;
     }
-    return x.min() + y.min() > z.max();
+    return (long) x.min() + y.min() > z.max();
   }
 
   @Override
@@ -151,7 +180,7 @@ public class XplusYlteqZ extends AbstractConstraintXandYandZ
     if (x == z || y == z) {
       return (x == z ? y : x).max() <= 0;
     }
-    return x.max() + y.max() <= z.min();
+    return (long) x.max() + y.max() <= z.min();
   }
 
   @Override
