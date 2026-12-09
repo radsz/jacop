@@ -8272,4 +8272,25 @@ class LcgSolverTest {
     assertThat(solver.solve()).isEqualTo(CdclSolver.SAT);
     assertThat(solver.value(x)).isNotEqualTo(solver.value(y));
   }
+
+  @Test
+  void atomsOfADomainWithHolesUpToIntegerMaxValue() {
+    // the holes of a narrowed domain were listed run by run with runEnd + 1, which wrapped from
+    // MAX_VALUE to MIN_VALUE and listed the values from there again without end (OutOfMemoryError)
+    int top = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", top - 5, top - 4);
+    x0.addDom(top - 2, top - 2);
+    x0.addDom(top, top);
+    IntVar x1 = new IntVar(store, "x1", top - 5, top - 4);
+    x1.addDom(top - 2, top);
+    IntVar m = new IntVar(store, "m", top - 4, top - 4);
+    m.addDom(top - 2, top);
+    store.impose(new Max(new IntVar[] {x0, x1}, m));
+    LcgSolver solver = new LcgSolver(store);
+    solver.setChecking(true);
+    int status = assertTimeoutPreemptively(Duration.ofSeconds(20), () -> solver.minimize(m));
+    assertThat(status).isEqualTo(CdclSolver.SAT);
+    assertThat(solver.value(m)).isEqualTo(top - 4);
+  }
 }

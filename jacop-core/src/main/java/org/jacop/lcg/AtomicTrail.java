@@ -517,7 +517,11 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
     int u = lo;
     while (u <= hi) {
       if (now.contains(u)) {
-        u = now.runEnd(u) + 1;
+        int end = now.runEnd(u);
+        if (end >= hi) {
+          return; // also stops end + 1 from wrapping at Integer.MAX_VALUE
+        }
+        u = end + 1;
         continue;
       }
       int next = now.nextValue(u);
@@ -892,16 +896,23 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
     if (now.contains(lo, hi)) {
       return;
     }
-    for (int u = lo; u <= hi; ) {
+    // stops at hi, so that end + 1 never wraps at Integer.MAX_VALUE
+    for (int u = lo; ; ) {
+      int end;
       if (now.contains(u)) {
-        u = now.runEnd(u) + 1;
+        end = now.runEnd(u);
       } else {
         int next = now.nextValue(u);
-        int end = next > u ? Math.min(next - 1, hi) : hi;
-        for (; u <= end; u++) {
+        end = next > u ? Math.min(next - 1, hi) : hi;
+        for (; u < end; u++) {
           add(x, i, NE, u);
         }
+        add(x, i, NE, end);
       }
+      if (end >= hi) {
+        return;
+      }
+      u = end + 1;
     }
   }
 
