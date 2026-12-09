@@ -721,4 +721,27 @@ class ClauseEncoderTest {
     }
     return false;
   }
+
+  @Test
+  void inClausesExcludeValuesBeyondMaxInt() {
+    // the clauses excluded the complement of the set, which ends at MIN_INT..MAX_INT: x could take
+    // MAX_INT + 1 although In(x, {MAX_INT - 1}) holds only for MAX_INT - 1
+    int top = IntDomain.MAX_INT;
+    Factory factory =
+        (s, r) -> {
+          IntVar x = new IntVar(s, top - 1, top - 1);
+          x.addDom(top + 1, top + 3);
+          CREATED.add(x);
+          IntervalDomain set = new IntervalDomain(top - 1, top - 1);
+          if (r.nextBoolean()) {
+            set.unionAdapt(top + 2, top + 2);
+          }
+          return r.nextBoolean() ? new In(x, set) : new Reified(new In(x, set), b(s));
+        };
+    long[] st = new long[6];
+    for (long seed = 0; seed < 8; seed++) {
+      check("InBeyondMaxInt", factory, seed, st, 4096, 4096);
+    }
+    assertThat(st[0]).isPositive();
+  }
 }

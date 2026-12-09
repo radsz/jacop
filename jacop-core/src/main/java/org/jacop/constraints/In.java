@@ -37,6 +37,7 @@ import org.jacop.core.Domain;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Interval;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.IntervalEnumeration;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
@@ -65,9 +66,6 @@ public class In extends PrimitiveConstraint implements Copyable<In>, Explainable
   /** It specifies domain d which restricts the possible value of the specified variable. */
   final IntDomain dom;
 
-  /** It specifies all the values which can not be taken by a variable. */
-  private final IntDomain domComplement;
-
   /**
    * It constructs an In constraint to restrict the domain of the variable.
    *
@@ -82,7 +80,6 @@ public class In extends PrimitiveConstraint implements Copyable<In>, Explainable
 
     this.x = x;
     this.dom = dom;
-    this.domComplement = dom.complement();
 
     setScope(x);
   }
@@ -101,7 +98,7 @@ public class In extends PrimitiveConstraint implements Copyable<In>, Explainable
 
   @Override
   public void notConsistency(Store store) {
-    // removes the values of dom: domComplement ends at MIN_INT..MAX_INT, and x may hold values
+    // removes the values of dom: dom.complement() ends at MIN_INT..MAX_INT, and x may hold values
     // beyond them
     x.domain.inComplement(store.level, x, dom);
   }
@@ -226,7 +223,9 @@ public class In extends PrimitiveConstraint implements Copyable<In>, Explainable
       return true;
     }
     IntDomain root = model.domain(x);
-    IntDomain excluded = negated ? dom : domComplement;
+    // dom.complement() ends at MIN_INT..MAX_INT, and x may hold values beyond them
+    IntDomain excluded =
+        negated ? dom : new IntervalDomain(Integer.MIN_VALUE, Integer.MAX_VALUE).subtract(dom);
     for (IntervalEnumeration e = excluded.intervalEnumeration(); e.hasMoreElements(); ) {
       Interval i = e.nextElement();
       if (i.max() < root.min() || i.min() > root.max()) {
