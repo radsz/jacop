@@ -19702,4 +19702,34 @@ class SingleConstraintTest extends TestHelper {
       assertThat(countAllSolutions(store, all)).as("run %d", run).isEqualTo(expected);
     }
   }
+
+  @Test
+  void horizontallyElasticEdgeFindingKeepsTheSchedulesOfTasksThatEndAtIntegerMaxValue() {
+    // the relaxed schedule of a task ended its ramp at Integer.MAX_VALUE - 1 at the latest, so a
+    // task that may end at Integer.MAX_VALUE (or, in the reversed time line, start at
+    // Integer.MIN_VALUE) processed one time unit too little and the rule failed
+    Random r = new Random(4);
+    for (int run = 0; run < 300; run++) {
+      int n = 1 + r.nextInt(3);
+      int[][] box = farApartTasks(r, n, true);
+      int capacity = 1 + r.nextInt(3);
+      int expected = countCumulativeSchedules(box, capacity, new long[n], new long[n], 0);
+      Store store = new Store();
+      IntVar[] all = new IntVar[2 * n];
+      IntVar[] s = new IntVar[n];
+      IntVar[] d = new IntVar[n];
+      IntVar[] u = new IntVar[n];
+      for (int i = 0; i < n; i++) {
+        s[i] = new IntVar(store, "s" + i, box[i][0], box[i][1]);
+        d[i] = new IntVar(store, "d" + i, box[i][2], box[i][3]);
+        u[i] = new IntVar(store, "u" + i, box[i][4], box[i][4]);
+        all[2 * i] = s[i];
+        all[2 * i + 1] = d[i];
+      }
+      Cumulative c = new Cumulative(s, d, u, new IntVar(store, "b", capacity, capacity));
+      c.doHorizontallyElasticEdgeFind(true);
+      store.impose(c);
+      assertThat(countAllSolutions(store, all)).as("run %d", run).isEqualTo(expected);
+    }
+  }
 }
