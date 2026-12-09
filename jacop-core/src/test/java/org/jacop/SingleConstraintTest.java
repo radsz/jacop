@@ -19790,4 +19790,55 @@ class SingleConstraintTest extends TestHelper {
             new IntVar[] {x, y}, new int[] {Integer.MIN_VALUE, -Integer.MAX_VALUE}, "==", -1));
     assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(1);
   }
+
+  @Test
+  void elementConstraintsSelectNoPositionPastIntegerMaxValue() {
+    // list[index - offset] with an offset near Integer.MAX_VALUE: the index range 1 + offset ..
+    // length + offset wrapped past Integer.MAX_VALUE, so the first consistency check failed or let
+    // a value near Integer.MIN_VALUE select a position. Positions 1 and 2 have the index values
+    // MAX - 1 and MAX; position 3 has none.
+    int max = Integer.MAX_VALUE;
+    int offset = max - 2;
+    for (int k = 0; k < 5; k++) {
+      Store store = new Store();
+      IntervalDomain d = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE + 2);
+      d.unionAdapt(max - 1, max);
+      IntVar index = new IntVar(store, "index", d);
+      IntVar value = new IntVar(store, "value", 0, 9);
+      IntVar[] list = {
+        new IntVar(store, "a", 3, 4), new IntVar(store, "b", 5, 5), new IntVar(store, "c", 6, 7)
+      };
+      int[] constants = {3, 5, 6};
+      Constraint c =
+          switch (k) {
+            case 0 -> new ElementInteger(index, constants, value, offset);
+            case 1 -> new ElementIntegerFast(index, constants, value, offset);
+            case 2 -> new ElementVariable(index, list, value, offset);
+            case 3 -> new ElementVariableFast(index, list, value, offset);
+            default -> new ElementBool(index, new int[] {1, 0, 1}, value, offset);
+          };
+      store.impose(c);
+      IntVar[] vars = {index, value, list[0], list[2]};
+      // two index values, each with one value of value, times the two values of a and of c
+      assertThat(countAllSolutions(store, vars)).as("case %d", k).isEqualTo(8);
+    }
+    // with the offset Integer.MAX_VALUE no position has an index value; 1 + offset wrapped to
+    // Integer.MIN_VALUE, which selected the first position
+    for (int k = 0; k < 5; k++) {
+      Store store = new Store();
+      IntVar index = new IntVar(store, "index", Integer.MIN_VALUE, Integer.MIN_VALUE + 2);
+      IntVar value = new IntVar(store, "value", 0, 9);
+      IntVar[] list = {new IntVar(store, "a", 1, 1), new IntVar(store, "b", 0, 0)};
+      int[] constants = {1, 0};
+      store.impose(
+          switch (k) {
+            case 0 -> new ElementInteger(index, constants, value, max);
+            case 1 -> new ElementIntegerFast(index, constants, value, max);
+            case 2 -> new ElementVariable(index, list, value, max);
+            case 3 -> new ElementVariableFast(index, list, value, max);
+            default -> new ElementBool(index, constants, value, max);
+          });
+      assertThat(countAllSolutions(store, new IntVar[] {index, value})).as("case %d", k).isZero();
+    }
+  }
 }

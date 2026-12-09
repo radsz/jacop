@@ -68,6 +68,9 @@ public final class ElementVariableExplanation {
       IntVar value,
       int offset,
       EntryList out) {
+    if (ElementExplanation.unaddressable(list.length, offset)) {
+      return false; // the generic reason covers the positions without an int index value
+    }
     IntVar y = trail.variable(entry);
     int kind = trail.kind(entry);
     if (y == index) {
@@ -187,7 +190,9 @@ public final class ElementVariableExplanation {
     int now = trail.size();
     int lo = trail.minBefore(index, now);
     int hi = trail.maxBefore(index, now);
-    if (index == value || (long) hi - lo >= MAX_POSITIONS) {
+    if (index == value
+        || (long) hi - lo >= MAX_POSITIONS
+        || ElementExplanation.unaddressable(list.length, offset)) {
       return false;
     }
     for (int v = lo; v <= hi; v++) {

@@ -517,11 +517,11 @@ public class ElementInteger extends AbstractElement
 
   @Override
   public long violation(ToIntFunction<IntVar> value) {
-    int i = value.applyAsInt(index) - indexOffset - 1;
+    long i = (long) value.applyAsInt(index) - indexOffset - 1;
     if (i < 0 || i >= list.length) {
       return 1;
     }
-    return list[i] == value.applyAsInt(this.value) ? 0 : 1;
+    return list[(int) i] == value.applyAsInt(this.value) ? 0 : 1;
   }
 
   @Override
@@ -531,12 +531,12 @@ public class ElementInteger extends AbstractElement
 
   @Override
   public int functionalValue(ToIntFunction<IntVar> value) {
-    int i = value.applyAsInt(index) - indexOffset - 1;
+    long i = (long) value.applyAsInt(index) - indexOffset - 1;
     if (i < 0 || i >= list.length) {
       // The constraint is violated whatever the result, so the result keeps its value.
       return value.applyAsInt(this.value);
     }
-    return list[i];
+    return list[(int) i];
   }
 
   /**
@@ -608,15 +608,21 @@ public class ElementInteger extends AbstractElement
         if (end - start > minDuplicatesSize) {
           IntervalDomain indexes = new IntervalDomain();
           for (int k = start; k < end; k++) {
-            int elementIndex = (int) byValue[k] + 1 + indexOffset;
+            long elementIndex = (int) byValue[k] + 1L + indexOffset;
+            if (elementIndex > Integer.MAX_VALUE) {
+              // this position and the later ones of the group have no index value
+              break;
+            }
             if (indexes.isEmpty()) {
-              indexes.unionAdapt(elementIndex, elementIndex);
+              indexes.unionAdapt((int) elementIndex, (int) elementIndex);
             } else {
-              indexes.addLastElement(elementIndex);
+              indexes.addLastElement((int) elementIndex);
             }
           }
-          duplicates.add(indexes);
-          duplicatesIndexes.unionAdapt(indexes);
+          if (!indexes.isEmpty()) {
+            duplicates.add(indexes);
+            duplicatesIndexes.unionAdapt(indexes);
+          }
         }
         start = end;
       }

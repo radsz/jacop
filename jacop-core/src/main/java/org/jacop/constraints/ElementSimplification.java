@@ -153,7 +153,8 @@ final class ElementSimplification {
 
   /** At a fixpoint the index is restricted to the positions of the list. */
   private static boolean indexWithinList(IntVar index, int length, int indexOffset) {
-    return index.min() >= 1 + indexOffset && index.max() <= length + indexOffset;
+    // in long: with an offset near the ends of the int range the positions pass them
+    return index.min() >= 1L + indexOffset && index.max() <= (long) length + indexOffset;
   }
 
   private static <L> Optional<L> cut(

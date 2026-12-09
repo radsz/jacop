@@ -797,11 +797,11 @@ public class ElementVariableFast extends AbstractElement
 
   @Override
   public long violation(ToIntFunction<IntVar> value) {
-    int i = value.applyAsInt(index) - indexOffset - 1;
+    long i = (long) value.applyAsInt(index) - indexOffset - 1;
     if (i < 0 || i >= list.length) {
       return 1;
     }
-    return value.applyAsInt(list[i]) == value.applyAsInt(this.value) ? 0 : 1;
+    return value.applyAsInt(list[(int) i]) == value.applyAsInt(this.value) ? 0 : 1;
   }
 
   @Override
@@ -836,12 +836,12 @@ public class ElementVariableFast extends AbstractElement
 
   @Override
   public int functionalValue(ToIntFunction<IntVar> value) {
-    int i = value.applyAsInt(index) - indexOffset - 1;
+    long i = (long) value.applyAsInt(index) - indexOffset - 1;
     if (i < 0 || i >= list.length) {
       // The constraint is violated whatever the result, so the result keeps its value.
       return value.applyAsInt(this.value);
     }
-    return value.applyAsInt(list[i]);
+    return value.applyAsInt(list[(int) i]);
   }
 
   /**

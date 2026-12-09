@@ -80,7 +80,31 @@ public abstract class AbstractElement extends Constraint {
    * @return true if the index has a value outside the list.
    */
   protected boolean indexOutsideList() {
-    return index.min() < 1 + indexOffset || index.max() > listLength() + indexOffset;
+    // in long: with an offset near the ends of the int range the positions pass them
+    return index.min() < 1L + indexOffset || index.max() > (long) listLength() + indexOffset;
+  }
+
+  /**
+   * Tells whether the index can take the value of a position of the list. A position whose value
+   * index = position + 1 + indexOffset passes Integer.MAX_VALUE has none: in int it wrapped to a
+   * value near Integer.MIN_VALUE.
+   *
+   * @param position the position, from 0.
+   * @return true if the index holds the value of the position.
+   */
+  protected boolean indexContains(int position) {
+    long v = (long) position + 1 + indexOffset;
+    return v <= Integer.MAX_VALUE && index.domain.contains((int) v);
+  }
+
+  /**
+   * Returns the number of positions of the list whose index value is an int: all of them unless the
+   * offset is within the list length of Integer.MAX_VALUE.
+   *
+   * @return the number of positions the index can address.
+   */
+  protected int addressablePositions() {
+    return (int) Math.min(listLength(), Math.max(0L, (long) Integer.MAX_VALUE - indexOffset));
   }
 
   /**
@@ -98,7 +122,12 @@ public abstract class AbstractElement extends Constraint {
    * @param store the constraint store.
    */
   protected void initFirstConsistencyCheck(Store store) {
-    index.domain.in(store.level, index, 1 + indexOffset, listLength() + indexOffset);
+    // the positions whose index value passes Integer.MAX_VALUE cannot be taken
+    int addressable = addressablePositions();
+    if (addressable == 0) {
+      throw Store.failException;
+    }
+    index.domain.in(store.level, index, 1 + indexOffset, addressable + indexOffset);
   }
 
   /**
