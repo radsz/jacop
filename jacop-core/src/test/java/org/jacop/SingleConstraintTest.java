@@ -19013,4 +19013,28 @@ class SingleConstraintTest extends TestHelper {
     // tell its neighbours, which kept the costs of the fixed value and pruned solutions
     checkCostNetworkBoundShifted(Integer.MIN_VALUE, 20);
   }
+
+  @Test
+  void binpackingKeepsLoadsAndWeightsBeyondTheIntDomainRange() {
+    // the bounds of the loads were clamped to IntDomain.MAX_INT + 1, which lost the solutions with
+    // a load above it, and the weight of a repeated bin was capped there, which accepted two items
+    // that together weigh more than any load can hold
+    Store store = new Store();
+    IntVar[] bins = {new IntVar(store, "a", 0, 1), new IntVar(store, "b", 0, 1)};
+    IntVar[] loads = {
+      new IntVar(store, "l0", 0, 2_000_000_000), new IntVar(store, "l1", 0, 1_999_999_999)
+    };
+    store.impose(new Binpacking(bins, loads, new int[] {1_000_000_000, 1_000_000_000}, 0));
+    // both items fit in bin 0 only, one item fits in each bin
+    assertThat(countAllSolutions(store, bins)).isEqualTo(3);
+
+    Store other = new Store();
+    IntVar c = new IntVar(other, "c", 0, 1);
+    IntVar[] wide = {
+      new IntVar(other, "m0", 0, Integer.MAX_VALUE), new IntVar(other, "m1", 0, Integer.MAX_VALUE)
+    };
+    other.impose(
+        new Binpacking(new IntVar[] {c, c}, wide, new int[] {1_500_000_000, 1_500_000_000}, 0));
+    assertThat(countAllSolutions(other, new IntVar[] {c})).isZero();
+  }
 }
