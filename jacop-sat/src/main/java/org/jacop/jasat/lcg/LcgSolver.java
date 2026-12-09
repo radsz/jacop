@@ -632,13 +632,24 @@ public final class LcgSolver implements ExternalPropagator {
    * @param store the store with its variables and constraints
    * @throws IllegalArgumentException if the store has an affine view: its atoms would be those of a
    *     variable of its own, while its domain is the base's, so the reasons over two views of one
-   *     base are wrong.
+   *     base are wrong. Also if a variable with constraints is neither an integer variable nor
+   *     mirrored by integer variables (a float variable, or a set variable without {@code
+   *     SetMirror}): the solver has no atoms for its domain, so the reasons over the integer
+   *     variables alone are not implied.
    */
   public LcgSolver(Store store) {
     for (int i = 0; i < store.size(); i++) {
-      if (store.vars[i] instanceof AffineView view) {
+      Var v = store.vars[i];
+      if (v instanceof AffineView view) {
         throw new IllegalArgumentException(
             "LcgSolver does not support affine views such as " + view.id());
+      }
+      if (!(v instanceof IntVar)
+          && !(v instanceof Mirrored m && m.mirror() != null)
+          && !v.singleton()
+          && v.sizeConstraints() > 0) {
+        throw new IllegalArgumentException(
+            "LcgSolver supports only integer variables and mirrored set variables, not " + v.id());
       }
     }
     this.store = store;

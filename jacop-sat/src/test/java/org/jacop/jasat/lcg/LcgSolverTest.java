@@ -8230,4 +8230,30 @@ class LcgSolverTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("affine views");
   }
+
+  /**
+   * A set variable without its mirror has no atoms, so the reasons over the integer variables of
+   * its constraints alone are wrong: the solver rejects such a store and accepts it once mirrored.
+   */
+  @Test
+  void rejectsSetVariablesWithoutMirror() {
+    for (boolean mirrored : new boolean[] {false, true}) {
+      Store store = new Store();
+      SetVar a = new SetVar(store, "a", 0, 5);
+      IntVar card = new IntVar(store, "card", 0, 6);
+      store.impose(new CardAeqX(a, card));
+      store.impose(new XgteqC(card, 2));
+      if (mirrored) {
+        store.impose(new SetMirror(a));
+      }
+      if (!mirrored) {
+        assertThatThrownBy(() -> new LcgSolver(store)).isInstanceOf(IllegalArgumentException.class);
+      } else {
+        LcgSolver solver = new LcgSolver(store);
+        solver.setChecking(true);
+        assertThat(solver.minimize(card)).isEqualTo(CdclSolver.SAT);
+        assertThat(solver.value(card)).isEqualTo(2);
+      }
+    }
+  }
 }
