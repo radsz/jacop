@@ -1455,4 +1455,13 @@ class IntDomainTest {
     x.setDomain(2, 6);
     assertThat(view.min()).isEqualTo(100_000_000);
   }
+
+  @Test
+  void unionOfDomainsBeyondTwoToTheThirtyOneValuesAddsTheValues() {
+    // both sizes were saturated at Integer.MAX_VALUE, so the union was taken for no change
+    IntervalDomain d = new IntervalDomain(Integer.MIN_VALUE, 0);
+    assertThat(d.unionAdapt(new IntervalDomain(5, 10))).isEqualTo(IntDomain.ANY);
+    assertThat(d.contains(7)).isTrue();
+    assertThat(d.unionAdapt(new IntervalDomain(-5, 0))).isEqualTo(IntDomain.NONE);
+  }
 }

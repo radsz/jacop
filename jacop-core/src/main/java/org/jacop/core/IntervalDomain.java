@@ -622,7 +622,9 @@ public class IntervalDomain extends IntDomain {
 
     IntDomain result = union(union);
 
-    if (result.getSize() == getSize()) {
+    // a size of 2^31 values or more is saturated, so equal sizes then do not tell a new value
+    int values = getSize();
+    if (result.getSize() == values && (values < Integer.MAX_VALUE || eq(result))) {
       return NONE;
     } else {
       setDomain(result);
