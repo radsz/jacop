@@ -18689,4 +18689,35 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new Min(new IntVar[] {x, y}, min));
     assertThat(countAllSolutions(store, new IntVar[] {x, y, min})).isEqualTo(36);
   }
+
+  /**
+   * HybridTable bounded the classes between its constants, and the shifted domain of a column
+   * restriction, to MIN_INT..MAX_INT, so the values beyond that range belonged to no class: x != c
+   * on x in MAX_INT + 1.. failed, and y = x + 1 or x = c accepted non-solutions.
+   */
+  @Test
+  void hybridTableKeepsValuesBeyondTheDomainRange() {
+    int far = 600_000_000;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", far, far + 5);
+    IntVar y = new IntVar(store, "y", far, far + 5);
+    store.impose(
+        new HybridTable(
+            new IntVar[] {x, y},
+            new Restriction[][] {{Restriction.ne(far + 2), Restriction.any()}}));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(30);
+
+    store = new Store();
+    x = new IntVar(store, "x", far, far + 5);
+    y = new IntVar(store, "y", far, far + 5);
+    store.impose(
+        new HybridTable(
+            new IntVar[] {x, y},
+            new Restriction[][] {
+              {Restriction.any(), Restriction.column(Restriction.Relation.EQ, 0, 1)},
+              {Restriction.eq(far + 3), Restriction.any()}
+            }));
+    // y = x + 1 (5 pairs) or x = far + 3 (6 pairs), with one pair in both
+    assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(10);
+  }
 }
