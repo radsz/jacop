@@ -19592,4 +19592,24 @@ class SingleConstraintTest extends TestHelper {
           assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(2);
         });
   }
+
+  @Test
+  void strictOrderOfTwoVariablesFailsAtTheEndsOfTheIntRange() {
+    // y.min() + 1 and x.max() - 1 wrapped for y = Integer.MAX_VALUE and x = Integer.MIN_VALUE, so
+    // x > y (and x < y, and the negations of x <= y and x >= y) accepted Integer.MIN_VALUE >
+    // Integer.MAX_VALUE
+    for (int k = 0; k < 4; k++) {
+      Store store = new Store();
+      IntVar small = new IntVar(store, "small", Integer.MIN_VALUE, Integer.MIN_VALUE);
+      IntVar large = new IntVar(store, "large", Integer.MAX_VALUE, Integer.MAX_VALUE);
+      store.impose(
+          switch (k) {
+            case 0 -> new XgtY(small, large);
+            case 1 -> new XltY(large, small);
+            case 2 -> new Not(new XlteqY(small, large));
+            default -> new Not(new XgteqY(large, small));
+          });
+      assertThat(store.consistency()).as("case %d", k).isFalse();
+    }
+  }
 }

@@ -70,8 +70,18 @@ public class XltY extends AbstractXcompY implements Copyable<XltY>, LinearExplai
       // fixpoint in one call
       throw Store.failException;
     }
-    x.domain.inMax(store.level, x, y.max() - 1);
-    y.domain.inMin(store.level, y, x.min() + 1);
+    // y.max() - 1 and x.min() + 1 wrap only for y = Integer.MIN_VALUE and x = Integer.MAX_VALUE,
+    // which no value of the other variable stays below
+    int yMax = y.max();
+    if (yMax == Integer.MIN_VALUE) {
+      throw Store.failException;
+    }
+    x.domain.inMax(store.level, x, yMax - 1);
+    int xMin = x.min();
+    if (xMin == Integer.MAX_VALUE) {
+      throw Store.failException;
+    }
+    y.domain.inMin(store.level, y, xMin + 1);
   }
 
   @Override
