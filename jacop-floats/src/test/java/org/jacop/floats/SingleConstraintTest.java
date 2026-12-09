@@ -2177,4 +2177,33 @@ class SingleConstraintTest {
       assertThat(d.max()).as("function " + i).isCloseTo(expected, offset(1e-9));
     }
   }
+
+  /**
+   * With an index offset of 600,000,000 the positions lie beyond MAX_INT. The index pruning removed
+   * the unsupported positions with in(complement), and the complement ends at MAX_INT, so both
+   * elements removed every position and failed although positions 2 and 3 hold v in 2..3.
+   */
+  @Test
+  void floatElementsKeepIndexValuesBeyondMaxInt() {
+    int offset = 600_000_000;
+    double[] values = {1.0, 2.0, 3.0};
+    for (boolean variable : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar index = new IntVar(store, "index", offset + 1, offset + 3);
+      FloatVar value = new FloatVar(store, "value", 2.0, 3.0);
+      if (variable) {
+        FloatVar[] list = new FloatVar[values.length];
+        for (int i = 0; i < values.length; i++) {
+          list[i] = new FloatVar(store, "f" + i, values[i], values[i]);
+        }
+        store.impose(new ElementFloatVariable(index, list, value, offset));
+      } else {
+        store.impose(new ElementFloat(index, values, value, offset));
+      }
+
+      assertThat(store.consistency()).as("variable list %s", variable).isTrue();
+      assertThat(index.min()).isEqualTo(offset + 2);
+      assertThat(index.max()).isEqualTo(offset + 3);
+    }
+  }
 }

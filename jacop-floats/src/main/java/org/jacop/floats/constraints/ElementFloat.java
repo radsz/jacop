@@ -231,7 +231,7 @@ public class ElementFloat extends AbstractElement
       }
     }
 
-    index.domain.in(store.level, index, indexDom.complement());
+    index.domain.inComplement(store.level, index, indexDom);
     indexHasChanged = false;
   }
 
