@@ -14869,4 +14869,26 @@ class FlatzincFrontEndTest {
             "on")[0];
     assertTrue(out.contains("b = 1;"), out);
   }
+
+  @Test
+  void timeIndexedCumulativeSkipsTheTimeBetweenFarApartTasks() {
+    // the time-indexed cumulative under --lcg on walked every time point from the earliest start
+    // to the latest end of all tasks, 2^32 of them here, although its tasks cover a few points
+    String out =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(5),
+            () ->
+                run(
+                    """
+                    array[1..2] of var 0..5: s :: output_array([1..2]);
+                    array[1..2] of var 1..2: d :: output_array([1..2]);
+                    var 1..3: b :: output_var;
+                    constraint jacop_cumulative([s[1], s[2], -2147483648, 2147483646],\
+                     [d[1], d[2], 1, 1], [1, 1, 1, 1], b);
+                    solve minimize b;
+                    """,
+                    "--lcg",
+                    "on"))[0];
+    assertTrue(out.contains("b = 1;"), out);
+  }
 }

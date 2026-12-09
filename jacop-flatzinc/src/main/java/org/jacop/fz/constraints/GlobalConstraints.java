@@ -611,49 +611,61 @@ class GlobalConstraints implements ParserTreeConstants {
   private void poseTimeIndexedCumulative(IntVar[] s, IntVar[] d, IntVar[] r, IntVar b) {
     int n = s.length;
     IntVar[] end = new IntVar[n];
-    int first = Integer.MAX_VALUE;
-    int last = Integer.MIN_VALUE;
+    // the time points of the tasks' windows s.min..s.max + d.max - 1 only, in long: the gaps
+    // between far-apart tasks are not walked, and a window may end at Integer.MAX_VALUE
+    List<long[]> windows = new ArrayList<>();
     for (int i = 0; i < n; i++) {
       if (d[i].max() > 0 && r[i].value() > 0) {
-        first = Math.min(first, s[i].min());
-        last = Math.max(last, s[i].max() + d[i].max() - 1);
+        windows.add(
+            new long[] {
+              s[i].min(), Math.min(Integer.MAX_VALUE, (long) s[i].max() + d[i].max() - 1)
+            });
       }
     }
+    windows.sort((w1, w2) -> Long.compare(w1[0], w2[0]));
     int points = 0;
-    for (int t = first; t <= last; t++) {
-      List<Integer> tasks = new ArrayList<>();
-      long most = 0;
-      for (int i = 0; i < n; i++) {
-        if (d[i].max() > 0 && r[i].value() > 0 && s[i].min() <= t && t < s[i].max() + d[i].max()) {
-          tasks.add(i);
-          most += r[i].value();
+    long next = Long.MIN_VALUE;
+    for (long[] window : windows) {
+      for (long time = Math.max(next, window[0]); time <= window[1]; time++) {
+        int t = (int) time;
+        List<Integer> tasks = new ArrayList<>();
+        long most = 0;
+        for (int i = 0; i < n; i++) {
+          if (d[i].max() > 0
+              && r[i].value() > 0
+              && s[i].min() <= t
+              && t < (long) s[i].max() + d[i].max()) {
+            tasks.add(i);
+            most += r[i].value();
+          }
         }
-      }
-      if (most <= b.min()) {
-        continue;
-      }
-      points++;
-      IntVar[] running = new IntVar[tasks.size() + 1];
-      int[] uses = new int[tasks.size() + 1];
-      for (int k = 0; k < tasks.size(); k++) {
-        int i = tasks.get(k);
-        if (end[i] == null) {
-          end[i] =
-              new IntVar(
-                  support.store, s[i].min() + Math.max(0, d[i].min()), s[i].max() + d[i].max());
-          support.pose(new XplusYeqZ(s[i], d[i], end[i]));
+        if (most <= b.min()) {
+          continue;
         }
-        IntVar started = new IntVar(support.store, 0, 1);
-        support.pose(new Reified(new XlteqC(s[i], t), started));
-        IntVar notEnded = new IntVar(support.store, 0, 1);
-        support.pose(new Reified(new XgtC(end[i], t), notEnded));
-        running[k] = new IntVar(support.store, 0, 1);
-        support.poseDc(new AndBool(new IntVar[] {started, notEnded}, running[k]));
-        uses[k] = r[i].value();
+        points++;
+        IntVar[] running = new IntVar[tasks.size() + 1];
+        int[] uses = new int[tasks.size() + 1];
+        for (int k = 0; k < tasks.size(); k++) {
+          int i = tasks.get(k);
+          if (end[i] == null) {
+            end[i] =
+                new IntVar(
+                    support.store, s[i].min() + Math.max(0, d[i].min()), s[i].max() + d[i].max());
+            support.pose(new XplusYeqZ(s[i], d[i], end[i]));
+          }
+          IntVar started = new IntVar(support.store, 0, 1);
+          support.pose(new Reified(new XlteqC(s[i], t), started));
+          IntVar notEnded = new IntVar(support.store, 0, 1);
+          support.pose(new Reified(new XgtC(end[i], t), notEnded));
+          running[k] = new IntVar(support.store, 0, 1);
+          support.poseDc(new AndBool(new IntVar[] {started, notEnded}, running[k]));
+          uses[k] = r[i].value();
+        }
+        running[tasks.size()] = b;
+        uses[tasks.size()] = -1;
+        support.pose(new LinearInt(running, uses, "<=", 0));
       }
-      running[tasks.size()] = b;
-      uses[tasks.size()] = -1;
-      support.pose(new LinearInt(running, uses, "<=", 0));
+      next = Math.max(next, window[1] + 1);
     }
     if (support.options.debug()) {
       FzConsole.println(
