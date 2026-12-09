@@ -1434,4 +1434,25 @@ class IntDomainTest {
     assertThat(y.max()).isEqualTo(100);
     assertThat(shifted.max()).isEqualTo(100);
   }
+
+  /**
+   * Values added to the base of an affine view after the view was made were not checked against it:
+   * 50000000 * 50 wrapped in int to a negative value of the view.
+   */
+  @Test
+  void valuesAddedToTheBaseOfAViewMustFitTheView() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 10);
+    IntVar view = new AffineView(store, "v", x, 50_000_000, 0);
+    assertThatThrownBy(() -> x.addDom(50, 50)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> x.addDom(new IntervalDomain(50, 50)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> x.setDomain(0, 50)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> x.setDomain(new IntervalDomain(-50, 0)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(view.max()).isEqualTo(500_000_000);
+    x.addDom(10, 10);
+    x.setDomain(2, 6);
+    assertThat(view.min()).isEqualTo(100_000_000);
+  }
 }
