@@ -18548,4 +18548,20 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(expected[behavior.ordinal()]);
     }
   }
+
+  @Test
+  void seqPrecedeChainKeepsValuesOutsideTheChainBeyondMaxInt() {
+    // the values outside the chain, of rank 0, were MIN_INT..MAX_INT without the chain, so the
+    // values beyond MAX_INT were removed as if they broke the chain
+    int top = IntDomain.MAX_INT;
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 1, 2);
+      x[i].addDom(top + 1, top + 2);
+    }
+    store.impose(new SeqPrecedeChain(x, new int[] {1, 2}));
+    // 64 tuples over {1, 2, top + 1, top + 2}, less the 28 where a 2 comes before every 1
+    assertThat(countAllSolutions(store, x)).isEqualTo(36);
+  }
 }
