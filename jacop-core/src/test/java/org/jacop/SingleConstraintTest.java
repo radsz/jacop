@@ -19674,4 +19674,32 @@ class SingleConstraintTest extends TestHelper {
     }
     return box;
   }
+
+  @Test
+  void unaryTransitionKeepsTheSchedulesOfTasksMoreThanIntegerMaxValueApart() {
+    // ordering two tasks computed the latest start and the largest duration in int, which wraps
+    // for a task near Integer.MIN_VALUE and one near Integer.MAX_VALUE: the duration got a
+    // negative maximum and the resource failed
+    Random r = new Random(3);
+    for (int run = 0; run < 300; run++) {
+      int n = 2 + r.nextInt(3);
+      int[][] box = farApartTasks(r, n, false);
+      for (int[] task : box) {
+        task[4] = 1;
+      }
+      int expected = countCumulativeSchedules(box, 1, new long[n], new long[n], 0);
+      Store store = new Store();
+      IntVar[] all = new IntVar[2 * n];
+      IntVar[] s = new IntVar[n];
+      IntVar[] d = new IntVar[n];
+      for (int i = 0; i < n; i++) {
+        s[i] = new IntVar(store, "s" + i, box[i][0], box[i][1]);
+        d[i] = new IntVar(store, "d" + i, box[i][2], box[i][3]);
+        all[2 * i] = s[i];
+        all[2 * i + 1] = d[i];
+      }
+      store.impose(new UnaryTransition(s, d, new int[n], new int[][] {{0}}));
+      assertThat(countAllSolutions(store, all)).as("run %d", run).isEqualTo(expected);
+    }
+  }
 }

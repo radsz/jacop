@@ -580,9 +580,10 @@ public class UnaryTransition extends Constraint
     IntVar sa = starts[a];
     IntVar sb = starts[b];
     IntVar da = durations[a];
-    sb.domain.inMin(store.level, sb, sa.min() + da.min() + t);
-    sa.domain.inMax(store.level, sa, sb.max() - da.min() - t);
-    da.domain.inMax(store.level, da, sb.max() - sa.min() - t);
+    // in long: the bounds of two far apart tasks are more than Integer.MAX_VALUE apart
+    sb.domain.inMin(store.level, sb, clamp((long) sa.min() + da.min() + t));
+    sa.domain.inMax(store.level, sa, clamp((long) sb.max() - da.min() - t));
+    da.domain.inMax(store.level, da, clamp((long) sb.max() - sa.min() - t));
   }
 
   private void rules(Store store) {
