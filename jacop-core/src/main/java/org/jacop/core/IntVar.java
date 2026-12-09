@@ -290,6 +290,10 @@ public class IntVar extends Var {
    */
   public final void refreshBounds() {
     IntDomain d = domain;
+    if (d instanceof AffineDomain view) {
+      // the domain of an affine view is its base's, whose bounds are kept by the base
+      view.base.refreshBounds();
+    }
     size = -1;
     if (d.isEmpty()) {
       lb = Integer.MAX_VALUE;

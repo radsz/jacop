@@ -1464,4 +1464,22 @@ class IntDomainTest {
     assertThat(d.contains(7)).isTrue();
     assertThat(d.unionAdapt(new IntervalDomain(-5, 0))).isEqualTo(IntDomain.NONE);
   }
+
+  @Test
+  void refreshingTheBoundsOfAnAffineViewRefreshesItsBase() {
+    // the domain of a view is its base's: a change in place followed by refreshBounds of the view,
+    // as IntVar.domain asks, left the cached bounds of the base as they were
+    Store store = new Store();
+    IntVar base = new IntVar(store, "base", 0, 9);
+    AffineView view = new AffineView(store, "view", base, 2, 1);
+    view.dom().subtractAdapt(1);
+    view.refreshBounds();
+    assertThat(base.min()).isEqualTo(1);
+    assertThat(view.min()).isEqualTo(3);
+    view.dom().intersectAdapt(5, 9);
+    view.refreshBounds();
+    assertThat(base.min()).isEqualTo(2);
+    assertThat(base.max()).isEqualTo(4);
+    assertThat(view.max()).isEqualTo(9);
+  }
 }
