@@ -76,6 +76,11 @@ public final class ArcCompanion implements VarHandler, Comparable<ArcCompanion> 
   /** The pruningScore. */
   int pruningScore;
 
+  /** The lower and upper capacity the arc was built with, which its structure refers to. */
+  int builtMin;
+
+  int builtMax;
+
   /**
    * Constructs an arc companion with the given arc and flow offset.
    *

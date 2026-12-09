@@ -18607,4 +18607,47 @@ class SingleConstraintTest extends TestHelper {
       assertThat(master.getSolutionListener().solutionsNo()).as("kind " + kind).isEqualTo(3);
     }
   }
+
+  @Test
+  void networkFlowImposedAgainAfterItsLevelKeepsTheBoundsOfItsStructureArcs() {
+    // x0 + x2 = x1; the structure on s makes the x2 arc active (x2 = 1) for s in {1, 3} and the x1
+    // arc active (x1 = 2) for s in {0, 1, 3}. Imposed at level 2 under x2 = 0 (level 1), the
+    // network was restored from x2 = 0 when level 2 went, and imposed again at the root it took
+    // the structure arc of x2 for [0, 0] and lost x1 = 2
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", 0, 1);
+    IntVar x1 = new IntVar(store, "x1", 1, 2);
+    IntVar x2 = new IntVar(store, "x2", 0, 1);
+    IntVar s = new IntVar(store, "s", 0, 3);
+    IntVar cost = new IntVar(store, "cost", -20, 20);
+    NetworkBuilder net = new NetworkBuilder(cost);
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    net.addArc(a, b, -1, x0);
+    org.jacop.constraints.netflow.simplex.Arc a1 = net.addArc(b, a, 2, x1);
+    org.jacop.constraints.netflow.simplex.Arc a2 = net.addArc(a, b, -1, x2);
+    IntDomain d2 = new IntervalDomain(1, 1);
+    d2.unionAdapt(3, 3);
+    IntDomain d1 = new IntervalDomain(0, 1);
+    d1.unionAdapt(3, 3);
+    net.handlerList.add(
+        new org.jacop.constraints.netflow.DomainStructure(
+            s,
+            new IntDomain[] {d2, d1},
+            new org.jacop.constraints.netflow.simplex.Arc[] {a2, a1},
+            org.jacop.constraints.netflow.DomainStructure.Behavior.PRUNE_BOTH));
+    NetworkFlow flow = new NetworkFlow(net);
+    store.setLevel(1);
+    x2.domain.in(1, x2, 0, 0);
+    store.setLevel(2);
+    store.impose(flow);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(flow);
+    // (x0, x1, x2, s, cost): (1, 2, 1, 1, 2), (1, 2, 1, 3, 2), (1, 1, 0, 2, 1)
+    assertThat(countAllSolutions(store, new IntVar[] {x0, x1, x2, s, cost})).isEqualTo(3);
+  }
 }

@@ -115,6 +115,12 @@ public class Network extends NetworkSimplex implements MutableNetwork {
     this.modifiedArcs = new ArrayList<>();
     this.lastModifiedArcs = new LinkedHashSet<>();
     this.costOffset = 0L;
+    for (Arc arc : allArcs) {
+      if (arc.companion != null) {
+        arc.companion.builtMin = arc.companion.flowOffset;
+        arc.companion.builtMax = arc.companion.flowOffset + arc.capacity + arc.sister.capacity;
+      }
+    }
   }
 
   /**
@@ -331,14 +337,19 @@ public class Network extends NetworkSimplex implements MutableNetwork {
    * Sets the capacity and weight of every arc from the current domains of its variables, as when
    * the network was built: an imposition after the domains changed (an object imposed again lower
    * after its level was removed, or imposed after decisions) is not told of those changes. An arc
-   * of a domain structure keeps the bounds it was built with: the structure ties its sub-domain to
-   * the flow at those bounds, so the imposition queues its flow variable as an event instead.
+   * of a domain structure gets back the bounds it was built with (backtrackAll restored it from the
+   * domains below the removed imposition): the structure ties its sub-domain to the flow at those
+   * bounds, so the imposition queues its flow variable as an event instead.
    */
   public void restoreAll() {
     for (Arc arc : allArcs) {
       if (arc.companion != null) {
         if (arc.companion.structure != null && arc.companion.xVar != null) {
           arc.companion.restoreWeight(this);
+          if (arc.index != DELETED_ARC) {
+            arc.companion.changeCapacity(arc.companion.builtMin, arc.companion.builtMax);
+            settle(arc);
+          }
         } else {
           restore(arc.companion);
         }
@@ -356,6 +367,15 @@ public class Network extends NetworkSimplex implements MutableNetwork {
     }
 
     companion.restore(this);
+    settle(arc);
+
+    if (SHOW_CHANGES) {
+      log.debug("After restore: {}", companion.arc);
+    }
+  }
+
+  // puts an arc whose bounds changed back at a bound, or into the flow of the tree
+  private void settle(Arc arc) {
 
     // a late arc restored from a domain narrowed at a level the network has not processed yet
     // may move its flow out of the bounds; the simplex repairs the balances of its nodes
@@ -364,10 +384,6 @@ public class Network extends NetworkSimplex implements MutableNetwork {
     }
     if (arc.tail().deltaBalance != 0) {
       infeasibleNodes.add(arc.tail());
-    }
-
-    if (SHOW_CHANGES) {
-      log.debug("After restore: {}", companion.arc);
     }
 
     // at upper bound
