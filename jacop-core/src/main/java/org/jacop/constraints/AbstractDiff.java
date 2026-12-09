@@ -282,12 +282,14 @@ abstract class AbstractDiff extends Constraint
     if (exclude.max == -1) {
       return;
     }
-    IntervalDomain update = outside((long) exclude.min - r.length[i].min(), exclude.max);
     if (traceNarrOn) {
       log.debug(
-          "7. Obligatory rectangles Narrow {} in {} --> {}", r.origin[i], update, r.origin[i]);
+          "7. Obligatory rectangles Narrow {} in {} --> {}",
+          r.origin[i],
+          outside((long) exclude.min - r.length[i].min(), exclude.max),
+          r.origin[i]);
     }
-    r.origin[i].domain.in(currentStore.level, r.origin[i], update);
+    removeBetween(currentStore, r.origin[i], (long) exclude.min - r.length[i].min(), exclude.max);
     computeNewMaxDuration(r.origin[i], exclude.min, exclude.max);
   }
 
@@ -315,6 +317,16 @@ abstract class AbstractDiff extends Constraint
   // the values up to below and from above on; a forbidden interval or a profile item can end one
   // past IntDomain.MAX_INT, and the values below it can end below IntDomain.MIN_INT: such parts
   // are left out
+  private static void removeBetween(Store store, IntVar v, long below, long above) {
+    // removes the values strictly between below and above: a domain made of the values outside
+    // would end at MIN_INT..MAX_INT, and v may hold values beyond them
+    long lo = Math.max(below + 1, Integer.MIN_VALUE);
+    long hi = Math.min(above - 1, Integer.MAX_VALUE);
+    if (lo <= hi) {
+      v.domain.inComplement(store.level, v, (int) lo, (int) hi);
+    }
+  }
+
   private static IntervalDomain outside(long below, long above) {
     IntervalDomain update = new IntervalDomain();
     if (below >= IntDomain.MIN_INT) {
@@ -508,13 +520,11 @@ abstract class AbstractDiff extends Constraint
    */
   protected void narrowStartDomain(
       Store store, IntVar start, ProfileItem p, int dur, String traceMessage) {
-    IntervalDomain update = outside((long) p.min - dur, p.max);
-
     if (traceNarrOn && traceMessage != null) {
-      log.debug(traceMessage, start, update, start);
+      log.debug(traceMessage, start, outside((long) p.min - dur, p.max), start);
     }
 
-    start.domain.in(store.level, start, update);
+    removeBetween(store, start, (long) p.min - dur, p.max);
   }
 
   /**

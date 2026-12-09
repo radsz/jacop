@@ -18771,4 +18771,51 @@ class SingleConstraintTest extends TestHelper {
             starts, durations, resources, new IntVar(store, "limit", 3, 3), true, false));
     assertThat(store.consistency()).isTrue();
   }
+
+  /**
+   * Diffn, Disjoint and Diff2 removed the excluded origins of a rectangle through a domain of the
+   * values outside them, which ends at MIN_INT..MAX_INT, so origins beyond that range were all
+   * removed.
+   */
+  @Test
+  void diffnKeepsOriginsBeyondTheDomainRange() {
+    int far = 600_000_000;
+    for (int kind = 0; kind < 3; kind++) {
+      Store store = new Store();
+      IntVar ax = new IntVar(store, "ax", far, far);
+      IntVar ay = new IntVar(store, "ay", far, far);
+      IntVar bx = new IntVar(store, "bx", far, far + 5);
+      IntVar by = new IntVar(store, "by", far, far);
+      IntVar two = new IntVar(store, "two", 2, 2);
+      IntVar one = new IntVar(store, "one", 1, 1);
+      IntVar[][] rectangles = {{ax, ay, two, two}, {bx, by, one, one}};
+      store.impose(
+          kind == 0
+              ? new Diffn(rectangles)
+              : kind == 1 ? new Disjoint(rectangles) : new Diff2(rectangles));
+      assertThat(store.consistency()).as("kind %d", kind).isTrue();
+      assertThat(bx.min()).as("kind %d", kind).isEqualTo(far + 2);
+      assertThat(bx.max()).as("kind %d", kind).isEqualTo(far + 5);
+    }
+    int[] counts = new int[2];
+    int[] offsets = {0, 600_000_000};
+    for (int k = 0; k < 2; k++) {
+      int o = offsets[k];
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", o, o);
+      x0.addDom(o + 2, o + 3);
+      IntVar x1 = new IntVar(store, "x1", o, o + 3);
+      IntVar y0 = new IntVar(store, "y0", o, o);
+      y0.addDom(o + 2, o + 5);
+      IntVar y1 = new IntVar(store, "y1", o, o + 4);
+      IntVar[] l = new IntVar[4];
+      for (int i = 0; i < 4; i++) {
+        l[i] = new IntVar(store, "l" + i, 1, 3);
+      }
+      store.impose(new Diffn(new IntVar[][] {{x0, y0, l[0], l[2]}, {x1, y1, l[1], l[3]}}));
+      counts[k] = countAllSolutions(store, new IntVar[] {x0, x1, y0, y1, l[0], l[1], l[2], l[3]});
+    }
+    assertThat(counts[0]).isPositive();
+    assertThat(counts[1]).isEqualTo(counts[0]);
+  }
 }

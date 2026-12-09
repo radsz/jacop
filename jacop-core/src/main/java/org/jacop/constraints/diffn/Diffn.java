@@ -1007,16 +1007,13 @@ public class Diffn extends Nooverlap {
                 r.getOrigin(dim),
                 new IntervalDomain(startExcluded[0], e.date() - 1));
           }
-          // the date of an end can lie one past IntDomain.MAX_INT, and a start of the excluded
-          // origins at IntDomain.MIN_INT leaves nothing below them
-          IntervalDomain update = new IntervalDomain();
-          if (startExcluded[0] > IntDomain.MIN_INT) {
-            update.unionAdapt(IntDomain.MIN_INT, startExcluded[0] - 1);
+          // removes the excluded origins themselves: a domain of the values outside them would
+          // end at MIN_INT..MAX_INT, and an origin may hold values beyond them
+          if (startExcluded[0] <= e.date() - 1L) {
+            r.getOrigin(dim)
+                .domain
+                .inComplement(store.level, r.getOrigin(dim), startExcluded[0], e.date() - 1);
           }
-          if (e.date() <= IntDomain.MAX_INT) {
-            update.unionAdapt(e.date(), IntDomain.MAX_INT);
-          }
-          r.getOrigin(dim).domain.in(store.level, r.getOrigin(dim), update);
           if (DEBUG_NARR) {
             log.debug(DEBUG_ARROW, r.getOrigin(dim));
           }
