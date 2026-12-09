@@ -147,6 +147,7 @@ import org.jacop.constraints.MaxCliqueBound;
 import org.jacop.constraints.MaxSimple;
 import org.jacop.constraints.Member;
 import org.jacop.constraints.Min;
+import org.jacop.constraints.MinOfSums;
 import org.jacop.constraints.MinSimple;
 import org.jacop.constraints.MultiInterDistance;
 import org.jacop.constraints.NoGood;
@@ -18906,5 +18907,26 @@ class SingleConstraintTest extends TestHelper {
         new StockingCost(new IntVar[] {period}, new int[] {1000}, new int[] {600_001}, cost, 1));
     assertThat(store.consistency()).isTrue();
     assertThat(cost.min()).isEqualTo(600_001_000);
+  }
+
+  /**
+   * MinOfSums bounded its terms and minimum by MIN_INT..MAX_INT, so a minimum of sums above MAX_INT
+   * (or below MIN_INT) failed.
+   */
+  @Test
+  void minOfSumsKeepsSumsBeyondTheDomainRange() {
+    for (int far : new int[] {300_000_000, -300_000_000}) {
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", far, far + 2);
+      IntVar y0 = new IntVar(store, "y0", far, far + 2);
+      IntVar x1 = new IntVar(store, "x1", far, far + 2);
+      IntVar y1 = new IntVar(store, "y1", far, far + 2);
+      IntVar min = new IntVar(store, "min", 2 * far, 2 * far + 4);
+      store.impose(new MinOfSums(new IntVar[] {x0, x1}, new IntVar[] {y0, y1}, min));
+      // every choice of the four terms has its minimum in range
+      assertThat(countAllSolutions(store, new IntVar[] {x0, y0, x1, y1, min}))
+          .as("terms from %d", far)
+          .isEqualTo(81);
+    }
   }
 }

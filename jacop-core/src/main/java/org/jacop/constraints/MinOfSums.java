@@ -155,8 +155,9 @@ public class MinOfSums extends Constraint
 
   private static void bound(Store store, IntVar v, long from, long to) {
     if (from > v.min() || to < v.max()) {
-      int f = (int) Math.max(from, IntDomain.MIN_INT);
-      int t = (int) Math.min(to, IntDomain.MAX_INT);
+      // the int range, not MIN_INT..MAX_INT: a term or the minimum may lie beyond them
+      int f = (int) Math.max(from, Integer.MIN_VALUE);
+      int t = (int) Math.min(to, Integer.MAX_VALUE);
       if (f > t) {
         throw Store.failException;
       }
