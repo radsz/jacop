@@ -19384,4 +19384,42 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void absXeqYDropsIntegerMinValueWhoseNegationIsNoInt() {
+    // -x wraps for x = Integer.MIN_VALUE: the image of x lost values near Integer.MAX_VALUE (the
+    // solution x = -2147483647, y = 2147483647), and the negation accepted |x| = y
+    int[][] boxes = {
+      {-2147483648, -2147483643, 2147483642, 2147483647},
+      {-2147483648, -2147483643, -1073741825, 2147483647},
+      {-2147483648, 5, 2147483640, 2147483647}
+    };
+    for (int k = 0; k < boxes.length; k++) {
+      int[] b = boxes[k];
+      IntervalDomain yDom = new IntervalDomain(b[2], b[2] + 3);
+      yDom.unionAdapt(b[3] - 3, b[3]);
+      IntervalDomain xDom = new IntervalDomain(b[0], b[0] + 5);
+      xDom.unionAdapt(b[1] - 3, b[1]);
+      int expected = 0;
+      int all = 0;
+      for (ValueEnumeration ex = xDom.valueEnumeration(); ex.hasMoreElements(); ) {
+        long xv = ex.nextElement();
+        for (ValueEnumeration ey = yDom.valueEnumeration(); ey.hasMoreElements(); ) {
+          expected += Math.abs(xv) == ey.nextElement() ? 1 : 0;
+          all++;
+        }
+      }
+      for (int mode = 0; mode < 6; mode++) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", xDom.cloneLight());
+        IntVar y = new IntVar(store, "y", yDom.cloneLight());
+        IntVar r = new IntVar(store, "r", mode / 2 == 1 ? 0 : 1, 1);
+        AbsXeqY c = new AbsXeqY(x, y, mode % 2 == 1);
+        store.impose(mode / 2 == 0 ? c : mode / 2 == 1 ? new Reified(c, r) : new Not(c));
+        assertThat(countAllSolutions(store, new IntVar[] {r, x, y}))
+            .as("box %d mode %d", k, mode)
+            .isEqualTo(mode / 2 == 0 ? expected : mode / 2 == 1 ? all : all - expected);
+      }
+    }
+  }
 }

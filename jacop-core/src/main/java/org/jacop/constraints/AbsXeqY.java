@@ -109,6 +109,10 @@ public class AbsXeqY extends AbstractConstraintXandY
     if (init.begin(store)) {
       y.domain.inMin(store.level, y, 0);
     }
+    // |Integer.MIN_VALUE| is no int, so no y; without it every value of x has an int negation
+    if (x.min() == Integer.MIN_VALUE) {
+      x.domain.inMin(store.level, x, Integer.MIN_VALUE + 1);
+    }
 
     if (domainConsistent) {
       domainConsistency(store);
@@ -335,7 +339,8 @@ public class AbsXeqY extends AbstractConstraintXandY
   }
 
   private void applyNotConsistencyWhenXsingleton(Store store) {
-    if (!x.singleton()) {
+    // |x| != y holds for every y when x is Integer.MIN_VALUE, whose negation is no int
+    if (!x.singleton() || x.value() == Integer.MIN_VALUE) {
       return;
     }
     if (x.value() >= 0) {
@@ -364,13 +369,15 @@ public class AbsXeqY extends AbstractConstraintXandY
   private boolean checkYintersectsAbsImage(IntDomain xdomain, IntDomain ydomain, int i) {
     int right = xdomain.rightElement(i);
     int left = xdomain.leftElement(i);
+    // -left as an int: |Integer.MIN_VALUE| = 2^31 is above every value of y
+    int negLeft = left == Integer.MIN_VALUE ? Integer.MAX_VALUE : -left;
     if (right <= 0) {
-      return ydomain.isIntersecting(-right, -left);
+      return right != Integer.MIN_VALUE && ydomain.isIntersecting(-right, negLeft);
     }
     if (left >= 0) {
       return ydomain.isIntersecting(left, right);
     }
-    return ydomain.isIntersecting(0, -left) || ydomain.isIntersecting(0, right);
+    return ydomain.isIntersecting(0, negLeft) || ydomain.isIntersecting(0, right);
   }
 
   @Override
