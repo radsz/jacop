@@ -216,6 +216,7 @@ import org.jacop.constraints.cumulative.CumulativeUnary;
 import org.jacop.constraints.cumulative.CumulativeUnaryOptional;
 import org.jacop.constraints.cumulative.EnergyPrecedence;
 import org.jacop.constraints.cumulative.MultiCumulative;
+import org.jacop.constraints.cumulative.UnaryTransition;
 import org.jacop.constraints.diffn.Diffn;
 import org.jacop.constraints.diffn.DiffnK;
 import org.jacop.constraints.diffn.Nooverlap;
@@ -18817,5 +18818,38 @@ class SingleConstraintTest extends TestHelper {
     }
     assertThat(counts[0]).isPositive();
     assertThat(counts[1]).isEqualTo(counts[0]);
+  }
+
+  /**
+   * UnaryTransition clamped the new bounds of a start to MIN_INT..MAX_INT, so a start below MIN_INT
+   * or above MAX_INT was cut to that range and lost its values (the root propagation failed).
+   */
+  @Test
+  void unaryTransitionKeepsStartsBeyondTheDomainRange() {
+    int[][] startRange = {{1, 7}, {5, 12}, {3, 8}, {4, 7}};
+    int[][] durationRange = {{3, 3}, {1, 2}, {3, 4}, {3, 3}};
+    int[] family = {1, 0, 1, 1};
+    int[][] transitions = {{2, 2}, {2, 0}};
+    int[] offsets = {0, -600_000_000, 600_000_000};
+    int[] counts = new int[offsets.length];
+    for (int k = 0; k < offsets.length; k++) {
+      Store store = new Store();
+      IntVar[] starts = new IntVar[4];
+      IntVar[] durations = new IntVar[4];
+      for (int i = 0; i < 4; i++) {
+        starts[i] =
+            new IntVar(
+                store, "s" + i, offsets[k] + startRange[i][0], offsets[k] + startRange[i][1]);
+        durations[i] = new IntVar(store, "d" + i, durationRange[i][0], durationRange[i][1]);
+      }
+      store.impose(new UnaryTransition(starts, durations, family, transitions));
+      IntVar[] all = new IntVar[8];
+      System.arraycopy(starts, 0, all, 0, 4);
+      System.arraycopy(durations, 0, all, 4, 4);
+      counts[k] = countAllSolutions(store, all);
+    }
+    assertThat(counts[0]).isPositive();
+    assertThat(counts[1]).isEqualTo(counts[0]);
+    assertThat(counts[2]).isEqualTo(counts[0]);
   }
 }

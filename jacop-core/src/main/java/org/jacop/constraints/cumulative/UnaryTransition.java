@@ -732,8 +732,9 @@ public class UnaryTransition extends Constraint
     }
   }
 
+  // to the int range, not to MIN_INT..MAX_INT: a start may hold values beyond them
   private static int clamp(long v) {
-    return (int) Math.max(IntDomain.MIN_INT, Math.min(IntDomain.MAX_INT, v));
+    return (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, v));
   }
 
   private void applyEst(Store store, TransitionReasoning view) {
