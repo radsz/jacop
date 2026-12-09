@@ -175,6 +175,13 @@ public class ArcTimes extends Constraint
   }
 
   @Override
+  public void impose(Store store) {
+    // imposed again after a removal: the domains may have changed while it was detached
+    all.reset();
+    super.impose(store);
+  }
+
+  @Override
   public int getDefaultConsistencyPruningEvent() {
     return IntDomain.BOUND;
   }

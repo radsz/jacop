@@ -130,6 +130,9 @@ public class LinearFloatRelaxation extends Constraint {
 
   private long solves;
 
+  // the work of the simplices this relaxation replaced
+  private long replacedWork;
+
   private long bounds;
 
   private long failures;
@@ -497,6 +500,7 @@ public class LinearFloatRelaxation extends Constraint {
     rowWeights = rw;
     rowLo = lo;
     rowHi = hi;
+    replacedWork += lp == null ? 0 : lp.work();
     lp = newSimplex(rc, rw, lo, hi);
     return true;
   }
@@ -659,6 +663,16 @@ public class LinearFloatRelaxation extends Constraint {
    */
   public int rows() {
     return rowColumns.length;
+  }
+
+  /**
+   * Returns the work of the simplex so far ({@link RevisedDualSimplex#work()}, updates of a dense
+   * tableau entry), a measure of its time that does not depend on the load of the machine.
+   *
+   * @return the work
+   */
+  public long work() {
+    return replacedWork + (lp == null ? 0 : lp.work());
   }
 
   /**

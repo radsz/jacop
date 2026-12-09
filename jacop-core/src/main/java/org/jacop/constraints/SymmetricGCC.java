@@ -317,10 +317,13 @@ public class SymmetricGCC extends Constraint
 
   // the network of the domains before the reason's position, with its atom negated
   private boolean explain(FlowReason reason) {
-    long started = System.nanoTime();
+    // the budget's clock reads the store of the first row
+    IntVar[] clock = n > 0 ? x[0] : new IntVar[0];
+    long started = CardinalityExplanation.Budget.now(clock);
     if (!budget.allows(started)) {
       return false;
     }
+    long work = (long) n * m + n + m - network.work();
     try {
       int[] status = new int[n * m];
       for (int k = 0; k < n * m; k++) {
@@ -359,7 +362,7 @@ public class SymmetricGCC extends Constraint
       return network.explain(n, m, status, rLo, rUp, cLo, cUp, rowCount, colCount, reason, cells)
           && reason.finish();
     } finally {
-      budget.spend(started);
+      budget.spend(started, work + network.work(), clock);
     }
   }
 

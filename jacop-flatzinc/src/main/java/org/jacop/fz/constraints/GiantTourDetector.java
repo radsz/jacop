@@ -54,6 +54,7 @@ import org.jacop.fz.ASTSolveKind;
 import org.jacop.fz.FzConsole;
 import org.jacop.fz.ParserTreeConstants;
 import org.jacop.fz.SimpleNode;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * It finds vehicle routes written as a giant tour and posts a redundant {@link Routes} over new arc
@@ -157,6 +158,11 @@ public class GiantTourDetector implements ParserTreeConstants {
 
   // the most milliseconds of the edge elimination
   private static final long ELIMINATION_MS = Long.getLong("org.jacop.fz.tspEliminationMs", 2_000L);
+
+  // under the virtual clock, the work of the edge elimination (points read for an edge tried) that
+  // counts as a millisecond: about the rate of a JIT-compiled run
+  private static final long ELIMINATION_WORK_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.tspWorkPerMs", 5_000L));
 
   private final Support support;
 
@@ -935,7 +941,15 @@ public class GiantTourDetector implements ParserTreeConstants {
       keep[v] = arcs[v].clone();
     }
     long start = System.nanoTime();
-    int removed = TspEdgeElimination.eliminate(d, keep, start + ELIMINATION_MS * 1_000_000L);
+    long budgetNanos = ELIMINATION_MS * 1_000_000L;
+    long maxWork = Long.MAX_VALUE;
+    if (FreeSearch.VIRTUAL_CLOCK) {
+      // the elimination ends at a count of work, so that the edges removed, and so the model, do
+      // not depend on the load of the machine; the wall clock only guards against a slow machine
+      maxWork = ELIMINATION_MS * ELIMINATION_WORK_PER_MS;
+      budgetNanos *= 10;
+    }
+    int removed = TspEdgeElimination.eliminate(d, keep, start + budgetNanos, maxWork);
     for (int v = 0; v < n; v++) {
       for (int w = 0; w < n; w++) {
         if (arcs[v][w] && !keep[v][w]) {

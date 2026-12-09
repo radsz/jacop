@@ -166,6 +166,15 @@ final class DegreeFlow {
   }
 
   /**
+   * The work done by the network so far, see {@link BoundedFlow#work}.
+   *
+   * @return the work, which only grows
+   */
+  long work() {
+    return flow.work();
+  }
+
+  /**
    * Explains that no matrix is within the bounds, for lazy clause generation: builds the network,
    * with an arc of flow 0 for every cell that is 0 and no bound on the arc back to the source (its
    * bounds are implied), and when it has no feasible circulation cites what bounds the arcs across

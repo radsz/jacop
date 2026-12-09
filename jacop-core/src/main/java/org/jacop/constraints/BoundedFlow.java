@@ -77,6 +77,9 @@ final class BoundedFlow {
   private int halfArcs;
   // whether the last solve failed for want of flow, so that level marks the side of a cut
   private boolean cut;
+  // the arcs built and scanned and the steps of the augmenting paths so far, the time of the flow
+  // under the virtual clock
+  private long work;
 
   // strongly connected components of the residual graph of the circulation
   private int[] component = new int[8];
@@ -133,6 +136,15 @@ final class BoundedFlow {
   }
 
   /**
+   * The work done by this network so far: arcs built and scanned and steps of augmenting paths.
+   *
+   * @return the work, which only grows
+   */
+  long work() {
+    return work;
+  }
+
+  /**
    * Finds a feasible circulation and the components of its residual graph.
    *
    * @return false if there is no feasible circulation
@@ -142,6 +154,7 @@ final class BoundedFlow {
     int t = nodes + 1;
     int total = nodes + 2;
     cut = false;
+    work += arcs + total;
     ensureNodes(total);
     Arrays.fill(firstOut, 0, total, -1);
     Arrays.fill(excess, 0, total, 0);
@@ -304,6 +317,7 @@ final class BoundedFlow {
     int pushed = 0;
     int[] parent = iter;
     while (pushed < limit) {
+      work += total + halfArcs;
       Arrays.fill(parent, 0, total, -1);
       int qh = 0;
       int qt = 0;
@@ -359,6 +373,7 @@ final class BoundedFlow {
   }
 
   private boolean bfs(int s, int t, int total) {
+    work += total + halfArcs;
     Arrays.fill(level, 0, total, -1);
     int qh = 0;
     int qt = 0;
@@ -382,6 +397,7 @@ final class BoundedFlow {
     int depth = 0;
     int v = s;
     while (true) {
+      work++;
       if (v == t) {
         int amount = limit;
         for (int i = 0; i < depth; i++) {
@@ -421,6 +437,7 @@ final class BoundedFlow {
     int counter = 0;
     int top = 0;
     int comps = 0;
+    work += nodes + halfArcs;
     Arrays.fill(index, 0, nodes, -1);
     Arrays.fill(onStack, 0, nodes, false);
     for (int root = 0; root < nodes; root++) {

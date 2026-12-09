@@ -115,32 +115,33 @@ public class NonOverlapping implements ExternalConstraint {
   /** {@inheritDoc} */
   public Collection<InternalConstraint> genInternalConstraints(Geost geost) {
 
-    if (objectConstraintMap == null) {
+    // built again at every imposition: the kind of frame of an object depends on whether its shape
+    // is fixed then, and an imposition above the root may have seen a shape fixed that a later
+    // imposition of the same constraint lower does not
 
-      // find largest object ID
-      int largestId = 0;
-      for (GeostObject o : objects) {
-        largestId = Math.max(largestId, o.no);
+    // find largest object ID
+    int largestId = 0;
+    for (GeostObject o : objects) {
+      largestId = Math.max(largestId, o.no);
+    }
+
+    objectConstraintMap = new ObstacleObjectFrame[largestId + 1];
+    Arrays.fill(objectConstraintMap, null);
+
+    constraints = new HashSet<>();
+
+    for (GeostObject o : objects) {
+
+      ObstacleObjectFrame c;
+
+      if (geost.alwaysUseFrames || !o.shapeId.singleton()) {
+        c = new ObstacleObjectFrame(geost, o, selectedDimensions);
+      } else {
+        c = new ObstacleObject(geost, o, selectedDimensions);
       }
 
-      objectConstraintMap = new ObstacleObjectFrame[largestId + 1];
-      Arrays.fill(objectConstraintMap, null);
-
-      constraints = new HashSet<>();
-
-      for (GeostObject o : objects) {
-
-        ObstacleObjectFrame c;
-
-        if (geost.alwaysUseFrames || !o.shapeId.singleton()) {
-          c = new ObstacleObjectFrame(geost, o, selectedDimensions);
-        } else {
-          c = new ObstacleObject(geost, o, selectedDimensions);
-        }
-
-        objectConstraintMap[o.no] = c;
-        constraints.add(c);
-      }
+      objectConstraintMap[o.no] = c;
+      constraints.add(c);
     }
 
     return constraints;

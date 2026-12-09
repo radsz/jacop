@@ -138,7 +138,16 @@ public class Fz2jacop {
     // several objectives: each subproblem is solved by this method in turn
     Goals goals = Goals.of(opt, args);
     if (goals != null) {
-      return goals.solve();
+      if (!watchdog) {
+        return goals.solve();
+      }
+      // the subproblems run in process, without the watchdog and the shutdown hook of a run
+      return goals.solveOnCommandLine(
+          watchdogDelay(opt),
+          () -> {
+            VeriPbProof.abandon();
+            Runtime.getRuntime().halt(0);
+          });
     }
 
     if (opt.threads() > 1) {
@@ -207,16 +216,12 @@ public class Fz2jacop {
     return new Fz2jacop().solve(opt, InputStream.nullInputStream(), model);
   }
 
-  // how many times the time-out the watchdog waits under the virtual clock
-  private static final long VIRTUAL_CLOCK_WALL_FACTOR =
-      Long.getLong("jacop.virtualClock.wallFactor", 10);
-
   // when the watchdog fires, before its grace period: under the virtual clock the search stops on
   // its work, which can take longer than the time-out on the wall clock, and the watchdog only
   // catches a run that hangs
   private static long watchdogDelay(Options opt) {
     return CdclSolver.VIRTUAL_CLOCK
-        ? VIRTUAL_CLOCK_WALL_FACTOR * opt.getRemainingTimeOut()
+        ? Options.VIRTUAL_CLOCK_WALL_FACTOR * opt.getRemainingTimeOut()
         : opt.getRemainingTimeOut();
   }
 
@@ -359,6 +364,9 @@ public class Fz2jacop {
       // as a stack overflow: the run ended before it was complete; the reserve gives the answer
       // the memory to be printed
       memoryReserve = null;
+      if (opt.portfolioWorker() != null) {
+        opt.portfolioWorker().outOfMemory();
+      }
       print(
           opt,
           () ->
@@ -369,13 +377,10 @@ public class Fz2jacop {
       // a search too deep for the JVM's stack (one recursion per refuted value of a large
       // domain) ended before it was complete: as at a time-out, the best solution kept so far is
       // printed, or UNKNOWN when none was printed
-      print(
-          opt,
-          () ->
-              printKeptOrUnknown(
-                  opt,
-                  parser,
-                  "%% Stack overflow exception error; consider option -Xss... for JVM"));
+      if (opt.portfolioWorker() != null) {
+        opt.portfolioWorker().stackOverflow();
+      }
+      print(opt, () -> printKeptOrUnknown(opt, parser, Portfolio.STACK_OVERFLOW));
       status = 0;
     } catch (TrivialSolution _) {
       removeHook(t);

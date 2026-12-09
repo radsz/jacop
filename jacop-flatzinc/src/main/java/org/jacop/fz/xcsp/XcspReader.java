@@ -92,6 +92,9 @@ public final class XcspReader {
           "record",
           "satisfy",
           "set",
+          // keywords of JaCoP's FlatZinc parser
+          "show",
+          "show_cond",
           "solve",
           "string",
           "subset",
@@ -2084,6 +2087,10 @@ public final class XcspReader {
       case "lt" -> cap = m.intAtom(ExprCompiler.diff(ec.lin(cond.operand), Lin.constant(1)));
       default -> throw new XcspException("cumulative with condition " + cond.op);
     }
+    // the load is 0 at a time no task covers, so the condition holds for 0: a capacity of at least
+    // 0
+    m.post(
+        "ge", ExprCompiler.diff(ec.lin(cond.operand), Lin.constant(cond.op.equals("lt") ? 1 : 0)));
     m.constraint(
         "jacop_cumulative(" + array(s) + "," + array(d) + "," + array(h) + "," + cap + ")");
   }
@@ -2460,6 +2467,28 @@ public final class XcspReader {
       }
       m.constraint(
           "jacop_bin_packing(" + array(xs) + "," + array(loads) + "," + ints(sizes) + ",0)");
+      return;
+    }
+    Elem conditions = c.child("conditions");
+    if (conditions != null) {
+      // one condition per bin 0..m-1, on its load
+      List<Condition> conds = new ArrayList<>();
+      String t = conditions.trimmed();
+      for (int open = t.indexOf('('); open >= 0; open = t.indexOf('(', open + 1)) {
+        conds.add(condition(t.substring(open, t.indexOf(')', open) + 1), args, rest));
+      }
+      List<Expr> load = new ArrayList<>();
+      for (Expr x : xs) {
+        m.restrict(ec.var(x), Dom.range(0, conds.size() - 1L));
+      }
+      for (int b = 0; b < conds.size(); b++) {
+        load.add(Expr.of(m.aux(0, total)));
+      }
+      m.constraint(
+          "jacop_bin_packing(" + array(xs) + "," + array(load) + "," + ints(sizes) + ",0)");
+      for (int b = 0; b < conds.size(); b++) {
+        post(ec.lin(load.get(b)), conds.get(b));
+      }
       return;
     }
     if (limits != null) {

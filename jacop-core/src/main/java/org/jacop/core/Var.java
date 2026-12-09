@@ -235,7 +235,8 @@ public abstract class Var implements Backtrackable {
     }
     if (i == -1) {
       int before = originalDegreeBefore(c);
-      d.removeModelConstraint(store.level, this, c);
+      // a search constraint removal above the domain's level installed a new domain
+      dom().removeModelConstraint(store.level, this, c);
       weighDegree(c, before);
     }
     store.recordChange(this);

@@ -299,20 +299,25 @@ public final class RestartNoGoods extends Constraint {
       pendingSize = 0;
       throw Store.failException;
     }
-    // propagation may fix more variables, which are appended to pending
+    // propagation may fix more variables, which are appended to pending; an entry is removed only
+    // once visited, so that a failure keeps it
     while (pendingSize > 0) {
-      int xi = pending[--pendingSize];
+      int p = pendingSize - 1;
+      int xi = pending[p];
       IntVar x = vars[xi];
       // entries left from a failed propagation may refer to variables no longer fixed
       if (x.singleton()) {
         propagateFixed(xi, x.value());
       }
+      pending[p] = pending[--pendingSize];
     }
   }
 
   @Override
   public void cleanAfterFailure() {
-    pendingSize = 0;
+    // the entries stay: those of levels below the failure (variables fixed before a first run
+    // deeper that failed) are visited when the store runs the nogoods again after the backtrack,
+    // and those of undone levels are skipped then or visit the value fixed by then
   }
 
   /** Visits the nogoods watching the literal xi = a, which has become true. */

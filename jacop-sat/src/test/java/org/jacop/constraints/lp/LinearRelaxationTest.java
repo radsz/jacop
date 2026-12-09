@@ -3559,4 +3559,351 @@ class LinearRelaxationTest {
       default -> sum != f.c();
     };
   }
+
+  /**
+   * The copy that an explanation checker makes keeps the rows of the other constraints that the
+   * relaxation kept, whatever its own search: its explanations may cite them, also after the
+   * relaxation dropped them. A copy that judged them by its own gap and dropped them accepted a
+   * solution that breaks them, and the checker reported a right explanation of a maximisation with
+   * --lp on as wrong (the reason [obj >= 140] of [b27 <= 0] by its int_eq_reif and clause rows).
+   */
+  @Test
+  void checkerCopyKeepsTheRowsOfTheOtherConstraints() {
+    Store store = new Store();
+    IntVar o = new IntVar(store, "o", 0, 100);
+    IntVar x = new IntVar(store, "x", 0, 50);
+    IntVar z = new IntVar(store, "z", 0, 50);
+    List<LinearForm> forms = new ArrayList<>();
+    // o >= x + z: bound 0
+    forms.add(new LinearForm(new IntVar[] {o, x, z}, new long[] {1, -1, -1}, 0, LinearForm.GE));
+    // x + z >= 1: bound 1
+    List<LinearForm> extra = new ArrayList<>();
+    extra.add(new LinearForm(new IntVar[] {x, z}, new long[] {1, 1}, 1, LinearForm.GE));
+    LinearRelaxation r =
+        new LinearRelaxation(forms, extra, o, false, LinearRelaxation.Simplex.DENSE);
+    store.impose(r);
+    assertThat(store.consistency()).isTrue();
+    assertThat(r.extraRows).isEqualTo(1);
+
+    Store target = new Store();
+    Map<Var, Var> copies = new HashMap<>();
+    VarMap map =
+        new VarMap() {
+          @Override
+          public Store target() {
+            return target;
+          }
+
+          @Override
+          @SuppressWarnings("unchecked")
+          public <V extends Var> V get(V v) {
+            return (V)
+                copies.computeIfAbsent(
+                    v, u -> new IntVar(target, u.id(), ((IntVar) u).dom().cloneLight()));
+          }
+        };
+    LinearRelaxation c = r.copyWithCuts(map);
+    IntVar co = map.get(o);
+    IntVar cx = map.get(x);
+    IntVar cz = map.get(z);
+    target.impose(c);
+    assertThat(target.consistency()).isTrue();
+    // a far best solution (gap 40, raise 1), and a search long enough to end the probation
+    target.setLevel(target.level + 1);
+    co.domain.in(target.level, co, 0, 40);
+    int top = target.level;
+    Random random = new Random(47);
+    for (int node = 0; node < 300; node++) {
+      target.setLevel(top + 1);
+      int v = random.nextInt(3);
+      cx.domain.in(target.level, cx, v, v);
+      target.addChanged(c);
+      assertThat(target.consistency()).isTrue();
+      target.removeLevel(top + 1);
+      target.setLevel(top);
+    }
+    assertThat(c.extraDropped).isFalse();
+    // x = z = 0 breaks x + z >= 1
+    target.setLevel(top + 1);
+    boolean consistent;
+    try {
+      cx.domain.in(target.level, cx, 0, 0);
+      cz.domain.in(target.level, cz, 0, 0);
+      target.addChanged(c);
+      consistent = target.consistency();
+    } catch (FailException e) {
+      consistent = false;
+    }
+    assertThat(consistent).isFalse();
+  }
+
+  /**
+   * The copy that an explanation checker makes fails an assignment that breaks a row over value
+   * columns. The relaxation leaves such rows to its solves, which back off when they find nothing
+   * and fail only with an integer certificate: the copy of a relaxation with the rows of an
+   * alldifferent accepted x0 = 1, x1 = x2 = x3 = 3, and the checker reported right explanations of
+   * a minimisation with --lcg on --lp on as wrong (the reason [obj <= 72] of [x1_6 <= 1], by a
+   * solution that broke the alldifferent constraints).
+   */
+  @Test
+  void checkerCopyFailsAnAssignmentBreakingValueColumnRows() {
+    Store store = new Store();
+    int n = 4;
+    IntVar[] x = new IntVar[n];
+    IntVar[] vars = new IntVar[n + 1];
+    for (int i = 0; i < n; i++) {
+      x[i] = new IntVar(store, "x" + i, 1, n);
+      vars[i] = new IntVar(store, "c" + i, 0, 10);
+      store.impose(new ElementInteger(x[i], new int[] {1, 10, 10, 10}, vars[i], 0));
+    }
+    store.impose(new Alldiff(x));
+    IntVar cost = new IntVar(store, "cost", 0, 100);
+    vars[n] = cost;
+    store.impose(new LinearInt(vars, new int[] {1, 1, 1, 1, -1}, "==", 0));
+    LinearRelaxation r = LinearRelaxation.of(store, cost, false);
+    store.impose(r);
+    assertThat(store.consistency()).isTrue();
+
+    Store target = new Store();
+    Map<Var, Var> copies = new HashMap<>();
+    VarMap map =
+        new VarMap() {
+          @Override
+          public Store target() {
+            return target;
+          }
+
+          @Override
+          @SuppressWarnings("unchecked")
+          public <V extends Var> V get(V v) {
+            return (V)
+                copies.computeIfAbsent(
+                    v, u -> new IntVar(target, u.id(), ((IntVar) u).dom().cloneLight()));
+          }
+        };
+    LinearRelaxation c = r.copyWithCuts(map);
+    target.impose(c);
+    assertThat(target.consistency()).isTrue();
+    // nodes that prune nothing: the solves back off
+    IntVar co = map.get(cost);
+    int top = target.level;
+    for (int node = 0; node < 100; node++) {
+      target.setLevel(top + 1);
+      co.domain.in(target.level, co, 31, 99);
+      target.addChanged(c);
+      assertThat(target.consistency()).isTrue();
+      target.removeLevel(top + 1);
+      target.setLevel(top);
+    }
+    // x = 1 3 3 3 holds every row over x and the costs, but not the rows of the values
+    int[] xs = {1, 3, 3, 3};
+    target.setLevel(top + 1);
+    boolean consistent;
+    try {
+      for (int i = 0; i < n; i++) {
+        IntVar cx = map.get(x[i]);
+        IntVar cc = map.get(vars[i]);
+        cx.domain.in(target.level, cx, xs[i], xs[i]);
+        cc.domain.in(target.level, cc, xs[i] == 1 ? 1 : 10, xs[i] == 1 ? 1 : 10);
+      }
+      co.domain.in(target.level, co, 31, 31);
+      target.addChanged(c);
+      consistent = target.consistency();
+    } catch (FailException e) {
+      consistent = false;
+    }
+    assertThat(consistent).isFalse();
+  }
+
+  /**
+   * The root level that a search starting above the first solve gives the relaxation (free search
+   * in a slice lent by LCG) goes back down when that search ends: lazy clause generation then takes
+   * decisions at the levels above its root, and with org.jacop.lp.rootRecut a restart solve there
+   * cut over the bounds of those decisions, so that clauses learnt from the cuts lost the optimum
+   * (UNSAT instead of -10 here).
+   */
+  @Test
+  void aSearchRootIsDroppedWhenItsLevelIsRemoved() {
+    int[] upper = {2, 4, 6, 3, 4, 2, 3, 3};
+    int[][] weights = {
+      {0, 0, -3, 0, 3, -1, 0, 4}, {3, 0, 0, 7, 0, -3, 0, -2}, {0, 0, 0, 4, 6, 2, 0, 6}
+    };
+    int[] relations = {LinearForm.EQ, LinearForm.EQ, LinearForm.GE};
+    int[] rhs = {4, 0, 1};
+    int[] cost = {-2, 8, 3, 5, 4, -1, -4, 2};
+    // the optimum by enumeration
+    long expected = Long.MAX_VALUE;
+    int[] point = new int[upper.length];
+    for (boolean more = true; more; ) {
+      boolean holds = true;
+      for (int r = 0; r < weights.length; r++) {
+        long sum = 0;
+        for (int i = 0; i < point.length; i++) {
+          sum += (long) weights[r][i] * point[i];
+        }
+        holds &= relations[r] == LinearForm.EQ ? sum == rhs[r] : sum >= rhs[r];
+      }
+      if (holds) {
+        long value = 0;
+        for (int i = 0; i < point.length; i++) {
+          value += (long) cost[i] * point[i];
+        }
+        expected = Math.min(expected, value);
+      }
+      int i = 0;
+      while (i < point.length && point[i] == upper[i]) {
+        point[i++] = 0;
+      }
+      more = i < point.length;
+      if (more) {
+        point[i]++;
+      }
+    }
+    assertThat(expected).isEqualTo(-10);
+    boolean was = LinearRelaxation.restartSolvesOn;
+    boolean bounds = LinearRelaxation.restartBoundsOn;
+    boolean recut = LinearRelaxation.rootRecutOn;
+    try {
+      LinearRelaxation.restartSolvesOn = true;
+      LinearRelaxation.restartBoundsOn = true;
+      LinearRelaxation.rootRecutOn = true;
+      Store store = new Store();
+      IntVar[] x = new IntVar[upper.length];
+      for (int i = 0; i < x.length; i++) {
+        x[i] = new IntVar(store, "x" + i, 0, upper[i]);
+      }
+      List<LinearForm> rows = new ArrayList<>();
+      for (int r = 0; r < weights.length; r++) {
+        String relation = relations[r] == LinearForm.EQ ? "==" : ">=";
+        store.impose(new LinearInt(x, weights[r], relation, rhs[r]));
+        long[] w = Arrays.stream(weights[r]).asLongStream().toArray();
+        rows.add(new LinearForm(x, w, rhs[r], relations[r]));
+      }
+      IntVar objective = new IntVar(store, "obj", -1000, 1000);
+      IntVar[] vars = Arrays.copyOf(x, x.length + 1);
+      vars[x.length] = objective;
+      int[] w = Arrays.copyOf(cost, cost.length + 1);
+      w[cost.length] = -1;
+      store.impose(new LinearInt(vars, w, "==", 0));
+      rows.add(new LinearForm(vars, Arrays.stream(w).asLongStream().toArray(), 0, LinearForm.EQ));
+      LinearRelaxation relaxation = new LinearRelaxation(rows, objective, false);
+      store.impose(relaxation);
+      assertThat(store.consistency()).isTrue();
+      // a search above the root, such as a slice of free search, which then ends
+      store.setLevel(1);
+      store.setLevel(2);
+      relaxation.searchRoot(2);
+      store.removeLevel(2);
+      store.setLevel(1);
+      store.removeLevel(1);
+      store.setLevel(0);
+      LcgSolver solver = new LcgSolver(store);
+      assertThat(solver.minimize(objective)).isEqualTo(CdclSolver.SAT);
+      assertThat(solver.value(objective)).isEqualTo(-10);
+    } finally {
+      LinearRelaxation.restartSolvesOn = was;
+      LinearRelaxation.restartBoundsOn = bounds;
+      LinearRelaxation.rootRecutOn = recut;
+    }
+  }
+
+  /**
+   * The first solve made a few levels above the root, over the bounds of the root (the relaxation
+   * was suspended there, as by org.jacop.fz.lpProbe), holds below when those levels are removed,
+   * and the root level of the relaxation goes down with it: it stayed at the level of the first
+   * solve, where lazy clause generation then takes decisions, and with org.jacop.lp.rootRecut a
+   * restart solve there cut over the bounds of those decisions (optimum 4 or 0 instead of -6).
+   */
+  @Test
+  void theRootLevelFollowsAFirstSolveThatHoldsBelow() {
+    int[] upper = {2, 3, 7, 5, 4, 6, 7, 4, 8};
+    int[][] weights = {
+      {0, 0, 0, 7, 4, 0, 3, 3, 2}, {-2, 0, 0, 0, 7, 0, 4, 5, 7}, {0, 1, -3, -3, 4, -1, -2, 5, 0}
+    };
+    int[] relations = {LinearForm.GE, LinearForm.EQ, LinearForm.LE};
+    int[] rhs = {21, 11, 16};
+    int[] cost = {-2, -4, 0, 2, 4, 2, 8, 2, 2};
+    // the optimum by enumeration
+    long expected = Long.MAX_VALUE;
+    int[] point = new int[upper.length];
+    for (boolean more = true; more; ) {
+      boolean holds = true;
+      for (int r = 0; r < weights.length && holds; r++) {
+        long sum = 0;
+        for (int i = 0; i < point.length; i++) {
+          sum += (long) weights[r][i] * point[i];
+        }
+        holds =
+            relations[r] == LinearForm.EQ
+                ? sum == rhs[r]
+                : relations[r] == LinearForm.GE ? sum >= rhs[r] : sum <= rhs[r];
+      }
+      if (holds) {
+        long value = 0;
+        for (int i = 0; i < point.length; i++) {
+          value += (long) cost[i] * point[i];
+        }
+        expected = Math.min(expected, value);
+      }
+      int i = 0;
+      while (i < point.length && point[i] == upper[i]) {
+        point[i++] = 0;
+      }
+      more = i < point.length;
+      if (more) {
+        point[i]++;
+      }
+    }
+    assertThat(expected).isEqualTo(-6);
+    boolean was = LinearRelaxation.restartSolvesOn;
+    boolean bounds = LinearRelaxation.restartBoundsOn;
+    boolean recut = LinearRelaxation.rootRecutOn;
+    try {
+      LinearRelaxation.restartSolvesOn = true;
+      LinearRelaxation.restartBoundsOn = true;
+      LinearRelaxation.rootRecutOn = true;
+      for (int depth = 1; depth <= 3; depth++) {
+        Store store = new Store();
+        IntVar[] x = new IntVar[upper.length];
+        for (int i = 0; i < x.length; i++) {
+          x[i] = new IntVar(store, "x" + i, 0, upper[i]);
+        }
+        List<LinearForm> rows = new ArrayList<>();
+        for (int r = 0; r < weights.length; r++) {
+          String relation =
+              relations[r] == LinearForm.EQ ? "==" : relations[r] == LinearForm.GE ? ">=" : "<=";
+          store.impose(new LinearInt(x, weights[r], relation, rhs[r]));
+          long[] w = Arrays.stream(weights[r]).asLongStream().toArray();
+          rows.add(new LinearForm(x, w, rhs[r], relations[r]));
+        }
+        IntVar objective = new IntVar(store, "obj", -1000, 1000);
+        IntVar[] vars = Arrays.copyOf(x, x.length + 1);
+        vars[x.length] = objective;
+        int[] w = Arrays.copyOf(cost, cost.length + 1);
+        w[cost.length] = -1;
+        store.impose(new LinearInt(vars, w, "==", 0));
+        rows.add(new LinearForm(vars, Arrays.stream(w).asLongStream().toArray(), 0, LinearForm.EQ));
+        LinearRelaxation relaxation = new LinearRelaxation(rows, objective, false);
+        store.impose(relaxation);
+        relaxation.suspend(true);
+        assertThat(store.consistency()).isTrue();
+        store.setLevel(depth);
+        relaxation.suspend(false);
+        store.addChanged(relaxation);
+        assertThat(store.consistency()).isTrue();
+        while (store.level > 0) {
+          store.removeLevel(store.level);
+          store.setLevel(store.level - 1);
+        }
+        assertThat(relaxation.firstSolveLost()).isFalse();
+        LcgSolver solver = new LcgSolver(store);
+        assertThat(solver.minimize(objective)).as("depth %d", depth).isEqualTo(CdclSolver.SAT);
+        assertThat(solver.value(objective)).as("depth %d", depth).isEqualTo(-6);
+      }
+    } finally {
+      LinearRelaxation.restartSolvesOn = was;
+      LinearRelaxation.restartBoundsOn = bounds;
+      LinearRelaxation.rootRecutOn = recut;
+    }
+  }
 }

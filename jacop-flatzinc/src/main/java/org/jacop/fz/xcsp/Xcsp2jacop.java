@@ -165,7 +165,7 @@ public final class Xcsp2jacop {
       boolean only,
       long limit) {
     Path fzn;
-    XcspReader reader;
+    XcspReader reader = null;
     try {
       Path dir =
           keep != null && keep.toAbsolutePath().getParent() != null
@@ -250,6 +250,11 @@ public final class Xcsp2jacop {
       stdout.println("c out of memory while reading the instance");
       stdout.println("s UNKNOWN");
       return 1;
+    } finally {
+      if (reader != null) {
+        // the temporary files of a model never written, as when reading stopped
+        reader.m.discard();
+      }
     }
   }
 

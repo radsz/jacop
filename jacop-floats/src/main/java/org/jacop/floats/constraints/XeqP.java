@@ -97,9 +97,8 @@ public class XeqP extends Constraint implements SatisfiedPresent, Copyable<XeqP>
       }
 
       if (xMin > xMax) {
-        int t = xMax;
-        xMax = xMin;
-        xMin = t;
+        // no integer lies in p (within the precision of a singleton p too): x = p has no solution
+        throw Store.failException;
       }
 
       x.domain.in(store.level, x, xMin, xMax);

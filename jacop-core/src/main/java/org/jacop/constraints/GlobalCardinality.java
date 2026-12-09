@@ -594,6 +594,17 @@ public class GlobalCardinality extends Constraint
   }
 
   @Override
+  public void impose(Store store) {
+    // the domains may have changed while the constraint was out of the store (imposed before at a
+    // level that was removed, or removed and imposed again), unseen by queueVariable: the value
+    // lists are built again from all domains, and the log of a former imposition is dropped
+    laidOut = false;
+    logSize = 0;
+    Arrays.fill(loggedAt, -1);
+    super.impose(store);
+  }
+
+  @Override
   public void queueVariable(int level, Var v) {
     int first = position.get(v);
     if (first == VarIntMap.ABSENT) {

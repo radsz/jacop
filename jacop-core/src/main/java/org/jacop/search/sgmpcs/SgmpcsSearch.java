@@ -79,8 +79,7 @@ public class SgmpcsSearch {
   public int e = 4;
   // eInit- number of solution for selecting the best e elite solutions
   public int eInit = 20;
-  // elite solutions
-  // at position 0 is cost and values of variables start at positions 1
+  // elite solutions: the values of the variables, followed by the cost when it is not one of them
   public int[][] elite;
   public int costPosition;
   @Setter boolean printInfo = true;
@@ -147,13 +146,21 @@ public class SgmpcsSearch {
   /**
    * Executes the SGMPCS search by finding elite solutions and then improving them.
    *
-   * @return true when the search completes.
+   * @return true when the search completes, false when no solution was found.
    */
   public boolean search() {
 
     l = strategy == LUBY ? getLuby(1) : 32;
+    // the time-out covers the initial search for elite solutions too
+    searchStartTime = System.currentTimeMillis();
 
     findEliteSolutions();
+
+    if (elite.length == 0) {
+      // the initial search found no solution
+      solution = null;
+      return false;
+    }
 
     int bestCostSolution = bestCostSolution();
     if (trace) {
@@ -163,6 +170,13 @@ public class SgmpcsSearch {
     }
 
     improveSolution();
+
+    if (solution == null) {
+      // no search improved on the elite solutions: the best of them is the result
+      solution = new int[vars.length];
+      System.arraycopy(elite[bestCostSolution], 0, solution, 0, vars.length);
+      searchCost = elite[bestCostSolution][costPosition];
+    }
 
     return true;
   }
@@ -182,12 +196,7 @@ public class SgmpcsSearch {
       elite[i] = new int[vars.length + 1];
     }
 
-    costPosition = vars.length;
-    for (int i = 0; i < vars.length; i++) {
-      if (vars[i] == cost) {
-        costPosition = i;
-      }
-    }
+    setCostPosition();
 
     IntVar[] v = costPosition == vars.length ? extendVarsWithCost() : vars;
 
@@ -198,14 +207,25 @@ public class SgmpcsSearch {
 
     Arrays.sort(solutionPool, solutionComparator.apply(costPosition));
 
-    elite = new int[e][];
-    for (int i = 0; i < e; i++) {
+    // a problem with fewer solutions than e has all of them in the pool
+    elite = new int[Math.min(e, solutionPool.length)][];
+    for (int i = 0; i < elite.length; i++) {
       elite[i] = new int[solutionPool[i].length];
       System.arraycopy(solutionPool[i], 0, elite[i], 0, elite[i].length);
     }
 
     if (trace) {
       logEliteSolutions(v.length);
+    }
+  }
+
+  /** The cost is at its position among the variables, or after them when it is not one. */
+  private void setCostPosition() {
+    costPosition = vars.length;
+    for (int i = 0; i < vars.length; i++) {
+      if (vars[i] == cost) {
+        costPosition = i;
+      }
     }
   }
 
@@ -223,6 +243,8 @@ public class SgmpcsSearch {
     label.getSolutionListener().setSolutionLimit(eInit);
     label.setAssignSolution(false);
     label.setPrintInfo(false);
+    long start = searchStartTime == 0 ? System.currentTimeMillis() : searchStartTime;
+    label.setTimeOutMilliseconds(Math.max(0, timeOut - (System.currentTimeMillis() - start)));
 
     SelectChoicePoint<IntVar> select = new SimpleSelect<>(v, null, new IndomainMin<>());
     label.labeling(store, select);
@@ -251,7 +273,7 @@ public class SgmpcsSearch {
 
   private void logEliteSolutions(int variableCount) {
     log.debug("%% Selected best {} solutions", e);
-    for (int i = 0; i < e; i++) {
+    for (int i = 0; i < elite.length; i++) {
       StringBuilder localSolution = new StringBuilder("%% Solution ").append(i + 1).append(": ");
       for (int j = 0; j < variableCount; j++) {
         localSolution.append(elite[i][j]).append(" ");
@@ -267,24 +289,31 @@ public class SgmpcsSearch {
   boolean improveSolution() {
 
     java.util.Random rand = Store.getRandom();
-    searchStartTime = System.currentTimeMillis();
     search.setPrintInfo(printInfo);
 
     while (!terminationCriteria()) {
       long currentTime = System.currentTimeMillis();
-      long restTimeOut = (timeOut - (currentTime - searchStartTime)) / 1000;
+      // the rest of the time-out in milliseconds, as the improvement search takes it
+      long restTimeOut = timeOut - (currentTime - searchStartTime);
       if (restTimeOut <= 0) {
         break;
       }
 
       search.setTimeOut(restTimeOut);
       int bestCost = elite[bestCostSolution()][costPosition];
-      store.impose(new XltC(cost, bestCost));
+      // the bound holds for this search only, so the store is left as it was found
+      store.setLevel(store.level + 1);
+      try {
+        store.impose(new XltC(cost, bestCost));
 
-      if (rand.nextFloat() < p) {
-        tryImproveFromEmptySolution();
-      } else {
-        tryImproveFromEliteSolution(rand.nextInt(e));
+        if (rand.nextFloat() < p) {
+          tryImproveFromEmptySolution();
+        } else {
+          tryImproveFromEliteSolution(rand.nextInt(elite.length));
+        }
+      } finally {
+        store.removeLevel(store.level);
+        store.setLevel(store.level - 1);
       }
     }
 
@@ -350,16 +379,6 @@ public class SgmpcsSearch {
     if (printInfo && termination) {
       log.info(
           "%% Termination search fails {}({})", search.getNumberFails(), search.getFailLimit());
-
-      if (solution == null) {
-
-        int bestCostSolution = bestCostSolution();
-
-        solution = new int[vars.length];
-        System.arraycopy(elite[bestCostSolution], 0, solution, 0, vars.length);
-
-        searchCost = elite[bestCostSolution][costPosition];
-      }
     }
 
     return termination;
@@ -444,7 +463,8 @@ public class SgmpcsSearch {
 
   /**
    * Sets the elite solutions to the provided array. The number of solutions must match the elite
-   * size.
+   * size. Each solution holds the values of the variables in their order, followed by the cost when
+   * the cost is not one of the variables.
    *
    * @param solutions the array of elite solutions to set.
    */
@@ -457,6 +477,7 @@ public class SgmpcsSearch {
       return;
     }
 
+    setCostPosition();
     elite = new int[e][];
     for (int i = 0; i < e; i++) {
       elite[i] = new int[solutions[i].length];

@@ -57,7 +57,12 @@ public class LinearCalculator extends Calculator {
    * is calculated as n * increment where n is incremented each time.
    */
   public void newLimit() {
-    startRun(++n * increment);
+    startRun(grows() ? ++n * increment : failLimit);
+  }
+
+  @Override
+  public boolean grows() {
+    return increment > 0;
   }
 
   /**

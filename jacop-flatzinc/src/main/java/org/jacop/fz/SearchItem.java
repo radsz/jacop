@@ -210,6 +210,10 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
 
     ASTAnnotation ann = (ASTAnnotation) node.jjtGetChild(n);
     searchType = ann.getAnnId();
+    if (ANN_EXPR.equals(searchType) && "restart_none".equals(annotationIdent(ann))) {
+      // restart_none has no arguments: it is read as an identifier, not as an annotation
+      searchType = "restart_none";
+    }
 
     switch (searchType) {
       case "int_search", "bool_search" -> {
@@ -254,7 +258,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         explorationType(expr4);
 
         ASTAnnExpr expr5 = (ASTAnnExpr) ann.jjtGetChild(1).jjtGetChild(0);
-        precision = ((ASTScalarFlatExpr) expr5.jjtGetChild(0)).getFloat();
+        precision = annotationFloat(expr5.jjtGetChild(0));
       }
       case SEQ_SEARCH -> {
         SimpleNode body = (SimpleNode) ann.jjtGetChild(0);
@@ -289,7 +293,10 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         ASTAnnotation expr3 = (ASTAnnotation) ann.jjtGetChild(3);
         explorationType(expr3);
         if (!COMPLETE.equals(explore)) {
-          System.err.println(WARNING_EXPLORATION_USE_COMPLETE);
+          FzConsole.printlnSearchWarningErr(WARNING_EXPLORATION_USE_COMPLETE);
+          // as the warning says: an lds or credit of the priority search itself is not applied,
+          // and its search is complete
+          explore = COMPLETE;
         }
       }
       case "restart_none" -> {
@@ -303,12 +310,23 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         SimpleNode expr1 = (SimpleNode) ann.jjtGetChild(0);
         relaxAndReconstructVariables = getVarArray(expr1);
         ASTAnnExpr expr2 = (ASTAnnExpr) ann.jjtGetChild(1).jjtGetChild(0);
-        probability = ((ASTScalarFlatExpr) expr2.jjtGetChild(0)).getInt();
+        probability = annotationInt(expr2.jjtGetChild(0));
       }
-      case null, default -> IO.println("% Warning: Ignored search annotation " + searchType);
+      case null, default ->
+          FzConsole.printlnWarning("% Warning: Ignored search annotation " + searchType);
     }
 
     // compilation aborted.");
+  }
+
+  // the identifier of an annotation written as a bare identifier, or null
+  private static String annotationIdent(ASTAnnotation ann) {
+    if (ann.jjtGetNumChildren() == 1
+        && ann.jjtGetChild(0).jjtGetNumChildren() == 1
+        && ann.jjtGetChild(0).jjtGetChild(0) instanceof ASTScalarFlatExpr e) {
+      return e.getIdent();
+    }
+    return null;
   }
 
   private void handleWarmStart(ASTAnnotation ann) {
@@ -338,12 +356,14 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
       return;
     }
     if (!WARM_START.equals(ann.getAnnId())) {
-      IO.println("% Warning: Ignored annotation " + ann.getAnnId() + " in warm_start_array");
+      FzConsole.printlnWarning(
+          "% Warning: Ignored annotation " + ann.getAnnId() + " in warm_start_array");
       return;
     }
     int[] values = warmStartValues((SimpleNode) ann.jjtGetChild(1));
     if (values == null) {
-      IO.println("% Warning: warm_start for float and set variables is not supported; ignored");
+      FzConsole.printlnWarning(
+          "% Warning: warm_start for float and set variables is not supported; ignored");
       return;
     }
     if (values.length == 0) {
@@ -351,11 +371,11 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     }
     IntVar[] hinted = getVarArray((SimpleNode) ann.jjtGetChild(0));
     if (hinted == null) {
-      IO.println("% Warning: Not supported variables in warm_start; ignored");
+      FzConsole.printlnWarning("% Warning: Not supported variables in warm_start; ignored");
       return;
     }
     if (hinted.length != values.length) {
-      IO.println(
+      FzConsole.printlnWarning(
           "% Warning: warm_start has "
               + hinted.length
               + " variables and "
@@ -369,13 +389,14 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
 
   private void addWarmStartValue(IntVar v, int val, List<IntVar> vars, int[] nearMinNearMax) {
     if (!v.domain.contains(val)) {
-      IO.println("% Warning: warm_start value " + val + " is not in domain of " + v + "; ignored");
+      FzConsole.printlnWarning(
+          "% Warning: warm_start value " + val + " is not in domain of " + v + "; ignored");
       return;
     }
     Integer previous = preferedValues.get(v);
     if (previous != null) {
       if (previous != val) {
-        IO.println(
+        FzConsole.printlnWarning(
             "% Warning: Double defintion on warm_start for variable "
                 + v
                 + "("
@@ -428,29 +449,70 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     return null;
   }
 
+  // A number argument of an annotation: MiniZinc writes a float argument as 2.0, but other front
+  // ends and hand-written FlatZinc write 2, and the getter of the other type read such a literal as
+  // 0 (restart_geometric(2, 100) cut every run after its first failure). Either literal, or a
+  // parameter, is read as its value; an int argument must be integral.
+  private double annotationFloat(Node node) {
+    if (node instanceof ASTScalarFlatExpr e) {
+      switch (e.getType()) {
+        case 0 -> {
+          return e.getInt();
+        }
+        case 5 -> {
+          return e.getFloat();
+        }
+        case 2 -> {
+          Double f = dictionary.checkFloat(e.getIdent());
+          if (f != null) {
+            return f;
+          }
+          Integer i = dictionary.checkInt(e.getIdent());
+          if (i != null) {
+            return i;
+          }
+        }
+        default -> {
+          // not a number
+        }
+      }
+    }
+    throw new IllegalArgumentException(
+        "a number is expected in search annotation, found " + node + "; execution aborted");
+  }
+
+  private int annotationInt(Node node) {
+    double value = annotationFloat(node);
+    if (value != Math.rint(value) || Math.abs(value) > Integer.MAX_VALUE) {
+      throw new IllegalArgumentException(
+          "an integer is expected in search annotation, found " + value + "; execution aborted");
+    }
+    return (int) value;
+  }
+
   private void handleRestartConstant(ASTAnnotation ann) {
     ASTAnnExpr expr = (ASTAnnExpr) ann.jjtGetChild(0).jjtGetChild(0);
-    int scale = ((ASTScalarFlatExpr) expr.jjtGetChild(0)).getInt();
+    int scale = annotationInt(expr.jjtGetChild(0));
     restartCalculator = new ConstantCalculator(scale);
   }
 
   private void handleRestartLinear(ASTAnnotation ann) {
     ASTAnnExpr expr = (ASTAnnExpr) ann.jjtGetChild(0).jjtGetChild(0);
-    int scale = ((ASTScalarFlatExpr) expr.jjtGetChild(0)).getInt();
+    int scale = annotationInt(expr.jjtGetChild(0));
     restartCalculator = new LinearCalculator(scale);
   }
 
   private void handleRestartLuby(ASTAnnotation ann) {
     ASTAnnExpr expr = (ASTAnnExpr) ann.jjtGetChild(0).jjtGetChild(0);
-    int scale = ((ASTScalarFlatExpr) expr.jjtGetChild(0)).getInt();
+    int scale = annotationInt(expr.jjtGetChild(0));
     restartCalculator = new LubyCalculator(scale);
   }
 
   private void handleRestartGeometric(ASTAnnotation ann) {
     ASTAnnExpr expr1 = (ASTAnnExpr) ann.jjtGetChild(0).jjtGetChild(0);
-    double base = ((ASTScalarFlatExpr) expr1.jjtGetChild(0)).getFloat();
+    double base = annotationFloat(expr1.jjtGetChild(0));
     ASTAnnExpr expr2 = (ASTAnnExpr) ann.jjtGetChild(1).jjtGetChild(0);
-    int scale = ((ASTScalarFlatExpr) expr2.jjtGetChild(0)).getInt();
+    int scale = annotationInt(expr2.jjtGetChild(0));
     restartCalculator = new GeometricCalculator(base, scale);
   }
 
@@ -523,7 +585,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
       return;
     }
     explore = COMPLETE;
-    System.err.println(WARNING_EXPLORATION_USE_COMPLETE);
+    FzConsole.printlnSearchWarningErr(WARNING_EXPLORATION_USE_COMPLETE);
   }
 
   private void parseCreditValue(ASTAnnotation expr4) {
@@ -535,7 +597,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     }
     ASTAnnExpr cp = (ASTAnnExpr) expr4.jjtGetChild(0).jjtGetChild(0);
     if (cp.jjtGetNumChildren() == 1) {
-      creditValue = ((ASTScalarFlatExpr) cp.jjtGetChild(0)).getInt();
+      creditValue = annotationInt(cp.jjtGetChild(0));
     }
   }
 
@@ -556,7 +618,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     }
     ASTAnnExpr bv = (ASTAnnExpr) child;
     if (bv.jjtGetNumChildren() == 1) {
-      bbsValue = ((ASTScalarFlatExpr) bv.jjtGetChild(0)).getInt();
+      bbsValue = annotationInt(bv.jjtGetChild(0));
       return true;
     }
     return false;
@@ -568,7 +630,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
       return;
     }
     explore = COMPLETE;
-    System.err.println(WARNING_EXPLORATION_USE_COMPLETE);
+    FzConsole.printlnSearchWarningErr(WARNING_EXPLORATION_USE_COMPLETE);
   }
 
   private boolean parseLdsValue(ASTAnnotation expr4) {
@@ -584,7 +646,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     }
     ASTAnnExpr ae = (ASTAnnExpr) child;
     if (ae.jjtGetNumChildren() == 1) {
-      ldsValue = ((ASTScalarFlatExpr) ae.jjtGetChild(0)).getInt();
+      ldsValue = annotationInt(ae.jjtGetChild(0));
       return true;
     }
     return false;
@@ -852,7 +914,8 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case INDOMAIN_MAX, OUTDOMAIN_MAX -> new IndomainSetMax<>();
         case "indomain_random" -> new IndomainSetRandom<>();
         default -> {
-          System.err.println(WARNING_INDOMAIN_USED_MIN + indomain + "\"; used indomain_min");
+          FzConsole.printlnSearchWarningErr(
+              WARNING_INDOMAIN_USED_MIN + indomain + "\"; used indomain_min");
           yield new IndomainSetMin<>();
         }
       };
@@ -876,7 +939,8 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case "indomain_median" -> new IndomainMedian<>();
         case "indomain_random" -> new IndomainRandom<>();
         default -> {
-          System.err.println(WARNING_INDOMAIN_USED_MIN + indomain + "\"; used indomain_min");
+          FzConsole.printlnSearchWarningErr(
+              WARNING_INDOMAIN_USED_MIN + indomain + "\"; used indomain_min");
           yield new IndomainMin<>();
         }
       };
@@ -957,7 +1021,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
             // does not follow flatzinc standard (JaCoP specific) ;)
             new ComparatorsVar<>(new ActivityMinDeg<>(store));
         default -> {
-          System.err.println(
+          FzConsole.printlnSearchWarningErr(
               WARNING_VAR_HEURISTIC_PREFIX + varSelectionHeuristic + WARNING_VAR_HEURISTIC_SUFFIX);
 
           yield new ComparatorsVar<>(null);
@@ -1017,7 +1081,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         // afc*_deg and activity*_deg cannot be used
         case RANDOM -> new ComparatorsVar<>(new RandomVar<>());
         default -> {
-          System.err.println(
+          FzConsole.printlnSearchWarningErr(
               WARNING_VAR_HEURISTIC_PREFIX + varSelectionHeuristic + WARNING_VAR_HEURISTIC_SUFFIX);
 
           yield new ComparatorsVar<>(null);
@@ -1077,7 +1141,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case LARGEST -> new ComparatorsVar<>(new LargestUnknownElement<>());
         case RANDOM -> new ComparatorsVar<>(new RandomVar<>());
         default -> {
-          System.err.println(
+          FzConsole.printlnSearchWarningErr(
               WARNING_VAR_HEURISTIC_PREFIX + varSelectionHeuristic + WARNING_VAR_HEURISTIC_SUFFIX);
 
           yield new ComparatorsVar<>(null);
@@ -1422,7 +1486,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
             .getIdent();
     applyTieBreakTieBreaking();
     if (count > 2) {
-      System.err.println(
+      FzConsole.printlnSearchWarningErr(
           "% Warning: tiebreak annotation uses only two variable selection methods, the rest is ignored");
     }
     return varSel1;

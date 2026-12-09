@@ -566,6 +566,12 @@ public class HybridTable extends Constraint
   public void impose(Store store) {
 
     this.store = store;
+    if (expandBetweenColumns) {
+      // an earlier imposition expanded the tuples for the domains it saw, which may be narrower
+      // than the domains now; expand the tuples as given again
+      cells = shared.original;
+      tupleCount = shared.originalCount;
+    }
     if (expandBetweenColumns && Arrays.stream(cells).anyMatch(Restriction::isBinary)) {
       // The expansion depends on the domains, so it is done for the domains at imposition.
       Restriction[][] rows = new Restriction[tupleCount][];
@@ -829,6 +835,8 @@ public class HybridTable extends Constraint
     lowerAccept = new long[arity][][];
     setAll = new long[arity][];
     setAccept = new long[arity][][];
+    // a table imposed again over other cells builds them again
+    binaryAll = null;
     binaryColumn = new long[arity][];
     residues = new int[arity][];
     tupleClass = new int[arity][];

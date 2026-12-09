@@ -49,10 +49,22 @@ public abstract class Calculator implements ConsistencyListener {
   // whether the current run was stopped by its fail limit
   boolean limitReached;
 
-  ConsistencyListener child;
+  ConsistencyListener[] children;
 
   /** It computes and sets a new fail limit for the restart strategy. */
   public abstract void newLimit();
+
+  /**
+   * Whether the fail limits of the runs grow without bound. A calculator whose limit stays the same
+   * or would shrink (a constant limit, a geometric base of at most 1, a scale of at most 0) keeps
+   * its last limit for the next run, so that a restart search can grow it when a search that takes
+   * the same decisions in every run would otherwise be cut at the same node for ever.
+   *
+   * @return true if the limits grow without bound.
+   */
+  public boolean grows() {
+    return true;
+  }
 
   /**
    * Starts the sequence of fail limits again from its first value, for example after a solution.
@@ -79,8 +91,13 @@ public abstract class Calculator implements ConsistencyListener {
    */
   public boolean executeAfterConsistency(boolean consistent) {
 
-    if (child != null) {
-      child.executeAfterConsistency(consistent);
+    // a node the children refuse (a shaving that failed the store, a credit cut) is not explored
+    boolean childCode = true;
+    if (children != null) {
+      childCode = false;
+      for (ConsistencyListener child : children) {
+        childCode |= child.executeAfterConsistency(consistent);
+      }
     }
 
     if (numberFails > failLimit) {
@@ -91,7 +108,7 @@ public abstract class Calculator implements ConsistencyListener {
       numberFails++;
     }
 
-    return consistent;
+    return consistent && childCode;
   }
 
   /**
@@ -110,7 +127,9 @@ public abstract class Calculator implements ConsistencyListener {
    *
    * @param children the array of consistency listeners to be set as children.
    */
-  public void setChildrenListeners(ConsistencyListener[] children) {}
+  public void setChildrenListeners(ConsistencyListener[] children) {
+    this.children = children;
+  }
 
   /**
    * Sets a single child consistency listener.
@@ -118,7 +137,7 @@ public abstract class Calculator implements ConsistencyListener {
    * @param child the consistency listener to be set as a child.
    */
   public void setChildrenListeners(ConsistencyListener child) {
-    this.child = child;
+    this.children = new ConsistencyListener[] {child};
   }
 
   /**
@@ -137,8 +156,9 @@ public abstract class Calculator implements ConsistencyListener {
     return new ConsistencyListener() {
       @Override
       public boolean executeAfterConsistency(boolean consistent) {
-        listener.executeAfterConsistency(consistent);
-        return Calculator.this.executeAfterConsistency(consistent);
+        // a node the search's own listener refuses is not explored
+        boolean code = listener.executeAfterConsistency(consistent);
+        return Calculator.this.executeAfterConsistency(consistent) && code;
       }
 
       @Override

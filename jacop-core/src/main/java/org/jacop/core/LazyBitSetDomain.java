@@ -1180,7 +1180,7 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
 
   @Override
   public void putSearchConstraint(int storeLevel, Var v, Constraint c) {
-    if (!searchConstraints.contains(c)) {
+    if (!isActiveSearchConstraint(c)) {
       boolean newLevel = stamp < storeLevel;
       saveConstraints(storeLevel, v);
       if (newLevel) {

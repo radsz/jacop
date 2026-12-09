@@ -1637,4 +1637,17 @@ class CdclSolverTest {
     assertTrue(s.restarts > 0, "restarts fell due");
     assertEquals(0, s.restartsAtAssumptionLevel, "restarts at the root of a pure SAT search");
   }
+
+  @Test
+  void boundedVariableAdditionRunsUnderTheVirtualClockWithADeadline() {
+    // the deadline of the virtual clock is a time of the solver's work, far below System.nanoTime()
+    List<int[]> unsat = pigeons(7, 6);
+    CdclSolver s = new CdclSolver();
+    s.setVirtualClock(true);
+    s.setFactoring(true);
+    s.setDeadline(s.now() + 1_000_000_000L);
+    unsat.forEach(s::addClause);
+    assertEquals(CdclSolver.UNSAT, s.solve());
+    assertTrue(s.factoredVars > 0, "the at-most-one cliques are factored before the deadline");
+  }
 }

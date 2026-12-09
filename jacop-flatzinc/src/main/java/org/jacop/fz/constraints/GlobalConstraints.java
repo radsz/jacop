@@ -49,7 +49,6 @@ import org.jacop.constraints.AllEqual;
 import org.jacop.constraints.Alldiff;
 import org.jacop.constraints.AlldifferentExcept;
 import org.jacop.constraints.AlldifferentExceptZero;
-import org.jacop.constraints.Alldistinct;
 import org.jacop.constraints.Alternative;
 import org.jacop.constraints.Among;
 import org.jacop.constraints.AmongVar;
@@ -879,7 +878,9 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar cost = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(4));
     int offset = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(5));
     checkForDuplicateVariables(next);
-    support.pose(new Alldistinct(next));
+    // posted with the other all different constraints, which over wide domains take Alldiff: an
+    // Alldistinct over a declared var int keeps arrays of 2^30 values and ran out of memory
+    support.parameterListForAlldistincts.add(next);
     // tour, tourCost and cost may share variables (or equal constants) with each other and with
     // next; WeightedSubcircuits needs distinct variables, so repeated ones become equal copies
     Set<IntVar> seen = new HashSet<>(Arrays.asList(next));
@@ -3695,7 +3696,51 @@ class GlobalConstraints implements ParserTreeConstants {
     if (at != scenFlat.length || tupleAt != tupleFlat.length) {
       throw new IllegalArgumentException("jacop_chance_table: arrays of the wrong length");
     }
-    support.delayedConstraints.add(new ChanceTable(x, scopes, tuples, scenarios, weights, p));
+    IntVar[] narrow = clampedToTuples(x, scopes, tuples);
+    support.delayedConstraints.add(
+        new ChanceTable(narrow, scopes, tuples, scenarios, weights, apartFrom(x, p)));
+  }
+
+  // ChanceTable keeps its variables as value flags and takes none of more than 2^20 values; such a
+  // variable (an unbounded var int) is replaced by max(lo - 1, min(x, hi + 1)) over the range
+  // lo..hi
+  // of its tuple values, which keeps every value of a tuple and sends all others to lo - 1 or hi +
+  // 1
+  private IntVar[] clampedToTuples(IntVar[] x, int[][] scopes, int[][][] tuples) {
+    IntVar[] result = x.clone();
+    Map<IntVar, IntVar> clamped = new IdentityHashMap<>();
+    for (int i = 0; i < x.length; i++) {
+      IntVar v = x[i];
+      if ((long) v.max() - v.min() < 1 << 20) {
+        continue;
+      }
+      IntVar c = clamped.get(v);
+      if (c == null) {
+        long lo = 0;
+        long hi = 0;
+        boolean any = false;
+        for (int f = 0; f < scopes.length; f++) {
+          for (int k = 0; k < scopes[f].length; k++) {
+            if (x[scopes[f][k]] == v) {
+              for (int[] t : tuples[f]) {
+                lo = any ? Math.min(lo, t[k]) : t[k];
+                hi = any ? Math.max(hi, t[k]) : t[k];
+                any = true;
+              }
+            }
+          }
+        }
+        lo = Math.max(lo - 1, v.min());
+        hi = Math.min(hi + 1, v.max());
+        IntVar low = new IntVar(store, (int) Math.min(v.min(), hi), (int) hi);
+        support.pose(new Min(new IntVar[] {v, support.dictionary.getConstant((int) hi)}, low));
+        c = new IntVar(store, (int) lo, (int) Math.max(lo, hi));
+        support.pose(new Max(new IntVar[] {low, support.dictionary.getConstant((int) lo)}, c));
+        clamped.put(v, c);
+      }
+      result[i] = c;
+    }
+    return result;
   }
 
   // the lengths and indices that chance_table asserts, checked before the arrays are cut by them
@@ -3757,7 +3802,19 @@ class GlobalConstraints implements ParserTreeConstants {
       target[e] = edgeTo[e] - 1;
     }
     support.delayedConstraints.add(
-        new ProbMdd(x, var, levelDen, levelSize, nodeEdges, edgeLabel, target, scale, p));
+        new ProbMdd(
+            x, var, levelDen, levelSize, nodeEdges, edgeLabel, target, scale, apartFrom(x, p)));
+  }
+
+  // p itself when it is not in x, else a copy of it: ChanceTable and ProbMdd need p apart from
+  // their decisions, and an equal constant of x and p is one variable of the dictionary
+  private IntVar apartFrom(IntVar[] x, IntVar p) {
+    if (!Arrays.asList(x).contains(p)) {
+      return p;
+    }
+    IntVar copy = new IntVar(store, p.dom().cloneLight());
+    support.pose(new XeqY(p, copy));
+    return copy;
   }
 
   void gen_jacop_mdd(SimpleNode node) {
@@ -4320,14 +4377,14 @@ class GlobalConstraints implements ParserTreeConstants {
     FloatVar p2 = support.getFloatVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
     FloatVar[] p1 = support.getFloatVarArray((SimpleNode) node.jjtGetChild(0));
 
-    support.pose(new org.jacop.floats.constraints.Max(p1, p2));
+    support.pose(new org.jacop.floats.constraints.Max(support.decimalConstants(p1), p2));
   }
 
   void gen_jacop_float_minimum(SimpleNode node) {
     FloatVar p2 = support.getFloatVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
     FloatVar[] p1 = support.getFloatVarArray((SimpleNode) node.jjtGetChild(0));
 
-    support.pose(new org.jacop.floats.constraints.Min(p1, p2));
+    support.pose(new org.jacop.floats.constraints.Min(support.decimalConstants(p1), p2));
   }
 
   void gen_jacop_geost(SimpleNode node) {
@@ -4697,7 +4754,8 @@ class GlobalConstraints implements ParserTreeConstants {
 
   void gen_jacop_if_then_else_float(SimpleNode node) {
     IntVar[] b = support.getVarArray((SimpleNode) node.jjtGetChild(0));
-    FloatVar[] x = support.getFloatVarArray((SimpleNode) node.jjtGetChild(1));
+    FloatVar[] x =
+        support.decimalConstants(support.getFloatVarArray((SimpleNode) node.jjtGetChild(1)));
     FloatVar y = support.getFloatVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
 
     PrimitiveConstraint[] cs = createFloatEqualityConstraints(x, y);
@@ -4716,10 +4774,11 @@ class GlobalConstraints implements ParserTreeConstants {
   private PrimitiveConstraint[] createFloatEqualityConstraints(FloatVar[] x, FloatVar y) {
     PrimitiveConstraint[] cs = new PrimitiveConstraint[x.length];
     for (int i = 0; i < x.length; i++) {
-      if (y.singleton()) {
-        cs[i] = new PeqC(x[i], y.value());
-      } else if (x[i].singleton()) {
-        cs[i] = new PeqC(y, x[i].value());
+      // a point only: a widened constant is a singleton within the precision but holds its decimal
+      if (y.min() == y.max()) {
+        cs[i] = new PeqC(x[i], y.min());
+      } else if (x[i].min() == x[i].max()) {
+        cs[i] = new PeqC(y, x[i].min());
       } else {
         cs[i] = new PeqQ(y, x[i]);
       }

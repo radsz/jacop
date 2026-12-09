@@ -25,6 +25,7 @@
 
 package org.jacop.fz.constraints;
 
+import java.math.BigDecimal;
 import org.jacop.constraints.And;
 import org.jacop.constraints.IfThenElse;
 import org.jacop.core.Store;
@@ -58,6 +59,7 @@ import org.jacop.floats.constraints.SqrtPeqR;
 import org.jacop.floats.constraints.TanPeqR;
 import org.jacop.floats.core.FloatVar;
 import org.jacop.fz.ASTScalarFlatExpr;
+import org.jacop.fz.FzConsole;
 import org.jacop.fz.ParserTreeConstants;
 import org.jacop.fz.SimpleNode;
 
@@ -243,13 +245,9 @@ class FloatOperationConstraints implements ParserTreeConstants {
     ASTScalarFlatExpr p3 = (ASTScalarFlatExpr) node.jjtGetChild(2);
 
     if (p1.getType() == 5) { // p1 int
-      support.pose(
-          new PplusCeqR(
-              support.getFloatVariable(p2), support.getFloat(p1), support.getFloatVariable(p3)));
+      posePlusConstant(support.getFloatVariable(p2), support.getFloat(p1), p3);
     } else if (p2.getType() == 5) { // p2 int
-      support.pose(
-          new PplusCeqR(
-              support.getFloatVariable(p1), support.getFloat(p2), support.getFloatVariable(p3)));
+      posePlusConstant(support.getFloatVariable(p1), support.getFloat(p2), p3);
     } else {
       support.pose(
           new PplusQeqR(
@@ -259,19 +257,37 @@ class FloatOperationConstraints implements ParserTreeConstants {
     }
   }
 
+  // x + c = z; a constant that is not its decimal (0.1) is the interval of the doubles next to it,
+  // which holds the decimal: PplusCeqR on the double would lose the solutions of the decimal
+  // relation
+  private void posePlusConstant(FloatVar x, double c, ASTScalarFlatExpr p3) {
+    FloatVar z = support.getFloatVariable(p3);
+    if (Support.isExactDecimal(c)) {
+      support.pose(new PplusCeqR(x, c, z));
+    } else {
+      support.pose(new PplusQeqR(x, support.decimalConstant(c), z));
+    }
+  }
+
+  // x * c = z; a constant that is not its decimal is the interval of the doubles next to it
+  private void poseTimesConstant(FloatVar x, double c, ASTScalarFlatExpr p3) {
+    FloatVar z = support.getFloatVariable(p3);
+    if (Support.isExactDecimal(c)) {
+      support.pose(new PmulCeqR(x, c, z));
+    } else {
+      support.pose(new PmulQeqR(x, support.decimalConstant(c), z));
+    }
+  }
+
   void gen_float_times(SimpleNode node) {
     ASTScalarFlatExpr p1 = (ASTScalarFlatExpr) node.jjtGetChild(0);
     ASTScalarFlatExpr p2 = (ASTScalarFlatExpr) node.jjtGetChild(1);
     ASTScalarFlatExpr p3 = (ASTScalarFlatExpr) node.jjtGetChild(2);
 
     if (p1.getType() == 5) { // p1 float
-      support.pose(
-          new PmulCeqR(
-              support.getFloatVariable(p2), support.getFloat(p1), support.getFloatVariable(p3)));
+      poseTimesConstant(support.getFloatVariable(p2), support.getFloat(p1), p3);
     } else if (p2.getType() == 5) { // p2 float
-      support.pose(
-          new PmulCeqR(
-              support.getFloatVariable(p1), support.getFloat(p2), support.getFloatVariable(p3)));
+      poseTimesConstant(support.getFloatVariable(p1), support.getFloat(p2), p3);
     } else {
       support.pose(
           new PmulQeqR(
@@ -287,7 +303,8 @@ class FloatOperationConstraints implements ParserTreeConstants {
     ASTScalarFlatExpr p3 = (ASTScalarFlatExpr) node.jjtGetChild(2);
 
     FloatVar v1 = support.getFloatVariable(p1);
-    FloatVar v2 = support.getFloatVariable(p2);
+    // the exponent stays the double of a constant, so that it is a constant exponent below
+    FloatVar v2 = support.getFloatVariableOfDouble(p2);
     FloatVar v3 = support.getFloatVariable(p3);
 
     // only a point is a constant exponent: a singleton interval is up to the precision wide, and
@@ -298,7 +315,7 @@ class FloatOperationConstraints implements ParserTreeConstants {
     }
 
     if (v1.min() < 0) {
-      System.err.println(
+      FzConsole.printlnWarningErr(
           "%% WARNING: constraint float_pow is not defined for negative numbers as first argument"
               + " and a variable exponent (decomposition x^y = exp(y*ln(x))); "
               + v1
@@ -333,13 +350,31 @@ class FloatOperationConstraints implements ParserTreeConstants {
       return;
     }
     if (c > 0) {
-      support.pose(new PowPeqR(x, c, z));
+      support.pose(power(x, c, z));
       return;
     }
-    // x^-n = 1 / x^n, undefined for x = 0 (z * x^n = 1 has no solution with x^n = 0)
-    FloatVar xn = new FloatVar(store, -1e150, 1e150);
-    support.pose(new PowPeqR(x, -c, xn));
+    // x^-n = 1 / x^n, undefined for x = 0 (z * x^n = 1 has no solution with x^n = 0); x^n
+    // exceeds the 1e150 of the model's variables when z is small (x = 1e100, n = 2)
+    FloatVar xn = new FloatVar(store, -Double.MAX_VALUE, Double.MAX_VALUE);
+    support.pose(power(x, -c, xn));
     support.pose(new PmulQeqR(z, xn, new FloatVar(store, 1.0, 1.0)));
+  }
+
+  // x^c = z for c > 0; a c that is not its decimal (0.3) is the interval from its double to the
+  // next double on the side of the decimal: x^c on the double alone is off by |ln x| times its
+  // rounding error, more than the ulp PowPeqR allows for x = 1e10 (1e10^0.3 = 1000)
+  private static PowPeqR power(FloatVar x, double c, FloatVar z) {
+    if (Support.isExactDecimal(c)) {
+      return new PowPeqR(x, c, z);
+    }
+    BigDecimal exact = new BigDecimal(c); // NOSONAR the exact binary value is intended
+    boolean above = new BigDecimal(Double.toString(c)).compareTo(exact) > 0;
+    double low = above ? c : Math.nextDown(c);
+    double high = above ? Math.nextUp(c) : c;
+    if (Math.floor(low) != Math.floor(high) || low == Math.rint(low)) {
+      return new PowPeqR(x, c, z);
+    }
+    return new PowPeqR(x, low, high, z);
   }
 
   /** Poses x^y = z as exp(y * ln(x)) = z, which needs x > 0. */
@@ -364,11 +399,17 @@ class FloatOperationConstraints implements ParserTreeConstants {
     ASTScalarFlatExpr p2 = (ASTScalarFlatExpr) node.jjtGetChild(1);
     ASTScalarFlatExpr p3 = (ASTScalarFlatExpr) node.jjtGetChild(2);
 
-    support.pose(
-        new PdivQeqR(
-            support.getFloatVariable(p1),
-            support.getFloatVariable(p2),
-            support.getFloatVariable(p3)));
+    support.pose(new PdivQeqR(divArgument(p1), divArgument(p2), support.getFloatVariable(p3)));
+  }
+
+  // a literal that is not its decimal (0.009) is the interval of the doubles next to it, which
+  // holds the decimal, as for float_times: the double alone loses the solutions of the decimal
+  // relation, x / 0.009 = -214 with x = -1.926
+  private FloatVar divArgument(ASTScalarFlatExpr p) {
+    if (p.getType() == 5 && !Support.isExactDecimal(support.getFloat(p))) {
+      return support.decimalConstant(support.getFloat(p));
+    }
+    return support.getFloatVariable(p);
   }
 
   void gen_float_round(SimpleNode node) {

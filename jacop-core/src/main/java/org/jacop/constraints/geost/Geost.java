@@ -1796,6 +1796,17 @@ public class Geost extends Constraint
     setStart = new TimeStampInt(store, store.level);
     setStart.update(0);
 
+    // an earlier imposition removed with its level leaves the variables grounded above it counted
+    // in their objects (removeLevelLate ungrounds nothing below the imposition)
+    for (Var v : groundedVars) {
+      variableObjectMap.get(v).onUnGround(v);
+    }
+    groundedVars.clear();
+    groundedSet.clear();
+    variableQueue.clear();
+    objectQueue.clear();
+    queuedLevel = Integer.MAX_VALUE;
+
     objectList = new ArrayList<>();
     updatedObjectSet = new HashSet<>();
     lateObjects.clear();

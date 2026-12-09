@@ -140,6 +140,13 @@ final class Portfolio {
   /** The value shared for a variable that is not fixed in a solution. */
   static final int UNKNOWN = Integer.MIN_VALUE;
 
+  // what one thread prints when it runs out of memory
+  static final String OUT_OF_MEMORY = "%% Out of memory error; consider option -Xmx... for JVM";
+
+  // what one thread prints when its stack overflows
+  static final String STACK_OVERFLOW =
+      "%% Stack overflow exception error; consider option -Xss... for JVM";
+
   /** How long after the time-out the portfolio answers when a thread has not stopped yet. */
   private static final long STOP_MARGIN_MILLIS = 300;
 
@@ -166,11 +173,10 @@ final class Portfolio {
   private static final String UNSATISFIABLE = "=====UNSATISFIABLE=====";
 
   // floats are solved in one thread: their precision and derivatives are kept in static fields; a
-  // float literal has a fraction or an exponent (1e0..2e0 is a float range too)
+  // float literal has a fraction or an exponent (1e0..2e0 is a float range too); comments may stand
+  // between var and the type, and end at a line feed or a carriage return
   private static final Pattern FLOAT_VAR =
-      Pattern.compile("\\bvar\\s+(float\\b|-?\\d+(\\.\\d|[eE]))");
-
-  private static final Pattern COMMENT = Pattern.compile("%[^\n]*");
+      Pattern.compile("\\bvar(?:\\s|%[^\n\r]*+)++(float\\b|-?\\d+(\\.\\d|[eE]))");
 
   private static final ThreadLocal<OutputStream> CAPTURE = new ThreadLocal<>();
 
@@ -214,11 +220,19 @@ final class Portfolio {
   private boolean complete;
   // the answer has been printed, by run() or at shutdown
   private boolean printed;
+  // run() has returned: no warning of a thread is printed any more
+  private boolean returned;
   // every thread rejected the model (an error in it, or one JaCoP does not support): the run ends
   // as one thread does, with no status and exit status 1
   private boolean rejected;
   // the error lines the threads printed, each printed once for all of them
   private final Set<String> errors = ConcurrentHashMap.newKeySet();
+  // a thread ran out of memory: with no answer the portfolio says so, as one thread does
+  private volatile boolean outOfMemory;
+  // a thread's stack overflowed: with no answer the portfolio says so, as one thread does
+  private volatile boolean stackOverflow;
+  // the times each warning about the model was printed: the most times one thread printed it
+  private final Map<String, Integer> warnings = new HashMap<>();
   // the factor the threads divided the objective by (ObjectiveScaling)
   private long objectiveScale = 1;
 
@@ -256,6 +270,9 @@ final class Portfolio {
       model = Files.readString(Path.of(options.getFileName()), StandardCharsets.ISO_8859_1);
     } catch (IOException _) {
       return "the model cannot be read";
+    } catch (OutOfMemoryError _) {
+      // the portfolio reads the model again and answers as one thread out of memory
+      return null;
     }
     if (FLOAT_VAR.matcher(model).find()) {
       return "the model has float variables";
@@ -278,20 +295,74 @@ final class Portfolio {
     return !(CAPTURE.get() instanceof StatusCapture c) || c.errors == null || c.errors.add(line);
   }
 
-  // the solve item is the last item of the model; a comment after it is not, and a comment that
-  // mentions solve made a satisfaction model with -a look like an optimisation, of which the
-  // portfolio printed the first solution only
-  private static boolean isSatisfaction(String model) {
-    int solve = model.lastIndexOf("solve");
-    while (solve >= 0 && inComment(model, solve)) {
-      solve = solve == 0 ? -1 : model.lastIndexOf("solve", solve - 1);
-    }
-    return solve >= 0 && COMMENT.matcher(model.substring(solve)).replaceAll("").contains("satisfy");
+  /**
+   * Whether the calling thread is a thread of a portfolio.
+   *
+   * @return true in a thread of a portfolio
+   */
+  static boolean inThread() {
+    return CAPTURE.get() != null;
   }
 
-  private static boolean inComment(String model, int at) {
-    int comment = model.indexOf('%', model.lastIndexOf('\n', at) + 1);
-    return comment >= 0 && comment < at;
+  /**
+   * Prints a warning about the model in a thread of a portfolio: every thread reads the model and
+   * prints the same warnings, which the portfolio prints as one thread does, each as many times as
+   * one thread printed it, until it has printed its answer.
+   *
+   * @param line the warning
+   * @param err whether it goes to stderr, else to stdout
+   * @return false outside a portfolio, where the caller prints the warning itself
+   */
+  static boolean warning(String line, boolean err) {
+    if (!(CAPTURE.get() instanceof StatusCapture c) || c.portfolio == null) {
+      return false;
+    }
+    c.portfolio.warning(c, line, err);
+    return true;
+  }
+
+  /**
+   * Prints a warning about the search in a thread of a portfolio, as {@link #warning(String,
+   * boolean)} does on stderr, unless the thread searches with settings of its own next to a thread
+   * with the options given.
+   *
+   * @param line the warning
+   * @return false outside a portfolio, where the caller prints the warning itself
+   */
+  static boolean searchWarning(String line) {
+    if (!(CAPTURE.get() instanceof StatusCapture c) || c.portfolio == null) {
+      return false;
+    }
+    if (!c.ownSearch) {
+      c.portfolio.warning(c, line, true);
+    }
+    return true;
+  }
+
+  private void warning(StatusCapture c, String line, boolean err) {
+    synchronized (lock) {
+      int times = c.warnings.merge(line, 1, Integer::sum);
+      // a warning on stderr is still printed after the answer, until run() returns: the thread
+      // with the options given prints its warnings about the search once it starts it, which can
+      // be after another thread has answered
+      if ((printed && (!err || returned)) || times <= warnings.getOrDefault(line, 0)) {
+        return;
+      }
+      warnings.put(line, times);
+      PrintStream out = err ? System.err : stdout;
+      out.println(line);
+      out.flush();
+    }
+  }
+
+  // the solve item is the last item of the model; a comment after it is not, and a comment that
+  // mentions solve made a satisfaction model with -a look like an optimisation, of which the
+  // portfolio printed the first solution only; so did a % in a string literal of an annotation,
+  // read as the start of a comment, and an identifier that holds satisfy made an optimisation look
+  // like a satisfaction: the words are read as the parser's tokens
+  private static boolean isSatisfaction(String model) {
+    int solve = FznText.lastWord(model, "solve");
+    return solve >= 0 && FznText.lastWord(model.substring(solve), "satisfy") >= 0;
   }
 
   /**
@@ -375,6 +446,7 @@ final class Portfolio {
         w.closeOutput();
       }
       synchronized (lock) {
+        returned = true;
         // a thread still running would print its own status lines into stdout
         restorePending = running > 0;
         if (!restorePending) {
@@ -395,8 +467,18 @@ final class Portfolio {
     long timeOutAt = timeOutAt(options, start);
     List<String> base = baseArguments(args);
     int threads = Math.min(options.threads(), MAX_THREADS);
-    boolean satisfaction = isSatisfaction(readModel(options));
-    SimpleNode model = "0".equals(options.freeConfig("portfolio-one-parse", "1")) ? null : parse();
+    boolean satisfaction;
+    SimpleNode model;
+    try {
+      satisfaction = isSatisfaction(readModel(options));
+      model = "0".equals(options.freeConfig("portfolio-one-parse", "1")) ? null : parse();
+    } catch (OutOfMemoryError _) {
+      // the model is too large to be read: the answer of one thread out of memory, not an
+      // uncaught error without one
+      out.println(OUT_OF_MEMORY);
+      printResult(out, false, start);
+      return 0;
+    }
     if (model == null && options.timeOutPassed()) {
       // the reading stopped at the time-out, and each thread would read the model again only to
       // stop there too
@@ -442,21 +524,38 @@ final class Portfolio {
     synchronized (lock) {
       running = workers.size();
     }
+    // a run killed before it answers (SIGTERM) prints the best solution, as one thread does. The
+    // hook and the threads are made before any thread starts, and the hook is no lambda: the main
+    // thread linked the hook's lambda once the threads had filled a small heap, and ended with an
+    // uncaught OutOfMemoryError or BootstrapMethodError in place of the answer out of memory
+    // (-Xmx12m, a model read just within the heap; 5 runs of 100 on one core)
+    Thread atShutdown = new Thread(new AtShutdown(out, start), "jacop-portfolio-exit");
     for (Worker w : workers) {
+      w.ownSearch = split < threads && w != workers.getFirst();
       Thread t = new Thread(() -> w.run(file, model), "jacop-portfolio-" + w.name);
       t.setDaemon(true);
       w.thread = t;
-      t.start();
     }
-    // a run killed before it answers (SIGTERM) prints the best solution, as one thread does
-    Thread atShutdown = new Thread(() -> printAtShutdown(out, start), "jacop-portfolio-exit");
+    for (Worker w : workers) {
+      w.thread.start();
+    }
     boolean hook = options.getStatistics() || printsAtKill;
     if (hook) {
       Runtime.getRuntime().addShutdownHook(atShutdown);
     }
     boolean timedOut = await(timeOutAt);
+    // the warnings about the search come from the thread with the options given, as it starts its
+    // search: when another thread has answered first, that thread still reads the model up to its
+    // search before it is stopped, or the warnings of one thread would be missing
+    Worker givenWorker = split < threads ? workers.getFirst() : null;
     for (Worker w : workers) {
-      w.stop();
+      if (w != givenWorker || timedOut) {
+        w.stop();
+      }
+    }
+    if (givenWorker != null && !timedOut) {
+      awaitSearch(givenWorker, timeOutAt);
+      givenWorker.stop();
     }
     printResult(out, timedOut, start);
     if (hook) {
@@ -578,6 +677,34 @@ final class Portfolio {
   }
 
   /**
+   * Waits until a thread has started its search (and so printed its warnings about the search) or
+   * ended, or until the time-out, but no longer than a join of the threads.
+   *
+   * @param w the thread
+   * @param timeOutAt when the time-out passes (System.currentTimeMillis()), 0 without one
+   */
+  private void awaitSearch(Worker w, long timeOutAt) {
+    long deadline = System.currentTimeMillis() + JOIN_MILLIS;
+    if (timeOutAt > 0) {
+      deadline = Math.min(deadline, timeOutAt);
+    }
+    synchronized (lock) {
+      while (!w.searching && !w.ended) {
+        long wait = deadline - System.currentTimeMillis();
+        if (wait <= 0) {
+          return;
+        }
+        try {
+          lock.wait(wait);
+        } catch (InterruptedException _) {
+          Thread.currentThread().interrupt();
+          return;
+        }
+      }
+    }
+  }
+
+  /**
    * What the shutdown hook of a run with statistics, or of any run on the command line, does when
    * the run is killed before it answers (SIGTERM): prints the answer as at the time-out, unless it
    * was printed already.
@@ -674,6 +801,12 @@ final class Portfolio {
     } else if (complete) {
       s.append(UNSATISFIABLE).append('\n');
     } else {
+      if (outOfMemory) {
+        s.append(OUT_OF_MEMORY).append('\n');
+      }
+      if (stackOverflow) {
+        s.append(STACK_OVERFLOW).append('\n');
+      }
       s.append("=====UNKNOWN=====\n");
       if (timedOut) {
         s.append("%% =====TIME-OUT=====\n");
@@ -948,6 +1081,11 @@ final class Portfolio {
   }
 
   /** One thread of the portfolio, as seen by the model it solves. */
+  // test hook: the error that every thread throws when it starts, as an error out of the handlers
+  // of Fz2jacop (an out of memory error in the handler of one, once another thread has taken the
+  // memory it gave back)
+  static volatile Error workerErrorForTest;
+
   final class Worker {
 
     final String name;
@@ -962,6 +1100,10 @@ final class Portfolio {
     // what the thread printed, set before the thread starts
     private final StatusCapture capture = new StatusCapture();
     private volatile boolean ended;
+    // the thread has read the model up to its search
+    private volatile boolean searching;
+    // the thread searches with settings of its own next to the thread with the options given
+    private boolean ownSearch;
 
     Worker(String name, List<String> args) {
       this.name = name;
@@ -970,6 +1112,8 @@ final class Portfolio {
 
     private void run(String file, SimpleNode model) {
       capture.errors = errors;
+      capture.portfolio = Portfolio.this;
+      capture.ownSearch = ownSearch;
       CAPTURE.set(capture);
       boolean ran = false;
       try {
@@ -977,6 +1121,10 @@ final class Portfolio {
         a.add(file);
         Options opt = new Options(a.toArray(new String[0]));
         opt.portfolioWorker = this;
+        Error error = workerErrorForTest;
+        if (error != null) {
+          throw error;
+        }
         if (model != null) {
           ran = Fz2jacop.solveInPortfolio(opt, model) == 0;
         } else {
@@ -992,6 +1140,15 @@ final class Portfolio {
                 FzConsole.printlnErr("%% portfolio thread " + name + " stopped: " + e);
               }
             });
+      } catch (OutOfMemoryError _) {
+        // an error out of the handler of Fz2jacop, which ran out of memory again once another
+        // thread took the memory it gave back: the thread ended as one thread out of memory does,
+        // and the portfolio prints the message when it has no answer
+        outOfMemory();
+        ran = true;
+      } catch (StackOverflowError _) {
+        stackOverflow();
+        ran = true;
       } finally {
         CAPTURE.remove();
         ended = true;
@@ -1126,6 +1283,14 @@ final class Portfolio {
       return stopped;
     }
 
+    /** Tells the portfolio that the thread has read the model and starts its search. */
+    void searchStarts() {
+      synchronized (lock) {
+        searching = true;
+        lock.notifyAll();
+      }
+    }
+
     /**
      * How the thread ended, as the statistics give it: complete (its search proved the answer),
      * stopped (by the portfolio, which had its answer), done (it ended on its own, for example at
@@ -1139,6 +1304,22 @@ final class Portfolio {
         return "complete";
       }
       return stopped ? "stopped" : "done";
+    }
+
+    /**
+     * Records that the thread ran out of memory, which the portfolio prints when it has no answer;
+     * the thread's own output is not printed.
+     */
+    void outOfMemory() {
+      Portfolio.this.outOfMemory = true;
+    }
+
+    /**
+     * Records that the stack of the thread overflowed, which the portfolio prints when it has no
+     * answer; the thread's own output is not printed.
+     */
+    void stackOverflow() {
+      Portfolio.this.stackOverflow = true;
     }
 
     /**
@@ -1249,6 +1430,24 @@ final class Portfolio {
     }
   }
 
+  /** What the shutdown hook runs: {@link #printAtShutdown}. */
+  private final class AtShutdown implements Runnable {
+
+    private final PrintStream out;
+
+    private final long start;
+
+    AtShutdown(PrintStream out, long start) {
+      this.out = out;
+      this.start = start;
+    }
+
+    @Override
+    public void run() {
+      printAtShutdown(out, start);
+    }
+  }
+
   /** Sends the output of portfolio threads to their capture, and that of other threads on. */
   private static final class Dispatch extends OutputStream {
 
@@ -1294,6 +1493,12 @@ final class Portfolio {
     volatile boolean complete;
     // the error lines of all threads of the portfolio
     Set<String> errors;
+    // the portfolio of the thread, which prints its warnings
+    Portfolio portfolio;
+    // the thread searches with settings of its own next to the thread with the options given
+    boolean ownSearch;
+    // how many times the thread printed each warning, read under the portfolio's lock
+    final Map<String, Integer> warnings = new HashMap<>();
 
     @Override
     public void write(int b) {

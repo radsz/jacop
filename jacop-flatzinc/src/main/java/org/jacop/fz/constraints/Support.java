@@ -30,6 +30,7 @@
 
 package org.jacop.fz.constraints;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -393,26 +394,57 @@ public class Support implements ParserTreeConstants {
   FloatVar getFloatVariable(ASTScalarFlatExpr node) {
 
     if (node.getType() == 5) { // float
-      double val = node.getFloat();
-      return new FloatVar(store, val, val);
+      return floatConstant(node.getFloat());
     } else if (node.getType() == 2) { // ident
       FloatVar float_Var = dictionary.getFloatVariable(node.getIdent());
       if (float_Var == null) {
-        double bFloat = dictionary.getFloat(node.getIdent());
-        return new FloatVar(store, bFloat, bFloat);
+        return floatConstant(dictionary.getFloat(node.getIdent()));
       }
       return float_Var;
     } else if (node.getType() == 3) { // array access
       if (node.getInt() >= dictionary.getVariableFloatArray(node.getIdent()).length
-          || node.getFloat() < 0) {
+          || node.getInt() < 0) {
         throw new IllegalArgumentException(
             "Index out of bound for " + node.getIdent() + "[" + (node.getInt() + 1) + "]");
       } else {
-        return dictionary.getVariableFloatArray(node.getIdent())[node.getInt()];
+        // an element of a float parameter array, or a constant of a var float array literal, is
+        // the point of its double: widen it like a literal
+        FloatVar v = dictionary.getVariableFloatArray(node.getIdent())[node.getInt()];
+        return v.min() == v.max() && !isExactDecimal(v.min()) ? decimalConstant(v.min()) : v;
       }
     } else {
       throw new IllegalArgumentException("getFloatVariable: Wrong parameter " + node);
     }
+  }
+
+  // a constant that is not its decimal (0.1) is the interval of the doubles next to it, which
+  // holds the decimal: the double alone loses the solutions of the decimal relation, as in
+  // float_plus(y, y, 1.64) with y = 0.82
+  private FloatVar floatConstant(double value) {
+    return isExactDecimal(value) ? new FloatVar(store, value, value) : decimalConstant(value);
+  }
+
+  /**
+   * Retrieves a float variable from a scalar flat expression node; a constant is the variable of
+   * its double, also when the double is not its decimal (for float_lin rows, which widen such a
+   * constant by its rounding error).
+   *
+   * @param node the scalar flat expression node
+   * @return the float variable
+   */
+  FloatVar getFloatVariableOfDouble(ASTScalarFlatExpr node) {
+    if (node.getType() == 5) {
+      double val = node.getFloat();
+      return new FloatVar(store, val, val);
+    } else if (node.getType() == 2 && dictionary.getFloatVariable(node.getIdent()) == null) {
+      double val = dictionary.getFloat(node.getIdent());
+      return new FloatVar(store, val, val);
+    } else if (node.getType() == 3
+        && node.getInt() >= 0
+        && node.getInt() < dictionary.getVariableFloatArray(node.getIdent()).length) {
+      return dictionary.getVariableFloatArray(node.getIdent())[node.getInt()];
+    }
+    return getFloatVariable(node);
   }
 
   /**
@@ -452,6 +484,56 @@ public class Support implements ParserTreeConstants {
     } else {
       throw new IllegalArgumentException("Wrong parameter in set " + child);
     }
+  }
+
+  /**
+   * Tells whether a double is exactly the decimal constant it stands for in a FlatZinc model, the
+   * shortest decimal that reads back as it ({@link Double#toString(double)}): 0.5 and 3.0 are, 0.1
+   * is not. A float row with a constant that is not must be widened by its rounding error
+   * (LinearFloat with decimal constants), or it loses solutions of the decimal relation.
+   *
+   * @param value the constant
+   * @return true if the double is its decimal, or not finite
+   */
+  static boolean isExactDecimal(double value) {
+    if (!Double.isFinite(value)) {
+      return true;
+    }
+    BigDecimal exact = new BigDecimal(value); // NOSONAR the exact binary value is intended
+    return exact.compareTo(new BigDecimal(Double.toString(value))) == 0;
+  }
+
+  /**
+   * The constant of a float row that is not exactly its decimal, as the variable of the doubles
+   * next to it: the decimal lies between them, so the dedicated constraints on it keep the
+   * solutions of the decimal relation, as a widened LinearFloat row does.
+   *
+   * @param value the double of the decimal constant
+   * @return a float variable from the double below the value to the double above it
+   */
+  FloatVar decimalConstant(double value) {
+    return new FloatVar(store, Math.nextDown(value), Math.nextUp(value));
+  }
+
+  /**
+   * The variables of an array with every constant that is not its decimal replaced by the variable
+   * of the doubles next to it ({@link #decimalConstant(double)}), for the constraints other than
+   * float_lin rows.
+   *
+   * @param vs the variables
+   * @return the variables with the constants widened (vs itself when there is none to widen)
+   */
+  FloatVar[] decimalConstants(FloatVar[] vs) {
+    FloatVar[] result = vs;
+    for (int i = 0; i < vs.length; i++) {
+      if (vs[i].min() == vs[i].max() && !isExactDecimal(vs[i].min())) {
+        if (result == vs) {
+          result = vs.clone();
+        }
+        result[i] = decimalConstant(vs[i].min());
+      }
+    }
+    return result;
   }
 
   /**
@@ -577,7 +659,7 @@ public class Support implements ParserTreeConstants {
     FloatVar[] aa = new FloatVar[count];
     for (int i = 0; i < count; i++) {
       ASTScalarFlatExpr child = (ASTScalarFlatExpr) node.jjtGetChild(i);
-      aa[i] = getFloatVariable(child);
+      aa[i] = getFloatVariableOfDouble(child);
     }
     return aa;
   }
@@ -1224,7 +1306,7 @@ public class Support implements ParserTreeConstants {
     // graph
     boolean timed = options != null && options.getTimeOut() > 0;
     if (timed) {
-      store.setImposeDeadline(System.currentTimeMillis() + options.getRemainingTimeOut());
+      store.setImposeDeadline(options.setUpDeadline());
     }
     try {
       for (Constraint c : delayedConstraints) {
@@ -1892,9 +1974,7 @@ public class Support implements ParserTreeConstants {
    * @return the deadline, or 0 when there is no time-out
    */
   public long timeOutDeadline() {
-    return options != null && options.getTimeOut() > 0
-        ? System.currentTimeMillis() + options.getRemainingTimeOut()
-        : 0;
+    return options != null ? options.setUpDeadline() : 0;
   }
 
   /**
@@ -1909,7 +1989,7 @@ public class Support implements ParserTreeConstants {
     boolean deadline =
         options != null && options.getTimeOut() > 0 && store.getConsistencyDeadline() == 0;
     if (deadline) {
-      store.setConsistencyDeadline(System.currentTimeMillis() + options.getRemainingTimeOut());
+      store.setConsistencyDeadline(options.setUpDeadline());
     }
     try {
       propagation.run();

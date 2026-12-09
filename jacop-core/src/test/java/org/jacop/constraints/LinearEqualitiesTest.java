@@ -31,7 +31,10 @@ package org.jacop.constraints;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -420,5 +423,31 @@ class LinearEqualitiesTest {
     search.setPrintInfo(false);
     search.labeling(store, select);
     return search.getSolutionListener().solutionsNo();
+  }
+
+  // the pruning read the system property tmp.lattice at every congruence it applied and, when it
+  // was set, printed a PRUNE trace line to the error stream
+  @Test
+  void pruningPrintsNothingWhenTmpLatticeIsSet() {
+    String before = System.getProperty("tmp.lattice");
+    ByteArrayOutputStream err = new ByteArrayOutputStream();
+    PrintStream originalErr = System.err;
+    System.setProperty("tmp.lattice", "true");
+    try (PrintStream capture = new PrintStream(err, true, StandardCharsets.UTF_8)) {
+      System.setErr(capture);
+      Store store = new Store();
+      IntVar[] x = vars(store, 3, -10, 10);
+      LinearEqualities le = new LinearEqualities(store);
+      le.apply(List.of(new LinearEqualities.Row(x, new int[] {2, 4, 3}, 7)));
+      assertThat(le.prunedValues).isEqualTo(11);
+    } finally {
+      System.setErr(originalErr);
+      if (before == null) {
+        System.clearProperty("tmp.lattice");
+      } else {
+        System.setProperty("tmp.lattice", before);
+      }
+    }
+    assertThat(err.toString(StandardCharsets.UTF_8)).isEmpty();
   }
 }

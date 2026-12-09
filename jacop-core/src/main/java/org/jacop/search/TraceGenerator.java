@@ -497,12 +497,22 @@ public class TraceGenerator<T extends Var>
   public void rightChild(T v, int value, boolean status) {
 
     currentSearchNode = searchStack.pop();
+    if (exitChildListeners != null) {
+      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
+        exitChildListener.rightChild(v, value, status);
+      }
+    }
   }
 
   /** {@inheritDoc} */
   public void rightChild(PrimitiveConstraint choice, boolean status) {
 
     currentSearchNode = searchStack.pop();
+    if (exitChildListeners != null) {
+      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
+        exitChildListener.rightChild(choice, status);
+      }
+    }
   }
 
   // =================================================================
@@ -521,6 +531,12 @@ public class TraceGenerator<T extends Var>
 
     } catch (SAXException e) {
       log.error("Failed to close XML documents", e);
+    }
+
+    if (exitListeners != null) {
+      for (ExitListener exitListener : exitListeners) {
+        exitListener.executedAtExit(store, solutionsNo);
+      }
     }
   }
 

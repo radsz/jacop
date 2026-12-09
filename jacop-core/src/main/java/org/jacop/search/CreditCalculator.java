@@ -32,37 +32,72 @@ package org.jacop.search;
 
 import static org.jacop.core.Store.ASSERTS_ENABLED;
 
+import java.util.Arrays;
 import org.jacop.constraints.PrimitiveConstraint;
+import org.jacop.core.Store;
 import org.jacop.core.Var;
 
 /**
  * Defines functionality of credit search. Plugin in this object into search to change your depth
  * first search into credit search. It has to be plugin as ExitChildListener, TimeOutListener, and
- * Consistency Listener.
+ * Consistency Listener, and also as ExitListener when the search labels more than once (a
+ * sub-search of a sequence, a search under restarts): each labeling is then a credit search of its
+ * own.
+ *
+ * <p>The root gets all the credits (at least one). A node with two or more credits gives the left
+ * child half of them, rounded up, and the right child the rest; the credits a child does not use
+ * (all of them when it fails at once, all but one when it is a leaf) go back to its parent, to the
+ * right child after a left child and further up after a right child. A node with one credit, or a
+ * node at the maximal depth with at least one credit, uses one credit and searches its subtree with
+ * at most the given number of backtracks: a right branch in that subtree uses one backtrack and is
+ * not explored when none is left. A node at the maximal depth sends its other credits back to its
+ * parent.
  *
  * @param <T> type of variable being used in the search.
  * @author Radoslaw Szymanek and Krzysztof Kuchcinski
  * @version 5.0
  */
 public class CreditCalculator<T extends Var>
-    implements ExitChildListener<T>, TimeOutListener, ConsistencyListener {
+    implements ExitChildListener<T>, TimeOutListener, ConsistencyListener, ExitListener {
+
+  private static final byte PENDING = 0;
+
+  private static final byte LEFT = 1;
+
+  private static final byte RIGHT = 2;
 
   boolean timeOut;
 
   int backtracks;
 
-  int currentLevel = -1;
-
   int currentBacktracks;
 
-  int[] creditsLeft;
+  final int credit;
 
-  int[] creditsRight;
+  final int maxDepth;
 
-  boolean leftChild = true;
+  /** The number of open nodes, the nodes on the path to the current node, the current one last. */
+  int size;
+
+  /** The credits each open node received. */
+  int[] credits = new int[16];
+
+  /** The credits an open node keeps for its left child. */
+  int[] creditsLeft = new int[16];
+
+  /** The credits an open node keeps for its right child. */
+  int[] creditsRight = new int[16];
+
+  /** The credits an open node returns to its parent once it is explored. */
+  int[] spare = new int[16];
+
+  /** The branch an open node explores: none yet, the left one or the right one. */
+  byte[] branch = new byte[16];
+
   ConsistencyListener[] consistencyListeners;
   ExitChildListener<T>[] exitChildListeners;
   TimeOutListener[] timeOutListeners;
+  ExitListener[] exitListeners;
 
   /**
    * The constructor allows to specify number of credits. Credits of the parent are divided equally
@@ -85,13 +120,10 @@ public class CreditCalculator<T extends Var>
       throw new IllegalStateException("Assertion failed");
     }
 
+    this.credit = Math.max(credit, 1);
     this.backtracks = backtracks;
+    this.maxDepth = maxDepth;
     currentBacktracks = backtracks;
-    creditsLeft = new int[maxDepth];
-    creditsRight = new int[maxDepth];
-
-    creditsRight[0] = credit / 2;
-    creditsLeft[0] = credit - creditsRight[0];
   }
 
   /**
@@ -105,22 +137,7 @@ public class CreditCalculator<T extends Var>
    *     credits.
    */
   public CreditCalculator(int credit, int backtracks) {
-
-    this.backtracks = backtracks;
-    currentBacktracks = backtracks;
-
-    int no = 0;
-
-    int temp = credit;
-    while (temp > 1) {
-      temp = temp / 2;
-      no++;
-    }
-    creditsLeft = new int[no + 2];
-    creditsRight = new int[no + 2];
-
-    creditsRight[0] = credit / 2;
-    creditsLeft[0] = credit - creditsRight[0];
+    this(credit, backtracks, Integer.MAX_VALUE);
   }
 
   @Override
@@ -129,22 +146,22 @@ public class CreditCalculator<T extends Var>
     StringBuilder desc = new StringBuilder();
 
     desc.append("credit-right\n");
-    for (int k : creditsRight) {
-      desc.append(k).append(" ");
+    for (int k = 0; k < size; k++) {
+      desc.append(creditsRight[k]).append(" ");
     }
 
     desc.append("\n");
 
     desc.append("credit-left\n");
-    for (int j : creditsLeft) {
-      desc.append(j).append(" ");
+    for (int k = 0; k < size; k++) {
+      desc.append(creditsLeft[k]).append(" ");
     }
 
     desc.append("\n");
 
-    desc.append("currentLevel ").append(currentLevel).append("\n");
+    desc.append("currentLevel ").append(size - 1).append("\n");
     desc.append("currentBacktracks ").append(currentBacktracks).append("\n");
-    desc.append("leftChild? ").append(leftChild);
+    desc.append("leftChild? ").append(size == 0 || branch[size - 1] != RIGHT);
     return desc.toString();
   }
 
@@ -154,75 +171,97 @@ public class CreditCalculator<T extends Var>
    */
   public boolean executeAfterConsistency(boolean consistent) {
 
-    currentLevel++;
-
-    if (!consistent && leftChild) {
-      transferCreditsLeftToRightOnInconsistent();
+    // the credits of this node come from its parent, the last open node, or it is the root
+    int received;
+    int parent = size - 1;
+    if (parent < 0) {
+      // the root of a new labeling: a time-out of an earlier one (a node limit that a caller lifts
+      // to label again) no longer refuses right branches
+      timeOut = false;
+      received = credit;
+    } else if (branch[parent] == RIGHT) {
+      received = creditsRight[parent];
+      creditsRight[parent] = 0;
+    } else {
+      branch[parent] = LEFT;
+      received = creditsLeft[parent];
+      creditsLeft[parent] = 0;
     }
 
     if (consistent) {
-      if (currentLevel > 0 && currentLevel < creditsLeft.length) {
-        distributeCreditsAtMidDepth();
-      } else if (currentLevel == creditsLeft.length) {
-        consumeCreditAtMaxDepth();
-      }
+      open(received);
+    } else {
+      giveBack(received);
     }
 
     if (consistencyListeners != null) {
-      boolean code = delegateConsistencyListeners(consistent);
-      if (code) {
-        leftChild = true;
-      }
-      return code;
+      return delegateConsistencyListeners(consistent);
     }
 
-    if (consistent) {
-      leftChild = true;
-    }
     return consistent;
   }
 
-  private void transferCreditsLeftToRightOnInconsistent() {
-    currentLevel--;
-    if (currentLevel > 0 && currentLevel < creditsLeft.length) {
-      creditsRight[currentLevel] += creditsLeft[currentLevel];
-      creditsLeft[currentLevel] = 0;
+  private void open(int received) {
+    if (size == credits.length) {
+      int length = 2 * size;
+      credits = Arrays.copyOf(credits, length);
+      creditsLeft = Arrays.copyOf(creditsLeft, length);
+      creditsRight = Arrays.copyOf(creditsRight, length);
+      spare = Arrays.copyOf(spare, length);
+      branch = Arrays.copyOf(branch, length);
+    }
+    credits[size] = received;
+    branch[size] = PENDING;
+    if (received > 1 && size < maxDepth) {
+      creditsRight[size] = received / 2;
+      creditsLeft[size] = received - creditsRight[size];
+      spare[size] = 0;
+    } else {
+      creditsLeft[size] = 0;
+      creditsRight[size] = 0;
+      spare[size] = 0;
+      if (received >= 1) {
+        // one credit is used by a search of this subtree with a limited number of backtracks
+        currentBacktracks = backtracks;
+        spare[size] = received - 1;
+      }
+    }
+    size++;
+  }
+
+  /** Gives the credits a node did not use back to its parent. */
+  private void giveBack(int unused) {
+    int parent = size - 1;
+    if (parent < 0 || unused == 0) {
+      return;
+    }
+    if (branch[parent] == LEFT) {
+      creditsRight[parent] += unused;
+    } else if (branch[parent] == RIGHT) {
+      spare[parent] += unused;
     }
   }
 
-  private void distributeCreditsAtMidDepth() {
-    if (leftChild) {
-      if (creditsLeft[currentLevel - 1] > 1) {
-        creditsRight[currentLevel] = creditsLeft[currentLevel - 1] / 2;
-        creditsLeft[currentLevel] = creditsLeft[currentLevel - 1] - creditsRight[currentLevel];
-        creditsLeft[currentLevel - 1] = 0;
-      } else if (creditsLeft[currentLevel - 1] == 1) {
-        currentBacktracks = backtracks;
-        creditsLeft[currentLevel - 1] = 0;
-      }
-    } else {
-      if (creditsRight[currentLevel - 1] > 1) {
-        creditsRight[currentLevel] = creditsRight[currentLevel - 1] / 2;
-        creditsLeft[currentLevel] = creditsRight[currentLevel - 1] - creditsRight[currentLevel];
-        creditsRight[currentLevel - 1] = 0;
-      } else if (creditsRight[currentLevel - 1] == 1) {
-        currentBacktracks = backtracks;
-        creditsRight[currentLevel - 1] = 0;
-      }
+  /** Closes the last open node and gives its unused credits back to its parent. */
+  private void close() {
+    if (size == 0) {
+      return;
     }
+    size--;
+    int unused;
+    if (branch[size] == PENDING) {
+      // a leaf uses one credit
+      unused = Math.max(credits[size] - 1, 0);
+    } else {
+      unused = spare[size] + creditsLeft[size] + creditsRight[size];
+    }
+    giveBack(unused);
   }
 
-  private void consumeCreditAtMaxDepth() {
-    if (leftChild) {
-      if (creditsLeft[currentLevel - 1] >= 1) {
-        creditsLeft[currentLevel - 1]--;
-        currentBacktracks = backtracks;
-      }
-    } else {
-      if (creditsRight[currentLevel - 1] >= 1) {
-        creditsRight[currentLevel - 1]--;
-        currentBacktracks = backtracks;
-      }
+  /** Closes a leaf that is the child of the node whose child is exited now. */
+  private void closeLeaf() {
+    if (size > 0 && branch[size - 1] == PENDING) {
+      close();
     }
   }
 
@@ -232,6 +271,20 @@ public class CreditCalculator<T extends Var>
       code |= consistencyListener.executeAfterConsistency(consistent);
     }
     return code;
+  }
+
+  /**
+   * Ends a labeling: the next one starts from the root with all the credits, even when the root of
+   * this one was a leaf, which no exit of a child closes.
+   */
+  @Override
+  public void executedAtExit(Store store, int solutionsNo) {
+    size = 0;
+    if (exitListeners != null) {
+      for (ExitListener exitListener : exitListeners) {
+        exitListener.executedAtExit(store, solutionsNo);
+      }
+    }
   }
 
   /** It is executed right after time out is determined. */
@@ -256,15 +309,40 @@ public class CreditCalculator<T extends Var>
    */
   public boolean leftChild(T v, int value, boolean status) {
 
-    if (!status) {
-      return handleLeftChildFailureVar(v, value);
-    }
-
     if (status) {
-      return handleLeftChildSuccessVar(v, value);
+      closeLeaf();
+      close();
+      if (exitChildListeners != null) {
+        boolean code = false;
+        for (ExitChildListener<T> exitChildListener : exitChildListeners) {
+          code |= exitChildListener.leftChild(v, value, true);
+        }
+        return code;
+      }
+      return true;
     }
 
-    return handleLeftChildTimeoutOrContinueVar(v, value);
+    if (!rightAllowed()) {
+      close();
+      if (exitChildListeners != null) {
+        for (ExitChildListener<T> exitChildListener : exitChildListeners) {
+          exitChildListener.leftChild(v, value, false);
+        }
+      }
+      return false;
+    }
+
+    if (exitChildListeners != null) {
+      boolean code = false;
+      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
+        code |= exitChildListener.leftChild(v, value, false);
+      }
+      if (!code) {
+        close();
+      }
+      return code;
+    }
+    return true;
   }
 
   /**
@@ -276,146 +354,70 @@ public class CreditCalculator<T extends Var>
    */
   public boolean leftChild(PrimitiveConstraint choice, boolean status) {
 
-    if (!status) {
-      return handleLeftChildFailureChoice(choice);
-    }
-
     if (status) {
-      return handleLeftChildSuccessChoice(choice);
+      closeLeaf();
+      close();
+      if (exitChildListeners != null) {
+        boolean code = false;
+        for (ExitChildListener<T> exitChildListener : exitChildListeners) {
+          code |= exitChildListener.leftChild(choice, true);
+        }
+        return code;
+      }
+      return true;
     }
 
-    return handleLeftChildTimeoutOrContinueChoice(choice);
-  }
-
-  private boolean handleLeftChildFailureVar(T v, int value) {
-    if (currentLevel > 0 && currentLevel < creditsLeft.length) {
-      creditsRight[currentLevel - 1] += creditsLeft[currentLevel];
-      creditsLeft[currentLevel] = 0;
-    }
-
-    if (currentBacktracks < 0
-        && (currentLevel >= creditsLeft.length || creditsRight[currentLevel] <= 0)) {
-      notifyExitChildListenersLeft(v, value, false);
-      currentLevel--;
+    if (!rightAllowed()) {
+      close();
+      if (exitChildListeners != null) {
+        for (ExitChildListener<T> exitChildListener : exitChildListeners) {
+          exitChildListener.leftChild(choice, false);
+        }
+      }
       return false;
     }
-    return handleLeftChildTimeoutOrContinueVar(v, value);
-  }
 
-  private boolean handleLeftChildSuccessVar(T v, int value) {
-    if (exitChildListeners != null) {
-      boolean code = false;
-      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
-        code |= exitChildListener.leftChild(v, value, true);
-      }
-      if (!code) {
-        currentLevel--;
-      }
-      return code;
-    }
-    return true;
-  }
-
-  private boolean handleLeftChildTimeoutOrContinueVar(T v, int value) {
-    if (timeOut) {
-      notifyExitChildListenersLeft(v, value, false);
-      currentLevel--;
-      return false;
-    }
-    leftChild = false;
-    if (exitChildListeners != null) {
-      boolean code = false;
-      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
-        code |= exitChildListener.leftChild(v, value, false);
-      }
-      if (!code) {
-        currentLevel--;
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private boolean handleLeftChildFailureChoice(PrimitiveConstraint choice) {
-    if (currentLevel + 1 < creditsLeft.length) {
-      creditsRight[currentLevel] += creditsLeft[currentLevel + 1];
-      creditsLeft[currentLevel + 1] = 0;
-    }
-
-    if (currentBacktracks < 0
-        && (currentLevel >= creditsLeft.length || creditsRight[currentLevel] <= 0)) {
-      notifyExitChildListenersLeft(choice, false);
-      currentLevel--;
-      return false;
-    }
-    return handleLeftChildTimeoutOrContinueChoice(choice);
-  }
-
-  private boolean handleLeftChildSuccessChoice(PrimitiveConstraint choice) {
-    if (exitChildListeners != null) {
-      boolean code = false;
-      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
-        code |= exitChildListener.leftChild(choice, true);
-      }
-      return code;
-    }
-    return true;
-  }
-
-  private boolean handleLeftChildTimeoutOrContinueChoice(PrimitiveConstraint choice) {
-    if (timeOut) {
-      notifyExitChildListenersLeft(choice, false);
-      currentLevel--;
-      return false;
-    }
-    leftChild = false;
     if (exitChildListeners != null) {
       boolean code = false;
       for (ExitChildListener<T> exitChildListener : exitChildListeners) {
         code |= exitChildListener.leftChild(choice, false);
       }
       if (!code) {
-        currentLevel--;
-        return false;
+        close();
       }
+      return code;
     }
     return true;
   }
 
-  private void notifyExitChildListenersLeft(T v, int value, boolean status) {
-    if (exitChildListeners != null) {
-      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
-        exitChildListener.leftChild(v, value, status);
-      }
-    }
-  }
-
-  private void notifyExitChildListenersLeft(PrimitiveConstraint choice, boolean status) {
-    if (exitChildListeners != null) {
-      for (ExitChildListener<T> exitChildListener : exitChildListeners) {
-        exitChildListener.leftChild(choice, status);
-      }
-    }
-  }
-
   /**
-   * Exiting the right children if no credits have been distributed to a right child involves
-   * increasing the number of backtracks occurred.
+   * Decides, after the left child of the last open node failed, if its right child is explored: it
+   * is when the node keeps credits for it or, in a subtree searched with limited backtracks, when a
+   * backtrack is left, which it then uses.
    */
+  private boolean rightAllowed() {
+    closeLeaf();
+    if (size == 0 || timeOut) {
+      return false;
+    }
+    int node = size - 1;
+    if (creditsRight[node] > 0) {
+      branch[node] = RIGHT;
+      return true;
+    }
+    if (currentBacktracks > 0) {
+      currentBacktracks--;
+      branch[node] = RIGHT;
+      return true;
+    }
+    return false;
+  }
+
+  /** Exiting the right child closes the node it belongs to. */
   public void rightChild(T v, int value, boolean status) {
 
-    currentLevel--;
-
-    leftChild = false;
-
-    if (currentLevel > 0 && currentLevel < creditsLeft.length) {
-      creditsRight[currentLevel - 1] += creditsRight[currentLevel];
-      creditsRight[currentLevel] = 0;
-    }
-
-    if (!timeOut && (currentLevel >= creditsLeft.length || creditsLeft[currentLevel] == 0)) {
-      currentBacktracks--;
-    }
+    closeLeaf();
+    close();
 
     if (exitChildListeners != null) {
       for (ExitChildListener<T> exitChildListener : exitChildListeners) {
@@ -425,26 +427,16 @@ public class CreditCalculator<T extends Var>
   }
 
   /**
-   * Handles exiting the right child when choice points are constraint-based. Updates credit
-   * distribution and backtrack counters.
+   * Handles exiting the right child when choice points are constraint-based: it closes the node it
+   * belongs to.
    *
    * @param choice the constraint used as the choice point.
    * @param status the return code from the right child.
    */
   public void rightChild(PrimitiveConstraint choice, boolean status) {
 
-    currentLevel--;
-
-    leftChild = false;
-
-    if (currentLevel + 1 < creditsLeft.length) {
-      creditsRight[currentLevel] += creditsLeft[currentLevel + 1];
-      creditsLeft[currentLevel + 1] = 0;
-    }
-
-    if (!timeOut && (currentLevel >= creditsLeft.length || creditsLeft[currentLevel] == 0)) {
-      currentBacktracks--;
-    }
+    closeLeaf();
+    close();
 
     if (exitChildListeners != null) {
       for (ExitChildListener<T> exitChildListener : exitChildListeners) {
@@ -497,5 +489,20 @@ public class CreditCalculator<T extends Var>
 
     timeOutListeners = new TimeOutListener[1];
     timeOutListeners[0] = child;
+  }
+
+  @Override
+  public void setChildrenListeners(ExitListener[] children) {
+    exitListeners = children;
+  }
+
+  /**
+   * Sets a single exit listener as child.
+   *
+   * @param child the exit listener to set.
+   */
+  @Override
+  public void setChildrenListeners(ExitListener child) {
+    exitListeners = new ExitListener[] {child};
   }
 }

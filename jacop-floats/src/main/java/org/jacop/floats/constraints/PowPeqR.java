@@ -66,6 +66,12 @@ import org.jacop.floats.core.FloatVar;
  * outward. The n-th roots are computed with {@link Math#pow} too, and then checked by raising them
  * back to the n-th power, because 1/n is itself rounded.
  *
+ * <p>The exponent can also be an interval [nLow, nHigh] of positive non-integers, for a decimal
+ * exponent such as 0.3 that lies between two doubles: R is then x^m for some m in it, and every
+ * bound is the outermost of the bounds of the two ends (x^m is monotone in m for a fixed x &gt;=
+ * 0). The rounding of the exponent alone moves x^m by |ln x| times its error, many ulps for x =
+ * 1e100.
+ *
  * @author Radoslaw Szymanek
  * @version 5.0
  */
@@ -82,6 +88,11 @@ public class PowPeqR extends Constraint
 
   /** It specifies variable r in constraint p^n = r. */
   public final FloatVar r;
+
+  /** The ends of the exponent interval, both n for a point exponent. */
+  private final double nLow;
+
+  private final double nHigh;
 
   /** True when n is an integer. */
   private final boolean integral;
@@ -108,9 +119,53 @@ public class PowPeqR extends Constraint
 
     this.p = p;
     this.n = n;
+    this.nLow = n;
+    this.nHigh = n;
     this.r = r;
     this.integral = n == Math.rint(n);
     this.even = integral && Math.rint(n / 2) * 2 == n;
+
+    setScope(p, r);
+  }
+
+  /**
+   * It constructs a constraint P^m = R for some m in the exponent interval [nLow, nHigh] of
+   * positive non-integers, the doubles around a decimal exponent such as 0.3.
+   *
+   * @param p the base.
+   * @param nLow the lower end of the exponent interval, finite and greater than zero.
+   * @param nHigh the upper end of the exponent interval, at least nLow.
+   * @param r the power.
+   */
+  public PowPeqR(FloatVar p, double nLow, double nHigh, FloatVar r) {
+
+    checkInputForNullness(new String[] {"p", "r"}, new Object[] {p, r});
+    if (!(nLow > 0) || !(nHigh >= nLow) || Double.isInfinite(nHigh)) {
+      throw new IllegalArgumentException(
+          "Exponent interval of PowPeqR must be finite and greater than zero, but is ["
+              + nLow
+              + ", "
+              + nHigh
+              + "]");
+    }
+    if (nLow != nHigh && Math.floor(nLow) != Math.floor(nHigh) || nLow == Math.rint(nLow)) {
+      throw new IllegalArgumentException(
+          "Exponent interval of PowPeqR must hold no integer, but is ["
+              + nLow
+              + ", "
+              + nHigh
+              + "]");
+    }
+
+    numberId = idNumber.incrementAndGet();
+
+    this.p = p;
+    this.n = nLow + (nHigh - nLow) / 2;
+    this.nLow = nLow;
+    this.nHigh = nHigh;
+    this.r = r;
+    this.integral = false;
+    this.even = false;
 
     setScope(p, r);
   }
@@ -161,24 +216,34 @@ public class PowPeqR extends Constraint
     } while (store.propagationHasOccurred);
   }
 
-  /** Computes x^n, for x &gt;= 0 or, when n is an integer, for any x. */
-  private double pow(double x) {
+  /** Computes x^m, for x &gt;= 0 or, when m is an integer, for any x. */
+  private static double pow(double x, double m) {
     if (x == 0.0 || x == 1.0) {
       return x;
     }
-    return Math.pow(x, n);
+    return Math.pow(x, m);
   }
 
-  /** Computes a lower bound of the exact x^n. */
+  /** Computes a lower bound of the exact x^m for every m of the exponent interval. */
   private double powDown(double x) {
-    double v = pow(x);
-    return exact(x, v) ? v : FloatDomain.down(v);
+    double v = pow(x, nLow);
+    if (exact(x, v)) {
+      return v;
+    }
+    return nLow == nHigh
+        ? FloatDomain.down(v)
+        : Math.min(FloatDomain.down(v), FloatDomain.down(pow(x, nHigh)));
   }
 
-  /** Computes an upper bound of the exact x^n. */
+  /** Computes an upper bound of the exact x^m for every m of the exponent interval. */
   private double powUp(double x) {
-    double v = pow(x);
-    return exact(x, v) ? v : FloatDomain.up(v);
+    double v = pow(x, nLow);
+    if (exact(x, v)) {
+      return v;
+    }
+    return nLow == nHigh
+        ? FloatDomain.up(v)
+        : Math.max(FloatDomain.up(v), FloatDomain.up(pow(x, nHigh)));
   }
 
   /**
@@ -265,7 +330,10 @@ public class PowPeqR extends Constraint
 
   @Override
   public boolean satisfied() {
-    return AbstractTrigConstraint.satisfiedWithTrigFunctionStatic(p, r, x -> Math.pow(x, n));
+    return AbstractTrigConstraint.satisfiedWithTrigFunctionStatic(p, r, x -> Math.pow(x, nLow))
+        || nLow != nHigh
+            && AbstractTrigConstraint.satisfiedWithTrigFunctionStatic(
+                p, r, x -> Math.pow(x, nHigh));
   }
 
   @Override
@@ -320,6 +388,8 @@ public class PowPeqR extends Constraint
 
   @Override
   public PowPeqR copy(VarMap map) {
-    return new PowPeqR(map.get(p), n, map.get(r));
+    return nLow == nHigh
+        ? new PowPeqR(map.get(p), n, map.get(r))
+        : new PowPeqR(map.get(p), nLow, nHigh, map.get(r));
   }
 }

@@ -38,6 +38,7 @@ import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.EntryList;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * Explanations of cardinality constraints (global cardinality, count of values) by cuts of their
@@ -86,13 +87,47 @@ final class CardinalityExplanation {
   static final double SHARE = Double.parseDouble(System.getProperty("jacop.lcg.flowShare", "0.25"));
 
   // a constraint may explain this long before its share of the time applies; with 50 ms the early
-  // denials cost on-call-rostering 20s-200d up to 55 s against 3 s
-  private static final long GRACE = 500_000_000L;
+  // denials cost on-call-rostering 20s-200d up to 55 s against 3 s (-Djacop.lcg.flowGraceMs)
+  private static final long GRACE = Long.getLong("jacop.lcg.flowGraceMs", 500) * 1_000_000L;
 
-  /** The time one constraint has spent in its flow explanations, to keep it within its share. */
+  /**
+   * The work of the flow explanations that counts as one millisecond under the virtual clock
+   * ({@link FreeSearch#VIRTUAL_CLOCK}, system property {@code jacop.virtualClock.flowWorkPerMs}):
+   * arcs built and scanned and steps of the augmenting paths.
+   */
+  static final long VIRTUAL_WORK_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.flowWorkPerMs", 200_000));
+
+  /**
+   * The time one constraint has spent in its flow explanations, to keep it within its share. Under
+   * the virtual clock the times are virtual: the calls of consistency of the store at the rate of
+   * free search for the time since the first explanation, and the work of the flow networks for the
+   * time they took, so that the same explanations are given whatever the load of the machine.
+   */
   static final class Budget {
     private long start;
     private long nanos;
+
+    // the time of the budget's clock: System.nanoTime(), or under the virtual clock the calls of
+    // consistency of the store in nanoseconds
+    static long now(IntVar[] list) {
+      if (FreeSearch.VIRTUAL_CLOCK && list.length > 0) {
+        return 1
+            + list[0].getStore().numberConsistencyCalls
+                * 1_000_000L
+                / FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
+      }
+      return System.nanoTime();
+    }
+
+    // counts an explanation that started at the given time of now() and did the given work
+    void spend(long started, long work, IntVar[] list) {
+      if (FreeSearch.VIRTUAL_CLOCK && list.length > 0) {
+        nanos += work * 1_000_000L / VIRTUAL_WORK_PER_MS;
+      } else {
+        nanos += System.nanoTime() - started;
+      }
+    }
 
     // whether the constraint may explain now
     boolean allows(long now) {
@@ -100,11 +135,6 @@ final class CardinalityExplanation {
         start = now;
       }
       return nanos <= SHARE * (now - start) + GRACE;
-    }
-
-    // counts the time of an explanation that started at the given time
-    void spend(long started) {
-      nanos += System.nanoTime() - started;
     }
   }
 
@@ -152,6 +182,9 @@ final class CardinalityExplanation {
   private int[] head;
   private int[] cap;
   private int arcs;
+  // the arcs built and scanned and the steps of the augmenting paths, the time of the explanation
+  // under the virtual clock
+  private long work;
   private int[] level;
   private int[] cursor;
 
@@ -231,12 +264,13 @@ final class CardinalityExplanation {
       if (FAST && counting(trail, entry, out)) {
         return true;
       }
-      long now = System.nanoTime();
+      long now = Budget.now(list);
       if (!budget.allows(now)) {
         return false;
       }
+      CardinalityExplanation e = null;
       try {
-        CardinalityExplanation e = explanation(trail, entry);
+        e = explanation(trail, entry);
         IntVar y = trail.variable(entry);
         if (!e.occurs(y)) {
           return false;
@@ -246,7 +280,7 @@ final class CardinalityExplanation {
         e.negatedValue = trail.value(entry);
         return e.run(out);
       } finally {
-        budget.nanos += System.nanoTime() - now;
+        budget.spend(now, e == null ? 0 : e.work, list);
       }
     }
 
@@ -270,14 +304,16 @@ final class CardinalityExplanation {
           }
         }
       }
-      long now = System.nanoTime();
+      long now = Budget.now(list);
       if (!budget.allows(now)) {
         return false;
       }
+      CardinalityExplanation e = null;
       try {
-        return explanation(trail, trail.size()).run(out);
+        e = explanation(trail, trail.size());
+        return e.run(out);
       } finally {
-        budget.nanos += System.nanoTime() - now;
+        budget.spend(now, e == null ? 0 : e.work, list);
       }
     }
 
@@ -488,9 +524,11 @@ final class CardinalityExplanation {
 
   private boolean run(EntryList out) {
     int mark = out.size();
+    work += list.length + values.length;
     if (!readDomains() || !readBounds() || !build()) {
       return false;
     }
+    work += arcs + nodes;
     int demand = 0;
     for (int f = first[2]; f >= 0; f = next[f]) {
       demand += cap[f];
@@ -789,6 +827,7 @@ final class CardinalityExplanation {
     int[] queue = new int[nodes];
     int flow = 0;
     while (true) {
+      work += arcs + nodes;
       Arrays.fill(level, -1);
       level[2] = 0;
       int qh = 0;
@@ -819,6 +858,7 @@ final class CardinalityExplanation {
     List<Integer> path = new ArrayList<>();
     int u = source;
     while (true) {
+      work++;
       if (u == 3) {
         int amount = limit;
         for (int f : path) {

@@ -63,4 +63,42 @@ public final class FzConsole {
       System.err.println(line);
     }
   }
+
+  /**
+   * Prints a warning about the model to stdout; the threads of a portfolio, which all read the
+   * model, print it once for all of them.
+   *
+   * @param line the warning
+   */
+  public static void printlnWarning(Object line) {
+    if (!Portfolio.warning(String.valueOf(line), false)) {
+      System.out.println(line);
+    }
+  }
+
+  /**
+   * Prints a warning about the model to stderr; the threads of a portfolio, which all read the
+   * model, print it once for all of them.
+   *
+   * @param line the warning
+   */
+  public static void printlnWarningErr(Object line) {
+    if (!Portfolio.warning(String.valueOf(line), true)) {
+      System.err.println(line);
+    }
+  }
+
+  /**
+   * Prints a warning about the search of the model to stderr. The threads of a portfolio print it
+   * once for all of them; when the portfolio has a thread with the options given, only that thread
+   * prints it, since the others search with settings of their own, where one thread would not print
+   * it (an annotation that free search does not read).
+   *
+   * @param line the warning
+   */
+  public static void printlnSearchWarningErr(Object line) {
+    if (!Portfolio.searchWarning(String.valueOf(line))) {
+      System.err.println(line);
+    }
+  }
 }

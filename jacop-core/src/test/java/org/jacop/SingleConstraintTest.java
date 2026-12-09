@@ -53,6 +53,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -106,6 +107,7 @@ import org.jacop.constraints.DecomposedConstraint;
 import org.jacop.constraints.Decreasing;
 import org.jacop.constraints.Deviation;
 import org.jacop.constraints.Diff2;
+import org.jacop.constraints.DifferenceCycles;
 import org.jacop.constraints.Disjoint;
 import org.jacop.constraints.DisjointConditional;
 import org.jacop.constraints.Distance;
@@ -154,6 +156,7 @@ import org.jacop.constraints.OrBoolVector;
 import org.jacop.constraints.OverlappingAlldiff;
 import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.constraints.Reified;
+import org.jacop.constraints.Routes;
 import org.jacop.constraints.Same;
 import org.jacop.constraints.SeqPrecedeChain;
 import org.jacop.constraints.Sequence;
@@ -203,11 +206,14 @@ import org.jacop.constraints.XplusYgtC;
 import org.jacop.constraints.XplusYlteqZ;
 import org.jacop.constraints.binpacking.Binpacking;
 import org.jacop.constraints.binpacking.VectorBinpacking;
+import org.jacop.constraints.cfn.CostNetwork;
+import org.jacop.constraints.cfn.CostNetworkBound;
 import org.jacop.constraints.cumulative.Cumulative;
 import org.jacop.constraints.cumulative.CumulativeBasic;
 import org.jacop.constraints.cumulative.CumulativeOptional;
 import org.jacop.constraints.cumulative.CumulativeUnary;
 import org.jacop.constraints.cumulative.CumulativeUnaryOptional;
+import org.jacop.constraints.cumulative.EnergyPrecedence;
 import org.jacop.constraints.cumulative.MultiCumulative;
 import org.jacop.constraints.diffn.Diffn;
 import org.jacop.constraints.diffn.DiffnK;
@@ -226,6 +232,7 @@ import org.jacop.constraints.graph.Reachable;
 import org.jacop.constraints.knapsack.Knapsack;
 import org.jacop.constraints.knapsack.KnapsackDP;
 import org.jacop.constraints.lp.TreeCuts;
+import org.jacop.constraints.netflow.Arithmetic;
 import org.jacop.constraints.netflow.NetworkBuilder;
 import org.jacop.constraints.netflow.NetworkFlow;
 import org.jacop.constraints.netflow.simplex.Node;
@@ -243,6 +250,7 @@ import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
+import org.jacop.core.LazyBitSetDomain;
 import org.jacop.core.SmallDenseDomain;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
@@ -251,20 +259,24 @@ import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.EntryList;
 import org.jacop.lcg.LinearForm;
 import org.jacop.search.ConsistencyListener;
+import org.jacop.search.CreditCalculator;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.IndomainMax;
 import org.jacop.search.IndomainMin;
 import org.jacop.search.IndomainRandom;
 import org.jacop.search.InputOrderSelect;
+import org.jacop.search.Lds;
 import org.jacop.search.MultiObjective;
 import org.jacop.search.PrioritySearch;
 import org.jacop.search.RandomSelect;
 import org.jacop.search.Search;
 import org.jacop.search.SelectChoicePoint;
+import org.jacop.search.Shaving;
 import org.jacop.search.SimpleSelect;
 import org.jacop.search.SimpleSolutionListener;
 import org.jacop.search.SmallestDomain;
 import org.jacop.search.SplitSelect;
+import org.jacop.search.free.RestartNoGoods;
 import org.jacop.search.ls.LocalSearch;
 import org.jacop.search.restart.ConstantCalculator;
 import org.jacop.search.restart.RestartHook;
@@ -15462,5 +15474,2189 @@ class SingleConstraintTest extends TestHelper {
     }
     assertThatThrownBy(() -> new ExtensionalSupportMdd(new IntVar[] {x, y}, table))
         .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  // DifferenceCycles.impose made new arrays for the active conditional arcs but kept their count,
+  // so a second imposition with more than eight active arcs threw ArrayIndexOutOfBoundsException
+  @Test
+  void differenceCyclesSecondImpositionKeepsItsActiveArcs() {
+    Store store = new Store();
+    int n = 12;
+    IntVar[] x = new IntVar[n];
+    IntVar[] b = new IntVar[n];
+    for (int i = 0; i < n; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 100);
+      b[i] = new IntVar(store, "b" + i, 0, 1);
+    }
+    IntVar[] xs = new IntVar[n];
+    IntVar[] ys = new IntVar[n];
+    int[] c = new int[n];
+    int[] v = new int[n];
+    for (int i = 0; i < n; i++) {
+      // b[i] = 1 -> x[i + 1] - x[i] <= -1: all of them make a cycle of weight -n
+      xs[i] = x[(i + 1) % n];
+      ys[i] = x[i];
+      c[i] = -1;
+      v[i] = 1;
+    }
+    DifferenceCycles d = new DifferenceCycles(xs, ys, c, b, v);
+    store.impose(d);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    for (int i = 0; i < n - 1; i++) {
+      b[i].domain.in(1, b[i], 1, 1);
+    }
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(2);
+    store.impose(d);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(3);
+    b[n - 1].domain.in(3, b[n - 1], 1, 1);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(3);
+    store.setLevel(2);
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    assertThat(store.consistency()).isTrue();
+  }
+
+  // NetworkFlow: a variable changed at one level without a consistency call there stays queued
+  // when a level above it is removed, so that the network does not keep a capacity of a deeper
+  // level
+  @Test
+  void networkFlowKeepsChangesQueuedBelowARemovedLevel() {
+    Store store = new Store();
+    IntVar[] f = networkFlowQueuedChanges(store);
+    assertThat(store.consistency()).isTrue();
+    // f4 = 1 at level 1, given up before any consistency
+    store.setLevel(1);
+    f[4].domain.in(1, f[4], 1, 1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    // f4 in 1..2 at level 1, no consistency; a level 2 opened and removed above it
+    store.setLevel(1);
+    f[4].domain.in(1, f[4], 1, 2);
+    store.setLevel(2);
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.setLevel(2);
+    f[4].domain.in(2, f[4], 2, 2);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+
+    Store fresh = new Store();
+    IntVar[] g = networkFlowQueuedChanges(fresh);
+    int expected = noOfAllSolutions(fresh, g);
+    assertThat(expected).isPositive();
+    // the solution f = (0, 0, 3, 0, 3), cost 12, was lost
+    assertThat(noOfAllSolutions(store, f)).isEqualTo(expected);
+  }
+
+  private static IntVar[] networkFlowQueuedChanges(Store store) {
+    IntVar[] f = {
+      new IntVar(store, "f0", 0, 3),
+      new IntVar(store, "f1", 0, 3),
+      new IntVar(store, "f2", 0, 3),
+      new IntVar(store, "f3", 0, 0),
+      new IntVar(store, "f4", 1, 3),
+      new IntVar(store, "cost", -3, 12)
+    };
+    f[3].addDom(2, 2);
+    NetworkBuilder net = new NetworkBuilder();
+    Node[] n = {net.addNode("n0", 0), net.addNode("n1", 0), net.addNode("n2", 0)};
+    net.addArc(n[1], n[0], 0, f[0]);
+    net.addArc(n[2], n[0], 2, f[1]);
+    net.addArc(n[0], n[1], 1, f[2]);
+    net.addArc(n[2], n[0], 3, f[3]);
+    net.addArc(n[1], n[0], 3, f[4]);
+    net.setCostVariable(f[5]);
+    store.impose(new NetworkFlow(net));
+    return f;
+  }
+
+  // GlobalCardinality imposed again (LcgSolver.lend pattern) after its domains changed while it was
+  // out of the store kept a value list of its former imposition and failed on a solution
+  @Test
+  void globalCardinalitySecondImpositionReadsTheCurrentDomains() {
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", 0, 1);
+    x0.addDom(3, 3);
+    IntVar x1 = new IntVar(store, "x1", 0, 2);
+    GlobalCardinality g =
+        new GlobalCardinality(
+            new IntVar[] {x0, x1}, new int[] {0, 1}, new int[] {0, 0}, new int[] {0, 1});
+    store.impose(g);
+    assertThat(store.consistency()).isTrue();
+    g.removeConstraint();
+    x1.domain.inComplement(0, x1, 2);
+    // imposed at level 2 over x0 = 1, x1 = 1: value 1 taken twice, a right failure
+    store.setLevel(1);
+    x0.domain.in(1, x0, 1, 1);
+    store.setLevel(2);
+    store.clearEntailed(g);
+    g.impose(store);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    // imposed again over x0 = 3, x1 = 1, a solution
+    store.setLevel(1);
+    x0.domain.in(1, x0, 3, 3);
+    store.setLevel(2);
+    store.clearEntailed(g);
+    g.impose(store);
+    assertThat(store.consistency()).isTrue();
+  }
+
+  /**
+   * EnergyPrecedence keeps the precedences its rule uses, picked when it is built by the smallest
+   * durations, and holds only when they hold. Its copy built it again over the variables of the
+   * copy: over narrower durations (the LCG explanation checker copies over the root domains and the
+   * atoms of a reason) the precedences were dropped, and the copy accepted assignments that the
+   * constraint rejects, which the checker reported as wrong explanations.
+   */
+  @Test
+  void energyPrecedenceCopyOverNarrowerDurationsKeepsThePrecedences() {
+    Store store = new Store();
+    IntVar[] s = {new IntVar(store, "s0", 0, 5), new IntVar(store, "s1", 0, 5)};
+    IntVar[] d = {new IntVar(store, "d0", 2, 3), new IntVar(store, "d1", 2, 3)};
+    IntVar[] h = {new IntVar(store, "h0", 0, 0), new IntVar(store, "h1", 0, 0)};
+    IntVar limit = new IntVar(store, "limit", 1, 1);
+    IntVar end = new IntVar(store, "end", 0, 10);
+    EnergyPrecedence rule =
+        new EnergyPrecedence(s, d, h, limit, s, new IntVar[] {end, end}, new int[] {2, 2});
+    assertThat(rule.toString()).contains("s0 + 2 <= end").contains("s1 + 2 <= end");
+    // s0 + 2 <= end is broken, with the durations at 3
+    int[] values = {4, 0, 3, 3, 0, 0, 1, 5};
+    IntVar[] vars = {s[0], s[1], d[0], d[1], h[0], h[1], limit, end};
+    Store other = new Store();
+    Map<Var, Var> copies = new HashMap<>();
+    for (int k = 0; k < vars.length; k++) {
+      copies.put(vars[k], new IntVar(other, vars[k].id(), values[k], values[k]));
+    }
+    VarMap map =
+        new VarMap() {
+          @Override
+          public Store target() {
+            return other;
+          }
+
+          @Override
+          @SuppressWarnings("unchecked")
+          public <V extends Var> V get(V v) {
+            return (V) copies.get(v);
+          }
+        };
+    EnergyPrecedence copy = rule.copy(map);
+    assertThat(copy.toString()).contains("s0 + 2 <= end").contains("s1 + 2 <= end");
+    other.impose(copy);
+    assertThat(other.consistency()).isFalse();
+  }
+
+  /**
+   * A cost network bound whose first propagation is under a decision: the reparametrisation took
+   * the values the decision removed as absent, and the contributions evaluated then were not
+   * evaluated again when the decision was undone, so the bound stayed at 5 instead of 0.
+   */
+  @Test
+  void costNetworkBoundFirstPropagatedUnderADecisionHoldsAfterTheBacktrack() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar z = new IntVar(store, "z", 0, 10);
+    CostNetwork network = new CostNetwork(new int[][] {{0, 1}, {0, 1}});
+    network.addUnary(0, 0, 0);
+    network.addUnary(0, 1, 5);
+    store.impose(new CostNetworkBound(z, false, new IntVar[] {x, y}, network));
+    // the first propagation under x = 1, then back to the root
+    store.setLevel(1);
+    x.domain.in(1, x, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.min()).isEqualTo(5);
+    store.removeLevel(1);
+    store.setLevel(0);
+    // x = 0 costs nothing: no decision on y may raise the bound
+    store.setLevel(1);
+    y.domain.in(1, y, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.min()).isZero();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.setLevel(1);
+    x.domain.in(1, x, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.min()).isZero();
+  }
+
+  /**
+   * A conjunction sum first propagated under the decisions that make its term hold, then
+   * backtracked to the level of the decisions: the store owes it a first run there, but it did not
+   * queue its variables again, so the term the removed level had activated stayed inactive and the
+   * sum kept its lower bound 0 instead of 2.
+   */
+  @Test
+  void conjunctionSumFirstPropagatedAboveItsDecisionsKeepsTheirTermAfterTheBacktrack() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar s = new IntVar(store, "s", 0, 5);
+    store.impose(
+        new ConjunctionSum(
+            new IntVar[][] {{x, y}},
+            new int[][] {{1, 1}},
+            new boolean[][] {{true, true}},
+            new int[] {2},
+            s));
+    store.setLevel(1);
+    x.domain.in(1, x, 1, 1);
+    y.domain.in(1, y, 1, 1);
+    store.setLevel(2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(s.min()).isEqualTo(2);
+    store.removeLevel(2);
+    store.setLevel(1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(s.min()).isEqualTo(2);
+  }
+
+  /**
+   * A network flow imposed at the root and first propagated under two levels of decisions: the
+   * first try fails in another constraint before the network runs, and the removal of that level
+   * dropped the level of the changes still queued for it. The run that followed took the change of
+   * level 1 as one of level 2, so the arcs it modified were not restored below level 1 and the root
+   * lost solutions.
+   */
+  @Test
+  void networkFlowKeepsTheLevelOfChangesQueuedBeforeAFailureAboveThem() {
+    Store store = new Store();
+    IntVar[] x = softGccAfterFailureModel(store);
+    IntVar p = (IntVar) store.findVariable("p");
+    IntVar q = (IntVar) store.findVariable("q");
+    store.setLevel(1);
+    x[4].domain.inComplement(1, x[4], 0);
+    x[0].domain.in(1, x[0], 2, 2);
+    store.setLevel(2);
+    store.setLevel(3);
+    p.domain.in(3, p, 0, 0);
+    q.domain.in(3, q, 0, 0);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(3);
+    store.setLevel(2);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+
+    Store fresh = new Store();
+    IntVar[] y = softGccAfterFailureModel(fresh);
+    assertThat(countSolutions(store, x, new Random(1)))
+        .isEqualTo(countSolutions(fresh, y, new Random(1)))
+        .isEqualTo(107);
+  }
+
+  private static IntVar[] softGccAfterFailureModel(Store store) {
+    int[][] d = {
+      {0, 1, 2}, {0, 2}, {1, 2, 3}, {0, 1, 2, 3}, {0, 1, 3}, {0, 2, 3}, {0, 1, 3}, {0, 1, 3, 4, 6}
+    };
+    IntVar[] x = new IntVar[d.length];
+    // a constraint that runs before the network and fails at level 3
+    store.impose(new XneqY(new IntVar(store, "p", 0, 1), new IntVar(store, "q", 0, 1)));
+    for (int i = 0; i < d.length; i++) {
+      IntervalDomain dom = new IntervalDomain();
+      for (int v : d[i]) {
+        dom.unionAdapt(v, v);
+      }
+      x[i] = new IntVar(store, "x" + i, dom);
+    }
+    store.imposeDecomposition(
+        new SoftGCC(
+            new IntVar[] {x[0], x[1], x[2]},
+            new IntVar[] {x[3], x[4]},
+            new int[] {2, 3},
+            new IntVar[] {x[5], x[6]},
+            x[7],
+            ViolationMeasure.VALUE_BASED));
+    return x;
+  }
+
+  @Test
+  void arithmeticFlowKeepsTheConstantTermOfAnEquation() {
+    // x + y - z + 2 = 0: the network gave its equation node the balance of - 2 and its source the
+    // balance of - 2, so the flow had no solution
+    Store store = new Store();
+    IntVar[] x = arithmeticWithConstantModel(store, false);
+    int expected = bruteForce(x, t -> t[0] + t[1] - t[2] + 2 == 0).size();
+    assertThat(expected).isEqualTo(10);
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(expected);
+  }
+
+  private static IntVar[] arithmeticWithConstantModel(Store store, boolean primitive) {
+    IntVar[] x = {
+      new IntVar(store, "x", 0, 3), new IntVar(store, "y", 0, 3), new IntVar(store, "z", 0, 5)
+    };
+    Arithmetic arithmetic = new Arithmetic();
+    arithmetic.addEquation(x, new int[] {1, 1, -1}, 2);
+    if (primitive) {
+      arithmetic.primitiveDecomposition(store).forEach(store::impose);
+    } else {
+      store.imposeDecomposition(arithmetic);
+    }
+    return x;
+  }
+
+  @Test
+  void arithmeticPrimitiveDecompositionKeepsTheConstantTermOfAnEquation() {
+    // the rows took the constant term for the weight of a variable without a store (an exception)
+    Store store = new Store();
+    IntVar[] x = arithmeticWithConstantModel(store, true);
+    int expected = bruteForce(x, t -> t[0] + t[1] - t[2] + 2 == 0).size();
+    assertThat(expected).isEqualTo(10);
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(expected);
+  }
+
+  @Test
+  void restartNogoodsKeepTheFixedVariablesOfAFailedFirstRun() {
+    // x and z fixed at level 1, y at level 2: the first propagation (at level 2) failed on y and
+    // dropped the entries of x and z, so back at level 1 the nogood x = 1 and z = 0 held unseen
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar z = new IntVar(store, "z", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar w = new IntVar(store, "w", 0, 1);
+    RestartNoGoods nogoods = new RestartNoGoods(store, 10, 3);
+    store.impose(nogoods);
+    nogoods.add(new IntVar[] {x, z}, new int[] {1, 0}, 2);
+    nogoods.add(new IntVar[] {y, w}, new int[] {1, 1}, 2);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    x.domain.in(1, x, 1, 1);
+    z.domain.in(1, z, 0, 0);
+    w.domain.in(1, w, 1, 1);
+    store.setLevel(2);
+    y.domain.in(2, y, 1, 1);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(2);
+    store.setLevel(1);
+    assertThat(store.consistency()).isFalse();
+  }
+
+  @Test
+  void networkFlowImposedAgainLowerTakesTheDomainsThere() {
+    // imposed at level 1 after x2 = 1 and x3 <= 1 there, first run (failing) at level 2: removing
+    // level 2 set the arcs back to the domains of level 1, and the same object imposed again at the
+    // root kept those capacities, so the root failed although x = (0, 0, 2, 0, 4), the only
+    // solution, is one
+    Store store = new Store();
+    IntVar[] x = {
+      new IntVar(store, "x0", 0, 3),
+      new IntVar(store, "x1", 0, 3),
+      new IntVar(store, "x2", 1, 2),
+      new IntVar(store, "x3", 0, 2),
+      new IntVar(store, "cost", 0, 14)
+    };
+    NetworkBuilder net = new NetworkBuilder();
+    Node[] sources = {net.addNode("s0", 0), net.addNode("s1", 2)};
+    Node[] sinks = {net.addNode("t0", -2), net.addNode("t1", 0)};
+    int[] weight = {0, 1, 2, 0};
+    for (int k = 0; k < 4; k++) {
+      net.addArc(sources[k / 2], sinks[k % 2], weight[k], x[k]);
+    }
+    net.setCostVariable(x[4]);
+    NetworkFlow flow = net.build();
+    store.setLevel(1);
+    x[2].domain.in(1, x[2], 1, 1);
+    x[3].domain.in(1, x[3], 0, 1);
+    store.impose(flow);
+    store.setLevel(2);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(flow);
+    assertThat(store.consistency()).isTrue();
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(1);
+  }
+
+  @Test
+  void mddSupportSearchImposedAgainLowerSizesItsArraysForTheNewGraph() {
+    // first imposed at level 2 with x = 0 (a graph of one value), imposed again at the root (a
+    // graph of three values): the support search kept the arrays of the first graph and threw
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -1, 3);
+    x.domain.inComplement(0, x, 1);
+    x.domain.inComplement(0, x, 2);
+    ExtensionalSupportMdd mdd =
+        new ExtensionalSupportMdd(new IntVar[] {x}, new int[][] {{3}, {2}, {0}, {-1}});
+    mdd.setPropagation(ExtensionalSupportMdd.Propagation.SUPPORT_SEARCH);
+    store.setLevel(1);
+    store.setLevel(2);
+    x.domain.in(2, x, 0, 0);
+    store.impose(mdd);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(mdd);
+    assertThat(store.consistency()).isTrue();
+    assertThat(countSolutions(store, new IntVar[] {x}, new Random(1))).isEqualTo(3);
+  }
+
+  /** Objects of shapes ids s (a range) at (x[2i], x[2i + 1]) that must not overlap. */
+  private static Geost geostOfUnitObjects(Store store, IntVar[] x, IntVar[] s, List<Shape> shapes) {
+    List<GeostObject> objects = new ArrayList<>();
+    for (int i = 0; i < s.length; i++) {
+      objects.add(
+          new GeostObject(
+              i,
+              new IntVar[] {x[2 * i], x[2 * i + 1]},
+              s[i],
+              new IntVar(store, "t" + i, 0, 0),
+              new IntVar(store, "d" + i, 1, 1),
+              new IntVar(store, "e" + i, 1, 1)));
+    }
+    return new Geost(objects, List.of(new NonOverlapping(objects, new int[] {0, 1})), shapes);
+  }
+
+  @Test
+  void geostImposedAgainLowerForgetsTheVariablesGroundedAboveItsFirstImposition() {
+    // imposed at level 1, where object 1 is fixed at (0, 0), propagated at level 3, removed with
+    // level 1 and imposed again at the root: object 1 still counted its variables as grounded and
+    // was taken as fixed, which lost the solutions with a1 = 1 (8 by brute force)
+    Store store = new Store();
+    List<Shape> shapes = List.of(new Shape(0, new int[] {0, 0}, new int[] {1, 2}));
+    IntVar[] x = new IntVar[4];
+    for (int i = 0; i < 4; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 1);
+    }
+    IntVar[] s = {new IntVar(store, "s0", 0, 0), new IntVar(store, "s1", 0, 0)};
+    Geost geost = geostOfUnitObjects(store, x, s, shapes);
+    store.setLevel(1);
+    x[3].domain.in(1, x[3], 0, 0);
+    x[2].domain.in(1, x[2], 0, 0);
+    store.impose(geost);
+    store.setLevel(3);
+    assertThat(store.consistency()).isTrue();
+    for (int level = 3; level > 0; level--) {
+      store.removeLevel(level);
+      store.setLevel(level - 1);
+    }
+    store.impose(geost);
+    assertThat(store.consistency()).isTrue();
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(8);
+  }
+
+  @Test
+  void geostImposedAgainLowerBuildsFramesForShapesOpenThere() {
+    // imposed at level 1, where the shape of object 1 is fixed, and again at the root, where it is
+    // open: the non-overlapping constraint kept the frame of a fixed shape made at level 1 for
+    // object 1, which lost solutions (20 by brute force)
+    Store store = new Store();
+    List<Shape> shapes =
+        List.of(
+            new Shape(0, new int[] {0, 0}, new int[] {1, 2}),
+            new Shape(1, new int[] {0, 0}, new int[] {2, 1}));
+    IntVar[] x = new IntVar[6];
+    for (int i = 0; i < 6; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, i == 3 ? 2 : 1);
+    }
+    IntVar[] s = {
+      new IntVar(store, "s0", 0, 0), new IntVar(store, "s1", 0, 1), new IntVar(store, "s2", 0, 0)
+    };
+    Geost geost = geostOfUnitObjects(store, x, s, shapes);
+    store.setLevel(1);
+    s[1].domain.in(1, s[1], 0, 0);
+    store.impose(geost);
+    store.setLevel(2);
+    x[4].domain.in(2, x[4], 0, 0);
+    store.setLevel(3);
+    assertThat(store.consistency()).isTrue();
+    for (int level = 3; level > 0; level--) {
+      store.removeLevel(level);
+      store.setLevel(level - 1);
+    }
+    store.impose(geost);
+    assertThat(store.consistency()).isTrue();
+    IntVar[] all = Arrays.copyOf(x, 7);
+    all[6] = s[1];
+    assertThat(countSolutions(store, all, new Random(1))).isEqualTo(20);
+  }
+
+  @Test
+  void hybridTableImposedAgainLowerExpandsForTheDomainsThere() {
+    // y <= x as one tuple with a restriction between columns: imposed at level 1, where x is 0, the
+    // table replaced its tuples by their expansion for x = 0, and imposed again at the root it kept
+    // that expansion and lost the solutions with x > 0 (10 by brute force)
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x", 0, 3), new IntVar(store, "y", 0, 3)};
+    HybridTable table =
+        new HybridTable(
+            x,
+            new Restriction[][] {
+              {Restriction.any(), Restriction.column(Restriction.Relation.LE, 0)}
+            });
+    store.setLevel(1);
+    x[0].domain.in(1, x[0], 0, 0);
+    store.impose(table);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(table);
+    assertThat(store.consistency()).isTrue();
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(10);
+  }
+
+  @Test
+  void hybridTableImposedAgainLowerKeepsTheTuplesThatStayBetweenColumns() {
+    // y <= x - 10, x <= y - 10, (5, 5) and (6, 6): imposed at level 1, where x is 20..21, the first
+    // tuple is expanded and the second stays between columns at position 2; imposed again at the
+    // root, where x has too many values to expand, the third tuple is at position 2 and the table
+    // must not take it for one between columns
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x", 0, 69), new IntVar(store, "y", 0, 69)};
+    HybridTable table =
+        new HybridTable(
+            x,
+            new Restriction[][] {
+              {Restriction.any(), Restriction.column(Restriction.Relation.LE, 0, -10)},
+              {Restriction.column(Restriction.Relation.LE, 1, -10), Restriction.any()},
+              {Restriction.eq(5), Restriction.eq(5)},
+              {Restriction.eq(6), Restriction.eq(6)}
+            });
+    store.setLevel(1);
+    x[0].domain.in(1, x[0], 20, 21);
+    store.impose(table);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(table);
+    assertThat(store.consistency()).isTrue();
+    int expected = 0;
+    for (int a = 0; a < 70; a++) {
+      for (int b = 0; b < 70; b++) {
+        expected += b <= a - 10 || a <= b - 10 || (a == b && (a == 5 || a == 6)) ? 1 : 0;
+      }
+    }
+    assertThat(countSolutions(store, x, new Random(1))).isEqualTo(expected);
+  }
+
+  @Test
+  void constraintImposedAgainGetsItsFirstRunAfterAFailureAbove() {
+    // count(2, [x0, x1]) = c, imposed and run at level 1, then imposed again at the root after
+    // level
+    // 1 was removed. A failure at level 3 dropped the queue before the count ran; removing level 3
+    // must owe it its first run, but its first call still read as undone from the first imposition,
+    // so it was not owed and x0 = 1, x1 = 3, c = 2 was accepted
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", 0, 3);
+    IntVar x1 = new IntVar(store, "x1", 0, 3);
+    IntVar c = new IntVar(store, "c", 1, 2);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar z = new IntVar(store, "z", 0, 1);
+    Count count = new Count(new IntVar[] {x0, x1}, c, 2);
+    store.setLevel(1);
+    c.domain.in(1, c, 1, 1);
+    store.impose(count);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(new XneqY(y, z));
+    store.impose(count);
+    store.setLevel(1);
+    x1.domain.in(1, x1, 3, 3);
+    c.domain.in(1, c, 2, 2);
+    store.setLevel(2);
+    x0.domain.in(2, x0, 1, 1);
+    store.setLevel(3);
+    y.domain.in(3, y, 1, 1);
+    z.domain.in(3, z, 1, 1);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(3);
+    store.setLevel(2);
+    assertThat(store.consistency()).isFalse();
+  }
+
+  // A constraint removed at the root, the root narrowed while it was detached, and the same object
+  // imposed again at the given level: its solutions must be those of a fresh copy over the domains
+  private static void assertReimposedAsFresh(
+      int level, int[][] doms, Function<IntVar[], Constraint> make, Consumer<IntVar[]> narrow) {
+    Store store = new Store();
+    IntVar[] v = new IntVar[doms.length];
+    for (int i = 0; i < v.length; i++) {
+      v[i] = new IntVar(store, "v" + i, doms[i][0], doms[i][1]);
+    }
+    Constraint c = make.apply(v);
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    c.removeConstraint();
+    narrow.accept(v);
+    assertThat(store.consistency()).isTrue();
+    Store fresh = new Store();
+    IntVar[] w = new IntVar[v.length];
+    for (int i = 0; i < v.length; i++) {
+      w[i] = new IntVar(fresh, "w" + i, v[i].dom().cloneLight());
+    }
+    fresh.impose(make.apply(w));
+    if (level > 0) {
+      store.setLevel(level);
+    }
+    store.impose(c);
+    // the first call at the level of the imposition, as search makes it when the level is not
+    // raised before consistency
+    int found = store.consistency() ? countAllSolutions(store, v) : 0;
+    assertThat(found).isEqualTo(countAllSolutions(fresh, w));
+  }
+
+  private static int countAllSolutions(Store store, IntVar[] v) {
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    search.getSolutionListener().searchAll(true);
+    search.labeling(store, new SimpleSelect<>(v, null, new IndomainMin<>()));
+    return search.getSolutionListener().solutionsNo();
+  }
+
+  // ArcTimes checked every node only at its first consistency call, also when imposed again after
+  // a removal at the root, so a lag violated by fixings made while it was detached went unnoticed
+  @Test
+  void arcTimesImposedAgainChecksEveryNode() {
+    long none = ArcTimes.NO_LAG;
+    assertReimposedAsFresh(
+        0,
+        new int[][] {{1, 2}, {1, 2}, {0, 4}, {0, 4}},
+        v ->
+            new ArcTimes(
+                new IntVar[] {v[0], v[1]},
+                1,
+                new IntVar[] {v[2], v[3]},
+                new long[][] {{none, 2}, null}),
+        v -> {
+          v[0].domain.in(0, v[0], 2, 2);
+          v[2].domain.in(0, v[2], 3, 3);
+          v[3].domain.in(0, v[3], 3, 3);
+        });
+  }
+
+  // Routes set up its paths and the demands of its nodes only at its first consistency call, while
+  // impose made a fresh path state, so the same object imposed again after a removal at the root
+  // started from no paths and missed arcs fixed while it was detached
+  @Test
+  void routesImposedAgainBuildsItsPaths() {
+    int[][] doms = new int[7][];
+    Arrays.fill(doms, new int[] {0, 1});
+    for (int level = 0; level < 2; level++) {
+      assertReimposedAsFresh(
+          level,
+          doms,
+          v -> new Routes(new int[] {0, 0, 1, 1, 2, 2, 2}, new int[] {1, 2, 1, 2, 0, 1, 2}, v),
+          v -> {
+            v[2].domain.in(0, v[2], 0, 0);
+            v[3].domain.in(0, v[3], 0, 0);
+          });
+    }
+  }
+
+  // Assignment scanned the domains in full only at its first consistency call, so the same object
+  // imposed again after a removal at the root missed x1 = 1 and d1 = 0 fixed while it was detached
+  @Test
+  void assignmentImposedAgainScansItsDomains() {
+    for (int level = 0; level < 2; level++) {
+      assertReimposedAsFresh(
+          level,
+          new int[][] {{0, 1}, {0, 1}, {0, 1}, {0, 1}},
+          v -> new Assignment(new IntVar[] {v[0], v[1]}, new IntVar[] {v[2], v[3]}),
+          v -> {
+            v[1].domain.in(0, v[1], 1, 1);
+            v[2].domain.in(0, v[2], 1, 1);
+            v[3].domain.in(0, v[3], 0, 0);
+          });
+    }
+  }
+
+  // DiffnK skipped the boxes fixed below the current level once it had pruned, also when the same
+  // object was imposed again after a removal at the root, so two boxes fixed to overlap while it
+  // was detached were never checked
+  @Test
+  void diffnKImposedAgainChecksTheFixedBoxes() {
+    for (boolean strict : new boolean[] {true, false}) {
+      assertReimposedAsFresh(
+          1,
+          new int[][] {{0, 2}, {2, 2}, {0, 2}, {2, 2}},
+          v -> new DiffnK(new IntVar[][] {{v[0]}, {v[2]}}, new IntVar[][] {{v[1]}, {v[3]}}, strict),
+          v -> {
+            v[0].domain.in(0, v[0], 0, 0);
+            v[2].domain.in(0, v[2], 1, 1);
+          });
+    }
+  }
+
+  // CostNetworkBound evaluated every contribution only at its first consistency call and then only
+  // the variables it was told about, so the same object imposed again after a removal at the root
+  // kept the cost of x0 = 1, fixed while it was detached, at its value before
+  @Test
+  void costNetworkBoundImposedAgainEvaluatesAllContributions() {
+    for (int level = 0; level < 2; level++) {
+      assertReimposedAsFresh(
+          level,
+          new int[][] {{0, 1}, {0, 1}, {0, 20}},
+          v -> {
+            CostNetwork network = new CostNetwork(new int[][] {{0, 1}, {0, 1}});
+            network.addUnary(0, 1, 5);
+            network.addUnary(1, 1, 3);
+            return new CostNetworkBound(v[2], false, new IntVar[] {v[0], v[1]}, network);
+          },
+          v -> v[0].domain.in(0, v[0], 1, 1));
+    }
+  }
+
+  // A search constraint removed from a variable and put on it again was not attached: the removed
+  // one stayed in the variable's list past the constraints to evaluate and counted as attached, so
+  // x = 2 was accepted with y = 2 under x != y (at the same level and after a backtrack)
+  @Test
+  void searchConstraintPutAgainAfterItsRemovalIsWokenByTheVariable() {
+    List<Supplier<IntDomain>> domains =
+        List.of(
+            () -> new IntervalDomain(0, 3),
+            () -> new SmallDenseDomain(0, 3),
+            () -> new LazyBitSetDomain(0, 3));
+    for (Supplier<IntDomain> domain : domains) {
+      for (boolean backtrack : new boolean[] {false, true}) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", domain.get());
+        IntVar y = new IntVar(store, "y", 2, 2);
+        XneqY c = new XneqY(x, y);
+        store.setLevel(1);
+        if (backtrack) {
+          x.domain.in(1, x, 1, 3);
+          store.setLevel(2);
+          x.domain.in(2, x, 2, 3);
+          x.putSearchConstraint(c);
+          store.removeLevel(2);
+          store.setLevel(1);
+        } else {
+          x.putSearchConstraint(c);
+          x.removeConstraint(c);
+        }
+        x.putSearchConstraint(c);
+        x.domain.in(1, x, 2, 2);
+        assertThat(store.consistency()).as(x.domain.getClass() + " " + backtrack).isFalse();
+      }
+    }
+  }
+
+  // Var.removeConstraint of a search constraint above the level of the variable's domain installed
+  // a domain without it and then removed the model constraint from the old domain, which installed
+  // another domain over the first one, so the search constraint stayed attached and pruned x
+  @Test
+  void searchConstraintRemovedAboveTheDomainLevelIsDetached() {
+    for (Supplier<IntDomain> domain :
+        List.<Supplier<IntDomain>>of(
+            () -> new IntervalDomain(0, 3), () -> new SmallDenseDomain(0, 3))) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", domain.get());
+      IntVar y = new IntVar(store, "y", 2, 2);
+      XneqY c = new XneqY(x, y);
+      store.setLevel(1);
+      x.putSearchConstraint(c);
+      store.setLevel(2);
+      x.removeConstraint(c);
+      x.domain.in(2, x, 1, 3);
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.domain.contains(2)).as(x.domain.getClass().toString()).isTrue();
+      store.removeLevel(2);
+      store.setLevel(1);
+      x.domain.in(1, x, 1, 3);
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.domain.contains(2)).isFalse();
+    }
+  }
+
+  // A search constraint put on a domain of a deeper level that shared its list with the domain
+  // below grew that list in place, and a removal then swapped the new constraint into the part the
+  // domain below evaluates: after the backtrack x != y was detached and x = y = 2 accepted
+  @Test
+  void searchConstraintsOfTheLevelBelowSurviveAPutAndARemovalAbove() {
+    for (Supplier<IntDomain> domain :
+        List.<Supplier<IntDomain>>of(
+            () -> new IntervalDomain(0, 3), () -> new SmallDenseDomain(0, 3))) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", domain.get());
+      IntVar y = new IntVar(store, "y", 2, 2);
+      IntVar z = new IntVar(store, "z", -5, -5);
+      XneqY first = new XneqY(x, y);
+      XneqY second = new XneqY(x, z);
+      store.setLevel(1);
+      x.putSearchConstraint(first);
+      store.setLevel(2);
+      x.domain.in(2, x, 0, 2);
+      x.putSearchConstraint(second);
+      x.removeConstraint(first);
+      store.removeLevel(2);
+      store.setLevel(1);
+      x.domain.in(1, x, 2, 2);
+      assertThat(store.consistency()).as(x.domain.getClass().toString()).isFalse();
+    }
+  }
+
+  /**
+   * A constraint imposed at the root whose first call ran at a level above it is owed that call
+   * again once the level is removed; removed from the store afterwards, it was still called by the
+   * next propagation at the root, so that it pruned there after its removal (the reduced cost of a
+   * pricing problem of the decomposition bound kept the best cost of an earlier block and failed
+   * the next block).
+   */
+  @Test
+  public void aConstraintRemovedAtTheRootIsNotCalledForItsOwedFirstRun() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 5);
+    IntVar y = new IntVar(store, "y", 0, 5);
+    XltY c = new XltY(x, y);
+    store.impose(c);
+    store.setLevel(1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isEqualTo(4);
+    store.removeLevel(1);
+    store.setLevel(0);
+    c.removeConstraint();
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).as("a removed constraint prunes nothing").isEqualTo(5);
+    assertThat(y.min()).as("a removed constraint prunes nothing").isEqualTo(0);
+  }
+
+  /**
+   * Limited discrepancy search with limit k explores the leaves reached with at most k right
+   * branches: it took a right branch only while fewer than k - 1 were on the path, so that lds(1)
+   * was a search without discrepancies and lds(0) the same.
+   */
+  @Test
+  public void ldsAllowsAsManyDiscrepanciesAsItsLimit() {
+    for (int k = 0; k <= 5; k++) {
+      int expected = 0;
+      for (int a = 0; a < 3; a++) {
+        for (int b = 0; b < 3; b++) {
+          for (int c = 0; c < 3; c++) {
+            if (a + b + c <= k) {
+              expected++;
+            }
+          }
+        }
+      }
+      org.jacop.search.Lds<IntVar> lds = new org.jacop.search.Lds<>(k);
+      for (int run = 0; run < 2; run++) {
+        Store store = new Store();
+        IntVar[] x = new IntVar[3];
+        for (int i = 0; i < 3; i++) {
+          x[i] = new IntVar(store, "x" + i, 0, 2);
+        }
+        DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+        search.setPrintInfo(false);
+        search.setExitChildListener(lds);
+        search.getSolutionListener().searchAll(true);
+        search.setAssignSolution(false);
+        search.labeling(store, new SimpleSelect<>(x, null, new IndomainMin<>()));
+        assertThat(search.getSolutionListener().solutionsNo())
+            .as("lds(%d), run %d", k, run)
+            .isEqualTo(expected);
+      }
+    }
+  }
+
+  /**
+   * AmongSeq asked to explain a failure in a state that holds finds no negative cycle and leaves
+   * the failure to the generic reason, without printing a debug line to the error stream.
+   */
+  @Test
+  public void amongSeqExplainsNoCycleSilently() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[4];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 1);
+    }
+    AmongSeq c = new AmongSeq(x, new IntervalDomain(1, 1), 2, 0, 1);
+    AtomicTrail trail = new AtomicTrail(store);
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(store.level + 1);
+    x[0].domain.in(store.level, x[0], 1, 1);
+    assertThat(store.consistency()).isTrue();
+    java.io.PrintStream err = System.err;
+    java.io.ByteArrayOutputStream captured = new java.io.ByteArrayOutputStream();
+    System.setErr(new java.io.PrintStream(captured, true, java.nio.charset.StandardCharsets.UTF_8));
+    try {
+      assertThat(c.explainFailure(trail, new EntryList())).isFalse();
+    } finally {
+      System.setErr(err);
+    }
+    assertThat(captured.toString(java.nio.charset.StandardCharsets.UTF_8)).isEmpty();
+  }
+
+  /**
+   * Credit search gives each child half of its node's credits and searches below a node with one
+   * credit with at most the given number of backtracks: on three 0/1 variables and every leaf a
+   * solution, 5 credits and no backtrack visit 000, 001, 010, 100 and 110, 8 credits every leaf,
+   * and 1 credit with one backtrack 000 and 001, with a choice on the value as with a choice by a
+   * constraint. The depth counter went out of step (a right child that fails and every solution
+   * leaf were not taken back) and moved the credits of a right child up before it was explored, so
+   * 3 to 9 credits all visited the same 4 leaves.
+   */
+  @Test
+  public void creditSearchSplitsItsCreditsOverTheTree() {
+    for (boolean split : new boolean[] {false, true}) {
+      assertThat(creditSearchLeaves(5, 0, split))
+          .containsExactly("000", "001", "010", "100", "110");
+      assertThat(creditSearchLeaves(8, 0, split)).hasSize(8);
+      assertThat(creditSearchLeaves(1, 1, split)).containsExactly("000", "001");
+      assertThat(creditSearchLeaves(1, 0, split)).containsExactly("000");
+    }
+  }
+
+  private static List<String> creditSearchLeaves(int credits, int backtracks, boolean split) {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 1);
+    }
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    CreditCalculator<IntVar> credit = new CreditCalculator<>(credits, backtracks, 1000);
+    search.setConsistencyListener(credit);
+    search.setExitChildListener(credit);
+    search.setTimeOutListener(credit);
+    List<String> leaves = new ArrayList<>();
+    search.setSolutionListener(
+        new SimpleSolutionListener<IntVar>() {
+          @Override
+          public boolean executeAfterSolution(Search<IntVar> s, SelectChoicePoint<IntVar> select) {
+            StringBuilder leaf = new StringBuilder();
+            for (IntVar v : x) {
+              leaf.append(v.value());
+            }
+            leaves.add(leaf.toString());
+            return super.executeAfterSolution(s, select);
+          }
+        });
+    search.getSolutionListener().searchAll(true);
+    search.setAssignSolution(false);
+    SelectChoicePoint<IntVar> select =
+        split
+            ? new SplitSelect<>(x, null, new IndomainMin<>())
+            : new SimpleSelect<>(x, null, new IndomainMin<>());
+    search.labeling(store, select);
+    return leaves;
+  }
+
+  /**
+   * An Lds with a child exit listener tells the child about every right child it leaves: a child
+   * Lds(1) below an Lds(5) took back none of its discrepancies, so after the first one it cut every
+   * later right branch and the search found 2 solutions instead of the 4 of Lds(1).
+   */
+  @Test
+  public void ldsPassesRightChildrenToItsChildListener() {
+    for (boolean split : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar[] x = new IntVar[3];
+      for (int i = 0; i < 3; i++) {
+        x[i] = new IntVar(store, "x" + i, 0, 2);
+      }
+      org.jacop.search.Lds<IntVar> outer = new org.jacop.search.Lds<>(5);
+      outer.setChildrenListeners(new org.jacop.search.Lds<IntVar>(1));
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      search.setExitChildListener(outer);
+      search.getSolutionListener().searchAll(true);
+      search.setAssignSolution(false);
+      search.labeling(
+          store,
+          split
+              ? new SplitSelect<>(x, null, new IndomainMin<>())
+              : new SimpleSelect<>(x, null, new IndomainMin<>()));
+      assertThat(search.getSolutionListener().solutionsNo()).as("split %s", split).isEqualTo(4);
+    }
+  }
+
+  /**
+   * A TraceGenerator keeps the exit child listener of the search it traces as its child and tells
+   * it about right children too: an Lds(1) below it took back no discrepancy and the search found 2
+   * of the 4 solutions with at most one discrepancy.
+   */
+  @Test
+  public void traceGeneratorPassesRightChildrenToTheListenerItWraps() throws java.io.IOException {
+    java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("trace");
+    try {
+      Store store = new Store();
+      IntVar[] x = new IntVar[3];
+      for (int i = 0; i < 3; i++) {
+        x[i] = new IntVar(store, "x" + i, 0, 2);
+      }
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      search.setExitChildListener(new org.jacop.search.Lds<IntVar>(1));
+      search.getSolutionListener().searchAll(true);
+      search.setAssignSolution(false);
+      org.jacop.search.TraceGenerator<IntVar> trace =
+          new org.jacop.search.TraceGenerator<>(
+              search,
+              new SimpleSelect<>(x, null, new IndomainMin<>()),
+              x,
+              dir.resolve("tree.xml").toString(),
+              dir.resolve("vis.xml").toString());
+      search.labeling(store, trace);
+      assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(4);
+    } finally {
+      try (Stream<java.nio.file.Path> files = java.nio.file.Files.list(dir)) {
+        for (java.nio.file.Path f : files.toList()) {
+          java.nio.file.Files.delete(f);
+        }
+      }
+      java.nio.file.Files.delete(dir);
+    }
+  }
+
+  // A priority search below a priority search took the cost of a solution as its bound only when
+  // its linking search counted solutions, which it never does: the solutions are reported by the
+  // enclosing priority search. So the inner searches went on with the old bound and the search
+  // ended on cost 1 after finding cost 0.
+  @SuppressWarnings("unchecked")
+  @Test
+  void nestedPrioritySearchKeepsTheCostBound() {
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 1);
+    IntVar b = new IntVar(store, "b", 0, 1);
+    IntVar c = new IntVar(store, "c", 0, 1);
+    IntVar cost = new IntVar(store, "cost", 0, 3);
+    store.impose(new LinearInt(new IntVar[] {c, b, cost}, new int[] {1, 1, -1}, "==", 0));
+    DepthFirstSearch<IntVar> ab = new DepthFirstSearch<>();
+    ab.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {a, b}, null, new IndomainMax<>()));
+    PrioritySearch<IntVar> inner =
+        new PrioritySearch<>(new IntVar[] {a}, null, new DepthFirstSearch[] {ab});
+    DepthFirstSearch<IntVar> sc = new DepthFirstSearch<>();
+    sc.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {c}, null, new IndomainMin<>()));
+    DepthFirstSearch<IntVar> so = new DepthFirstSearch<>();
+    so.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {cost}, null, new IndomainMin<>()));
+    PrioritySearch<IntVar> outer =
+        new PrioritySearch<>(
+            new IntVar[] {a, c, cost}, null, new DepthFirstSearch[] {inner, sc, so});
+    List<Integer> costs = new ArrayList<>();
+    for (DepthFirstSearch<IntVar> search : List.of(ab, inner, sc, so, outer)) {
+      search.setPrintInfo(false);
+    }
+    outer.setSolutionListener(
+        new SimpleSolutionListener<>() {
+          @Override
+          public boolean executeAfterSolution(
+              Search<IntVar> search, SelectChoicePoint<IntVar> select) {
+            costs.add(cost.value());
+            return super.executeAfterSolution(search, select);
+          }
+        });
+    outer.getSolutionListener().searchAll(true);
+
+    assertThat(outer.labeling(store, cost)).isTrue();
+    assertThat(costs).containsExactly(1, 0);
+    assertThat(cost.value()).isZero();
+  }
+
+  // TransformExtensional crashed on every scope with a solution: it read the null constraint lists
+  // of the pruning events no constraint watches (and of a variable without constraints), and cast
+  // the Var[] of the solution listener to IntVar[].
+  @Test
+  void transformExtensionalReplacesTheConstraintsOfItsScopeByTheirSolutions() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 2);
+    IntVar z = new IntVar(store, "z", 0, 1);
+    store.impose(new XltY(x, y));
+    org.jacop.search.TransformExtensional transform = new org.jacop.search.TransformExtensional();
+    transform.variablesTransformationScope.addAll(List.of(x, y, z));
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    search.getSolutionListener().searchAll(true);
+    search.setInitializeListener(transform);
+    assertThat(
+            search.labeling(
+                store, new SimpleSelect<>(new IntVar[] {x, y, z}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(6);
+  }
+
+  // TransformExtensional with an empty scope labeled the array [null] and threw.
+  @Test
+  void transformExtensionalWithAnEmptyScopeLeavesTheModelAsItIs() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 2);
+    store.impose(new XltY(x, y));
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    search.getSolutionListener().searchAll(true);
+    search.setInitializeListener(new org.jacop.search.TransformExtensional());
+    assertThat(
+            search.labeling(
+                store, new SimpleSelect<>(new IntVar[] {x, y}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(3);
+  }
+
+  // A child search under a master search, neither recording its solutions, set the master's count
+  // to its own, and the master then counted the same solution once more: a master with solution
+  // limit k stopped after k - 1 solutions and solutionsNo() was one too many.
+  @Test
+  void masterSearchWithASolutionLimitFindsThatManySolutions() {
+    for (int limit = 1; limit <= 5; limit++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 3);
+      IntVar y = new IntVar(store, "y", 0, 2);
+      DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+      master.setPrintInfo(false);
+      master.setAssignSolution(false);
+      DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+      child.setPrintInfo(false);
+      child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+      master.addChildSearch(child);
+      master.getSolutionListener().setSolutionLimit(limit);
+      master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()));
+      // the child finds one y per x, so there are 4 solutions
+      int expected = Math.min(limit, 4);
+      assertThat(child.getSolutionListener().solutionsNo())
+          .as("limit %d", limit)
+          .isEqualTo(expected);
+      assertThat(master.getSolutionListener().solutionsNo())
+          .as("limit %d", limit)
+          .isEqualTo(expected);
+    }
+  }
+
+  // The calculator of a restart search called the search's own consistency listener, and its child
+  // listener, and dropped what they returned: a node they refused (a shaving that failed the store)
+  // was explored anyway, and the search reported x = 0 although the listener excludes it.
+  @Test
+  void restartSearchKeepsTheNodesItsConsistencyListenersRefuse() {
+    for (boolean asChild : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 2);
+      store.impose(new XneqY(x, y));
+      ConsistencyListener refuseZero =
+          new ConsistencyListener() {
+            @Override
+            public boolean executeAfterConsistency(boolean consistent) {
+              return consistent && !(x.singleton() && x.value() == 0);
+            }
+
+            @Override
+            public void setChildrenListeners(ConsistencyListener[] children) {}
+
+            @Override
+            public void setChildrenListeners(ConsistencyListener child) {}
+          };
+      ConstantCalculator calculator = new ConstantCalculator(100);
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      if (asChild) {
+        calculator.setChildrenListeners(refuseZero);
+      } else {
+        search.setConsistencyListener(refuseZero);
+      }
+      List<Integer> xs = new ArrayList<>();
+      search.setSolutionListener(
+          new SimpleSolutionListener<IntVar>() {
+            @Override
+            public boolean executeAfterSolution(
+                Search<IntVar> s, SelectChoicePoint<IntVar> select) {
+              xs.add(x.value());
+              return super.executeAfterSolution(s, select);
+            }
+          });
+      RestartSearch<IntVar> restarts =
+          new RestartSearch<>(
+              store,
+              search,
+              new SimpleSelect<>(new IntVar[] {x, y}, null, new IndomainMin<>()),
+              calculator);
+      assertThat(restarts.labeling()).isTrue();
+      assertThat(xs).as("as child %s", asChild).containsExactly(1);
+    }
+  }
+
+  // Shaving, OneSolution, TransformExtensional, the restart calculators (with an array of children)
+  // and SgmpcsCalculator accepted child listeners and never called them. A counting child below
+  // each of them now sees the same calls as when it is the search's own listener.
+  @Test
+  void searchListenersCallTheChildListenersTheyAccept() {
+    int[] direct = listenerCalls(null);
+    assertThat(direct[0]).isPositive();
+    assertThat(direct[1]).isPositive();
+    assertThat(direct[2]).isPositive();
+    for (String wrapper :
+        List.of(
+            "Shaving", "OneSolution", "TransformExtensional", "Calculator", "SgmpcsCalculator")) {
+      assertThat(listenerCalls(wrapper)).as(wrapper).containsExactly(direct);
+    }
+  }
+
+  // A restart search with a constant limit and shaving ran forever on this unsatisfiable model:
+  // shaving keeps its state from run to run, so the runs cut by the limit took two sizes in turn,
+  // and the limit grew only when a run repeated the one just before it. It now grows when a run
+  // repeats any run cut since the last solution or growth.
+  @Test
+  void constantRestartsWithShavingEndOnAnUnsatisfiableModel() {
+    Store store = new Store();
+    int[][] domains = {
+      {0, 1, 2, 3, 4, 5},
+      {0, 1, 2, 3, 5},
+      {0, 1, 2, 4},
+      {0, 2, 3, 4, 5},
+      {0, 1, 2, 3, 4, 5},
+      {0, 1, 2, 3, 4}
+    };
+    IntVar[] x = new IntVar[domains.length];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i);
+      for (int v : domains[i]) {
+        x[i].addDom(v, v);
+      }
+    }
+    Shaving<IntVar> shaving = new Shaving<>();
+    shaving.setStore(store);
+    shaving.quickShave = false;
+    for (Constraint c :
+        List.<Constraint>of(
+            new XplusYeqZ(x[4], x[3], x[1]),
+            new SumInt(new IntVar[] {x[2], x[1]}, "==", x[4]),
+            new Alldistinct(new IntVar[] {x[5], x[1], x[4]}))) {
+      store.impose(c);
+      shaving.addShavingConstraint(c);
+    }
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setConsistencyListener(shaving);
+    search.setExitChildListener(shaving);
+    RestartSearch<IntVar> restarts =
+        new RestartSearch<>(
+            store,
+            search,
+            new SimpleSelect<>(x, null, new IndomainMin<>()),
+            new ConstantCalculator(5));
+    restarts.setTimeOutMilliseconds(5000);
+    assertThat(restarts.labeling()).isFalse();
+    assertThat(restarts.complete()).isTrue();
+  }
+
+  @SuppressWarnings("unchecked")
+  private static int[] listenerCalls(String wrapper) {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 2);
+    }
+    store.impose(new XneqY(x[0], x[1]));
+    store.impose(new XplusYeqZ(x[0], x[1], x[2]));
+    CountingListener counter = new CountingListener();
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    search.setConsistencyListener(counter);
+    search.setExitChildListener(counter);
+    search.setInitializeListener(counter);
+    if ("Shaving".equals(wrapper)) {
+      org.jacop.search.Shaving<IntVar> shaving = new org.jacop.search.Shaving<>();
+      shaving.setStore(store);
+      shaving.setChildrenListeners((ConsistencyListener) counter);
+      shaving.setChildrenListeners((org.jacop.search.ExitChildListener<IntVar>) counter);
+      search.setConsistencyListener(shaving);
+      search.setExitChildListener(shaving);
+    } else if ("OneSolution".equals(wrapper)) {
+      org.jacop.search.OneSolution<IntVar> one = new org.jacop.search.OneSolution<>();
+      one.setChildrenListeners(new ConsistencyListener[] {counter});
+      one.setChildrenListeners(new org.jacop.search.InitializeListener[] {counter});
+      search.setConsistencyListener(one);
+      search.setInitializeListener(one);
+    } else if ("TransformExtensional".equals(wrapper)) {
+      org.jacop.search.TransformExtensional transform = new org.jacop.search.TransformExtensional();
+      transform.setChildrenListeners(counter);
+      search.setInitializeListener(transform);
+    } else if ("Calculator".equals(wrapper)) {
+      ConstantCalculator calculator = new ConstantCalculator(1000);
+      calculator.setChildrenListeners(new ConsistencyListener[] {counter});
+      search.setConsistencyListener(calculator);
+    } else if ("SgmpcsCalculator".equals(wrapper)) {
+      org.jacop.search.sgmpcs.SgmpcsCalculator<IntVar> calculator =
+          new org.jacop.search.sgmpcs.SgmpcsCalculator<>(1000);
+      calculator.setChildrenListeners(new ConsistencyListener[] {counter});
+      search.setConsistencyListener(calculator);
+    } else if ("FailConstraintsStatistics".equals(wrapper)) {
+      org.jacop.search.FailConstraintsStatistics statistics =
+          new org.jacop.search.FailConstraintsStatistics(store);
+      statistics.setChildrenListeners(counter);
+      search.setConsistencyListener(statistics);
+    }
+    assertThat(search.labeling(store, new SimpleSelect<>(x, null, new IndomainMax<>()))).isTrue();
+    return new int[] {counter.consistency, counter.exits, counter.initialize};
+  }
+
+  /**
+   * A restart search whose runs LDS or credit search cut is not complete: the run ends without the
+   * calculator's cut, and complete() claimed that the model has no solution, or that a solution
+   * that is not optimal is optimal. The model has a single solution x = 2, y = 0, z = 1, which LDS
+   * with at most one discrepancy misses.
+   */
+  @Test
+  public void restartSearchCutByLdsOrCreditIsNotComplete() {
+    for (int kind = 0; kind < 4; kind++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 1);
+      IntVar z = new IntVar(store, "z", 0, 1);
+      store.impose(new XneqY(x, y));
+      store.impose(new XneqY(x, z));
+      store.impose(new XneqY(y, z));
+      IntVar cost = kind % 2 == 1 ? new IntVar(store, "cost", -2, 0) : null;
+      if (cost != null) {
+        store.impose(new XplusYeqZ(x, cost, new IntVar(store, "zero", 0, 0)));
+      }
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      if (kind < 2) {
+        search.setExitChildListener(new Lds<>(1));
+      } else {
+        CreditCalculator<IntVar> credit = new CreditCalculator<>(1, 0);
+        search.setConsistencyListener(credit);
+        search.setExitChildListener(credit);
+        search.setTimeOutListener(credit);
+        search.setExitListener(credit);
+      }
+      SelectChoicePoint<IntVar> select =
+          new SimpleSelect<>(new IntVar[] {x, y, z}, null, new IndomainMin<>());
+      RestartSearch<IntVar> restarts =
+          cost == null
+              ? new RestartSearch<>(store, search, select, new ConstantCalculator(100))
+              : new RestartSearch<>(store, search, select, new ConstantCalculator(100), cost);
+      assertThat(restarts.labeling()).as("kind %d", kind).isFalse();
+      assertThat(search.exploredCompletely()).as("kind %d", kind).isFalse();
+      assertThat(restarts.complete()).as("kind %d", kind).isFalse();
+    }
+  }
+
+  /**
+   * A priority search, alone or under restarts, is not complete when LDS cut one of its
+   * sub-searches below another: the sub-search tells only the search it runs in.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  public void prioritySearchCutByLdsOfASubSearchIsNotComplete() {
+    for (boolean restart : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar u = new IntVar(store, "u", 0, 1);
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 1);
+      IntVar z = new IntVar(store, "z", 0, 1);
+      store.impose(new XneqY(x, y));
+      store.impose(new XneqY(x, z));
+      store.impose(new XneqY(y, z));
+      DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[2];
+      searches[0] = new DepthFirstSearch<>();
+      searches[0].setSelectChoicePoint(
+          new SimpleSelect<>(new IntVar[] {u}, null, new IndomainMin<>()));
+      searches[1] = new DepthFirstSearch<>();
+      searches[1].setSelectChoicePoint(
+          new SimpleSelect<>(new IntVar[] {x, y, z}, null, new IndomainMin<>()));
+      searches[1].setExitChildListener(new Lds<>(1));
+      for (DepthFirstSearch<IntVar> search : searches) {
+        search.setPrintInfo(false);
+      }
+      // u has the smaller domain, so its search runs first and the search with LDS below it
+      PrioritySearch<IntVar> priority =
+          new PrioritySearch<>(new IntVar[] {u, x}, new SmallestDomain<>(), searches);
+      priority.setPrintInfo(false);
+      if (restart) {
+        priority.setAssignSolution(false);
+        RestartSearch<IntVar> restarts =
+            new RestartSearch<>(
+                store,
+                priority,
+                new SimpleSelect<>(new IntVar[] {u, x, y, z}, null, new IndomainMin<>()),
+                new ConstantCalculator(100));
+        assertThat(restarts.labeling()).isFalse();
+        assertThat(restarts.complete()).isFalse();
+      } else {
+        assertThat(priority.labeling(store)).isFalse();
+      }
+      assertThat(priority.exploredCompletely()).as("restart %s", restart).isFalse();
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void restartSearchMinimizesOverAPrioritySearch() {
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", 0, 1);
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 2);
+    IntVar cost = new IntVar(store, "cost", 0, 20);
+    store.impose(new XneqY(x, y));
+    store.impose(new LinearInt(new IntVar[] {u, x, y, cost}, new int[] {1, 2, 3, -1}, "==", 0));
+    DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[2];
+    searches[0] = new DepthFirstSearch<>();
+    searches[0].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {u}, null, new IndomainMax<>()));
+    searches[1] = new DepthFirstSearch<>();
+    searches[1].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {x, y}, null, new IndomainMax<>()));
+    for (DepthFirstSearch<IntVar> search : searches) {
+      search.setPrintInfo(false);
+    }
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {u, x}, new SmallestDomain<>(), searches);
+    priority.setPrintInfo(false);
+    // the priority search reports its solutions to the cost listener of the restart search
+    RestartSearch<IntVar> restarts =
+        new RestartSearch<>(
+            store,
+            priority,
+            new SimpleSelect<>(new IntVar[] {u, x, y}, null, new IndomainMin<>()),
+            new ConstantCalculator(100),
+            cost);
+    assertThat(restarts.labeling()).isTrue();
+    assertThat(restarts.complete()).isTrue();
+    // min u + 2x + 3y with x != y: u = 0, x = 1, y = 0
+    assertThat(restarts.getIntCost()).isEqualTo(2);
+  }
+
+  // A search that keeps only its last solution passed 0 as its solution number to a child that
+  // records its solutions, which then assigned its part of the first solution with the last
+  // solution of the others: z = 0 with x = y = 1 threw a FailException out of labeling.
+  @Test
+  void assignSolutionMatchesARecordingChildWithTheLastSolutionOfItsParent() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar z = new IntVar(store, "z", 0, 2);
+    store.impose(new XplusYeqZ(x, y, z));
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+    DepthFirstSearch<IntVar> grandChild = new DepthFirstSearch<>();
+    child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+    grandChild.setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {z}, null, new IndomainMin<>()));
+    master.addChildSearch(child);
+    child.addChildSearch(grandChild);
+    for (DepthFirstSearch<IntVar> search : List.of(master, child, grandChild)) {
+      search.setPrintInfo(false);
+      search.getSolutionListener().searchAll(true);
+    }
+    grandChild.getSolutionListener().recordSolutions(true);
+    assertThat(
+            master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(master.getSolutionListener().solutionsNo()).isEqualTo(4);
+    // the last solution: x = 1, y = 1, z = 2
+    assertThat(x.singleton() && y.singleton() && z.singleton()).isTrue();
+    assertThat(new int[] {x.value(), y.value(), z.value()}).containsExactly(1, 1, 2);
+  }
+
+  // A child search that searches all its solutions returns false to its master, which then went on
+  // to its next node whatever its own solution limit: a master with limit 1 found all 6 solutions.
+  // It now stops at the node at which its count reaches its limit, and solutionLimitReached() says
+  // so also when the child's solutions take the count past the limit.
+  @Test
+  void masterSearchStopsAtItsSolutionLimitWhenItsChildSearchesAll() {
+    int[][] limitAndCount = {{1, 2}, {3, 4}, {6, 6}, {7, 6}};
+    for (int[] lc : limitAndCount) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 1);
+      DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+      master.setPrintInfo(false);
+      DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+      child.setPrintInfo(false);
+      child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+      child.getSolutionListener().searchAll(true);
+      master.addChildSearch(child);
+      master.getSolutionListener().setSolutionLimit(lc[0]);
+      assertThat(
+              master.labeling(
+                  store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>())))
+          .isTrue();
+      // the child finds both values of y below each value of x
+      assertThat(child.getSolutionListener().solutionsNo()).as("limit %d", lc[0]).isEqualTo(lc[1]);
+      assertThat(master.getSolutionListener().solutionsNo()).as("limit %d", lc[0]).isEqualTo(lc[1]);
+      assertThat(master.getSolutionListener().solutionLimitReached())
+          .as("limit %d", lc[0])
+          .isEqualTo(lc[1] >= lc[0]);
+    }
+  }
+
+  // A priority search with a child search stopped at its solution limit before its solution
+  // listener recorded the solution, and then assigned the empty record: a NullPointerException.
+  @Test
+  @SuppressWarnings("unchecked")
+  void prioritySearchWithAChildSearchAssignsTheSolutionItStopsAt() {
+    for (boolean record : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 1);
+      IntVar y = new IntVar(store, "y", 0, 1);
+      IntVar z = new IntVar(store, "z", 0, 1);
+      store.impose(new XneqY(x, z));
+      DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[2];
+      searches[0] = new DepthFirstSearch<>();
+      searches[0].setSelectChoicePoint(
+          new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()));
+      searches[1] = new DepthFirstSearch<>();
+      searches[1].setSelectChoicePoint(
+          new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMax<>()));
+      for (DepthFirstSearch<IntVar> search : searches) {
+        search.setPrintInfo(false);
+      }
+      PrioritySearch<IntVar> priority = new PrioritySearch<>(new IntVar[] {x, y}, null, searches);
+      priority.setPrintInfo(false);
+      DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+      child.setPrintInfo(false);
+      child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {z}, null, new IndomainMin<>()));
+      priority.addChildSearch(child);
+      priority.getSolutionListener().recordSolutions(record);
+      assertThat(priority.labeling(store)).as("record %s", record).isTrue();
+      assertThat(new int[] {x.value(), y.value(), z.value()})
+          .as("record %s", record)
+          .containsExactly(0, 1, 1);
+    }
+  }
+
+  // A priority search set the variables of its solution listener again at each labeling, which
+  // dropped the solutions it recorded; a restart search that runs it three times or more with a
+  // solution in each run then overflowed the records (ArrayIndexOutOfBoundsException).
+  @Test
+  @SuppressWarnings("unchecked")
+  void prioritySearchKeepsTheSolutionsItRecordedOverTheRunsOfARestartSearch() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[4];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 4);
+    }
+    IntVar cost = new IntVar(store, "cost", -100, 100);
+    store.impose(
+        new LinearInt(
+            new IntVar[] {x[0], x[1], x[2], x[3], cost}, new int[] {1, -4, 3, -8, -1}, "==", 0));
+    store.impose(new LinearInt(new IntVar[] {x[2], x[3]}, new int[] {1, 2}, "<=", 9));
+    IntVar[][] groups = {{x[2]}, {x[3], x[0]}, {x[1]}};
+    DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[groups.length];
+    for (int i = 0; i < groups.length; i++) {
+      searches[i] = new DepthFirstSearch<>();
+      searches[i].setSelectChoicePoint(new SimpleSelect<>(groups[i], null, new IndomainMin<>()));
+      searches[i].setPrintInfo(false);
+    }
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {x[2], x[3], x[1]}, null, searches);
+    priority.setPrintInfo(false);
+    priority.getSolutionListener().recordSolutions(true);
+    // a limit of one fail per run: the runs find several solutions each
+    RestartSearch<IntVar> restarts =
+        new RestartSearch<>(
+            store,
+            priority,
+            new SimpleSelect<>(x, null, new IndomainMin<>()),
+            new ConstantCalculator(1),
+            cost);
+    assertThat(restarts.labeling()).isTrue();
+    assertThat(restarts.complete()).isTrue();
+    // x0 = 0, x1 = 4, x2 = 0, x3 = 4
+    assertThat(restarts.getIntCost()).isEqualTo(-48);
+  }
+
+  // A priority search did not see the time-out of a search that follows it: the search went on and
+  // reported a complete search without a solution, although z1, z2, z3 can all differ.
+  @Test
+  @SuppressWarnings("unchecked")
+  void prioritySearchIsNotCompleteWhenItsChildSearchTimesOut() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar[] z = new IntVar[3];
+    for (int i = 0; i < z.length; i++) {
+      z[i] = new IntVar(store, "z" + i, 0, 2);
+    }
+    store.impose(new XneqY(z[0], z[1]));
+    store.impose(new XneqY(z[0], z[2]));
+    store.impose(new XneqY(z[1], z[2]));
+    DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[2];
+    searches[0] = new DepthFirstSearch<>();
+    searches[0].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()));
+    searches[1] = new DepthFirstSearch<>();
+    searches[1].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+    for (DepthFirstSearch<IntVar> search : searches) {
+      search.setPrintInfo(false);
+    }
+    PrioritySearch<IntVar> priority = new PrioritySearch<>(new IntVar[] {x, y}, null, searches);
+    priority.setPrintInfo(false);
+    DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+    child.setPrintInfo(false);
+    child.setSelectChoicePoint(new SimpleSelect<>(z, null, new IndomainMin<>()));
+    // the child stops at its second node, before it reaches a solution
+    child.setNodesOut(1);
+    priority.addChildSearch(child);
+    assertThat(priority.labeling(store)).isFalse();
+    assertThat(priority.exploredCompletely()).isFalse();
+  }
+
+  // A priority search run as a child search assigned its last solution whenever it had found one
+  // in any earlier labeling: under x = 1, which leaves it no solution, it assigned its solution of
+  // x = 0, which has a y of 2, and the FailException escaped from the master's labeling.
+  @Test
+  @SuppressWarnings("unchecked")
+  void prioritySearchAsAChildAssignsOnlyASolutionOfTheCurrentNode() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar[] y = new IntVar[3];
+    for (int i = 0; i < y.length; i++) {
+      y[i] = new IntVar(store, "y" + i, 0, 2);
+      // x = 1 leaves the y in 0..1, too few values for three different ones
+      store.impose(new LinearInt(new IntVar[] {y[i], x}, new int[] {1, 1}, "<=", 2));
+    }
+    store.impose(new XneqY(y[0], y[1]));
+    store.impose(new XneqY(y[0], y[2]));
+    store.impose(new XneqY(y[1], y[2]));
+    DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[2];
+    searches[0] = new DepthFirstSearch<>();
+    searches[0].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {y[0]}, null, new IndomainMin<>()));
+    searches[1] = new DepthFirstSearch<>();
+    searches[1].setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {y[1], y[2]}, null, new IndomainMin<>()));
+    for (DepthFirstSearch<IntVar> search : searches) {
+      search.setPrintInfo(false);
+    }
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {y[0], y[1]}, null, searches);
+    priority.setPrintInfo(false);
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    master.setPrintInfo(false);
+    master.getSolutionListener().searchAll(true);
+    master.addChildSearch(priority);
+    assertThat(
+            master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(x.value()).isZero();
+    assertThat(master.getSolutionListener().solutionsNo()).isEqualTo(1);
+  }
+
+  // Of two alternative child searches, the first, cut by LDS, found y = 3 and the second y = 0,
+  // the optimum, but assigning the solution took the first child that matched, and every child
+  // that keeps only its last solution matches: the search assigned y = 3.
+  @Test
+  @SuppressWarnings("unchecked")
+  void assignSolutionTakesTheAlternativeChildSearchThatFoundTheLastSolution() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    IntVar cost = new IntVar(store, "cost", 0, 20);
+    store.impose(new LinearInt(new IntVar[] {x, y, cost}, new int[] {10, 1, -1}, "==", 0));
+    DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+    first.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMax<>()));
+    first.setExitChildListener(new Lds<>(0));
+    DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+    second.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    master.setChildSearch(new Search[] {first, second});
+    for (DepthFirstSearch<IntVar> search : List.of(master, first, second)) {
+      search.setPrintInfo(false);
+    }
+    assertThat(
+            master.labeling(
+                store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()), cost))
+        .isTrue();
+    assertThat(new int[] {x.value(), y.value(), cost.value()}).containsExactly(0, 0, 0);
+  }
+
+  private static final class CountingListener
+      implements ConsistencyListener,
+          org.jacop.search.ExitChildListener<IntVar>,
+          org.jacop.search.InitializeListener {
+    int consistency;
+    int exits;
+    int initialize;
+
+    @Override
+    public boolean executeAfterConsistency(boolean consistent) {
+      consistency++;
+      return consistent;
+    }
+
+    @Override
+    public boolean leftChild(IntVar v, int value, boolean status) {
+      exits++;
+      return true;
+    }
+
+    @Override
+    public boolean leftChild(org.jacop.constraints.PrimitiveConstraint choice, boolean status) {
+      exits++;
+      return true;
+    }
+
+    @Override
+    public void rightChild(IntVar v, int value, boolean status) {
+      exits++;
+    }
+
+    @Override
+    public void rightChild(org.jacop.constraints.PrimitiveConstraint choice, boolean status) {
+      exits++;
+    }
+
+    @Override
+    public void executedAtInitialize(Store store) {
+      initialize++;
+    }
+
+    @Override
+    public void setChildrenListeners(ConsistencyListener[] children) {}
+
+    @Override
+    public void setChildrenListeners(ConsistencyListener child) {}
+
+    @Override
+    public void setChildrenListeners(org.jacop.search.ExitChildListener<IntVar>[] children) {}
+
+    @Override
+    public void setChildrenListeners(org.jacop.search.ExitChildListener<IntVar> child) {}
+
+    @Override
+    public void setChildrenListeners(org.jacop.search.InitializeListener[] children) {}
+
+    @Override
+    public void setChildrenListeners(org.jacop.search.InitializeListener child) {}
+  }
+
+  // A restart search over a search with alternative child searches watched the cost only in the
+  // first child: the solutions of the second child, the only one that finds the optimum here (the
+  // first is cut by LDS), did not reach the restart search, which reported the cost 3 of the first
+  // child's solution although it found a solution of cost 0.
+  @Test
+  @SuppressWarnings("unchecked")
+  void restartSearchKeepsTheCostOfASolutionOfAnAlternativeChildSearch() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    IntVar cost = new IntVar(store, "cost", 0, 20);
+    store.impose(new LinearInt(new IntVar[] {x, y, cost}, new int[] {10, 1, -1}, "==", 0));
+    DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+    first.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMax<>()));
+    first.setExitChildListener(new Lds<>(0));
+    DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+    second.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    master.setChildSearch(new Search[] {first, second});
+    for (DepthFirstSearch<IntVar> search : List.of(master, first, second)) {
+      search.setPrintInfo(false);
+    }
+    RestartSearch<IntVar> restart =
+        new RestartSearch<>(
+            store,
+            master,
+            new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMax<>()),
+            new ConstantCalculator(4),
+            cost);
+    assertThat(restart.labeling()).isTrue();
+    assertThat(restart.getIntCost()).isZero();
+    assertThat(store.level).isZero();
+  }
+
+  // FailConstraintsStatistics accepted child listeners and dropped them, so a listener chained
+  // below it saw no node: shaving below it failed with an IndexOutOfBoundsException and LDS or
+  // OneSolution below it did not cut the search. A counting child below it now sees the same calls
+  // as when it is the search's own listener.
+  @Test
+  void failConstraintsStatisticsCallsItsChildListeners() {
+    assertThat(listenerCalls("FailConstraintsStatistics")).containsExactly(listenerCalls(null));
+  }
+
+  // A credit search cut by a node limit before its first solution refused every right branch for
+  // good: a labeling after the limit was lifted, as fz/Solve does under its node budgets, was one
+  // dive (1 of the 32 leaves a fresh search with the same credits visits).
+  @Test
+  void creditSearchLabelsAgainAfterANodeLimit() {
+    assertThat(creditLeaves(true)).isEqualTo(creditLeaves(false)).isEqualTo(32);
+  }
+
+  private static int creditLeaves(boolean cutFirst) {
+    Store store = new Store();
+    IntVar[] x = new IntVar[5];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 3);
+    }
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    CreditCalculator<IntVar> credit = new CreditCalculator<>(8, 3);
+    search.setConsistencyListener(credit);
+    search.setExitChildListener(credit);
+    search.setTimeOutListener(credit);
+    search.setExitListener(credit);
+    search.getSolutionListener().searchAll(true);
+    search.getSolutionListener().recordSolutions(false);
+    SelectChoicePoint<IntVar> select = new InputOrderSelect<>(store, x, new IndomainMin<>());
+    if (cutFirst) {
+      search.setNodesOut(3);
+      assertThat(search.labeling(store, select)).isFalse();
+      assertThat(search.timeOutOccured).isTrue();
+      search.timeOutOccured = false;
+      search.setNodesOut(Long.MAX_VALUE);
+    }
+    int before = search.getSolutionListener().solutionsNo();
+    search.labeling(store, select);
+    return search.getSolutionListener().solutionsNo() - before;
+  }
+
+  // A decision on a fixed variable has no right branch, but the search asked LDS whether to take it
+  // and then told it nothing: the discrepancy LDS counted for that right branch was never given
+  // back, so the search below x0 = 0 left x0 = 1 out (2 of the 3 leaves within one discrepancy).
+  @Test
+  void ldsGetsBackTheDiscrepancyOfADecisionOnAFixedVariable() {
+    Store store = new Store();
+    IntVar[] vars = {
+      new IntVar(store, "x0", 0, 1), new IntVar(store, "f", 5, 5), new IntVar(store, "x1", 0, 1)
+    };
+    // in input order, with fixed variables
+    SelectChoicePoint<IntVar> select =
+        new SelectChoicePoint<>() {
+          int position;
+
+          @Override
+          public IntVar getChoiceVariable(int index) {
+            position = index;
+            return index < vars.length ? vars[index] : null;
+          }
+
+          @Override
+          public int getChoiceValue() {
+            return vars[position].min();
+          }
+
+          @Override
+          public PrimitiveConstraint getChoiceConstraint(int index) {
+            return null;
+          }
+
+          @Override
+          public Map<IntVar, Integer> getVariablesMapping() {
+            return Map.of();
+          }
+
+          @Override
+          public int getIndex() {
+            return position + 1;
+          }
+        };
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    search.setExitChildListener(new Lds<>(1));
+    search.getSolutionListener().searchAll(true);
+    search.getSolutionListener().recordSolutions(false);
+    search.labeling(store, select);
+    assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(3);
+  }
+
+  // A NoGoodsCollector whose search stopped at a limit before a solution kept its time-out flag:
+  // every later labeling with it refused all right branches, and after a node limit was lifted the
+  // search of a model with 8 solutions found 1.
+  @Test
+  void noGoodsCollectorLabelsAgainAfterANodeLimit() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 1);
+    }
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.setAssignSolution(false);
+    org.jacop.search.NoGoodsCollector<IntVar> collector = new org.jacop.search.NoGoodsCollector<>();
+    search.setExitChildListener(collector);
+    search.setTimeOutListener(collector);
+    search.setExitListener(collector);
+    search.getSolutionListener().searchAll(true);
+    search.getSolutionListener().recordSolutions(false);
+    SelectChoicePoint<IntVar> select = new InputOrderSelect<>(store, x, new IndomainMin<>());
+    search.setNodesOut(1);
+    assertThat(search.labeling(store, select)).isFalse();
+    search.timeOutOccured = false;
+    search.setNodesOut(Long.MAX_VALUE);
+    search.labeling(store, select);
+    assertThat(search.getSolutionListener().solutionsNo()).isEqualTo(8);
+  }
+
+  // A priority search ran the searches it chooses from below the leaves of each other and dropped
+  // the time-out of the one it ran there: the search above it went through its whole tree (511
+  // nodes, each leaf running the timed-out search of b again) instead of stopping.
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchStopsWhenASearchItRunsBelowAnotherTimesOut() {
+    Store store = new Store();
+    IntVar p = new IntVar(store, "p", 0, 1);
+    IntVar q = new IntVar(store, "q", 0, 1);
+    IntVar[] a = new IntVar[4];
+    IntVar[] b = new IntVar[4];
+    for (int i = 0; i < 4; i++) {
+      a[i] = new IntVar(store, "a" + i, 0, 3);
+      b[i] = new IntVar(store, "b" + i, 0, 3);
+    }
+    DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+    first.setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {p, a[0], a[1], a[2], a[3]}, null, new IndomainMin<>()));
+    DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+    second.setSelectChoicePoint(
+        new SimpleSelect<>(new IntVar[] {q, b[0], b[1], b[2], b[3]}, null, new IndomainMin<>()));
+    second.setNodesOut(2);
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {p, q}, null, new DepthFirstSearch[] {first, second});
+    for (DepthFirstSearch<IntVar> search : List.of(first, second, priority)) {
+      search.setPrintInfo(false);
+    }
+    assertThat(priority.labeling(store)).isFalse();
+    assertThat(priority.exploredCompletely()).isFalse();
+    assertThat(first.getNodes()).isLessThan(10);
+  }
+
+  // A child search that keeps only its last solution matched every solution of a master that
+  // records all of them: assignSolution(1) put x = 1 with the child's y = 1 and threw a
+  // FailException. The child's solution now matches only the master solution it was found under;
+  // for the others assignSolution says it cannot assign them.
+  @Test
+  void assignSolutionPairsANonRecordingChildOnlyWithTheMasterSolutionItBelongsTo() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 2);
+    store.impose(new XneqY(x, y));
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    master.setPrintInfo(false);
+    master.setAssignSolution(false);
+    master.getSolutionListener().searchAll(true);
+    master.getSolutionListener().recordSolutions(true);
+    DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+    child.setPrintInfo(false);
+    child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()));
+    child.getSolutionListener().searchAll(true);
+    master.addChildSearch(child);
+    assertThat(
+            master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(master.getSolutionListener().solutionsNo()).isEqualTo(3);
+    for (int k = 0; k < 3; k++) {
+      int level = store.level;
+      store.setLevel(level + 1);
+      boolean assigned = master.assignSolution(k);
+      if (assigned) {
+        assertThat(x.singleton() && y.singleton()).as("solution %d", k).isTrue();
+        assertThat(x.value()).as("solution %d", k).isEqualTo(k);
+        assertThat(y.value()).as("solution %d", k).isNotEqualTo(x.value());
+      }
+      // the last solution, which the child keeps, is assigned
+      assertThat(assigned).as("solution %d", k).isEqualTo(k == 2);
+      store.removeLevel(level + 1);
+      store.setLevel(level);
+    }
+  }
+
+  // A priority search took the count of a child that returned after finding solutions as its own:
+  // with two alternative child searches, one cut by LDS, its count went from 8 down to 2 and its
+  // limit of 9 never stopped it. It now adds the solutions the child found at this node.
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchCountsTheSolutionsOfAlternativeChildSearches() {
+    for (int limit : new int[] {Integer.MAX_VALUE, 9}) {
+      Store store = new Store();
+      IntVar p0 = new IntVar(store, "p0", 0, 1);
+      IntVar p1 = new IntVar(store, "p1", 0, 1);
+      IntVar[] z = {
+        new IntVar(store, "z1", 0, 1), new IntVar(store, "z2", 0, 1), new IntVar(store, "z3", 0, 1)
+      };
+      // with p0 = 0 the decision z1 = 0 fails, which the child cut by LDS cannot undo
+      store.impose(
+          new IfThen(
+              new And(new XeqC(p0, 0), new XeqC(z[0], 0)),
+              new And(new XneqY(z[1], z[2]), new XeqY(z[1], z[2]))));
+      DepthFirstSearch<IntVar> s0 = new DepthFirstSearch<>();
+      s0.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {p0}, null, new IndomainMin<>()));
+      DepthFirstSearch<IntVar> s1 = new DepthFirstSearch<>();
+      s1.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {p1}, null, new IndomainMin<>()));
+      PrioritySearch<IntVar> priority =
+          new PrioritySearch<>(new IntVar[] {p0, p1}, null, new DepthFirstSearch[] {s0, s1});
+      DepthFirstSearch<IntVar> cut = new DepthFirstSearch<>();
+      cut.setSelectChoicePoint(new SimpleSelect<>(z, null, new IndomainMin<>()));
+      cut.setExitChildListener(new Lds<>(0));
+      cut.getSolutionListener().searchAll(true);
+      DepthFirstSearch<IntVar> complete = new DepthFirstSearch<>();
+      complete.setSelectChoicePoint(new SimpleSelect<>(z, null, new IndomainMin<>()));
+      complete.getSolutionListener().searchAll(true);
+      priority.setChildSearch(new Search[] {cut, complete});
+      for (DepthFirstSearch<IntVar> search : List.of(s0, s1, priority, cut, complete)) {
+        search.setPrintInfo(false);
+      }
+      priority.setSolutionLimit(limit);
+      assertThat(priority.labeling(store)).isTrue();
+      // p0 = 0: four solutions of the complete child at each p1; p0 = 1: one leaf of the cut one
+      assertThat(priority.noSolutions()).as("limit %d", limit).isEqualTo(Math.min(limit, 10));
+    }
+  }
+
+  // A priority search took the maximum of a cost that its searches leave open as the cost of a
+  // solution, where a depth first search takes the minimum: it bounded the next solutions by 10,
+  // 9, 8, ... and reported 7 as the optimum of a model whose optimum is 0 (2 with the holes).
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchTakesTheMinimumOfAnOpenCostAsTheCostOfASolution() {
+    for (boolean holes : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 3);
+      IntVar cost = new IntVar(store, "cost", 0, 10);
+      store.impose(new XlteqY(x, cost));
+      if (holes) {
+        store.impose(new XneqC(cost, 0));
+        store.impose(new XneqC(cost, 1));
+      }
+      DepthFirstSearch<IntVar> sub = new DepthFirstSearch<>();
+      sub.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMax<>()));
+      PrioritySearch<IntVar> priority =
+          new PrioritySearch<>(new IntVar[] {x}, null, new DepthFirstSearch[] {sub});
+      sub.setPrintInfo(false);
+      priority.setPrintInfo(false);
+      assertThat(priority.labeling(store, cost)).isTrue();
+      assertThat(priority.getCostValue()).as("holes %b", holes).isEqualTo(holes ? 2 : 0);
+      assertThat(x.value()).as("holes %b", holes).isEqualTo(holes ? 2 : 0);
+    }
+  }
+
+  // A restart search over a cost replaced the child listeners of the solution listener of its
+  // search by its own cost listener: a listener a caller had put there before was never called.
+  @Test
+  void restartSearchKeepsTheChildSolutionListenersOfItsSearch() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 3);
+    IntVar cost = new IntVar(store, "cost", 0, 3);
+    store.impose(new XeqY(x, cost));
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    int[] calls = {0};
+    search
+        .getSolutionListener()
+        .setChildrenListeners(
+            new SimpleSolutionListener<IntVar>() {
+              @Override
+              public boolean executeAfterSolution(
+                  Search<IntVar> s, SelectChoicePoint<IntVar> select) {
+                calls[0]++;
+                return true;
+              }
+            });
+    RestartSearch<IntVar> restart =
+        new RestartSearch<>(
+            store,
+            search,
+            new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMax<>()),
+            new ConstantCalculator(1000),
+            cost);
+    assertThat(restart.labeling()).isTrue();
+    assertThat(restart.getIntCost()).isZero();
+    // the solutions of cost 3, 2, 1 and 0
+    assertThat(calls[0]).isEqualTo(search.getSolutionListener().solutionsNo()).isEqualTo(4);
+  }
+
+  // A priority search over no searches read the search list past its end (labeled alone) or the
+  // first of no variables (as a child search). It now reports the solution of its store.
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchOverNoSearchesReportsTheSolutionOfItsStore() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    PrioritySearch<IntVar> empty =
+        new PrioritySearch<>(new IntVar[0], null, new DepthFirstSearch[0]);
+    empty.setPrintInfo(false);
+    assertThat(empty.labeling(store)).isTrue();
+    assertThat(empty.noSolutions()).isEqualTo(1);
+
+    PrioritySearch<IntVar> child =
+        new PrioritySearch<>(new IntVar[0], null, new DepthFirstSearch[0]);
+    child.setPrintInfo(false);
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    master.setPrintInfo(false);
+    master.getSolutionListener().searchAll(true);
+    master.addChildSearch(child);
+    assertThat(
+            master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>())))
+        .isTrue();
+    assertThat(master.getSolutionListener().solutionsNo()).isEqualTo(2);
+  }
+
+  // assignSolution() after a labeling without a solution passed the empty record of a priority
+  // search, which knows its variables before the first solution, to the domains: a
+  // NullPointerException where a depth first search returns false.
+  @SuppressWarnings("unchecked")
+  @Test
+  void assignSolutionOfAPrioritySearchWithoutASolutionReturnsFalse() {
+    Store unsat = new Store();
+    IntVar[] v = {
+      new IntVar(unsat, "a", 0, 1), new IntVar(unsat, "b", 0, 1), new IntVar(unsat, "c", 0, 1)
+    };
+    unsat.impose(new XneqY(v[0], v[1]));
+    unsat.impose(new XneqY(v[1], v[2]));
+    unsat.impose(new XneqY(v[0], v[2]));
+    DepthFirstSearch<IntVar> sub = new DepthFirstSearch<>();
+    sub.setSelectChoicePoint(new SimpleSelect<>(v, null, new IndomainMin<>()));
+    sub.setPrintInfo(false);
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {v[0]}, null, new DepthFirstSearch[] {sub});
+    priority.setPrintInfo(false);
+    assertThat(priority.labeling(unsat)).isFalse();
+    assertThat(priority.assignSolution()).isFalse();
+  }
+
+  // A priority search counted each sub-search and its first child search only: the third search
+  // of a chain (seq_search) was left out of its nodes, decisions, wrong decisions and backtracks,
+  // which also make the run signature of a restart search over it.
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchCountsEverySearchOfAChainOfSearches() {
+    Store store = new Store();
+    IntVar[] v = new IntVar[4];
+    DepthFirstSearch<IntVar>[] chain = new DepthFirstSearch[3];
+    for (int i = 0; i < 4; i++) {
+      v[i] = new IntVar(store, "v" + i, 0, 1);
+    }
+    for (int i = 0; i < 3; i++) {
+      chain[i] = new DepthFirstSearch<>();
+      chain[i].setSelectChoicePoint(
+          new SimpleSelect<>(new IntVar[] {v[i]}, null, new IndomainMin<>()));
+      chain[i].setPrintInfo(false);
+      if (i > 0) {
+        chain[i - 1].addChildSearch(chain[i]);
+      }
+    }
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {v[0]}, null, new DepthFirstSearch[] {chain[0]});
+    priority.setPrintInfo(false);
+    DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+    child.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {v[3]}, null, new IndomainMin<>()));
+    child.setPrintInfo(false);
+    child.getSolutionListener().searchAll(true);
+    priority.addChildSearch(child);
+    priority.setSolutionLimit(Integer.MAX_VALUE);
+    priority.labeling(store);
+    assertThat(priority.noSolutions()).isEqualTo(16);
+    // the child search of the priority search counts on its own, as one of a depth first search
+    assertThat(priority.getNodes())
+        .isEqualTo(chain[0].getNodes() + chain[1].getNodes() + chain[2].getNodes())
+        .isEqualTo(7);
+    assertThat(priority.getDecisions())
+        .isEqualTo(chain[0].getDecisions() + chain[1].getDecisions() + chain[2].getDecisions());
+    assertThat(priority.getBacktracks())
+        .isEqualTo(chain[0].getBacktracks() + chain[1].getBacktracks() + chain[2].getBacktracks());
   }
 }

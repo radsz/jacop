@@ -1501,4 +1501,136 @@ class SingleConstraintTest {
           .isInstanceOf(FailException.class);
     }
   }
+
+  /**
+   * A mirror made under a decision that fixed its set stayed attached to the set after the decision
+   * was undone, with the cardinality of that level: the empty set then failed.
+   */
+  @Test
+  void setMirrorMadeUnderADecisionLeavesTheSetWhenTheDecisionIsUndone() {
+    Store store = new Store();
+    SetVar s =
+        new SetVar(store, "s", new BoundSetDomain(new IntervalDomain(), new IntervalDomain(3, 5)));
+    store.setLevel(1);
+    s.domain.in(1, s, new IntervalDomain(3, 3), new IntervalDomain(3, 3));
+    store.impose(new SetMirror(s));
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.setLevel(1);
+    s.domain.in(1, s, new IntervalDomain(), new IntervalDomain());
+    assertThat(store.consistency()).isTrue();
+    assertThat(s.singleton()).isTrue();
+  }
+
+  /**
+   * A constraint removed from a set variable and imposed again was not attached to it again while
+   * another constraint stayed on the variable: the removed one was still in the variable's array,
+   * past the constraints to evaluate, and counted as imposed, so later changes of the set did not
+   * wake it and the empty set was accepted with the total weight 2.
+   */
+  @Test
+  void setConstraintImposedAgainAfterItsRemovalIsWokenByTheSet() {
+    Store store = new Store();
+    SetVar a =
+        new SetVar(store, "a", new BoundSetDomain(new IntervalDomain(), new IntervalDomain(1, 3)));
+    IntVar total = new IntVar(store, "total", 2, 3);
+    total.addDom(6, 6);
+    total.addDom(10, 10);
+    SumWeightedSet sum = new SumWeightedSet(a, new int[] {2, 1}, new int[] {2, 2}, total);
+    store.impose(sum);
+    store.impose(new CardA(a, 0, 1));
+    assertThat(store.consistency()).isTrue();
+    assertThat(total.value()).isEqualTo(2);
+    sum.removeConstraint();
+    store.clearEntailed(sum);
+    sum.impose(store);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    a.domain.in(1, a, new IntervalDomain(), new IntervalDomain());
+    assertThat(store.consistency()).isFalse();
+  }
+
+  /**
+   * A search constraint removed from a set variable and put on it again was not attached: the
+   * removed one stayed in the variable's list past the constraints to evaluate and counted as
+   * attached, so 1 in a was accepted with b = {1} under a disjoint from b.
+   */
+  @Test
+  void searchConstraintPutAgainAfterItsRemovalIsWokenByTheSet() {
+    for (boolean backtrack : new boolean[] {false, true}) {
+      Store store = new Store();
+      SetVar a = new SetVar(store, "a", 1, 3);
+      SetVar b =
+          new SetVar(
+              store, "b", new BoundSetDomain(new IntervalDomain(1, 1), new IntervalDomain(1, 1)));
+      AdisjointB c = new AdisjointB(a, b);
+      store.setLevel(1);
+      if (backtrack) {
+        a.domain.inLubComplement(1, a, 3);
+        store.setLevel(2);
+        a.domain.inLubComplement(2, a, 2);
+        a.putSearchConstraint(c);
+        store.removeLevel(2);
+        store.setLevel(1);
+      } else {
+        a.putSearchConstraint(c);
+        a.removeConstraint(c);
+      }
+      a.putSearchConstraint(c);
+      a.domain.inGlb(1, a, 1);
+      assertThat(store.consistency()).as("backtrack " + backtrack).isFalse();
+    }
+  }
+
+  /**
+   * A search constraint put on a domain of a deeper level that shared its list with the domain
+   * below grew that list in place, and a removal then swapped the new constraint into the part the
+   * domain below evaluates: after the backtrack a disjoint from b was detached.
+   */
+  @Test
+  void searchConstraintsOfTheLevelBelowSurviveAPutAndARemovalAbove() {
+    Store store = new Store();
+    SetVar a = new SetVar(store, "a", 1, 3);
+    SetVar b =
+        new SetVar(
+            store, "b", new BoundSetDomain(new IntervalDomain(1, 1), new IntervalDomain(1, 1)));
+    SetVar c = new SetVar(store, "c", 5, 6);
+    AdisjointB first = new AdisjointB(a, b);
+    AdisjointB second = new AdisjointB(a, c);
+    store.setLevel(1);
+    a.putSearchConstraint(first);
+    store.setLevel(2);
+    a.domain.inLubComplement(2, a, 3);
+    a.putSearchConstraint(second);
+    a.removeConstraint(first);
+    store.removeLevel(2);
+    store.setLevel(1);
+    a.domain.inGlb(1, a, 1);
+    assertThat(store.consistency()).isFalse();
+  }
+
+  /**
+   * A set variable kept a constraint attached on the GLB, LUB or CARDINALITY event after its
+   * removal, since the removal only looked at the GROUND, BOUND and ANY events: a in b, removed at
+   * the root, still put 3 in b once a became {3}.
+   */
+  @Test
+  void setConstraintRemovedFromAGlbLubOrCardinalityEventIsDetached() {
+    for (int event :
+        new int[] {SetDomain.GLB_EVENT, SetDomain.LUB_EVENT, SetDomain.CARDINALITY_EVENT}) {
+      Store store = new Store();
+      SetVar a = new SetVar(store, "a", 1, 5);
+      SetVar b = new SetVar(store, "b", 1, 5);
+      AinB c = new AinB(a, b);
+      c.setConsistencyPruningEvent(a, event);
+      store.impose(c);
+      assertThat(store.consistency()).isTrue();
+      c.removeConstraint();
+      assertThat(a.sizeConstraints()).as("event " + event).isZero();
+      a.domain.in(0, a, new IntervalDomain(3, 3), new IntervalDomain(3, 3));
+      assertThat(store.consistency()).isTrue();
+      assertThat(b.domain.glb().isEmpty()).as("event " + event).isTrue();
+    }
+  }
 }

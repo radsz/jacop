@@ -25,10 +25,12 @@
 
 package org.jacop.fz.constraints;
 
+import java.math.BigDecimal;
 import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.constraints.Reified;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
+import org.jacop.floats.constraints.LinearFloat;
 import org.jacop.floats.constraints.PeqC;
 import org.jacop.floats.constraints.PeqQ;
 import org.jacop.floats.constraints.PgtC;
@@ -110,6 +112,21 @@ class FloatComparisonConstraints implements ParserTreeConstants {
     if (reified) {
       ASTScalarFlatExpr p3 = (ASTScalarFlatExpr) node.jjtGetChild(2);
       IntVar v3 = support.getVariable(p3);
+      if (isConstant(p1) && isConstant(p2)) {
+        // two constants: their doubles are ordered as their decimals
+        double c1 = support.getFloat(p1);
+        double c2 = support.getFloat(p2);
+        boolean holds =
+            switch (operation) {
+              case Support.EQ -> c1 == c2;
+              case Support.NE -> c1 != c2;
+              case Support.LT -> c1 < c2;
+              case Support.LE -> c1 <= c2;
+              default -> throw new RuntimeException("Internal error in " + getClass().getName());
+            };
+        v3.domain.in(store.level, v3, holds ? 1 : 0, holds ? 1 : 0);
+        return;
+      }
       PrimitiveConstraint c = floatComparisonReifiedConstraint(operation, p1, p2, v3);
       if (c != null) {
         support.pose(new Reified(c, v3));
@@ -120,18 +137,32 @@ class FloatComparisonConstraints implements ParserTreeConstants {
     floatComparisonNonReified(operation, p1, p2);
   }
 
+  // a float literal or a float parameter: compared as its double, which stands for its decimal
+  private boolean isConstant(ASTScalarFlatExpr p) {
+    return p.getType() == 5
+        || (p.getType() == 2 && support.dictionary.getFloatVariable(p.getIdent()) == null);
+  }
+
   /**
    * Returns the constraint to reify, or null if the case was already fully handled (domain updates
    * and return).
    */
   private PrimitiveConstraint floatComparisonReifiedConstraint(
       int operation, ASTScalarFlatExpr p1, ASTScalarFlatExpr p2, IntVar v3) {
-    if (p2.getType() == 5) {
+    // a constant that is not its decimal: the row x rel c of the decimal, widened by its rounding
+    // error as float_lin rows are
+    if (isConstant(p2) && !Support.isExactDecimal(support.getFloat(p2))) {
+      return decimalComparison(operation, support.getFloatVariable(p1), 1, support.getFloat(p2));
+    }
+    if (isConstant(p1) && !Support.isExactDecimal(support.getFloat(p1))) {
+      return decimalComparison(operation, support.getFloatVariable(p2), -1, -support.getFloat(p1));
+    }
+    if (isConstant(p2)) {
       FloatVar v1 = support.getFloatVariable(p1);
       double i2 = support.getFloat(p2);
       return floatComparisonReifiedVarFloat(operation, v1, i2, v3);
     }
-    if (p1.getType() == 5) {
+    if (isConstant(p1)) {
       FloatVar v2 = support.getFloatVariable(p2);
       double i1 = support.getFloat(p1);
       return floatComparisonReifiedFloatVar(operation, v2, i1, v3);
@@ -145,6 +176,27 @@ class FloatComparisonConstraints implements ParserTreeConstants {
       case Support.LE -> new PlteqQ(v1, v2);
       default -> throw new RuntimeException("Internal error in " + getClass().getName());
     };
+  }
+
+  // w * v rel c as a float_lin row of decimal constants
+  private static PrimitiveConstraint decimalComparison(
+      int operation, FloatVar v, double w, double c) {
+    String rel =
+        switch (operation) {
+          case Support.EQ -> "==";
+          case Support.NE -> "!=";
+          case Support.LT -> "<";
+          case Support.LE -> "<=";
+          default -> throw new IllegalArgumentException("Internal error in float comparison");
+        };
+    return new LinearFloat(new FloatVar[] {v}, new double[] {w}, rel, c, true);
+  }
+
+  // the sign of the double c minus the decimal it stands for (0 when c is its decimal)
+  private static int aboveDecimal(double c) {
+    return Double.isFinite(c)
+        ? new BigDecimal(c).compareTo(new BigDecimal(Double.toString(c))) // NOSONAR exact value
+        : 0;
   }
 
   /** Returns the constraint to reify, or null if already fully handled. */
@@ -293,8 +345,8 @@ class FloatComparisonConstraints implements ParserTreeConstants {
 
   private void floatComparisonNonReified(
       int operation, ASTScalarFlatExpr p1, ASTScalarFlatExpr p2) {
-    boolean p1Float = p1.getType() == 5;
-    if (p1Float && (p2.getType() == 0 || p2.getType() == 1)) {
+    boolean p1Float = isConstant(p1);
+    if (p1Float && (p2.getType() == 0 || p2.getType() == 1 || isConstant(p2))) {
       floatComparisonNonReifiedTwoConstants(operation, support.getFloat(p1), support.getFloat(p2));
       return;
     }
@@ -303,7 +355,7 @@ class FloatComparisonConstraints implements ParserTreeConstants {
           operation, support.getFloat(p1), support.getFloatVariable(p2));
       return;
     }
-    if (p2.getType() == 5) {
+    if (isConstant(p2)) {
       floatComparisonNonReifiedVarFloat(
           operation, support.getFloatVariable(p1), support.getFloat(p2));
       return;
@@ -340,19 +392,29 @@ class FloatComparisonConstraints implements ParserTreeConstants {
     }
   }
 
+  // a constant that is not its decimal (0.1) stands for the decimal: equal to it are the doubles
+  // next to it, which hold the decimal (and print as it), and a bound moves to the double on the
+  // other side of the decimal when the double of the constant is on the wrong side of it
   private void floatComparisonNonReifiedFloatVar(int operation, double i1, FloatVar v2) {
+    int above = aboveDecimal(i1);
     switch (operation) {
       case Support.EQ:
-        v2.domain.in(store.level, v2, i1, i1);
+        if (above != 0) {
+          v2.domain.in(store.level, v2, Math.nextDown(i1), Math.nextUp(i1));
+        } else {
+          v2.domain.in(store.level, v2, i1, i1);
+        }
         break;
       case Support.NE:
         v2.domain.inComplement(store.level, v2, i1);
         break;
       case Support.LT:
-        v2.domain.in(store.level, v2, FloatDomain.next(i1), VariablesParameters.MAX_FLOAT);
+        v2.domain.in(
+            store.level, v2, above > 0 ? i1 : FloatDomain.next(i1), VariablesParameters.MAX_FLOAT);
         break;
       case Support.LE:
-        v2.domain.in(store.level, v2, i1, VariablesParameters.MAX_FLOAT);
+        v2.domain.in(
+            store.level, v2, above > 0 ? Math.nextDown(i1) : i1, VariablesParameters.MAX_FLOAT);
         break;
       default:
         throw new RuntimeException("Internal error in " + getClass().getName());
@@ -360,18 +422,28 @@ class FloatComparisonConstraints implements ParserTreeConstants {
   }
 
   private void floatComparisonNonReifiedVarFloat(int operation, FloatVar v1, double i2) {
+    int above = aboveDecimal(i2);
     switch (operation) {
       case Support.EQ:
-        v1.domain.in(store.level, v1, i2, i2);
+        if (above != 0) {
+          v1.domain.in(store.level, v1, Math.nextDown(i2), Math.nextUp(i2));
+        } else {
+          v1.domain.in(store.level, v1, i2, i2);
+        }
         break;
       case Support.NE:
         v1.domain.inComplement(store.level, v1, i2);
         break;
       case Support.LT:
-        v1.domain.in(store.level, v1, VariablesParameters.MIN_FLOAT, FloatDomain.previous(i2));
+        v1.domain.in(
+            store.level,
+            v1,
+            VariablesParameters.MIN_FLOAT,
+            above < 0 ? i2 : FloatDomain.previous(i2));
         break;
       case Support.LE:
-        v1.domain.in(store.level, v1, VariablesParameters.MIN_FLOAT, i2);
+        v1.domain.in(
+            store.level, v1, VariablesParameters.MIN_FLOAT, above < 0 ? Math.nextUp(i2) : i2);
         break;
       default:
         throw new RuntimeException("Internal error in " + getClass().getName());

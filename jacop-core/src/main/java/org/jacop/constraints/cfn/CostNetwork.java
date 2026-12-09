@@ -357,6 +357,19 @@ public final class CostNetwork {
    * @return the reparametrisation
    */
   public Solution solve(long deadline, int maxSweeps) {
+    return solve(deadline, maxSweeps, Long.MAX_VALUE);
+  }
+
+  /**
+   * Computes the reparametrisation. The network is changed.
+   *
+   * @param deadline the System.nanoTime() after which no sweep starts
+   * @param maxSweeps the sweeps at most
+   * @param maxWork the work after which no sweep starts, in the costs of the binary functions that
+   *     the sweeps update
+   * @return the reparametrisation
+   */
+  public Solution solve(long deadline, int maxSweeps, long maxWork) {
     long total = 1;
     for (long[] u : unary) {
       for (long c : u) {
@@ -387,9 +400,14 @@ public final class CostNetwork {
     List<Long> trace = new ArrayList<>();
     trace.add(bound(list));
     int sweeps = 0;
-    while (sweeps < maxSweeps && System.nanoTime() < deadline && !list.isEmpty()) {
+    long work = 0;
+    while (sweeps < maxSweeps
+        && work < maxWork
+        && System.nanoTime() < deadline
+        && !list.isEmpty()) {
       for (Edge e : list) {
         update(e);
+        work += e.cost.length;
       }
       sweeps++;
       long b = bound(list);

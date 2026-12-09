@@ -136,16 +136,16 @@ class FloatLinearConstraints implements ParserTreeConstants {
       int operation, double[] p1, FloatVar[] p2, double p3, IntVar p4) {
     switch (operation) {
       case Support.EQ:
-        support.pose(new Reified(new LinearFloat(p2, p1, "==", p3), p4));
+        support.pose(new Reified(new LinearFloat(p2, p1, "==", p3, true), p4));
         break;
       case Support.NE:
-        support.pose(new Reified(new LinearFloat(p2, p1, "!=", p3), p4));
+        support.pose(new Reified(new LinearFloat(p2, p1, "!=", p3, true), p4));
         break;
       case Support.LT:
-        support.pose(new Reified(new LinearFloat(p2, p1, "<", p3), p4));
+        support.pose(new Reified(new LinearFloat(p2, p1, "<", p3, true), p4));
         break;
       case Support.LE:
-        support.pose(new Reified(new LinearFloat(p2, p1, "<=", p3), p4));
+        support.pose(new Reified(new LinearFloat(p2, p1, "<=", p3, true), p4));
         break;
       default:
         throw new IllegalArgumentException(
@@ -154,12 +154,28 @@ class FloatLinearConstraints implements ParserTreeConstants {
   }
 
   private void floatLinRelationNonReified(int operation, double[] p1, FloatVar[] p2, double p3) {
+    if (hasInexactConstant(p2)) {
+      // a literal among the variables that is not its decimal (0.98): LinearFloat of decimal
+      // constants moves it into the sum at its decimal, the dedicated constraints keep its double
+      String rel =
+          switch (operation) {
+            case Support.EQ -> "==";
+            case Support.NE -> "!=";
+            case Support.LT -> "<";
+            case Support.LE -> "<=";
+            default ->
+                throw new IllegalArgumentException(
+                    "%% ERROR: Constraint floating-point operation not supported.");
+          };
+      support.pose(new LinearFloat(p2, p1, rel, p3, true));
+      return;
+    }
     switch (operation) {
       case Support.EQ:
         poseFloatLinEq(p1, p2, p3);
         break;
       case Support.NE:
-        support.pose(new LinearFloat(p2, p1, "!=", p3));
+        support.pose(new LinearFloat(p2, p1, "!=", p3, true));
         break;
       case Support.LT:
         poseFloatLinLt(p1, p2, p3);
@@ -173,8 +189,30 @@ class FloatLinearConstraints implements ParserTreeConstants {
     }
   }
 
+  private static boolean hasInexactConstant(FloatVar[] p2) {
+    for (FloatVar v : p2) {
+      if (v.min() == v.max() && !Support.isExactDecimal(v.min())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private void poseFloatLinEq(double[] p1, FloatVar[] p2, double p3) {
-    if (p1.length == 2 && p1[0] == 1 && p1[1] == -1) {
+    if (!Support.isExactDecimal(p3) && p1.length == 2 && Math.abs(p1[0]) == 1 && p1[1] == -p1[0]) {
+      // a constant that is not its decimal is the interval of the doubles next to it, which holds
+      // the decimal: PplusCeqR on the double would lose the solutions of the decimal relation
+      FloatVar c = support.decimalConstant(p3);
+      if (p1[0] == 1) {
+        support.pose(new PplusQeqR(p2[1], c, p2[0]));
+      } else {
+        support.pose(new PplusQeqR(p2[0], c, p2[1]));
+      }
+    } else if (!Support.isExactDecimal(p3) && p1.length == 2 && p1[0] == 1 && p1[1] == 1) {
+      support.pose(new PplusQeqR(p2[0], p2[1], support.decimalConstant(p3)));
+    } else if (!Support.isExactDecimal(p3)) {
+      support.pose(new LinearFloat(p2, p1, "==", p3, true));
+    } else if (p1.length == 2 && p1[0] == 1 && p1[1] == -1) {
       if (p3 != 0) {
         support.pose(new PplusCeqR(p2[1], p3, p2[0]));
       } else {
@@ -189,7 +227,7 @@ class FloatLinearConstraints implements ParserTreeConstants {
     } else if (p1.length == 2 && p1[0] == 1 && p1[1] == 1) {
       support.pose(new PplusQeqR(p2[0], p2[1], new FloatVar(store, p3, p3)));
     } else {
-      support.pose(new LinearFloat(p2, p1, "==", p3));
+      support.pose(new LinearFloat(p2, p1, "==", p3, true));
     }
   }
 
@@ -199,7 +237,7 @@ class FloatLinearConstraints implements ParserTreeConstants {
     } else if (p1.length == 2 && p1[0] == -1 && p1[1] == 1 && p3 == 0) {
       support.pose(new PltQ(p2[1], p2[0]));
     } else {
-      support.pose(new LinearFloat(p2, p1, "<", p3));
+      support.pose(new LinearFloat(p2, p1, "<", p3, true));
     }
   }
 
@@ -209,7 +247,7 @@ class FloatLinearConstraints implements ParserTreeConstants {
     } else if (p1.length == 2 && p1[0] == -1 && p1[1] == 1 && p3 == 0) {
       support.pose(new PlteqQ(p2[1], p2[0]));
     } else {
-      support.pose(new LinearFloat(p2, p1, "<=", p3));
+      support.pose(new LinearFloat(p2, p1, "<=", p3, true));
     }
   }
 }

@@ -365,7 +365,7 @@ public class NetworkFlow extends Constraint
 
   private boolean explanationBuilt;
 
-  private NetworkFlowExplanation explanation() {
+  private NetworkFlowExplanation explanation(AtomicTrail trail) {
     if (!explanationBuilt) {
       explanationBuilt = true;
       if (definition != null && copies.isEmpty()) {
@@ -375,6 +375,7 @@ public class NetworkFlow extends Constraint
         }
         explanation =
             NetworkFlowExplanation.of(
+                trail,
                 definition.balances,
                 definition.arcs,
                 definition.flows,
@@ -388,13 +389,13 @@ public class NetworkFlow extends Constraint
 
   @Override
   public boolean explain(AtomicTrail trail, int entry, EntryList out) {
-    NetworkFlowExplanation e = explanation();
+    NetworkFlowExplanation e = explanation(trail);
     return e != null && e.explain(trail, entry, out);
   }
 
   @Override
   public boolean explainFailure(AtomicTrail trail, EntryList out) {
-    NetworkFlowExplanation e = explanation();
+    NetworkFlowExplanation e = explanation(trail);
     return e != null && e.explainFailure(trail, out);
   }
 
@@ -430,6 +431,7 @@ public class NetworkFlow extends Constraint
     }
 
     network.initialize(store);
+    network.restoreAll();
 
     // register with store
     queueIndex = QUEUE_INDEX;
@@ -581,8 +583,13 @@ public class NetworkFlow extends Constraint
 
   @Override
   public void removeLevel(int level) {
-    queue.clear();
-    queuedLevel = Integer.MAX_VALUE;
+    // variables queued at a level below the removed one keep their changes, which the network has
+    // not seen yet; a variable queued at the removed level is then processed with its restored
+    // domain, which only sets its arc as it already is
+    if (queuedLevel >= level) {
+      queue.clear();
+      queuedLevel = Integer.MAX_VALUE;
+    }
   }
 
   @Override

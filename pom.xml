@@ -207,6 +207,12 @@ setup to run configuration. -->
                                 <unary.reasoning.trials>300</unary.reasoning.trials>
                                 <unary.transition.trials>100</unary.transition.trials>
                                 <grounding.trials>10</grounding.trials>
+                                <above.trials>6</above.trials>
+                                <reimpose.trials>3</reimpose.trials>
+                                <set.reimpose.trials>40</set.reimpose.trials>
+                                <float.reimpose.trials>5</float.reimpose.trials>
+                                <set.above.trials>12</set.above.trials>
+                                <float.above.trials>6</float.above.trials>
                                 <setfuzz.trials>100</setfuzz.trials>
                                 <setfixpoint.instances>100</setfixpoint.instances>
                                 <rootRefutation.fuzz.trials>1000</rootRefutation.fuzz.trials>
@@ -230,6 +236,7 @@ setup to run configuration. -->
                                 <presolve.elimination.trials>300</presolve.elimination.trials>
                                 <presolve.dominance.trials>500</presolve.dominance.trials>
                                 <wakeup.trials>1000</wakeup.trials>
+                                <sgmpcs.trials>100</sgmpcs.trials>
                                 <consistency.instances>50</consistency.instances>
                                 <symmetry.default.models>200</symmetry.default.models>
                                 <floats.fuzz.trials>100</floats.fuzz.trials>
@@ -312,9 +319,12 @@ setup to run configuration. -->
                                 <include>**/TspKOptTest.java</include>
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
+                                <include>**/SetFirstRunAboveRootTest.java</include>
+                                <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
+                                <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
                                 <include>**/AdaptiveLnsTest.java</include>
                                 <include>**/ProjectScheduleTest.java</include>
@@ -370,7 +380,11 @@ setup to run configuration. -->
                                 <include>**/GeostBruteForceTest.java</include>
                                 <include>**/GeostLexVolumeTest.java</include>
                                 <include>**/ImposeGroundingTest.java</include>
+                                <include>**/FirstRunAboveRootTest.java</include>
+                                <include>**/ReimposeTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
+                                <include>**/FloatFirstRunAboveRootTest.java</include>
+                                <include>**/FloatReimposeTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
                                 <include>**/FloatCidTest.java</include>
                                 <include>**/FloatDiveTest.java</include>
@@ -572,6 +586,8 @@ setup to run configuration. -->
                                 <floats.fuzz.trials>200</floats.fuzz.trials>
                                 <floats.fuzz.opt.trials>8</floats.fuzz.opt.trials>
                                 <grounding.trials>20</grounding.trials>
+                                <above.trials>12</above.trials>
+                                <reimpose.trials>12</reimpose.trials>
                                 <rootRefutation.fuzz.trials>1000</rootRefutation.fuzz.trials>
                                 <lcg.scheduling.instances>200</lcg.scheduling.instances>
                                 <disjunctiveCliques.trials>200</disjunctiveCliques.trials>
@@ -653,9 +669,12 @@ setup to run configuration. -->
                                 <include>**/TspKOptTest.java</include>
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
+                                <include>**/SetFirstRunAboveRootTest.java</include>
+                                <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
+                                <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
                                 <include>**/AdaptiveLnsTest.java</include>
                                 <include>**/ProjectScheduleTest.java</include>
@@ -712,7 +731,11 @@ setup to run configuration. -->
                                 <include>**/GeostBruteForceTest.java</include>
                                 <include>**/GeostLexVolumeTest.java</include>
                                 <include>**/ImposeGroundingTest.java</include>
+                                <include>**/FirstRunAboveRootTest.java</include>
+                                <include>**/ReimposeTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
+                                <include>**/FloatFirstRunAboveRootTest.java</include>
+                                <include>**/FloatReimposeTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
                                 <include>**/FloatCidTest.java</include>
                                 <include>**/FloatDiveTest.java</include>
@@ -972,9 +995,12 @@ setup to run configuration. -->
                                 <include>**/TspKOptTest.java</include>
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
+                                <include>**/SetFirstRunAboveRootTest.java</include>
+                                <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
+                                <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
                                 <include>**/AdaptiveLnsTest.java</include>
                                 <include>**/ProjectScheduleTest.java</include>
@@ -1031,7 +1057,11 @@ setup to run configuration. -->
                                 <include>**/GeostBruteForceTest.java</include>
                                 <include>**/GeostLexVolumeTest.java</include>
                                 <include>**/ImposeGroundingTest.java</include>
+                                <include>**/FirstRunAboveRootTest.java</include>
+                                <include>**/ReimposeTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
+                                <include>**/FloatFirstRunAboveRootTest.java</include>
+                                <include>**/FloatReimposeTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
                                 <include>**/FloatCidTest.java</include>
                                 <include>**/FloatDiveTest.java</include>
@@ -1290,9 +1320,12 @@ setup to run configuration. -->
                                 <include>**/TspKOptTest.java</include>
                                 <include>**/OrBoolWatchedTest.java</include>
                                 <include>**/SetImposeGroundingTest.java</include>
+                                <include>**/SetFirstRunAboveRootTest.java</include>
+                                <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
+                                <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
                                 <include>**/AdaptiveLnsTest.java</include>
                                 <include>**/ProjectScheduleTest.java</include>
@@ -1347,7 +1380,11 @@ setup to run configuration. -->
                                 <include>**/BalanceConstraintTest.java</include>
                                 <include>**/SequenceStretchTest.java</include>
                                 <include>**/ImposeGroundingTest.java</include>
+                                <include>**/FirstRunAboveRootTest.java</include>
+                                <include>**/ReimposeTest.java</include>
                                 <include>**/FloatImposeGroundingTest.java</include>
+                                <include>**/FloatFirstRunAboveRootTest.java</include>
+                                <include>**/FloatReimposeTest.java</include>
                                 <include>**/FloatPropagationFuzzTest.java</include>
                                 <include>**/FloatCidTest.java</include>
                                 <include>**/FloatDiveTest.java</include>
@@ -1926,6 +1963,7 @@ setup to run configuration. -->
                         <include>**/AccumulatedFailureCountTest.java</include>
                         <include>**/SimpleSelectTieBreakTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
+                                <include>**/SgmpcsSearchTest.java</include>
                         <include>**/FreeSearchTest.java</include>
                         <include>**/AdaptiveLnsTest.java</include>
                         <include>**/ProjectScheduleTest.java</include>

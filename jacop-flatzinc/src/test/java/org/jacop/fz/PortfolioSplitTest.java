@@ -156,14 +156,23 @@ class PortfolioSplitTest {
       // free search with 4 threads splits by default
       {"-f", "-p", "4"},
     };
-    for (int r = 0; r < 10; r++) {
-      for (String[] layout : layouts) {
+    for (String[] layout : layouts) {
+      int split = 0;
+      for (int r = 0; r < 10; r++) {
         String out = run(args(layout, fzn));
         assertTrue(out.contains("=========="), String.join(" ", layout) + "\n" + out);
         assertEquals(reference, objective(out), String.join(" ", layout) + "\n" + out);
+        // the thread with the options given can prove the optimum before a split thread joins
+        // the tree
+        boolean givenFirst = out.contains("portfolioThread.given.ended=complete");
         assertTrue(
-            out.contains("portfolioDfsSplitThreads="), String.join(" ", layout) + "\n" + out);
+            givenFirst || out.contains("portfolioDfsSplitThreads="),
+            String.join(" ", layout) + "\n" + out);
+        if (out.contains("portfolioDfsSplitThreads=")) {
+          split++;
+        }
       }
+      assertTrue(split > 0, String.join(" ", layout) + ": no run joined the split tree");
     }
   }
 

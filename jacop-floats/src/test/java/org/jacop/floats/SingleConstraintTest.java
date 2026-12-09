@@ -43,6 +43,7 @@ import java.util.Random;
 import java.util.function.BiFunction;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
+import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.IfThen;
 import org.jacop.constraints.Implies;
@@ -53,6 +54,7 @@ import org.jacop.constraints.XeqC;
 import org.jacop.core.FailException;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
+import org.jacop.core.Var;
 import org.jacop.floats.constraints.AbsPeqR;
 import org.jacop.floats.constraints.AcosPeqR;
 import org.jacop.floats.constraints.AsinPeqR;
@@ -71,6 +73,7 @@ import org.jacop.floats.constraints.PeqC;
 import org.jacop.floats.constraints.PeqQ;
 import org.jacop.floats.constraints.PgtC;
 import org.jacop.floats.constraints.PgtQ;
+import org.jacop.floats.constraints.PgteqC;
 import org.jacop.floats.constraints.PgteqQ;
 import org.jacop.floats.constraints.PltC;
 import org.jacop.floats.constraints.PltQ;
@@ -79,6 +82,7 @@ import org.jacop.floats.constraints.PmulCeqR;
 import org.jacop.floats.constraints.PmulQeqR;
 import org.jacop.floats.constraints.PneqC;
 import org.jacop.floats.constraints.PneqQ;
+import org.jacop.floats.constraints.PowPeqR;
 import org.jacop.floats.constraints.PplusCeqR;
 import org.jacop.floats.constraints.PplusQeqR;
 import org.jacop.floats.constraints.RoundPeqX;
@@ -86,12 +90,20 @@ import org.jacop.floats.constraints.SinPeqR;
 import org.jacop.floats.constraints.SqrtPeqR;
 import org.jacop.floats.constraints.SumFloat;
 import org.jacop.floats.constraints.TanPeqR;
+import org.jacop.floats.constraints.XeqP;
 import org.jacop.floats.core.FloatDomain;
 import org.jacop.floats.core.FloatIntervalDomain;
 import org.jacop.floats.core.FloatVar;
 import org.jacop.floats.search.SplitSelectFloat;
 import org.jacop.search.ConsistencyListener;
 import org.jacop.search.DepthFirstSearch;
+import org.jacop.search.IndomainMax;
+import org.jacop.search.IndomainMin;
+import org.jacop.search.PrioritySearch;
+import org.jacop.search.Search;
+import org.jacop.search.SelectChoicePoint;
+import org.jacop.search.SimpleSelect;
+import org.jacop.search.SimpleSolutionListener;
 import org.junit.jupiter.api.Test;
 
 /** Tests of single float constraints. */
@@ -1405,5 +1417,336 @@ class SingleConstraintTest {
     x.domain.in(1, x, -1e150, -1e150);
     y.domain.in(1, y, 2.1267642861956253e37, 2.1267642861956253e37);
     assertThat(store.consistency()).isFalse();
+  }
+
+  // a row of decimal constants holds on x = y = 1 for 0.1 x + 0.2 y rel 0.3 as in decimals,
+  // although 0.1 + 0.2 != 0.3 in doubles; its copy is widened too, and a row of doubles is not
+  @Test
+  void aRowOfDecimalConstantsDecidesTheDecimalRelation() {
+    String[] relations = {"==", "<=", ">=", "<", ">", "!="};
+    boolean[] holds = {true, true, true, false, false, false};
+    for (int copy = 0; copy < 2; copy++) {
+      for (int r = 0; r < relations.length; r++) {
+        Store store = new Store();
+        FloatVar x = new FloatVar(store, "x", -2, 2);
+        FloatVar y = new FloatVar(store, "y", -2, 2);
+        LinearFloat row =
+            new LinearFloat(
+                new FloatVar[] {x, y}, new double[] {0.1, 0.2}, relations[r], 0.3, true);
+        if (copy == 1) {
+          row =
+              row.copy(
+                  new VarMap() {
+                    @Override
+                    public Store target() {
+                      return store;
+                    }
+
+                    @Override
+                    public <V extends Var> V get(V v) {
+                      return v;
+                    }
+                  });
+        }
+        store.impose(row);
+        assertThat(store.consistency()).isTrue();
+        store.setLevel(1);
+        x.domain.in(1, x, 1, 1);
+        y.domain.in(1, y, 1, 1);
+        assertThat(store.consistency()).as(relations[r] + " copy " + copy).isEqualTo(holds[r]);
+      }
+    }
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 1, 1);
+    FloatVar y = new FloatVar(store, "y", -2, 2);
+    store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {0.1, 0.2}, "==", 0.3));
+    store.setLevel(1);
+    y.domain.in(1, y, 1, 1);
+    assertThat(store.consistency()).isFalse();
+  }
+
+  @Test
+  void linearFloatMadeAboveTheRootIsImposedAfterThatLevelIsRemoved() {
+    // made at level 1 (its trailed imposed flag got its first value there) and imposed at the root
+    // once level 1 was removed: the flag had no value left and the impose threw
+    // ArrayIndexOutOfBoundsException
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 4);
+    FloatVar y = new FloatVar(store, "y", 0, 4);
+    store.setLevel(1);
+    LinearFloat c = new LinearFloat(new FloatVar[] {x, y}, new double[] {1, 2}, "==", 4);
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.max()).isEqualTo(2, offset(1e-9));
+    store.setLevel(1);
+    x.domain.in(1, x, 2, 2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isEqualTo(1, offset(1e-9));
+    assertThat(y.max()).isEqualTo(1, offset(1e-9));
+  }
+
+  /**
+   * A constraint removed from a float variable and imposed again was not attached to it again while
+   * another constraint stayed on the variable: the removed one was still in the variable's array,
+   * past the constraints to evaluate, and counted as imposed, so later changes of the variable did
+   * not wake it: x = 1 left y at 0..4.
+   */
+  @Test
+  void floatConstraintImposedAgainAfterItsRemovalIsWokenByTheVariable() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 4);
+    FloatVar y = new FloatVar(store, "y", 0, 4);
+    FloatVar z = new FloatVar(store, "z", 0, 4);
+    PeqQ equal = new PeqQ(x, y);
+    store.impose(equal);
+    store.impose(new PeqQ(x, z));
+    assertThat(store.consistency()).isTrue();
+    equal.removeConstraint();
+    store.clearEntailed(equal);
+    equal.impose(store);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    x.domain.in(1, x, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.max()).isEqualTo(1, offset(1e-9));
+  }
+
+  /**
+   * A search constraint removed from a float variable and put on it again was not attached: the
+   * removed one stayed in the variable's list past the constraints to evaluate and counted as
+   * attached, so x = 2 was accepted with y = 1 under x = y.
+   */
+  @Test
+  void searchConstraintPutAgainAfterItsRemovalIsWokenByTheVariable() {
+    for (boolean backtrack : new boolean[] {false, true}) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 0, 4);
+      FloatVar y = new FloatVar(store, "y", 1, 1);
+      PeqQ c = new PeqQ(x, y);
+      store.setLevel(1);
+      if (backtrack) {
+        x.domain.in(1, x, 0, 3);
+        store.setLevel(2);
+        x.domain.in(2, x, 0, 2);
+        x.putSearchConstraint(c);
+        store.removeLevel(2);
+        store.setLevel(1);
+      } else {
+        x.putSearchConstraint(c);
+        x.removeConstraint(c);
+      }
+      x.putSearchConstraint(c);
+      x.domain.in(1, x, 2, 2);
+      assertThat(store.consistency()).as("backtrack " + backtrack).isFalse();
+    }
+  }
+
+  /**
+   * A search constraint put on a domain of a deeper level that shared its list with the domain
+   * below grew that list in place, and a removal then swapped the new constraint into the part the
+   * domain below evaluates: after the backtrack x = y was detached and x = 2 accepted with y = 1.
+   */
+  @Test
+  void searchConstraintsOfTheLevelBelowSurviveAPutAndARemovalAbove() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 4);
+    FloatVar y = new FloatVar(store, "y", 1, 1);
+    FloatVar z = new FloatVar(store, "z", -10, 10);
+    PeqQ first = new PeqQ(x, y);
+    PeqQ second = new PeqQ(x, z);
+    store.setLevel(1);
+    x.putSearchConstraint(first);
+    store.setLevel(2);
+    x.domain.in(2, x, 0, 3);
+    x.putSearchConstraint(second);
+    x.removeConstraint(first);
+    store.removeLevel(2);
+    store.setLevel(1);
+    x.domain.in(1, x, 2, 2);
+    assertThat(store.consistency()).isFalse();
+  }
+
+  /**
+   * XeqP took an interval of p without an integer (a point within the precision too) as the two
+   * integers around it and failed only once x was fixed: a float search at precision 0 on a p
+   * between -6.2e-7 and -6.1e-7, wide by a widened FlatZinc constant, split it down to its single
+   * doubles and timed out. Such an interval now fails at once.
+   */
+  @Test
+  void xEqPFailsOnAnIntervalWithoutAnInteger() {
+    double[][] intervals = {{0.2, 0.8}, {-6.2e-7, -6.1e-7}, {2.5, 2.5}};
+    for (double[] p : intervals) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", -2, 3);
+      FloatVar y = new FloatVar(store, "y", p[0], p[1]);
+      store.impose(new XeqP(x, y));
+      assertThat(store.consistency()).as(p[0] + ".." + p[1]).isFalse();
+    }
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -2, 3);
+    FloatVar y = new FloatVar(store, "y", 0.5, 1.5);
+    store.impose(new XeqP(x, y));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.singleton(1)).isTrue();
+  }
+
+  /**
+   * A decimal exponent such as 0.3 is no double, and x^c on its double is off by |ln x| times the
+   * rounding error, more than the one ulp PowPeqR allows: 1e10^0.3 = 1000 and 1e-100^0.1 = 1e-10
+   * were refused. With the exponent interval of the doubles next to the decimal both hold, in both
+   * directions, and an interval holding an integer is rejected.
+   */
+  @Test
+  void powPeqRWithAnExponentIntervalHoldsThePowerOfTheDecimal() {
+    double[][] cases = {
+      {1e10, 0.3, 1000}, {1e-100, 0.1, 1e-10}, {1e100, 0.3, 1e30}, {1024, 0.1, 2}
+    };
+    for (double[] c : cases) {
+      double low = Math.nextDown(c[1]);
+      double high = Math.nextUp(c[1]);
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", c[0], c[0]);
+      FloatVar r = new FloatVar(store, "r", c[2], c[2]);
+      store.impose(new PowPeqR(x, low, high, r));
+      assertThat(store.consistency()).as(c[0] + "^" + c[1]).isTrue();
+
+      store = new Store();
+      x = new FloatVar(store, "x", 0, 1e150);
+      r = new FloatVar(store, "r", c[2], c[2]);
+      store.impose(new PowPeqR(x, low, high, r));
+      assertThat(store.consistency()).as(c[0] + "^" + c[1]).isTrue();
+      assertThat(x.min() <= c[0] && c[0] <= x.max()).as(c[0] + "^" + c[1] + " " + x).isTrue();
+    }
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 10);
+    FloatVar r = new FloatVar(store, "r", 0, 10);
+    assertThatThrownBy(() -> new PowPeqR(x, 1.0, Math.nextUp(1.0), r))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  /**
+   * Optimize took a node whose cost it could not split further for a solution, even when the search
+   * found none there, and then never searched the costs above the choice: z = x + 2 y with x + y >=
+   * 1 over x in [-2, 0], y in [1, 4] is least, 2, at x = 0, y = 1, but minimize ended on 3.67. Such
+   * a node, and the search after an infeasible root, also left a level open.
+   */
+  @Test
+  void floatOptimizeSearchesOnWhenTheCostCannotBeSplit() {
+    double precision = FloatDomain.precision();
+    FloatDomain.setPrecision(1e-4);
+    try {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", -2, 0);
+      FloatVar y = new FloatVar(store, "y", 1, 4);
+      FloatVar xx = new FloatVar(store, "xx", -1e4, 1e4);
+      FloatVar z = new FloatVar(store, "z", -1e4, 1e4);
+      store.impose(new PmulQeqR(x, x, xx));
+      store.impose(
+          new LinearFloat(new FloatVar[] {xx, x, y, z}, new double[] {0, 1, 2, -1}, "==", 0));
+      store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {1, 1}, ">=", 1));
+      org.jacop.floats.search.Optimize<FloatVar> optimize =
+          new org.jacop.floats.search.Optimize<>(
+              store,
+              new DepthFirstSearch<>(),
+              new SplitSelectFloat<>(store, new FloatVar[] {x, y}, null),
+              z);
+      assertThat(optimize.minimize()).isTrue();
+      assertThat(optimize.getFinalCost().min()).isCloseTo(2, offset(1e-2));
+      assertThat(store.level).isZero();
+
+      Store infeasible = new Store();
+      FloatVar u = new FloatVar(infeasible, "u", 0, 1);
+      FloatVar cost = new FloatVar(infeasible, "cost", 1, 1);
+      infeasible.impose(new PgteqC(u, 2));
+      org.jacop.floats.search.Optimize<FloatVar> none =
+          new org.jacop.floats.search.Optimize<>(
+              infeasible,
+              new DepthFirstSearch<>(),
+              new SplitSelectFloat<>(infeasible, new FloatVar[] {u}, null),
+              cost);
+      assertThat(none.minimize()).isFalse();
+      assertThat(infeasible.level).isZero();
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
+  }
+
+  /**
+   * A priority search with a search after it keeps the bound of a float cost between the runs of
+   * that search: the next value of the priority variable gave a worse solution than the best one
+   * found, which was then reported as the optimum.
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void prioritySearchKeepsTheBoundOfAFloatCost() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    FloatVar fx = new FloatVar(store, "fx", -20, 20);
+    FloatVar fy = new FloatVar(store, "fy", -20, 20);
+    FloatVar cost = new FloatVar(store, "cost", -20, 20);
+    store.impose(new XeqP(x, fx));
+    store.impose(new XeqP(y, fy));
+    store.impose(
+        new LinearFloat(new FloatVar[] {cost, fx, fy}, new double[] {1, -1, -0.5}, "==", 0));
+    DepthFirstSearch<IntVar> sx = new DepthFirstSearch<>();
+    sx.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()));
+    PrioritySearch<IntVar> ps =
+        new PrioritySearch<>(new IntVar[] {x}, null, new DepthFirstSearch[] {sx});
+    DepthFirstSearch<IntVar> sy = new DepthFirstSearch<>();
+    sy.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMax<>()));
+    ps.addChildSearch(sy);
+    sx.setPrintInfo(false);
+    ps.setPrintInfo(false);
+    sy.setPrintInfo(false);
+    List<Double> costs = new ArrayList<>();
+    sy.setSolutionListener(
+        new SimpleSolutionListener<>() {
+          @Override
+          public boolean executeAfterSolution(
+              Search<IntVar> search, SelectChoicePoint<IntVar> select) {
+            costs.add(cost.min());
+            return super.executeAfterSolution(search, select);
+          }
+        });
+
+    assertThat(ps.labeling(store, cost)).isTrue();
+    assertThat(costs).containsExactly(1.5, 1.0, 0.5, 0.0);
+  }
+
+  /**
+   * Optimize took a search stopped by its node limit for a refutation of the cost interval and
+   * searched on, where the search stopped at once again: minimize() returned false although it had
+   * found a solution (cost 3.67 with 16 to 40 nodes) and getFinalCost() held it.
+   */
+  @Test
+  void floatOptimizeReportsTheSolutionItFoundBeforeItsSearchWasCut() {
+    double precision = FloatDomain.precision();
+    FloatDomain.setPrecision(1e-4);
+    try {
+      for (int nodes = 1; nodes <= 40; nodes++) {
+        Store store = new Store();
+        FloatVar x = new FloatVar(store, "x", -2, 0);
+        FloatVar y = new FloatVar(store, "y", 1, 4);
+        FloatVar xx = new FloatVar(store, "xx", -1e4, 1e4);
+        FloatVar z = new FloatVar(store, "z", -1e4, 1e4);
+        store.impose(new PmulQeqR(x, x, xx));
+        store.impose(
+            new LinearFloat(new FloatVar[] {xx, x, y, z}, new double[] {0, 1, 2, -1}, "==", 0));
+        store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {1, 1}, ">=", 1));
+        DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+        search.setNodesOut(nodes);
+        org.jacop.floats.search.Optimize<FloatVar> optimize =
+            new org.jacop.floats.search.Optimize<>(
+                store, search, new SplitSelectFloat<>(store, new FloatVar[] {x, y}, null), z);
+        boolean found = optimize.minimize();
+        assertThat(found).as("%d nodes", nodes).isEqualTo(optimize.getFinalCost() != null);
+        assertThat(store.level).as("%d nodes", nodes).isZero();
+      }
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
   }
 }

@@ -86,6 +86,15 @@ public final class InitOnce {
     return level;
   }
 
+  /**
+   * Makes the work due again, for a constraint imposed again after it was removed: the domains may
+   * have been narrowed meanwhile without the constraint being told, so its next call redoes the
+   * work instead of relying on what the earlier imposition did.
+   */
+  public void reset() {
+    level = DUE;
+  }
+
   void rearm() {
     level = DUE;
   }

@@ -2923,7 +2923,7 @@ public class FloatIntervalDomain extends FloatDomain {
   @Override
   public void putSearchConstraint(int storeLevel, Var v, Constraint constraint) {
 
-    if (!searchConstraints.contains(constraint)) {
+    if (!isActiveSearchConstraint(constraint)) {
 
       if (stamp < storeLevel) {
 
@@ -2938,7 +2938,9 @@ public class FloatIntervalDomain extends FloatDomain {
         return;
       }
 
-      if (searchConstraints.size() == searchConstraintsToEvaluate) {
+      // a list not cloned is shared with the domains below, whose constraints a later removal
+      // would move if it grew here
+      if (searchConstraintsCloned && searchConstraints.size() == searchConstraintsToEvaluate) {
         searchConstraints.add(constraint);
       } else {
         // Exchange the first satisfied constraint with just added
@@ -2947,8 +2949,14 @@ public class FloatIntervalDomain extends FloatDomain {
 
         if (searchConstraintsCloned) {
           Constraint firstSatisfied = searchConstraints.get(searchConstraintsToEvaluate);
+          // a constraint removed earlier is still in the tail: swap it in, not copy it
+          int removedAt = searchConstraints.lastIndexOf(constraint);
           searchConstraints.set(searchConstraintsToEvaluate, constraint);
-          searchConstraints.add(firstSatisfied);
+          if (removedAt > searchConstraintsToEvaluate) {
+            searchConstraints.set(removedAt, firstSatisfied);
+          } else if (removedAt < searchConstraintsToEvaluate) {
+            searchConstraints.add(firstSatisfied);
+          }
         } else {
           searchConstraints =
               new ArrayList<>(searchConstraints.subList(0, searchConstraintsToEvaluate));

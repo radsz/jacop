@@ -40,6 +40,7 @@ import java.util.Objects;
 import org.jacop.constraints.lp.LinearRelaxation;
 import org.jacop.core.Store;
 import org.jacop.floats.core.FloatDomain;
+import org.jacop.jasat.cdcl.CdclSolver;
 import org.jacop.presolve.Derivation;
 import org.jacop.presolve.Probing;
 import org.jacop.presolve.Rule;
@@ -496,7 +497,7 @@ public class Options {
   }
 
   // --name=value before the file name is the same as --name value
-  private static String[] splitValues(String[] args) {
+  static String[] splitValues(String[] args) {
     List<String> split = new ArrayList<>();
     for (int i = 0; i < args.length - 1; i++) {
       int eq = args[i].indexOf('=');
@@ -565,12 +566,20 @@ public class Options {
     return i;
   }
 
+  // a message about an option given: the threads of a portfolio read the options again, which the
+  // run has read and reported on before they start
+  private static void optionMessage(String message) {
+    if (!Portfolio.inThread()) {
+      System.err.println(message);
+    }
+  }
+
   private int handleAllSolutions(int i) {
     all = true;
     if (numberSolutions == -1) {
       numberSolutions = Integer.MAX_VALUE;
     } else {
-      System.err.println(
+      optionMessage(
           "%% Option -a ignored since number of solutions has been specified by option -n");
     }
     return i + 1;
@@ -602,7 +611,7 @@ public class Options {
     switch (engine) {
       case "legacy" -> newFreeSearchEngine = false;
       case "new" -> newFreeSearchEngine = true;
-      default -> System.err.println("%% Free search engine " + engine + " not known; ignored");
+      default -> optionMessage("%% Free search engine " + engine + " not known; ignored");
     }
     return i + 1;
   }
@@ -612,7 +621,7 @@ public class Options {
     switch (search) {
       case "free" -> freeSearchWithoutAnnotation = true;
       case "input" -> freeSearchWithoutAnnotation = false;
-      default -> System.err.println("%% Default search " + search + " not known; ignored");
+      default -> optionMessage("%% Default search " + search + " not known; ignored");
     }
     return i + 1;
   }
@@ -623,7 +632,7 @@ public class Options {
       if (kv.length == 2) {
         freeConfig.put(kv[0].strip(), kv[1].strip());
       } else {
-        System.err.println("%% Free search setting " + setting + " not understood; ignored");
+        optionMessage("%% Free search setting " + setting + " not understood; ignored");
       }
     }
     return i + 1;
@@ -671,7 +680,7 @@ public class Options {
         lp = true;
         lpSimplex = LinearRelaxation.Simplex.LAZY;
       }
-      default -> System.err.println("%% Linear relaxation mode " + args[i] + " not known; ignored");
+      default -> optionMessage("%% Linear relaxation mode " + args[i] + " not known; ignored");
     }
     return i + 1;
   }
@@ -693,7 +702,7 @@ public class Options {
     switch (args[++i]) {
       case "on" -> presolveImplied = true;
       case "off" -> presolveImplied = false;
-      default -> System.err.println("%% Presolve-implied mode " + args[i] + " not known; ignored");
+      default -> optionMessage("%% Presolve-implied mode " + args[i] + " not known; ignored");
     }
     return i + 1;
   }
@@ -709,7 +718,7 @@ public class Options {
         symmetry = false;
         symmetryGiven = true;
       }
-      default -> System.err.println("%% Symmetry mode " + mode + " not known; ignored");
+      default -> optionMessage("%% Symmetry mode " + mode + " not known; ignored");
     }
     return i + 1;
   }
@@ -718,7 +727,7 @@ public class Options {
     switch (args[++i]) {
       case "on" -> presolveDual = true;
       case "off" -> presolveDual = false;
-      default -> System.err.println("%% Presolve dual mode " + args[i] + " not known; ignored");
+      default -> optionMessage("%% Presolve dual mode " + args[i] + " not known; ignored");
     }
     return i + 1;
   }
@@ -727,7 +736,7 @@ public class Options {
     switch (args[++i]) {
       case "on" -> components = true;
       case "off" -> components = false;
-      default -> System.err.println("%% Components mode " + args[i] + " not known; ignored");
+      default -> optionMessage("%% Components mode " + args[i] + " not known; ignored");
     }
     return i + 1;
   }
@@ -737,7 +746,7 @@ public class Options {
     if (rounds >= 1) {
       presolveRounds = rounds;
     } else {
-      System.err.println("%% Presolve rounds must be at least 1; " + rounds + " ignored");
+      optionMessage("%% Presolve rounds must be at least 1; " + rounds + " ignored");
     }
     return i + 1;
   }
@@ -756,7 +765,7 @@ public class Options {
       case "medium" -> Rule.Timing.MEDIUM;
       case "exhaustive" -> Rule.Timing.EXHAUSTIVE;
       default -> {
-        System.err.println("%% Presolve level " + level + " not known; ignored");
+        optionMessage("%% Presolve level " + level + " not known; ignored");
         yield null;
       }
     };
@@ -767,7 +776,7 @@ public class Options {
     if (f >= 0) {
       presolveAbort = f;
     } else {
-      System.err.println("%% Presolve abort factor must be at least 0; " + f + " ignored");
+      optionMessage("%% Presolve abort factor must be at least 0; " + f + " ignored");
     }
     return i + 1;
   }
@@ -777,7 +786,7 @@ public class Options {
     if (t >= 0) {
       presolveTime = t;
     } else {
-      System.err.println("%% Presolve time must be at least 0; " + t + " ignored");
+      optionMessage("%% Presolve time must be at least 0; " + t + " ignored");
     }
     return i + 1;
   }
@@ -787,7 +796,7 @@ public class Options {
     if (f >= 0) {
       presolveRestart = f;
     } else {
-      System.err.println("%% Presolve restart factor must be at least 0; " + f + " ignored");
+      optionMessage("%% Presolve restart factor must be at least 0; " + f + " ignored");
     }
     return i + 1;
   }
@@ -811,7 +820,7 @@ public class Options {
       case "shave" -> Probing.Mode.SHAVE;
       case "sac" -> Probing.Mode.SAC;
       default -> {
-        System.err.println("%% Probing mode " + mode + " not known; ignored");
+        optionMessage("%% Probing mode " + mode + " not known; ignored");
         yield null;
       }
     };
@@ -828,7 +837,7 @@ public class Options {
       case "on" -> Presolve.ON;
       case "check" -> Presolve.CHECK;
       default -> {
-        System.err.println("%% Presolve mode " + mode + " not known; ignored");
+        optionMessage("%% Presolve mode " + mode + " not known; ignored");
         yield null;
       }
     };
@@ -836,7 +845,7 @@ public class Options {
 
   private int handleNumSolutions(String[] args, int i) {
     if (numberSolutions == Integer.MAX_VALUE) {
-      System.err.println(
+      optionMessage(
           "%% Option -a ignored since number of solutions has been specified by option -n");
     }
     numberSolutions = Integer.parseInt(args[++i]);
@@ -863,8 +872,7 @@ public class Options {
       FloatDomain.setPrecision(precision);
     } else {
       precision = FloatDomain.precision();
-      System.err.println(
-          "%% Precisison parameter not correct; using default precision " + precision);
+      optionMessage("%% Precisison parameter not correct; using default precision " + precision);
     }
     return i + 1;
   }
@@ -894,7 +902,7 @@ public class Options {
       FloatDomain.setFormat(format);
     } else {
       format = Double.MAX_VALUE;
-      System.err.println("%% Format parameter not correct;");
+      optionMessage("%% Format parameter not correct;");
     }
     return i + 1;
   }
@@ -922,7 +930,7 @@ public class Options {
   private int handleDecay(String[] args, int i) {
     decay = Float.parseFloat(args[++i]);
     if (decay < 0.0f || decay > 1.0f) {
-      System.err.println("%% Decay parameter incorrect; assumed default value 0.99");
+      optionMessage("%% Decay parameter incorrect; assumed default value 0.99");
     }
     return i + 1;
   }
@@ -930,8 +938,7 @@ public class Options {
   private int handleStep(String[] args, int i) {
     step = Double.parseDouble(args[++i]);
     if (step < 0.0f) {
-      System.err.println(
-          "%% Step for floating-point optimization is incorrect; assumed default step");
+      optionMessage("%% Step for floating-point optimization is incorrect; assumed default step");
       step = 0.0d;
     }
     FloatDomain.setStep(step);
@@ -1127,12 +1134,44 @@ public class Options {
   }
 
   /**
-   * It checks whether the time-out has passed.
+   * It checks whether the time-out has passed; under the virtual clock, whether the time the set-up
+   * may take on the wall clock has passed ({@link #setUpDeadline()}).
    *
    * @return true if a time-out was set and it has passed.
    */
   public boolean timeOutPassed() {
-    return timeOut > 0 && System.currentTimeMillis() - startTime > timeOut;
+    return timeOut > 0 && System.currentTimeMillis() - startTime > setUpTimeOut();
+  }
+
+  /**
+   * How many times the time-out the run may take on the wall clock under the virtual clock ({@link
+   * CdclSolver#VIRTUAL_CLOCK}, system property {@code jacop.virtualClock.wallFactor}): the watchdog
+   * waits as long, and building the model and the steps at the root stop there.
+   */
+  static final long VIRTUAL_CLOCK_WALL_FACTOR = Long.getLong("jacop.virtualClock.wallFactor", 10);
+
+  // the wall-clock milliseconds that building the model and the steps at the root before the
+  // search may take: the time-out, or under the virtual clock, where the search counts its work
+  // only and gets the whole time-out whenever it starts, the time the watchdog waits, so that a
+  // loaded machine does not end the run before its search (celar graph11 at -t 10000 built for
+  // 14 s on the wall clock and ended without a search)
+  private long setUpTimeOut() {
+    return CdclSolver.VIRTUAL_CLOCK ? VIRTUAL_CLOCK_WALL_FACTOR * timeOut : timeOut;
+  }
+
+  /**
+   * The time, as given by {@link System#currentTimeMillis()}, at which building the model and the
+   * steps at the root before the search stop: the end of the time-out, or under the virtual clock
+   * that of the time the watchdog waits. At least a millisecond from now.
+   *
+   * @return the deadline, or 0 when there is no time-out
+   */
+  public long setUpDeadline() {
+    if (timeOut <= 0) {
+      return 0;
+    }
+    long now = System.currentTimeMillis();
+    return now + Math.max(1, setUpTimeOut() - (now - startTime));
   }
 
   /**

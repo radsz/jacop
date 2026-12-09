@@ -5076,7 +5076,10 @@ public final class LcgSolver implements ExternalPropagator {
   private boolean solutionStopped;
 
   private int minimizeWithLowerBoundSearch() {
-    long budget = lowerBoundBudget;
+    // neighbourhood runs alone (setLns without setLowerBoundSearch) leave the budget at 0: runs of
+    // branch and bound without a conflict neither searched nor told a stop from their limit, and
+    // the loop never ended
+    long budget = lowerBoundBudget > 0 ? lowerBoundBudget : 1000;
     double share = lowerBoundShare;
     // before the first solution a run that neither raises the bound nor finds a solution halves the
     // share of the next one, and a raise restores it: the runs take time from the search for a

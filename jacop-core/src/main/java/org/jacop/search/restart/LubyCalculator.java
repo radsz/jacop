@@ -54,7 +54,12 @@ public class LubyCalculator extends Calculator {
 
   /** Resets the fail counter and computes the next fail limit using the Luby sequence. */
   public void newLimit() {
-    startRun(scale * getLuby(++n));
+    startRun(grows() ? scale * getLuby(++n) : failLimit);
+  }
+
+  @Override
+  public boolean grows() {
+    return scale > 0;
   }
 
   /** {@inheritDoc} */

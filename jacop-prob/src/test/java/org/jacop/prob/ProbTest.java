@@ -1747,4 +1747,96 @@ class ProbTest {
     assertThat(unsat).isPositive();
     assertThat(own).isGreaterThan(generic);
   }
+
+  // ChanceSum kept its loads over 0..max(c) and threw for a capacity of 2^24 or more, so an
+  // unbounded c (var int in FlatZinc) stopped the run; loads above the largest possible one are
+  // left out
+  @Test
+  void testChanceSumWithAnUnboundedCapacity() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 3);
+    IntVar c = new IntVar(store, "c", 0, org.jacop.core.IntDomain.MAX_INT);
+    Dist coin = new Dist(new int[] {1, 2}, new long[] {1, 1}, 2);
+    store.impose(new ChanceSum(new IntVar[] {x}, new Dist[] {coin}, c, 1, 2));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isEqualTo(3);
+    assertThat(c.min()).isZero();
+    store.setLevel(1);
+    x.domain.in(1, x, 3, 3);
+    assertThat(store.consistency()).isTrue();
+    // Pr(3 W <= c) >= 1/2 needs c >= 3
+    assertThat(c.min()).isEqualTo(3);
+    assertThat(c.max()).isEqualTo(org.jacop.core.IntDomain.MAX_INT);
+    store.removeLevel(1);
+    store.setLevel(1);
+    // c <= 2 lets x take at most 2: Pr(2 W <= 2) = 1/2, Pr(3 W <= 2) = 0
+    c.domain.in(1, c, 0, 2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isEqualTo(2);
+  }
+
+  // a variable repeated in ChanceSum had its weights added up over the product of their
+  // denominators, which threw an ArithmeticException beyond a long (three coins over 2^30, or the
+  // mean of two coins of value 8 over 2^60)
+  @Test
+  void testChanceSumRepeatedVariableWithLargeDenominators() {
+    for (int v : new int[] {1, 8}) {
+      for (long den : new long[] {2, 1L << 30}) {
+        Store store = new Store();
+        IntVar y = new IntVar(store, "y", 0, 5);
+        IntVar c = new IntVar(store, "c", 0, 50);
+        Dist coin = new Dist(new int[] {0, v}, new long[] {den / 2, den / 2}, den);
+        store.impose(
+            new ChanceSum(new IntVar[] {y, y, y}, new Dist[] {coin, coin, coin}, c, den / 2, den));
+        // Pr(B v y <= c) >= 1/2 for B ~ Binomial(3, 1/2) holds exactly when v y <= c
+        int expected = 0;
+        for (int a = 0; a <= 5; a++) {
+          for (int b = 0; b <= 50; b++) {
+            expected += v * a <= b ? 1 : 0;
+          }
+        }
+        assertThat(store.consistency()).isTrue();
+        assertThat(countSolutions(store, new IntVar[] {y, c}))
+            .as("value " + v + " den " + den)
+            .isEqualTo(expected);
+      }
+    }
+  }
+
+  // ChanceSum kept its loads in arrays over 0..min(max(c), largest load) and threw an
+  // IllegalArgumentException when both reached 2^24 (chance_sum with weights of 2 * 10^7); such a
+  // load is now kept exactly over the loads it can take, and prunes as the loads divided by 10^6
+  @Test
+  void testChanceSumWithLoadsAndCapacityAbove2To24() {
+    for (int k = 20; k <= 80; k += 5) {
+      for (int fixed = -1; fixed < 8; fixed++) {
+        String small = chanceSumOutcome(1, k, fixed);
+        assertThat(chanceSumOutcome(1_000_000, k, fixed))
+            .as("capacity " + k + " fixed " + fixed)
+            .isEqualTo(small);
+      }
+    }
+  }
+
+  // x in 0..1 (fixed to the bits of fixed unless it is -1), loads 20, 20, 30 times scale, c in
+  // 0..k * scale, alpha 1/2: the consistency, the maxima of x and c.min / scale (rounded up)
+  private static String chanceSumOutcome(int scale, int k, int fixed) {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < 3; i++) {
+      int v = fixed < 0 ? -1 : fixed >> i & 1;
+      x[i] = new IntVar(store, "x" + i, Math.max(v, 0), v < 0 ? 1 : v);
+    }
+    IntVar c = new IntVar(store, "c", 0, k * scale);
+    Dist[] w = {
+      new Dist(new int[] {0, 20 * scale}, new long[] {1, 1}, 2),
+      new Dist(new int[] {0, 20 * scale}, new long[] {2, 1}, 3),
+      new Dist(new int[] {0, 30 * scale}, new long[] {1, 3}, 4)
+    };
+    store.impose(new ChanceSum(x, w, c, 1, 2));
+    if (!store.consistency()) {
+      return "fail";
+    }
+    return x[0].max() + " " + x[1].max() + " " + x[2].max() + " " + -Math.floorDiv(-c.min(), scale);
+  }
 }

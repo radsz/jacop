@@ -39,6 +39,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
@@ -78,6 +79,7 @@ import org.jacop.search.MultiObjective.Subproblem;
  * -a, each solution better than the one before) and {@code ==========} when it is optimal. For the
  * Pareto front each point is printed as soon as it is proven, followed by {@code ==========} when
  * the front is complete. At a time-out the best solution not yet proven optimal is printed last.
+ * With -n the run stops after that many solutions, without a status line, as for one objective.
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -109,11 +111,12 @@ final class Goals implements MultiObjective.Subsolver<String> {
   private static final String UNKNOWN = "=====UNKNOWN=====";
   private static final String TIME_OUT = "%% =====TIME-OUT=====";
 
-  /** How much of the end of the model is read to look for a goal annotation. */
+  /** How much of the end of the model is read first to look for a goal annotation. */
   private static final int TAIL = 1 << 20;
 
-  private static final Pattern SOLVE = Pattern.compile("(?m)^\\s*solve\\b");
-  private static final Pattern CONSTRAINT = Pattern.compile("(?m)^\\s*constraint\\b");
+  // the start of a solve item after the end of an item
+  private static final Pattern SOLVE_ITEM = Pattern.compile(";\\s*solve\\b");
+
   private static final Pattern GOAL = Pattern.compile("(\\w+)\\s*\\(([^()]*)\\)");
   private static final Pattern DECIMAL = Pattern.compile("\\d\\.\\d");
   private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z][A-Za-z0-9_]*");
@@ -132,10 +135,22 @@ final class Goals implements MultiObjective.Subsolver<String> {
   private final String prefix;
   private final Pattern goalValue;
 
-  private final PrintStream out = System.out;
+  // the standard output when the run started (the watchdog's on the command line)
+  private PrintStream out = System.out;
   private final Set<String> comments = new HashSet<>();
   private final Map<String, Long> statistics = new LinkedHashMap<>();
   private String error;
+  // the most solutions to print (option -n), and how many the listener printed
+  private final int limit;
+  private int printed;
+  // whether the output file of option -o was written
+  private boolean written;
+  // the last solution of a subproblem, until it is printed; whether the answer is out (guarded by
+  // out, which the watchdog holds when it prints)
+  private volatile String kept;
+  private boolean answered;
+  private volatile MultiObjective<String> mo;
+  private long start;
 
   private Goals(
       Options options,
@@ -155,6 +170,8 @@ final class Goals implements MultiObjective.Subsolver<String> {
     this.annotations = annotations;
     this.prefix = prefix;
     this.goalValue = Pattern.compile("^" + prefix + "(\\d+)_\\s*=\\s*(-?\\d+)\\s*;$");
+    int n = options.getNumberSolutions();
+    this.limit = n > 0 ? n : Integer.MAX_VALUE;
   }
 
   /**
@@ -169,8 +186,8 @@ final class Goals implements MultiObjective.Subsolver<String> {
     Path file = Path.of(options.getFileName());
     String model;
     try {
-      String tail = tail(file);
-      if (!tail.contains(HIERARCHY) && !tail.contains(PARETO_ANNOTATION + "(")) {
+      // a space or a comment may stand between the name of the annotation and its parenthesis
+      if (!mayHaveGoals(file)) {
         return null;
       }
       model = Files.readString(file, StandardCharsets.ISO_8859_1);
@@ -181,10 +198,25 @@ final class Goals implements MultiObjective.Subsolver<String> {
     return parse(options, args, model);
   }
 
-  private static String tail(Path file) throws IOException {
+  // whether the solve item may hold a goal annotation: the end of the model is read back to the
+  // start of its solve item, which a long search annotation can put more than TAIL from the end
+  private static boolean mayHaveGoals(Path file) throws IOException {
+    long size = Files.size(file);
+    for (long length = TAIL; ; length *= 2) {
+      String tail = tail(file, length);
+      if (tail.contains(HIERARCHY) || tail.contains(PARETO_ANNOTATION)) {
+        return true;
+      }
+      if (length >= size || SOLVE_ITEM.matcher(tail).find()) {
+        return false;
+      }
+    }
+  }
+
+  private static String tail(Path file, long maxLength) throws IOException {
     try (SeekableByteChannel c = Files.newByteChannel(file)) {
       long size = c.size();
-      int length = (int) Math.min(size, TAIL);
+      int length = (int) Math.min(size, Math.min(maxLength, Integer.MAX_VALUE - 8L));
       c.position(size - length);
       ByteBuffer b = ByteBuffer.allocate(length);
       while (b.hasRemaining() && c.read(b) >= 0) {
@@ -195,19 +227,20 @@ final class Goals implements MultiObjective.Subsolver<String> {
   }
 
   private static Goals parse(Options options, String[] args, String model) {
-    Matcher solve = SOLVE.matcher(model);
-    int start = -1;
-    while (solve.find()) {
-      start = solve.start();
+    // the items as the parser reads them: an item need not start a line, and a comment may stand
+    // anywhere between two tokens, even inside the goal list
+    List<String> items = FznText.items(model);
+    int solve = -1;
+    for (int i = 0; i < items.size(); i++) {
+      if (FznText.startsWith(items.get(i), "solve")) {
+        solve = i;
+      }
     }
-    if (start < 0) {
+    if (solve < 0) {
       return null;
     }
-    String item = model.substring(start).strip();
-    int end = item.lastIndexOf(';');
-    if (end >= 0) {
-      item = item.substring(0, end).strip();
-    }
+    String item = items.get(solve);
+    List<String> head = items.subList(0, solve);
     boolean isPareto = false;
     int at = annotation(item, HIERARCHY);
     if (at < 0) {
@@ -229,7 +262,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
       return null;
     }
     List<Goal> goals = new ArrayList<>();
-    String unsupported = goals(item.substring(open + 1, close), model, goals);
+    String unsupported = goals(item.substring(open + 1, close), head, goals);
     if (unsupported != null) {
       FzConsole.printlnErr("%% " + name + " is ignored: " + unsupported);
       return null;
@@ -243,9 +276,15 @@ final class Goals implements MultiObjective.Subsolver<String> {
         (item.substring(0, from) + item.substring(close + 1, item.length() - "satisfy".length()))
             .replaceFirst("^\\s*solve", "")
             .strip();
-    String head = model.substring(0, start);
-    Matcher c = CONSTRAINT.matcher(head);
-    int split = c.find() ? c.start() : head.length();
+    StringBuilder declarations = new StringBuilder();
+    StringBuilder constraints = new StringBuilder();
+    for (String i : head) {
+      if (!constraints.isEmpty() || FznText.startsWith(i, "constraint")) {
+        constraints.append(i).append(";\n");
+      } else {
+        declarations.append(i).append(";\n");
+      }
+    }
     String prefix = PREFIX;
     while (model.contains(prefix)) {
       prefix += "X_";
@@ -255,8 +294,8 @@ final class Goals implements MultiObjective.Subsolver<String> {
         args,
         isPareto,
         goals,
-        head.substring(0, split),
-        head.substring(split),
+        declarations.toString(),
+        constraints.toString(),
         annotations,
         prefix);
   }
@@ -282,7 +321,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
   }
 
   /** Reads the goals of the list; returns why one is not supported, or null. */
-  private static String goals(String argument, String model, List<Goal> goals) {
+  private static String goals(String argument, List<String> head, List<Goal> goals) {
     String list = argument.strip();
     if (!list.startsWith("[") || !list.endsWith("]")) {
       return "its argument is not a list of goals: " + list;
@@ -304,7 +343,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
             default -> null;
           };
       String x = m.group(2).strip();
-      if (kind == null || isFloat(x, model)) {
+      if (kind == null || isFloat(x, head)) {
         return "goal " + g.strip() + " is not supported (only integer and Boolean goals are)";
       }
       goals.add(new Goal(kind, x));
@@ -332,8 +371,9 @@ final class Goals implements MultiObjective.Subsolver<String> {
     return parts;
   }
 
-  // whether a goal is a float: a float literal or a float variable (or array of them)
-  private static boolean isFloat(String x, String model) {
+  // whether a goal is a float: a float literal or a float variable (or array of them), declared by
+  // one of the items before the solve item
+  private static boolean isFloat(String x, List<String> head) {
     if (x.matches("-?\\d+\\.\\d.*")) {
       return true;
     }
@@ -341,14 +381,18 @@ final class Goals implements MultiObjective.Subsolver<String> {
     if (!id.lookingAt()) {
       return false;
     }
-    Matcher decl =
+    Pattern declaration =
         Pattern.compile(
-                "(?m)^\\s*(?:array\\s*\\[[^]]*]\\s*of\\s*)?var\\s+([^:;]*?):\\s*"
-                    + Pattern.quote(id.group())
-                    + "\\b")
-            .matcher(model);
-    return decl.find()
-        && (decl.group(1).contains("float") || DECIMAL.matcher(decl.group(1)).find());
+            "^(?:array\\s*\\[[^]]*]\\s*of\\s*)?var\\s+([^:;]*?):\\s*"
+                + Pattern.quote(id.group())
+                + "\\b");
+    for (String item : head) {
+      Matcher decl = declaration.matcher(item);
+      if (decl.find()) {
+        return decl.group(1).contains("float") || DECIMAL.matcher(decl.group(1)).find();
+      }
+    }
+    return false;
   }
 
   /**
@@ -357,15 +401,26 @@ final class Goals implements MultiObjective.Subsolver<String> {
    * @return the exit status: 0 when the model was solved, 1 when a subproblem failed with an error
    */
   int solve() {
-    long start = System.currentTimeMillis();
+    out = System.out;
+    start = System.currentTimeMillis();
     boolean[] maximize = new boolean[goals.size()];
     for (int i = 0; i < maximize.length; i++) {
       maximize[i] = goals.get(i).kind() != Kind.MIN;
     }
-    MultiObjective<String> mo = new MultiObjective<>(this, maximize);
+    mo = new MultiObjective<>(this, maximize);
     boolean all = options.getAll();
     if (pareto || all) {
-      mo.setSolutionListener((values, solution) -> print(solution));
+      mo.setSolutionListener(
+          (values, solution) -> {
+            synchronized (out) {
+              if (printed < limit && !answered) {
+                printed++;
+                kept = null;
+                print(solution);
+                toOutputFile(solution);
+              }
+            }
+          });
     }
     Status status = pareto ? mo.pareto() : mo.lexicographic();
     if (error != null) {
@@ -373,10 +428,16 @@ final class Goals implements MultiObjective.Subsolver<String> {
     }
     String best = mo.bestSolution();
     StringBuilder s = new StringBuilder();
-    switch (status) {
+    // option -n: the run stops at the last solution it may print, without a status, as a single
+    // objective does
+    switch (printed < limit ? status : null) {
+      case null -> {
+        // stopped at the number of solutions
+      }
       case OPTIMAL -> {
         if (!pareto && !all) {
           s.append(best);
+          toOutputFile(best);
         }
         s.append(COMPLETE).append('\n');
       }
@@ -385,35 +446,163 @@ final class Goals implements MultiObjective.Subsolver<String> {
         // printed with -a
         if (best != null && (pareto || !all)) {
           s.append(best);
+          toOutputFile(best);
         }
         s.append(TIME_OUT).append('\n');
       }
-      case UNSATISFIABLE -> s.append(UNSATISFIABLE).append('\n');
+      case UNSATISFIABLE -> {
+        s.append(UNSATISFIABLE).append('\n');
+        toOutputFile(UNSATISFIABLE);
+      }
       case UNKNOWN -> s.append(UNKNOWN).append('\n').append(TIME_OUT).append('\n');
     }
     if (options.getStatistics()) {
-      if (options.searchStatistics()) {
-        s.append("%%%mzn-stat: goalSubproblems=").append(mo.subproblems()).append('\n');
+      s.append(statistics());
+    }
+    synchronized (out) {
+      // the run was killed or overran its time-out, and its answer is out already
+      if (!answered) {
+        answered = true;
+        print(s.toString());
       }
+    }
+    return 0;
+  }
+
+  /**
+   * Solves the model for its goals as {@link #solve()}, from the command line: a run killed before
+   * it answers (SIGTERM at the time limit of MiniZinc or a script) prints the solution kept back
+   * and {@code %% =====TIME-OUT=====}, as one objective does, and a watchdog ends a run still going
+   * a grace period after its time-out.
+   *
+   * @param watchdogDelay the milliseconds before the watchdog fires, without its grace period
+   * @param halt how the watchdog ends the run
+   * @return the exit status, as {@link #solve()}
+   */
+  int solveOnCommandLine(long watchdogDelay, Runnable halt) {
+    Thread hook =
+        Thread.ofPlatform()
+            .unstarted(
+                () -> {
+                  synchronized (out) {
+                    if (answered) {
+                      return;
+                    }
+                    if (!printKept()) {
+                      print(UNKNOWN + "\n");
+                    }
+                    print(TIME_OUT + "\n" + (options.getStatistics() ? statistics() : ""));
+                  }
+                });
+    boolean hooked = false;
+    try {
+      Runtime.getRuntime().addShutdownHook(hook);
+      hooked = true;
+    } catch (IllegalStateException _) {
+      // the JVM is already shutting down
+    }
+    TimeLimitWatchdog watch = null;
+    if (options.getTimeOut() > 0) {
+      watch =
+          TimeLimitWatchdog.start(
+              watchdogDelay,
+              new TimeLimitWatchdog.Report() {
+                @Override
+                public boolean printKeptSolution() {
+                  synchronized (out) {
+                    return answered || printKept();
+                  }
+                }
+
+                @Override
+                public void printStatistics() {
+                  if (options.getStatistics()) {
+                    print(statistics());
+                  }
+                }
+              },
+              halt);
+    }
+    try {
+      return solve();
+    } finally {
+      if (watch != null) {
+        watch.cancel();
+      }
+      if (hooked) {
+        try {
+          Runtime.getRuntime().removeShutdownHook(hook);
+        } catch (IllegalStateException _) {
+          // the hook is running or has run
+        }
+      }
+    }
+  }
+
+  // the answer of a run cut short: prints the solution kept back, if any; returns whether a
+  // solution was printed, now or before
+  private boolean printKept() {
+    synchronized (out) {
+      answered = true;
+      String solution = kept;
+      if (solution != null && printed < limit) {
+        print(solution);
+        toOutputFile(solution);
+        return true;
+      }
+      return printed > 0;
+    }
+  }
+
+  // the statistics: the counts added up over the subproblems, and the time
+  private String statistics() {
+    StringBuilder s = new StringBuilder();
+    if (mo == null) {
+      // killed before the run started
+      return "";
+    }
+    if (options.searchStatistics()) {
+      s.append("%%%mzn-stat: goalSubproblems=").append(mo.subproblems()).append('\n');
+    }
+    synchronized (statistics) {
       for (Map.Entry<String, Long> e : statistics.entrySet()) {
         s.append("%%%mzn-stat: ").append(e.getKey()).append('=').append(e.getValue()).append('\n');
       }
-      if (pareto) {
-        s.append("%%%mzn-stat: paretoPoints=").append(mo.front().size()).append('\n');
-      } else if (mo.best() != null) {
-        s.append("%%%mzn-stat: objective=").append(mo.best()[0]).append('\n');
-      }
-      s.append("%%%mzn-stat: solveTime=")
-          .append((System.currentTimeMillis() - start) / 1000.0)
-          .append("\n%%%mzn-stat-end\n");
     }
-    print(s.toString());
-    return 0;
+    if (pareto) {
+      s.append("%%%mzn-stat: paretoPoints=").append(mo.front().size()).append('\n');
+    } else if (mo.best() != null) {
+      s.append("%%%mzn-stat: objective=").append(mo.best()[0]).append('\n');
+    }
+    s.append("%%%mzn-stat: solveTime=")
+        .append((System.currentTimeMillis() - start) / 1000.0)
+        .append("\n%%%mzn-stat-end\n");
+    return s.toString();
   }
 
   private void print(String s) {
     out.print(s);
     out.flush();
+  }
+
+  // option -o: the solutions printed go to the file as well, the first one replacing what it held,
+  // and an unsatisfiable model leaves its status there, as for one objective
+  private void toOutputFile(String text) {
+    String name = options.getOutputFilename();
+    if (name.isEmpty()) {
+      return;
+    }
+    try {
+      Files.writeString(
+          Path.of(name),
+          text,
+          StandardCharsets.ISO_8859_1,
+          StandardOpenOption.CREATE,
+          written ? StandardOpenOption.APPEND : StandardOpenOption.TRUNCATE_EXISTING);
+      written = true;
+    } catch (IOException e) {
+      FzConsole.printlnErr("%% Failed to write output to " + name + ": " + e.getMessage());
+    }
   }
 
   /**
@@ -425,7 +614,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
    */
   @Override
   public boolean solve(Subproblem p, BiConsumer<int[], String> solutions) {
-    if (error != null) {
+    if (error != null || printed >= limit) {
       return false;
     }
     if (options.getTimeOut() > 0 && options.timeOutPassed()) {
@@ -435,7 +624,13 @@ final class Goals implements MultiObjective.Subsolver<String> {
     try {
       file = temporaryFile();
       Files.writeString(file, model(p), StandardCharsets.ISO_8859_1);
-      Phase phase = new Phase(solutions);
+      // the last solution is kept until it is printed
+      Phase phase =
+          new Phase(
+              (values, solution) -> {
+                kept = solution;
+                solutions.accept(values, solution);
+              });
       int status;
       PrintStream capture = new PrintStream(phase, true, out.charset());
       System.setOut(capture);
@@ -553,13 +748,15 @@ final class Goals implements MultiObjective.Subsolver<String> {
   /** The arguments of a subproblem: those given, with -a and the time left. */
   private String[] arguments(Path file) {
     List<String> a = new ArrayList<>();
-    for (int i = 0; i < args.length - 1; i++) {
-      switch (args[i]) {
+    // --name=value as the options read it
+    String[] given = Options.splitValues(args);
+    for (int i = 0; i < given.length - 1; i++) {
+      switch (given[i]) {
         case "-t", "--time-out", "-n", "--num-solutions", "-o", "--outputfile" -> i++;
         case "-a", "--all", "--all-solutions" -> {
           // added below
         }
-        default -> a.add(args[i]);
+        default -> a.add(given[i]);
       }
     }
     a.add("-a");
@@ -644,7 +841,9 @@ final class Goals implements MultiObjective.Subsolver<String> {
       }
       try {
         long v = Long.parseLong(s.substring(eq + 1).strip().replace(",", ""));
-        statistics.merge(key, v, Long::sum);
+        synchronized (statistics) {
+          statistics.merge(key, v, Long::sum);
+        }
       } catch (NumberFormatException _) {
         // not a count
       }
