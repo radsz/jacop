@@ -1145,4 +1145,38 @@ class XcspReaderTest {
     assertEquals(1, status, out);
     assertTrue(out.contains("c option --fzn: no file name before the instance " + in), out);
   }
+
+  /**
+   * The long forms --all and --all-solutions on an optimisation instance were not seen when -a was
+   * added for the intermediate solutions, so the solver read -a twice and reported that -a was
+   * ignored for a number of solutions (-n) that was never given.
+   */
+  @Test
+  void longFormsOfAllSolutionsAreSeen() throws IOException {
+    Path in = tmp.resolve("model.xml");
+    Files.writeString(
+        in,
+        "<instance format=\"XCSP3\" type=\"COP\"><variables><var id=\"x\"> 0..3 </var></variables>"
+            + "<constraints><intension> le(x,2) </intension></constraints>"
+            + "<objectives><maximize> x </maximize></objectives></instance>",
+        StandardCharsets.UTF_8);
+    for (String all : new String[] {"-a", "--all", "--all-solutions"}) {
+      PrintStream originalOut = System.out;
+      PrintStream originalErr = System.err;
+      ByteArrayOutputStream captured = new ByteArrayOutputStream();
+      ByteArrayOutputStream errors = new ByteArrayOutputStream();
+      try {
+        System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        System.setErr(new PrintStream(errors, true, StandardCharsets.UTF_8));
+        assertEquals(0, Xcsp2jacop.run(new String[] {all, in.toString()}));
+      } finally {
+        System.setOut(originalOut);
+        System.setErr(originalErr);
+      }
+      String out = captured.toString(StandardCharsets.UTF_8);
+      assertTrue(out.contains("s OPTIMUM FOUND"), all + ": " + out);
+      String err = errors.toString(StandardCharsets.UTF_8);
+      assertTrue(!err.contains("Option -a ignored"), all + ": " + err);
+    }
+  }
 }

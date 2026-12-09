@@ -241,7 +241,11 @@ public final class Xcsp2jacop {
       Runtime.getRuntime().addShutdownHook(hook);
       System.setOut(filtered);
       current = filter;
-      if (reader.objective != null && !fzArgs.contains("-a")) {
+      // -a in any of its forms: read twice, it reports a number of solutions (-n) never given
+      if (reader.objective != null
+          && !fzArgs.contains("-a")
+          && !fzArgs.contains("--all")
+          && !fzArgs.contains("--all-solutions")) {
         fzArgs.add(0, "-a");
       }
       if (limit > 0) {
