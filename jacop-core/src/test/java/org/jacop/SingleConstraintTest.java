@@ -18650,4 +18650,21 @@ class SingleConstraintTest extends TestHelper {
     // (x0, x1, x2, s, cost): (1, 2, 1, 1, 2), (1, 2, 1, 3, 2), (1, 1, 0, 2, 1)
     assertThat(countAllSolutions(store, new IntVar[] {x0, x1, x2, s, cost})).isEqualTo(3);
   }
+
+  @Test
+  void networkFlowRejectsAConstantArcWiderThanAnInt() {
+    // -1..Integer.MAX_VALUE wrapped the residual capacity to a negative int, and the network of
+    // x = f (f the flow of that arc) had no solution instead of the four of x
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 3);
+    NetworkBuilder net = new NetworkBuilder();
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    net.addArc(a, b, 0, x);
+    assertThatThrownBy(() -> net.addArc(b, a, 0, -1, Integer.MAX_VALUE))
+        .isInstanceOf(IllegalArgumentException.class);
+    net.addArc(b, a, 0, 0, Integer.MAX_VALUE);
+    store.impose(new NetworkFlow(net));
+    assertThat(countAllSolutions(store, new IntVar[] {x})).isEqualTo(4);
+  }
 }
