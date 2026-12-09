@@ -40,6 +40,7 @@ import org.jacop.constraints.Constraint;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.floats.constraints.linear.Linear;
+import org.jacop.floats.core.FloatDomain;
 import org.jacop.floats.core.FloatVar;
 
 /**
@@ -52,8 +53,15 @@ import org.jacop.floats.core.FloatVar;
  */
 public class Derivative {
 
-  public static final double MIN_FLOAT = -1e+150;
-  public static final double MAX_FLOAT = 1e+150;
+  /**
+   * The lower bound of the variables of a derivative: all finite doubles, since a derivative can
+   * exceed the 1e150 of the model's variables (d(1/x)/dx = -1e160 at x = 1e-80), and a bound there
+   * failed or pruned the roots of the function.
+   */
+  public static final double MIN_FLOAT = FloatDomain.MIN_FLOAT;
+
+  /** The upper bound of the variables of a derivative, see {@link #MIN_FLOAT}. */
+  public static final double MAX_FLOAT = FloatDomain.MAX_FLOAT;
 
   static Stack<Constraint> eval;
 

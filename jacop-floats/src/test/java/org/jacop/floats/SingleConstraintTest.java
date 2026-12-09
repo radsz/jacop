@@ -1964,4 +1964,27 @@ class SingleConstraintTest {
     assertThat(q.min()).isLessThanOrEqualTo(Math.cos(1));
     assertThat(q.max()).isGreaterThanOrEqualTo(1.0);
   }
+
+  /**
+   * f0 = 1e160 x0 - 1e159 and f1 = x1 - 0.5 vanish at (0.1, 0.5). The derivative of f0 is 1e160,
+   * and the variables of the derivatives were bounded by 1e150, so the equation system failed.
+   */
+  @Test
+  void equationSystemKeepsTheRootOfAFunctionWhoseDerivativeExceeds1e150() {
+    Store store = new Store();
+    FloatVar x0 = new FloatVar(store, "x0", 0, 1);
+    FloatVar x1 = new FloatVar(store, "x1", 0, 1);
+    FloatVar f0 = new FloatVar(store, "f0", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {x0, f0}, new double[] {1e160, -1}, "==", 1e159));
+    FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {x1, f1}, new double[] {1, -1}, "==", 0.5));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f0, f1}, new FloatVar[] {x0, x1}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x0.min()).isLessThanOrEqualTo(0.1);
+    assertThat(x0.max()).isGreaterThanOrEqualTo(0.1);
+    assertThat(x1.min()).isLessThanOrEqualTo(0.5);
+    assertThat(x1.max()).isGreaterThanOrEqualTo(0.5);
+  }
 }
