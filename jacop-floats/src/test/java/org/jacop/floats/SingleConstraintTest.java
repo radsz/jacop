@@ -40,6 +40,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
@@ -61,6 +62,7 @@ import org.jacop.floats.constraints.AsinPeqR;
 import org.jacop.floats.constraints.AtanPeqR;
 import org.jacop.floats.constraints.CosPeqR;
 import org.jacop.floats.constraints.CosPeqRdecomposed;
+import org.jacop.floats.constraints.Derivative;
 import org.jacop.floats.constraints.ElementFloat;
 import org.jacop.floats.constraints.ElementFloatVariable;
 import org.jacop.floats.constraints.EquationSystem;
@@ -2123,5 +2125,56 @@ class SingleConstraintTest {
           assertThat(q.max()).isLessThan(0.0);
           assertThat(q.min()).isLessThanOrEqualTo(-0.001);
         });
+  }
+
+  /**
+   * Derivative posted d ln(q) as d(q) - 1/q, the derivative of sqrt(p) as d(p) / sqrt(p) (and that
+   * of p = r^2 as 1 / sqrt(p)), and the slope n p^(n-1) of a power with 0 < n < 1 as a PowPeqR with
+   * a negative exponent, which its constructor rejects.
+   */
+  @Test
+  void derivativesOfLogarithmSquareRootAndFractionalPowerHoldTheirValue() {
+    List<BiFunction<Store, FloatVar, FloatVar>> functions = new ArrayList<>();
+    List<double[]> pointAndDerivative = new ArrayList<>();
+    functions.add(
+        (s, x) -> {
+          FloatVar f = new FloatVar(s, -1e150, 1e150);
+          s.impose(new LnPeqR(x, f));
+          return f;
+        });
+    pointAndDerivative.add(new double[] {4, 0.25});
+    functions.add(
+        (s, x) -> {
+          FloatVar f = new FloatVar(s, -1e150, 1e150);
+          s.impose(new SqrtPeqR(x, f));
+          return f;
+        });
+    pointAndDerivative.add(new double[] {4, 0.25});
+    functions.add(
+        (s, x) -> {
+          FloatVar f = new FloatVar(s, -1e150, 1e150);
+          s.impose(new SqrtPeqR(f, x));
+          return f;
+        });
+    pointAndDerivative.add(new double[] {2, 4});
+    functions.add(
+        (s, x) -> {
+          FloatVar f = new FloatVar(s, -1e150, 1e150);
+          s.impose(new PowPeqR(x, 0.5, f));
+          return f;
+        });
+    pointAndDerivative.add(new double[] {4, 0.25});
+    for (int i = 0; i < functions.size(); i++) {
+      double at = pointAndDerivative.get(i)[0];
+      double expected = pointAndDerivative.get(i)[1];
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", at, Math.nextUp(at));
+      FloatVar f = functions.get(i).apply(store, x);
+      Derivative.init(store);
+      FloatVar d = Derivative.getDerivative(store, f, Set.of(x), x);
+      assertThat(store.consistency()).as("function " + i).isTrue();
+      assertThat(d.min()).as("function " + i).isCloseTo(expected, offset(1e-9));
+      assertThat(d.max()).as("function " + i).isCloseTo(expected, offset(1e-9));
+    }
   }
 }

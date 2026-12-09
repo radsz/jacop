@@ -239,7 +239,7 @@ public class ExpPeqR extends Constraint
       FloatVar v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       Derivative.poseDerivativeConstraint(new PdivQeqR(new FloatVar(store, 1.0, 1.0), q, v1));
       Derivative.poseDerivativeConstraint(
-          new PminusQeqR(Derivative.getDerivative(store, q, vars, x), v1, v));
+          new PmulQeqR(Derivative.getDerivative(store, q, vars, x), v1, v));
       return v;
     }
 

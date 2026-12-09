@@ -378,6 +378,12 @@ public class PowPeqR extends Constraint
     FloatVar t;
     if (n == 2) {
       t = p;
+    } else if (n < 1) {
+      // p^(n-1) = 1 / p^(1-n): PowPeqR takes positive exponents only
+      FloatVar u = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
+      Derivative.poseDerivativeConstraint(new PowPeqR(p, 1 - n, u));
+      t = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
+      Derivative.poseDerivativeConstraint(new PdivQeqR(new FloatVar(store, 1.0, 1.0), u, t));
     } else {
       t = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       Derivative.poseDerivativeConstraint(new PowPeqR(p, n - 1, t));
