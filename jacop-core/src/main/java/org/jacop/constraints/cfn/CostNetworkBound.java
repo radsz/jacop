@@ -280,7 +280,7 @@ public final class CostNetworkBound extends Constraint
     while (d.stamp > 0 && d.previousDomain != null) {
       d = d.previousDomain;
     }
-    return v >= IntDomain.MIN_INT && v <= IntDomain.MAX_INT && d.contains((int) v);
+    return v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE && d.contains((int) v);
   }
 
   private synchronized void reparametrise() {

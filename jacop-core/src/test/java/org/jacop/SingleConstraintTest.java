@@ -18929,4 +18929,81 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(81);
     }
   }
+
+  // random networks of three variables over the values k..k+2: the solutions of x and an objective
+  // 0..12 at least the network's cost, against the cost of each assignment
+  private static void checkCostNetworkBoundShifted(long k, int runs) {
+    int n = 3;
+    int d = 3;
+    for (int run = 0; run < runs; run++) {
+      Random r = new Random(run);
+      int[][] values = new int[n][d];
+      for (int i = 0; i < n; i++) {
+        for (int a = 0; a < d; a++) {
+          values[i][a] = (int) (k + a);
+        }
+      }
+      CostNetwork network = new CostNetwork(values);
+      long[][] unary = new long[n][d];
+      for (int i = 0; i < n; i++) {
+        for (int a = 0; a < d; a++) {
+          unary[i][a] = r.nextInt(4);
+          network.addUnary(i, a, unary[i][a]);
+        }
+      }
+      long[][] binary = new long[n * n][];
+      for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+          long[] c = new long[d * d];
+          for (int t = 0; t < c.length; t++) {
+            c[t] = r.nextInt(5) == 0 ? CostNetwork.HARD : r.nextInt(4);
+          }
+          binary[i * n + j] = c;
+          network.addBinary(i, j, c);
+        }
+      }
+      Store store = new Store();
+      IntVar[] x = new IntVar[n];
+      for (int i = 0; i < n; i++) {
+        x[i] = new IntVar(store, "x" + i);
+        for (int a = 0; a < d; a++) {
+          if (r.nextInt(5) > 0 || a == 0) {
+            x[i].addDom(values[i][a], values[i][a]);
+          }
+        }
+      }
+      IntVar objective = new IntVar(store, "objective", 0, 12);
+      store.impose(new CostNetworkBound(objective, false, x, network));
+      int expected = 0;
+      for (int c = 0; c < 27; c++) {
+        int[] at = {c % 3, c / 3 % 3, c / 9};
+        boolean allowed = true;
+        long cost = 0;
+        for (int i = 0; i < n; i++) {
+          allowed &= x[i].domain.contains(values[i][at[i]]);
+          cost += unary[i][at[i]];
+        }
+        for (int i = 0; i < n; i++) {
+          for (int j = i + 1; j < n; j++) {
+            long b = binary[i * n + j][at[i] * d + at[j]];
+            allowed &= b != CostNetwork.HARD;
+            cost += b == CostNetwork.HARD ? 0 : b;
+          }
+        }
+        expected += allowed ? (int) Math.max(0, 13 - Math.max(0, cost)) : 0;
+      }
+      IntVar[] all = Arrays.copyOf(x, n + 1);
+      all[n] = objective;
+      // a lower bound keeps every solution; it may keep some non-solutions too
+      assertThat(countAllSolutions(store, all)).as("run %d", run).isGreaterThanOrEqualTo(expected);
+    }
+  }
+
+  @Test
+  void costNetworkBoundKeepsValuesBeyondTheIntegerRange() {
+    // the root domain test took every value beyond MIN_INT..MAX_INT for absent, so each became
+    // forbidden and no solution was left
+    checkCostNetworkBoundShifted(600_000_000L, 5);
+    checkCostNetworkBoundShifted(-700_000_000L, 5);
+  }
 }
