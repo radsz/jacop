@@ -73,7 +73,7 @@ public class GeometricCalculator extends Calculator {
    */
   @Override
   public boolean grows() {
-    return base > 1 && scale > 0 && (long) (scale * Math.pow(base, n + 1)) > failLimit;
+    return base > 1 && scale > 0 && (long) (scale * Math.pow(base, n + 1.0)) > failLimit;
   }
 
   @Override

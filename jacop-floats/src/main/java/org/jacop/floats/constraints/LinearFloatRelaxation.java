@@ -591,19 +591,22 @@ public class LinearFloatRelaxation extends Constraint {
     if (Double.isNaN(w)) {
       throw new IllegalArgumentException("LinearFloatRelaxation has a weight that is not a number");
     }
-    return new BigDecimal(Math.max(-Double.MAX_VALUE, Math.min(Double.MAX_VALUE, w)));
+    double finite = Math.max(-Double.MAX_VALUE, Math.min(Double.MAX_VALUE, w));
+    return new BigDecimal(finite); // NOSONAR the exact binary value is intended
   }
 
   // the largest double not above d
   private static double doubleDown(BigDecimal d) {
     double v = d.doubleValue();
-    return new BigDecimal(v).compareTo(d) > 0 ? Math.nextDown(v) : v;
+    BigDecimal exactV = new BigDecimal(v); // NOSONAR the exact binary value is intended
+    return exactV.compareTo(d) > 0 ? Math.nextDown(v) : v;
   }
 
   // the smallest double not below d
   private static double doubleUp(BigDecimal d) {
     double v = d.doubleValue();
-    return new BigDecimal(v).compareTo(d) < 0 ? Math.nextUp(v) : v;
+    BigDecimal exactV = new BigDecimal(v); // NOSONAR the exact binary value is intended
+    return exactV.compareTo(d) < 0 ? Math.nextUp(v) : v;
   }
 
   private static boolean finite(double v) {
