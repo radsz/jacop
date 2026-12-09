@@ -19612,4 +19612,66 @@ class SingleConstraintTest extends TestHelper {
       assertThat(store.consistency()).as("case %d", k).isFalse();
     }
   }
+
+  @Test
+  void cumulativeKeepsTheSchedulesOfTasksMoreThanIntegerMaxValueApart() {
+    // the energy and edge finding rules computed the length of a time window as an int, which
+    // wraps for tasks near Integer.MIN_VALUE and near Integer.MAX_VALUE: they failed or removed
+    // schedules (jacop_cumulative with constant tasks at -2147483648 and 2147483646 lost its
+    // optimum once the reversed time line kept those tasks)
+    Random r = new Random(2);
+    for (int run = 0; run < 300; run++) {
+      int n = 2 + r.nextInt(3);
+      int[][] box = farApartTasks(r, n, false);
+      int capacity = 1 + r.nextInt(2);
+      int expected = countCumulativeSchedules(box, capacity, new long[n], new long[n], 0);
+      for (int rules = 0; rules < 3; rules++) {
+        Store store = new Store();
+        IntVar[] all = new IntVar[2 * n];
+        IntVar[] u = new IntVar[n];
+        for (int i = 0; i < n; i++) {
+          all[2 * i] = new IntVar(store, "s" + i, box[i][0], box[i][1]);
+          all[2 * i + 1] = new IntVar(store, "d" + i, box[i][2], box[i][3]);
+          u[i] = new IntVar(store, "u" + i, box[i][4], box[i][4]);
+        }
+        IntVar[] s = new IntVar[n];
+        IntVar[] d = new IntVar[n];
+        for (int i = 0; i < n; i++) {
+          s[i] = all[2 * i];
+          d[i] = all[2 * i + 1];
+        }
+        Cumulative c = new Cumulative(s, d, u, new IntVar(store, "b", capacity, capacity));
+        if (rules == 1) {
+          c.doQuadraticEdgeFind(true);
+        } else if (rules == 2) {
+          c.doEdgeFind(false);
+          c.doTimeTableDisjunctive(false);
+        }
+        store.impose(c);
+        assertThat(countAllSolutions(store, all))
+            .as("run %d rules %d", run, rules)
+            .isEqualTo(expected);
+      }
+    }
+  }
+
+  // tasks of a start interval, a duration interval and a use, near Integer.MIN_VALUE, 0 and the
+  // end of the int range, with at least one task near each end unless oneEnd
+  private static int[][] farApartTasks(Random r, int n, boolean oneEnd) {
+    int[][] box = new int[n][];
+    int side = r.nextInt(2) * 2;
+    for (int i = 0; i < n; i++) {
+      int where = oneEnd ? side : i < 2 ? 2 * i : r.nextInt(3);
+      int dMin = 1 + r.nextInt(2);
+      int dMax = dMin + r.nextInt(2);
+      int lo =
+          switch (where) {
+            case 0 -> Integer.MIN_VALUE + r.nextInt(3);
+            case 1 -> -2 + r.nextInt(3);
+            default -> Integer.MAX_VALUE - dMax - 2 - r.nextInt(2);
+          };
+      box[i] = new int[] {lo, lo + r.nextInt(3), dMin, dMax, 1 + r.nextInt(2)};
+    }
+    return box;
+  }
 }

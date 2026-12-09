@@ -341,6 +341,22 @@ public class Cumulative extends CumulativeBasic {
   }
 
   /**
+   * Whether the tasks fit in a time window no longer than Integer.MAX_VALUE. The energy and edge
+   * finding rules compute the length of a window as an int, which wraps for a longer window (tasks
+   * near Integer.MIN_VALUE and near Integer.MAX_VALUE); they do not run then, and the time-table
+   * still checks every complete assignment.
+   */
+  boolean windowFitsInt() {
+    long first = Long.MAX_VALUE;
+    long last = Long.MIN_VALUE;
+    for (TaskView t : taskNormal) {
+      first = Math.min(first, t.start.min());
+      last = Math.max(last, (long) t.start.max() + t.dur.max());
+    }
+    return last - first <= Integer.MAX_VALUE;
+  }
+
+  /**
    * Runs the energy based rules that need neither edge finding trees nor optional tasks: the
    * overload check (only without edge finding, which includes it), time-table disjunctive reasoning
    * and time-table edge finding, in both directions. It stops after the first rule that changes a
@@ -354,6 +370,9 @@ public class Cumulative extends CumulativeBasic {
         && !doTimeTableDisjunctive
         && !doTimeTableEdgeFind
         && !doHorizontallyElasticEdgeFind) {
+      return;
+    }
+    if (!windowFitsInt()) {
       return;
     }
     TaskView[] tn = filterZeroTasks(taskNormal);
@@ -393,7 +412,7 @@ public class Cumulative extends CumulativeBasic {
   void optionalOverload(Store store, IntVar[] opt, boolean unit) {
 
     int n = collectOptional(opt);
-    if (n == 0) {
+    if (n == 0 || !windowFitsInt()) {
       return;
     }
     energy.load(optionalTasks, n, unit);
@@ -410,7 +429,7 @@ public class Cumulative extends CumulativeBasic {
   void optionalEdgeFind(Store store, IntVar[] opt) {
 
     int n = collectOptional(opt);
-    if (n == 0) {
+    if (n == 0 || !windowFitsInt()) {
       return;
     }
     energy.load(optionalTasks, n, true);
@@ -451,6 +470,9 @@ public class Cumulative extends CumulativeBasic {
 
   void edgeFind(Store store) {
 
+    if (!windowFitsInt()) {
+      return;
+    }
     edgeFind(store, taskNormal);
     edgeFind(store, taskReversed);
   }
@@ -611,6 +633,9 @@ public class Cumulative extends CumulativeBasic {
 
   void edgeFindQuad(Store store) {
 
+    if (!windowFitsInt()) {
+      return;
+    }
     edgeFindQuad(store, taskNormal);
     edgeFindQuad(store, taskReversed);
   }
