@@ -8354,4 +8354,27 @@ class LcgSolverTest {
     solver.setChecking(true);
     return solver.solve() == CdclSolver.SAT;
   }
+
+  @Test
+  void mulExplanationEndsItsValueWalksAtIntegerMaxValue() {
+    // the explanation of a failure of XmulYeqZ walked the values lo..hi of a variable with an int,
+    // which never passes hi = Integer.MAX_VALUE: the solver hung
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntervalDomain xd = new IntervalDomain(-3, -1);
+          xd.unionAdapt(2, 2);
+          IntVar x = new IntVar(store, "x", xd);
+          IntervalDomain yd = new IntervalDomain(-2147483646, -2147483643);
+          yd.unionAdapt(2147483646, 2147483646);
+          IntVar y = new IntVar(store, "y", yd);
+          IntVar z = new IntVar(store, "z", Integer.MAX_VALUE, Integer.MAX_VALUE);
+          store.impose(new XmulYeqZ(x, y, z));
+          LcgSolver solver = new LcgSolver(store);
+          solver.setChecking(true);
+          // no product of x and y is Integer.MAX_VALUE
+          assertThat(solver.solve()).isEqualTo(CdclSolver.UNSAT);
+        });
+  }
 }
