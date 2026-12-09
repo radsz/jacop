@@ -1182,7 +1182,18 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     }
 
     if (result) {
-      result = label(0);
+      try {
+        result = label(0);
+      } catch (RuntimeException e) {
+        // an exception that stops the search, such as the solution limit of a priority search,
+        // ends this labeling too: the exit listener gives back what the initialize listener set
+        // (the precision of a float search); the catcher removes the levels
+        depth--;
+        if (exitListener != null) {
+          exitListener.executedAtExit(store, solutionListener.solutionsNo());
+        }
+        throw e;
+      }
     }
 
     store.removeLevel(store.level);

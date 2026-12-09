@@ -14829,4 +14829,27 @@ class FlatzincFrontEndTest {
     assertTrue(z.find(), out);
     assertEquals(0.0, Double.parseDouble(z.group(1)), 1e-9, out);
   }
+
+  @Test
+  void prioritySearchStoppedAtItsSolutionGivesBackThePrecisionOfItsMaster() throws IOException {
+    // the priority search stops at its first solution with an exception that unwound its float
+    // search without the exit listener, so the precision 0.000001 stayed in force; the master
+    // search, which split x only down to 0.1, then found x no longer singleton when it recorded
+    // the solution: "Variable is not grounded in the solution"
+    String out =
+        run(
+            """
+            var 0.0..1.0: x :: output_var;
+            var 0.0..1.0: y :: output_var;
+            var 1..2: p1;
+            constraint float_lin_le([1.0,1.0],[x,y],1.5);
+            constraint float_lin_le([-1.0,-1.0],[x,y],-0.7);
+            solve :: seq_search([float_search([x],0.1,input_order,indomain_split,complete),\
+            priority_search([p1],[float_search([y],0.000001,input_order,indomain_split,complete)],\
+            input_order,complete)]) satisfy;
+            """,
+            "--lcg",
+            "off")[0];
+    assertTrue(out.contains("----------"), out);
+  }
 }
