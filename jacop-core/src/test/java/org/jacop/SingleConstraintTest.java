@@ -19279,4 +19279,22 @@ class SingleConstraintTest extends TestHelper {
     }
     return count;
   }
+
+  @Test
+  void xmulYeqCKeepsTheFactorIntegerMinValueOfAProductIntegerMinValue() {
+    // the divisors of |c| = 2^31 left out 2^31, which is no int, and with it the factor -2^31 = x,
+    // y = 1 of the product Integer.MIN_VALUE
+    int[][] boxes = {{Integer.MIN_VALUE, -1, 1, 4}, {Integer.MIN_VALUE, Integer.MAX_VALUE, -4, 4}};
+    int[] expected = {3, 5};
+    for (int k = 0; k < boxes.length; k++) {
+      int[] b = boxes[k];
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", new IntervalDomain(b[0], b[1]));
+      IntVar y = new IntVar(store, "y", new IntervalDomain(b[2], b[3]));
+      store.impose(new XmulYeqC(x, y, Integer.MIN_VALUE));
+      assertThat(countAllSolutions(store, new IntVar[] {y, x}))
+          .as("box %d", k)
+          .isEqualTo(expected[k]);
+    }
+  }
 }
