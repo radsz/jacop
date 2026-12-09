@@ -1409,4 +1409,29 @@ class IntDomainTest {
     assertThat(e.intersectAdapt(holes)).isEqualTo(IntDomain.ANY);
     assertThat(e.getSize()).isEqualTo(2);
   }
+
+  /**
+   * Setting the domain of a view set the domain of its base without its bounds, so the base kept
+   * its old bounds (a search then failed out of labeling), and without widening a base too small
+   * for the new values (an IllegalArgumentException of SmallDenseDomain).
+   */
+  @Test
+  void setDomainOfAViewSetsTheBaseAsItsOwnSetDomain() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 10);
+    IntVar view = new AffineView(store, "v", x, 2, 1);
+    view.setDomain(5, 9);
+    assertThat(x.dom()).hasToString("{2..4}");
+    assertThat(x.min()).isEqualTo(2);
+    assertThat(x.max()).isEqualTo(4);
+    assertThat(view.min()).isEqualTo(5);
+    assertThat(view.getSize()).isEqualTo(3);
+    view.setDomain(new IntervalDomain(7, 7));
+    assertThat(x.singleton(3)).isTrue();
+    IntVar y = new IntVar(store, "y", 0, 10);
+    IntVar shifted = new AffineView(store, "w", y, 1, 0);
+    shifted.setDomain(0, 100);
+    assertThat(y.max()).isEqualTo(100);
+    assertThat(shifted.max()).isEqualTo(100);
+  }
 }
