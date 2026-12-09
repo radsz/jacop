@@ -164,6 +164,7 @@ import org.jacop.constraints.SeqPrecedeChain;
 import org.jacop.constraints.Sequence;
 import org.jacop.constraints.SoftAlldifferent;
 import org.jacop.constraints.SoftGCC;
+import org.jacop.constraints.Sort;
 import org.jacop.constraints.Spread;
 import org.jacop.constraints.StockingCost;
 import org.jacop.constraints.Stretch;
@@ -19073,5 +19074,20 @@ class SingleConstraintTest extends TestHelper {
     };
     assertThat(new ArgMax(low, two).satisfied()).isFalse();
     assertThat(new ArgMin(high, two).satisfied()).isFalse();
+  }
+
+  @Test
+  void sortWithPermutationKeepsTheSolutionsAtIntegerMinValue() {
+    // the keys that order the bounds downwards negated them, which overflowed at MIN_VALUE and put
+    // the smallest bound first: x1 was fixed to MIN_VALUE
+    int m = Integer.MIN_VALUE;
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", m, m), new IntVar(store, "x1", m, m + 3)};
+    IntVar[] y = {new IntVar(store, "y0", m, m + 2), new IntVar(store, "y1", m, m + 1)};
+    IntVar[] z = {new IntVar(store, "z0", 0, 2), new IntVar(store, "z1", 0, 3)};
+    store.impose(new Sort(x, y, z, 1));
+    // x1 = MIN_VALUE with z = (1, 2) or (2, 1), x1 = MIN_VALUE + 1 with z = (1, 2)
+    assertThat(countAllSolutions(store, new IntVar[] {x[0], x[1], y[0], y[1], z[0], z[1]}))
+        .isEqualTo(3);
   }
 }

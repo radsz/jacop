@@ -675,7 +675,8 @@ public class Sort extends Constraint implements SatisfiedPresent, Copyable<Sort>
   /** order[] gets the indices of x sorted by the given bound, decreasing when descending. */
   private void sortIndices(int[] bound, boolean descending) {
     for (int i = 0; i < n; i++) {
-      long v = descending ? -(long) bound[i] : bound[i];
+      // ~b reverses the order and stays an int (-b overflows the key's high half at MIN_VALUE)
+      long v = descending ? ~bound[i] : bound[i];
       keys[i] = (v << 32) | i;
     }
     Arrays.sort(keys);
