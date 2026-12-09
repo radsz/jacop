@@ -19841,4 +19841,35 @@ class SingleConstraintTest extends TestHelper {
       assertThat(countAllSolutions(store, new IntVar[] {index, value})).as("case %d", k).isZero();
     }
   }
+
+  @Test
+  void argExtremumIndexesNoPositionPastIntegerMaxValue() {
+    // position k has the index value k + 1 + offset; with the offset MAX - 2 the third of three
+    // positions has none, and in int the index range 1 + offset .. 3 + offset wrapped. Over three
+    // 0/1 variables the first maximum (minimum) is at the third position only for 0, 0, 1 (1, 1,
+    // 0), so 7 of the 8 tuples are solutions; with the offset MAX no position has an index value.
+    int max = Integer.MAX_VALUE;
+    for (int offset : new int[] {max - 2, max}) {
+      for (int k = 0; k < 3; k++) {
+        Store store = new Store();
+        IntervalDomain d = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE + 2);
+        d.unionAdapt(max - 1, max);
+        IntVar index = new IntVar(store, "index", d);
+        IntVar[] list = new IntVar[3];
+        for (int i = 0; i < 3; i++) {
+          list[i] = new IntVar(store, "x" + i, 0, 1);
+        }
+        store.impose(
+            switch (k) {
+              case 0 -> new ArgMax(list, index, offset);
+              case 1 -> new ArgMin(list, index, offset);
+              default -> new ArgMaxMonotone(list, new int[3][], new int[3], index, offset);
+            });
+        IntVar[] vars = {index, list[0], list[1], list[2]};
+        assertThat(countAllSolutions(store, vars))
+            .as("offset %d case %d", offset, k)
+            .isEqualTo(offset == max ? 0 : 7);
+      }
+    }
+  }
 }

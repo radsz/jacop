@@ -98,7 +98,7 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
   public void consistency(Store store) {
 
     if (init.begin(store)) {
-      extremeIndex.domain.in(store.level, extremeIndex, 1 + indexOffset, list.length + indexOffset);
+      restrictIndexToPositions(store);
     }
 
     do {
@@ -113,7 +113,8 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
     int ub = lbUbPos[1];
     int pos = lbUbPos[2];
 
-    if (lb == ub) {
+    // pos is any position: one past Integer.MAX_VALUE bounds no index value
+    if (lb == ub && (long) pos + 1 + indexOffset <= Integer.MAX_VALUE) {
       extremeIndex.domain.inMax(store.level, extremeIndex, pos + 1 + indexOffset);
     }
 
@@ -206,8 +207,9 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
     long before = Long.MAX_VALUE;
     for (int i = 0; i < n; i++) {
       IntVar v = list[i];
-      int cp = i + 1 + indexOffset;
-      if (extremeIndex.domain.contains(cp)) {
+      // in long: a position past Integer.MAX_VALUE is not in the index and comes after im
+      long cp = (long) i + 1 + indexOffset;
+      if (cp <= Integer.MAX_VALUE && extremeIndex.domain.contains((int) cp)) {
         if (cp > im) {
           v.domain.inMin(store.level, v, lb);
         }

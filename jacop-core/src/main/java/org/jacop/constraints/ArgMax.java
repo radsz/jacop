@@ -98,7 +98,7 @@ public class ArgMax extends AbstractArgMinMax implements Copyable<ArgMax> {
   public void consistency(Store store) {
 
     if (init.begin(store)) {
-      extremeIndex.domain.in(store.level, extremeIndex, 1 + indexOffset, list.length + indexOffset);
+      restrictIndexToPositions(store);
     }
 
     do {

@@ -201,8 +201,13 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
 
   @Override
   public void consistency(Store store) {
+    // the positions whose index value passes Integer.MAX_VALUE have none (in int the range wrapped)
+    long last = Math.min((long) list.length + indexOffset, Integer.MAX_VALUE);
+    if (last < 1L + indexOffset) {
+      throw Store.failException;
+    }
     if (init.begin(store)) {
-      index.domain.in(store.level, index, 1 + indexOffset, list.length + indexOffset);
+      index.domain.in(store.level, index, 1 + indexOffset, (int) last);
     }
     // every time: the arguments outside the tables (the first restriction may be undone)
     for (int k = 0; k < list.length; k++) {
@@ -211,8 +216,8 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
         x.domain.in(store.level, x, first[k], first[k] + f[k].length - 1);
       }
     }
-    if (index.min() < 1 + indexOffset || index.max() > list.length + indexOffset) {
-      index.domain.in(store.level, index, 1 + indexOffset, list.length + indexOffset);
+    if (index.min() < 1 + indexOffset || index.max() > last) {
+      index.domain.in(store.level, index, 1 + indexOffset, (int) last);
     }
     do {
       store.propagationHasOccurred = false;
@@ -385,10 +390,11 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
     if (!index.singleton()) {
       return false;
     }
-    int i = index.value() - 1 - indexOffset;
-    if (i < 0 || i >= list.length) {
+    long position = (long) index.value() - 1 - indexOffset;
+    if (position < 0 || position >= list.length) {
       return false;
     }
+    int i = (int) position;
     long w = worst(i);
     for (int k = 0; k < list.length; k++) {
       if (k != i && (k < i ? best(k) >= w : best(k) > w)) {
@@ -542,8 +548,10 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
     }
 
     private boolean indexesImpossible(int lo, int hi, EntryList out) {
-      int from = Math.max(lo, 1 + indexOffset);
-      int to = Math.min(hi, list.length + indexOffset);
+      // in long: the index values of the positions may pass Integer.MAX_VALUE, which also ends
+      // the walk
+      long from = Math.max(lo, 1L + indexOffset);
+      long to = Math.min(hi, Math.min((long) list.length + indexOffset, Integer.MAX_VALUE));
       int min = trail.minBefore(index, position);
       if (from < min) {
         trail.addLowerBound(index, position, out);
@@ -554,8 +562,9 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
         trail.addUpperBound(index, position, out);
         to = maxIndex;
       }
-      for (int v = from; v <= to; v++) {
-        if (!trail.excludedBefore(index, v, position, out) && !notFirst(v - 1 - indexOffset, out)) {
+      for (long v = from; v <= to; v++) {
+        if (!trail.excludedBefore(index, (int) v, position, out)
+            && !notFirst((int) (v - 1 - indexOffset), out)) {
           return false;
         }
       }

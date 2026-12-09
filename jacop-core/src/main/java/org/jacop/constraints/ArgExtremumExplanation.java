@@ -151,8 +151,10 @@ final class ArgExtremumExplanation {
   // whether every index value in [lo, hi] was removed before, or names no position, or cannot be
   // the first extremum; the reasons go to out
   private boolean indexesImpossible(int lo, int hi, EntryList out) {
-    int from = Math.max(lo, 1 + offset);
-    int to = Math.min(hi, list.length + offset);
+    // in long: the index values of the positions may pass Integer.MAX_VALUE, which also ends the
+    // walk
+    long from = Math.max(lo, 1L + offset);
+    long to = Math.min(hi, Math.min((long) list.length + offset, Integer.MAX_VALUE));
     int min = trail.minBefore(index, position);
     if (from < min) {
       trail.addLowerBound(index, position, out);
@@ -163,8 +165,9 @@ final class ArgExtremumExplanation {
       trail.addUpperBound(index, position, out);
       to = maxIndex;
     }
-    for (int v = from; v <= to; v++) {
-      if (!trail.excludedBefore(index, v, position, out) && !notFirst(v - 1 - offset, out)) {
+    for (long v = from; v <= to; v++) {
+      if (!trail.excludedBefore(index, (int) v, position, out)
+          && !notFirst((int) (v - 1 - offset), out)) {
         return false;
       }
     }

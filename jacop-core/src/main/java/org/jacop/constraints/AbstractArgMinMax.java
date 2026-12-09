@@ -109,10 +109,11 @@ public abstract class AbstractArgMinMax extends Constraint
     if (!extremeIndex.singleton()) {
       return false;
     }
-    int idx = extremeIndex.value() - 1 - indexOffset;
-    if (idx < 0 || idx >= list.length || !list[idx].singleton()) {
+    long position = (long) extremeIndex.value() - 1 - indexOffset;
+    if (position < 0 || position >= list.length || !list[(int) position].singleton()) {
       return false;
     }
+    int idx = (int) position;
     int extreme = list[idx].value();
     int strict = max ? -1 : 1;
     for (int i = 0; i < list.length; i++) {
@@ -122,6 +123,22 @@ public abstract class AbstractArgMinMax extends Constraint
       }
     }
     return true;
+  }
+
+  /**
+   * Restricts the index to the index values of the positions, position k being index value k + 1 +
+   * indexOffset. The positions whose index value passes Integer.MAX_VALUE have none: in int the
+   * range 1 + indexOffset .. length + indexOffset wrapped. They stay in the list, where they cannot
+   * hold the first extremum.
+   *
+   * @param store the constraint store.
+   */
+  protected void restrictIndexToPositions(Store store) {
+    long last = Math.min((long) list.length + indexOffset, Integer.MAX_VALUE);
+    if (last < 1L + indexOffset) {
+      throw Store.failException;
+    }
+    extremeIndex.domain.in(store.level, extremeIndex, 1 + indexOffset, (int) last);
   }
 
   /**
