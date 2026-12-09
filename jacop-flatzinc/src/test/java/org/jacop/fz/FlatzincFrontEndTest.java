@@ -30,6 +30,7 @@
 
 package org.jacop.fz;
 
+import java.io.UncheckedIOException;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -14720,5 +14721,64 @@ class FlatzincFrontEndTest {
     assertTrue(Solve.unusedAlias(y, x, kept));
     kept.add(y);
     assertFalse(Solve.unusedAlias(y, x, kept));
+  }
+
+  @Test
+  void explanationCheckerSplitsAWideObjectiveInsteadOfOverflowingTheStack() throws IOException {
+    // the checker labelled the copies of int_lin_eq one value at a time, one recursion per refuted
+    // value of the 1.4e8 values of obj: StackOverflowError and UNKNOWN instead of the optimum -1
+    String model =
+        """
+        var 1..5: v0 :: output_var;
+        var 2..5: v1 :: output_var;
+        var 1..5: v2 :: output_var;
+        var 1..5: v3 :: output_var;
+        var 2..5: v4 :: output_var;
+        var {-2000000,3000000,7000000,23000000}: v5;
+        var {4000000,12000000,22000000,27000000}: v6;
+        var {-3000000,3000000,13000000,14000000,29000000}: v7;
+        var {-5000000,6000000,13000000,27000000}: v8;
+        var -34000005..102999999: obj :: output_var;
+        constraint jacop_alldiff([v0,v1,v2,v3,v4]);
+        constraint array_int_element(v0,[3000000,7000000,-2000000,7000000,23000000],v5);
+        constraint array_int_element(v1,[0,12000000,22000000,27000000,4000000],v6);
+        constraint array_int_element(v2,[29000000,14000000,13000000,-3000000,3000000],v7);
+        constraint array_int_element(v4,[-1000000,6000000,13000000,-5000000,27000000],v8);
+        constraint int_lin_le([1,1,2],[v3,v0,v1],12);
+        constraint int_lin_le([-1,3,7],[v2,v3,v4],27);
+        constraint int_lin_eq([2,1,-1,-1,1,-1],[v5,v6,v7,v3,v8,obj],0);
+        solve  minimize obj;
+        """;
+    String check = System.getProperty("jacop.lcg.check");
+    String symmetry = System.getProperty("jacop.symmetry");
+    String[] out = new String[1];
+    try {
+      System.setProperty("jacop.lcg.check", "true");
+      // the symmetry breaking of the build's test properties takes another path to the optimum
+      System.clearProperty("jacop.symmetry");
+      // the build runs tests with -Xss100m; java without -Xss gives a thread 1 MB
+      Thread solver =
+          new Thread(
+              null,
+              () -> {
+                try {
+                  out[0] = run(model, "--lcg", "on")[0];
+                } catch (IOException e) {
+                  throw new UncheckedIOException(e);
+                }
+              },
+              "small-stack",
+              1L << 20);
+      solver.start();
+      solver.join();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(e);
+    } finally {
+      restoreProperty("jacop.lcg.check", check);
+      restoreProperty("jacop.symmetry", symmetry);
+    }
+    assertTrue(
+        out[0] != null && out[0].contains("obj = -1;") && out[0].contains("=========="), out[0]);
   }
 }
