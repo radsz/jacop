@@ -19158,4 +19158,28 @@ class SingleConstraintTest extends TestHelper {
             Duration.ofSeconds(10), () -> countAllSolutions(store, new IntVar[] {x, y0, y1}));
     assertThat(count).isEqualTo(13);
   }
+
+  @Test
+  void xmulCeqZKeepsTheQuotientsOfAProductAtIntegerMinValue() {
+    // divRoundUp negated its dividend in int, which wraps for Integer.MIN_VALUE: x * 8 = z with z
+    // in MIN_VALUE..MIN_VALUE + 7 failed although x = MIN_VALUE / 8 is a solution
+    for (int c : new int[] {2, 3, 8, -1, -2, -8, Integer.MIN_VALUE}) {
+      for (int w = 0; w < 9; w++) {
+        int expected = 0;
+        for (long z = Integer.MIN_VALUE; z <= Integer.MIN_VALUE + w; z++) {
+          if (z % c == 0 && z / c <= Integer.MAX_VALUE) {
+            expected++;
+          }
+        }
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", new IntervalDomain(Integer.MIN_VALUE, Integer.MAX_VALUE));
+        IntVar z =
+            new IntVar(store, "z", new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE + w));
+        store.impose(new XmulCeqZ(x, c, z));
+        assertThat(countAllSolutions(store, new IntVar[] {z, x}))
+            .as("c %d, w %d", c, w)
+            .isEqualTo(expected);
+      }
+    }
+  }
 }

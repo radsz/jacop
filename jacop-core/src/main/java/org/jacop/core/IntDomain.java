@@ -387,7 +387,8 @@ public abstract class IntDomain extends Domain {
    * @return the ceiling of the division a / b.
    */
   public static long divRoundUp(long a, long b) {
-    return -Math.floorDiv(-a, b);
+    // Math.ceilDiv, not -floorDiv(-a, b): -a wraps for a = Long.MIN_VALUE
+    return Math.ceilDiv(a, b);
   }
 
   /**
@@ -398,7 +399,8 @@ public abstract class IntDomain extends Domain {
    * @return the ceiling of the division a / b.
    */
   public static int divRoundUp(int a, int b) {
-    return -Math.floorDiv(-a, b);
+    // Math.ceilDiv, not -floorDiv(-a, b): -a wraps for a = Integer.MIN_VALUE
+    return Math.ceilDiv(a, b);
   }
 
   /**
