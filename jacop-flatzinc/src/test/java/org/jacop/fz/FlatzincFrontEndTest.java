@@ -14806,4 +14806,27 @@ class FlatzincFrontEndTest {
     String[] out = run(model, "-t", "10000");
     assertTrue(out[0].contains("----------"), out[0] + out[1]);
   }
+
+  /**
+   * float_pow with a variable exponent is posted as exp(y * ln(x)) = z with y * ln(x) bounded by
+   * 1e150, so 1e-100 ^ y = 0 for y in 1e149..2e149 (y * ln(x) about -2.3e151) was reported UNSAT.
+   */
+  @Test
+  void floatPowerWithVariableExponentKeepsALogarithmProductBeyondTheFloatRange()
+      throws IOException {
+    String out =
+        run(
+            """
+            var 1.0e-100..1.0e-100: x :: output_var;
+            var 1.0e149..2.0e149: y :: output_var;
+            var 0.0..1.0: z :: output_var;
+            constraint float_pow(x, y, z);
+            solve satisfy;
+            """)[
+            0];
+    assertTrue(out.contains("----------"), out);
+    Matcher z = Pattern.compile("z = ([^;]*);").matcher(out);
+    assertTrue(z.find(), out);
+    assertEquals(0.0, Double.parseDouble(z.group(1)), 1e-9, out);
+  }
 }
