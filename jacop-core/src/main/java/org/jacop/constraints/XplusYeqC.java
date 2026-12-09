@@ -105,8 +105,14 @@ public class XplusYeqC extends AbstractConstraintXandY
     IntDomain sourceDom = source.dom();
     IntervalDomain targetDomIn = new IntervalDomain(sourceDom.noIntervals() + 1);
     for (int i = sourceDom.noIntervals() - 1; i >= 0; i--) {
-      targetDomIn.unionAdapt(
-          new Interval(c - sourceDom.rightElement(i), c - sourceDom.leftElement(i)));
+      // in long: c - v is no int near the ends of the int range, and then no value of target
+      long lo = (long) c - sourceDom.rightElement(i);
+      long hi = (long) c - sourceDom.leftElement(i);
+      if (lo <= Integer.MAX_VALUE && hi >= Integer.MIN_VALUE) {
+        targetDomIn.unionAdapt(
+            new Interval(
+                (int) Math.max(lo, Integer.MIN_VALUE), (int) Math.min(hi, Integer.MAX_VALUE)));
+      }
     }
 
     target.domain.in(store.level, target, targetDomIn);
@@ -119,10 +125,17 @@ public class XplusYeqC extends AbstractConstraintXandY
 
       store.propagationHasOccurred = false;
 
+      // c - v that is no int is no value of the other variable
       if (x.singleton()) {
-        y.domain.inComplement(store.level, y, c - x.value());
+        long v = (long) c - x.value();
+        if (v == (int) v) {
+          y.domain.inComplement(store.level, y, (int) v);
+        }
       } else if (y.singleton()) {
-        x.domain.inComplement(store.level, x, c - y.value());
+        long v = (long) c - y.value();
+        if (v == (int) v) {
+          x.domain.inComplement(store.level, x, (int) v);
+        }
       }
 
     } while (store.propagationHasOccurred);
@@ -132,12 +145,17 @@ public class XplusYeqC extends AbstractConstraintXandY
   public boolean notSatisfied() {
     IntDomain xDom = x.dom();
     IntDomain yDom = y.dom();
-    if (xDom.max() + yDom.max() < c || xDom.min() + yDom.min() > c) {
+    if ((long) xDom.max() + yDom.max() < c || (long) xDom.min() + yDom.min() > c) {
       return true;
     }
     // no value c - v for v in y is a value of x
     for (int i = 0, n = yDom.noIntervals(); i < n; i++) {
-      if (xDom.isIntersecting(c - yDom.rightElement(i), c - yDom.leftElement(i))) {
+      long lo = (long) c - yDom.rightElement(i);
+      long hi = (long) c - yDom.leftElement(i);
+      if (lo <= Integer.MAX_VALUE
+          && hi >= Integer.MIN_VALUE
+          && xDom.isIntersecting(
+              (int) Math.max(lo, Integer.MIN_VALUE), (int) Math.min(hi, Integer.MAX_VALUE))) {
         return false;
       }
     }
@@ -148,7 +166,7 @@ public class XplusYeqC extends AbstractConstraintXandY
   public boolean satisfied() {
     int xMin = x.min();
     int yMin = y.min();
-    return x.singleton(xMin) && y.singleton(yMin) && xMin + yMin == c;
+    return x.singleton(xMin) && y.singleton(yMin) && (long) xMin + yMin == c;
   }
 
   @Override
