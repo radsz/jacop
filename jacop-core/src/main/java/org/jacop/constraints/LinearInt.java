@@ -313,7 +313,7 @@ public class LinearInt extends PrimitiveConstraint implements Copyable<LinearInt
     for (int i = 0; i < list.length; i++) {
       if (weights[i] != 0) {
         if (list[i].singleton()) {
-          this.b -= (long) list[i].value() * weights[i];
+          this.b = Math.subtractExact(this.b, (long) list[i].value() * weights[i]);
         } else if (parameters.get(list[i]) != null) {
           // variable ordered in the scope of the Propagations constraint.
           Long coeff = parameters.get(list[i]);
@@ -1098,25 +1098,34 @@ public class LinearInt extends PrimitiveConstraint implements Copyable<LinearInt
     };
   }
 
+  /**
+   * Throws an ArithmeticException when a long sum the propagation forms may overflow. Besides the
+   * bounds of the sum, it forms b (or b plus or minus one) minus a partial sum of term bounds, the
+   * slacks and the supports of one term, which lie between b minus the sum of the positive parts of
+   * the term bounds and b minus the sum of their negative parts, and differences of term bounds,
+   * the variabilities, which are at most the width of the sum. Checking these once here keeps every
+   * later long operation of the propagation exact without checks in it.
+   */
   void checkForOverflow() {
 
     long sMin = 0;
     long sMax = 0;
-    int i = 0;
-    for (; i < pos; i++) {
-      long n1 = Math.multiplyExact(x[i].min(), a[i]);
-      long n2 = Math.multiplyExact(x[i].max(), a[i]);
+    long negative = 0;
+    long positive = 0;
+    for (int i = 0; i < l; i++) {
+      long n1 = Math.multiplyExact((long) x[i].min(), a[i]);
+      long n2 = Math.multiplyExact((long) x[i].max(), a[i]);
+      long lo = Math.min(n1, n2);
+      long hi = Math.max(n1, n2);
 
-      sMin = Math.addExact(sMin, n1);
-      sMax = Math.addExact(sMax, n2);
+      sMin = Math.addExact(sMin, lo);
+      sMax = Math.addExact(sMax, hi);
+      negative = Math.addExact(negative, Math.min(0L, lo));
+      positive = Math.addExact(positive, Math.max(0L, hi));
     }
-    for (; i < l; i++) {
-      long n1 = Math.multiplyExact(x[i].max(), a[i]);
-      long n2 = Math.multiplyExact(x[i].min(), a[i]);
-
-      sMin = Math.addExact(sMin, n1);
-      sMax = Math.addExact(sMax, n2);
-    }
+    Math.addExact(Math.subtractExact(b, negative), 1L);
+    Math.subtractExact(Math.subtractExact(b, positive), 1L);
+    Math.addExact(Math.subtractExact(sMax, sMin), 1L);
   }
 
   /**

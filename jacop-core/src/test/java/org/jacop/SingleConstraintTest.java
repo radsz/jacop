@@ -19732,4 +19732,44 @@ class SingleConstraintTest extends TestHelper {
       assertThat(countAllSolutions(store, all)).as("run %d", run).isEqualTo(expected);
     }
   }
+
+  @Test
+  void linearIntRejectsSumsWhoseSlackPassesTheLongRange() {
+    // with weights of about 2^31 and values of about 2^31 the terms reach 2^62: the bounds of the
+    // sum fit in a long, but b folded with the fixed terms, the slack b - sumMin and b minus the
+    // other terms did not, and wrapped, so the propagation lost or accepted solutions; these sums
+    // now throw the ArithmeticException of a sum that passes the long range
+    int min = Integer.MIN_VALUE;
+    int max = Integer.MAX_VALUE;
+    int[][][] domains = {
+      {{min}, {min}, {max - 1, max}},
+      {{-2147483647, -1}, {min, max - 1}, {0, 1}},
+      {{max}, {min}, {min}}
+    };
+    int[][] weights = {{min, min, 1}, {min, min, min}, {max, -max, -max}};
+    String[] rel = {">=", ">=", "<="};
+    int[] c = {-1, min, 1};
+    for (int k = 0; k < domains.length; k++) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[3];
+      for (int i = 0; i < 3; i++) {
+        IntervalDomain d = new IntervalDomain();
+        for (int value : domains[k][i]) {
+          d.unionAdapt(value, value);
+        }
+        v[i] = new IntVar(store, "v" + i, d);
+      }
+      int kk = k;
+      assertThatThrownBy(() -> new LinearInt(v, weights[kk], rel[kk], c[kk]))
+          .as("case %d", k)
+          .isInstanceOf(ArithmeticException.class);
+    }
+    // a sum whose slacks stay within the long range keeps working: -2^31 x + y == -2^31 over the
+    // whole int range of x has the one solution x = 1, y = 0
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", min, max);
+    IntVar y = new IntVar(store, "y", -1, 0);
+    store.impose(new LinearInt(new IntVar[] {x, y}, new int[] {min, 1}, "==", min));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(1);
+  }
 }
