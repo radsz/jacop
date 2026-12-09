@@ -412,8 +412,8 @@ public final class ArcCompanion implements VarHandler, Comparable<ArcCompanion> 
       // (x < u) => (d_i inter S = empty)
       if (structure.behavior != Behavior.PRUNE_INACTIVE) {
         IntVar sVar = structure.variable;
-        Domain arcDomainC = structure.domains[arcId].complement();
-        sVar.domain.in(level, sVar, arcDomainC);
+        // the complement ends at MIN_INT..MAX_INT, and the variable may hold values beyond it
+        sVar.domain.inComplement(level, sVar, structure.domains[arcId]);
         updated = true;
       }
     }

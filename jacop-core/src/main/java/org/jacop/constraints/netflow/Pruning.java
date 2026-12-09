@@ -232,13 +232,25 @@ public class Pruning extends Network {
   }
 
   private void svarInDom(ArcCompanion companion, Domain domain) {
+    svarPrune(companion, domain, true);
+  }
+
+  private void svarOutOfDom(ArcCompanion companion, IntDomain domain) {
+    svarPrune(companion, domain, false);
+  }
+
+  private void svarPrune(ArcCompanion companion, Domain domain, boolean in) {
     IntVar sVar = companion.structure.variable;
     int sizeBefore;
     if (DO_INSTRUMENTATION) {
       statistics.Svars.arcsExamined++;
       sizeBefore = sVar.domain.getSize();
     }
-    sVar.domain.in(store.level, sVar, domain);
+    if (in) {
+      sVar.domain.in(store.level, sVar, domain);
+    } else {
+      sVar.domain.inComplement(store.level, sVar, (IntDomain) domain);
+    }
     if (DO_INSTRUMENTATION) {
       int sizeAfter = sVar.domain.getSize();
       if (sizeAfter < sizeBefore) {
@@ -669,8 +681,8 @@ public class Pruning extends Network {
     if (companion.structure != null && !structure.isGrounded(companion.arcId)) {
       int arcId = companion.arcId;
       if (structure.behavior != Behavior.PRUNE_INACTIVE) {
-        Domain arcDomainC = structure.domains[arcId].complement();
-        svarInDom(companion, arcDomainC);
+        // the complement ends at MIN_INT..MAX_INT, and the variable may hold values beyond it
+        svarOutOfDom(companion, structure.domains[arcId]);
       }
     }
   }

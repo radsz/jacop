@@ -18518,4 +18518,34 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new ElementVariableFast(i, new IntVar[] {a, b}, v, 0));
     assertThat(countAllSolutions(store, new IntVar[] {i, v, a, b})).isEqualTo(8);
   }
+
+  @Test
+  void networkFlowStructureKeepsValuesBeyondMaxInt() {
+    // the structure removed the values of an arc's domain through its complement, which ends at
+    // MIN_INT..MAX_INT, so a structure variable beyond MAX_INT lost its other values as well
+    int top = IntDomain.MAX_INT;
+    int[] expected = {7, 5, 3};
+    for (org.jacop.constraints.netflow.DomainStructure.Behavior behavior :
+        org.jacop.constraints.netflow.DomainStructure.Behavior.values()) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 2);
+      IntVar s = new IntVar(store, "s", top, top + 2);
+      NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", -10, 10));
+      Node a = net.addNode("a", 0);
+      Node b = net.addNode("b", 0);
+      org.jacop.constraints.netflow.simplex.Arc arc = net.addArc(a, b, 1, x);
+      net.addArc(b, a, 1, y);
+      net.handlerList.add(
+          new org.jacop.constraints.netflow.DomainStructure(
+              s,
+              new IntDomain[] {new IntervalDomain(top + 1, top + 1)},
+              new org.jacop.constraints.netflow.simplex.Arc[] {arc},
+              behavior));
+      store.impose(new NetworkFlow(net));
+      assertThat(countAllSolutions(store, new IntVar[] {x, s, y}))
+          .as("%s", behavior)
+          .isEqualTo(expected[behavior.ordinal()]);
+    }
+  }
 }
