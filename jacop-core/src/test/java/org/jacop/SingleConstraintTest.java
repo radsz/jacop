@@ -18667,4 +18667,26 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new NetworkFlow(net));
     assertThat(countAllSolutions(store, new IntVar[] {x})).isEqualTo(4);
   }
+
+  /**
+   * Max and Min started their bounds of the list from MIN_INT and MAX_INT, so a list below MIN_INT
+   * (Max) or above MAX_INT (Min) gave the result variable the range MIN_INT..MAX_INT and failed.
+   */
+  @Test
+  void maxAndMinKeepListsBeyondTheDomainRange() {
+    int far = 600_000_000;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -far - 5, -far);
+    IntVar y = new IntVar(store, "y", -far - 5, -far);
+    IntVar max = new IntVar(store, "max", -far - 5, -far);
+    store.impose(new Max(new IntVar[] {x, y}, max));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, max})).isEqualTo(36);
+
+    store = new Store();
+    x = new IntVar(store, "x", far, far + 5);
+    y = new IntVar(store, "y", far, far + 5);
+    IntVar min = new IntVar(store, "min", far, far + 5);
+    store.impose(new Min(new IntVar[] {x, y}, min));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, min})).isEqualTo(36);
+  }
 }

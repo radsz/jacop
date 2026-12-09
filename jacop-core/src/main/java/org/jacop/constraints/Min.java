@@ -39,7 +39,6 @@ import org.jacop.api.Functional;
 import org.jacop.api.Simplifiable;
 import org.jacop.api.VarMap;
 import org.jacop.api.Violation;
-import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.lcg.AtomicTrail;
@@ -96,8 +95,8 @@ public class Min extends AbstractMinMax
       store.propagationHasOccurred = false;
       IntVar v;
 
-      int minValue = IntDomain.MAX_INT;
-      int maxValue = IntDomain.MAX_INT;
+      int minValue = Integer.MAX_VALUE;
+      int maxValue = Integer.MAX_VALUE;
 
       int minMin = min.min();
       int maxMin = min.max();
