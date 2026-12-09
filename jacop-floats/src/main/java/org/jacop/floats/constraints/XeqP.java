@@ -35,7 +35,6 @@ import org.jacop.api.Copyable;
 import org.jacop.api.SatisfiedPresent;
 import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
-import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.floats.core.FloatVar;
@@ -81,20 +80,10 @@ public class XeqP extends Constraint implements SatisfiedPresent, Copyable<XeqP>
 
     do {
 
-      // domain consistency
-      int xMin;
-      if (Math.abs(p.min()) < IntDomain.MAX_INT) {
-        xMin = (int) Math.round(Math.ceil(p.min()));
-      } else {
-        xMin = IntDomain.MIN_INT;
-      }
-
-      int xMax;
-      if (Math.abs(p.max()) < IntDomain.MAX_INT) {
-        xMax = (int) Math.round(Math.floor(p.max()));
-      } else {
-        xMax = IntDomain.MAX_INT;
-      }
+      // domain consistency; the bounds are clamped to the int range, not to MIN_INT..MAX_INT: x
+      // may hold values beyond them
+      int xMin = clamp(Math.ceil(p.min()));
+      int xMax = clamp(Math.floor(p.max()));
 
       if (xMin > xMax) {
         // no integer lies in p (within the precision of a singleton p too): x = p has no solution
@@ -108,6 +97,16 @@ public class XeqP extends Constraint implements SatisfiedPresent, Copyable<XeqP>
       p.domain.in(store.level, p, x.min(), x.max());
 
     } while (store.propagationHasOccurred);
+  }
+
+  private static int clamp(double v) {
+    if (v <= Integer.MIN_VALUE) {
+      return Integer.MIN_VALUE;
+    }
+    if (v >= Integer.MAX_VALUE) {
+      return Integer.MAX_VALUE;
+    }
+    return (int) v;
   }
 
   @Override

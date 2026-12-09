@@ -53,6 +53,7 @@ import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.constraints.Reified;
 import org.jacop.constraints.XeqC;
 import org.jacop.core.FailException;
+import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
@@ -2204,6 +2205,25 @@ class SingleConstraintTest {
       assertThat(store.consistency()).as("variable list %s", variable).isTrue();
       assertThat(index.min()).isEqualTo(offset + 2);
       assertThat(index.max()).isEqualTo(offset + 3);
+    }
+  }
+
+  /**
+   * XeqP bounded x by MIN_INT..MAX_INT whenever a bound of p lay beyond that range, so x in
+   * 600,000,000..600,000,005 = p in 600,000,001.5..600,000,003.5 failed, and x = p near MAX_INT
+   * lost its values above MAX_INT.
+   */
+  @Test
+  void xeqPKeepsIntegersBeyondMaxInt() {
+    for (int far : new int[] {600_000_000, -600_000_005, IntDomain.MAX_INT - 2}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", far, far + 5);
+      FloatVar p = new FloatVar(store, "p", far + 1.5, far + 3.5);
+      store.impose(new XeqP(x, p));
+
+      assertThat(store.consistency()).as("x from %d", far).isTrue();
+      assertThat(x.min()).as("x from %d", far).isEqualTo(far + 2);
+      assertThat(x.max()).as("x from %d", far).isEqualTo(far + 3);
     }
   }
 }
