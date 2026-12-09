@@ -1987,4 +1987,141 @@ class SingleConstraintTest {
     assertThat(x1.min()).isLessThanOrEqualTo(0.5);
     assertThat(x1.max()).isGreaterThanOrEqualTo(0.5);
   }
+
+  /**
+   * Nonlinear primitives meeting a line at a tangent point (x * y = 1 with x + y = 2, exp(x) = x +
+   * 1, ln(x) = x - 1, 1 / x = 2 - x, x * x = 2 x - 1 by PmulCeqR, sin, atan and tanh of x = x) or
+   * at a root where the curve is flat (x0 * x1 * x1 = -0.5 with x0 + x1 = 0.5) shrink the width
+   * only by a small ratio per pass, and Store.consistency() never returned: only the linear rows
+   * and the strict orders stopped such steps. Every narrowing of a float domain now does.
+   */
+  @Test
+  void nonlinearFloatPrimitivesReachAFixpointAtATangentRoot() {
+    List<Function<Store, FloatVar[]>> models = new ArrayList<>();
+    models.add(
+        s -> {
+          FloatVar x0 = new FloatVar(s, "x0", -0.5219032488834527, -0.4511718587745797);
+          FloatVar x1 = new FloatVar(s, "x1", -0.6913413159003383, 2.581447438593339);
+          FloatVar t1 = new FloatVar(s, "t1", -1e150, 1e150);
+          FloatVar t = new FloatVar(s, "t", -1e150, 1e150);
+          s.impose(new PmulQeqR(x0, x1, t1));
+          s.impose(new PmulQeqR(t1, x1, t));
+          s.impose(new PeqC(t, -0.5));
+          s.impose(new PplusQeqR(x0, x1, new FloatVar(s, 0.5, 0.5)));
+          return new FloatVar[] {x0, x1};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.7, 2.3);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new PmulQeqR(x, y, new FloatVar(s, 1, 1)));
+          s.impose(new PplusQeqR(x, y, new FloatVar(s, 2, 2)));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.7, 2.3);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new ExpPeqR(x, y));
+          s.impose(new PplusCeqR(x, 1, y));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.7, 2.3);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new LnPeqR(x, y));
+          s.impose(new PplusCeqR(y, 1, x));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.7, 2.3);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new PdivQeqR(new FloatVar(s, 1, 1), x, y));
+          s.impose(new PplusQeqR(x, y, new FloatVar(s, 2, 2)));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.7, 2.3);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          FloatVar sq = new FloatVar(s, "sq", -1e6, 1e6);
+          s.impose(new PmulCeqR(x, 2, y));
+          s.impose(new PmulQeqR(x, x, sq));
+          s.impose(new PplusCeqR(sq, 1, y));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.6, 0.9);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new SinPeqR(x, y));
+          s.impose(new PeqQ(x, y));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.6, 0.9);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new AtanPeqR(x, y));
+          s.impose(new PeqQ(x, y));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.6, 0.9);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new HyperbolicPeqR(x, HyperbolicPeqR.Function.TANH, y));
+          s.impose(new PeqQ(x, y));
+          return new FloatVar[] {x, y};
+        });
+    double[][] roots = {{-0.5, 1}, {1, 1}, {0, 1}, {1, 0}, {1, 1}, {1, 2}, {0, 0}, {0, 0}, {0, 0}};
+    for (int i = 0; i < models.size(); i++) {
+      Function<Store, FloatVar[]> model = models.get(i);
+      double[] root = roots[i];
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(20),
+          () -> {
+            Store store = new Store();
+            FloatVar[] vars = model.apply(store);
+            assertThat(store.consistency()).isTrue();
+            for (int j = 0; j < vars.length; j++) {
+              assertThat(vars[j].min()).as(vars[j].toString()).isLessThanOrEqualTo(root[j]);
+              assertThat(vars[j].max()).as(vars[j].toString()).isGreaterThanOrEqualTo(root[j]);
+            }
+          },
+          "model " + i);
+    }
+  }
+
+  /**
+   * P / Q = R removes the float 0.0 from a bound of Q and repeats until it is gone. After a
+   * thousand narrowings of Q in one Store.consistency() (a tangent root of x * y = 1 with x + y =
+   * 2, Q = x - 1.001), the stall limit skipped that one-ulp step, so the loop never ended once P
+   * {@literal <=} 0 had moved the upper bound of Q to 0.0. Q = -0.001 is a solution.
+   */
+  @Test
+  void divisionRemovesZeroFromTheDivisorAfterManyNarrowings() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          Store store = new Store();
+          FloatVar x = new FloatVar(store, "x", -10, 10);
+          FloatVar y = new FloatVar(store, "y", -10, 10);
+          FloatVar q = new FloatVar(store, "q", -1, 1);
+          FloatVar p = new FloatVar(store, "p", -1, 1);
+          FloatVar r = new FloatVar(store, "r", 1, 2);
+          store.impose(new PdivQeqR(p, q, r));
+          store.impose(new PmulQeqR(x, y, new FloatVar(store, 1, 1)));
+          store.impose(new PplusQeqR(x, y, new FloatVar(store, 2, 2)));
+          store.impose(new PplusCeqR(q, 1.001, x));
+          store.impose(
+              new LinearFloat(
+                  new FloatVar[] {p, new FloatVar(store, 0, 0)}, new double[] {1, 1}, "<=", 0));
+          assertThat(store.consistency()).isTrue();
+          assertThat(q.max()).isLessThan(0.0);
+          assertThat(q.min()).isLessThanOrEqualTo(-0.001);
+        });
+  }
 }

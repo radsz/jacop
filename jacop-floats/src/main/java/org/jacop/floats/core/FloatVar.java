@@ -236,14 +236,18 @@ public class FloatVar extends Var {
   }
 
   /**
-   * Tells whether a propagator should skip narrowing this variable to [min, max] as a step of a
-   * slow convergence. Interval propagation can move bounds by a few ulps per pass for a very long
-   * time: y0 + 0.5 y1 {@literal >=} 6.5 with y0 + 0.5 y1 {@literal <} 6.5, or x {@literal <} y with
-   * y {@literal <=} x, fail only after about one pass per float of the width. After {@link
+   * Tells whether the domain should skip narrowing this variable to [min, max] as a step of a slow
+   * convergence; every narrowing of a {@link FloatIntervalDomain} by bounds asks it once. Interval
+   * propagation can move bounds by a few ulps per pass for a very long time: y0 + 0.5 y1 {@literal
+   * >=} 6.5 with y0 + 0.5 y1 {@literal <} 6.5, or x {@literal <} y with y {@literal <=} x, fail
+   * only after about one pass per float of the width, and x0 * x1 * x1 = -0.5 with x0 + x1 = 0.5
+   * shrinks the width only as one over the square root of the passes. After {@link
    * FloatDomain#stallLimit()} narrowings of this variable in one call of {@link
    * Store#consistency()}, a narrowing that removes less than {@link #STALL_RATIO} of the width is
    * skipped (a weak fixpoint, O. Lhomme, IJCAI 1993). Skipping is sound, the domain stays a
-   * superset; a narrowing that empties the domain is never skipped.
+   * superset; a narrowing that empties the domain is never skipped, nor one made outside the
+   * propagation of a constraint by {@link Store#consistency()} (a search decision, a cost bound),
+   * which is not counted either.
    *
    * @param min the new minimum.
    * @param max the new maximum.
@@ -252,7 +256,11 @@ public class FloatVar extends Var {
   public boolean stalledNarrowing(double min, double max) {
     double oldMin = min();
     double oldMax = max();
-    if (min <= oldMin && max >= oldMax || min > max || min > oldMax || max < oldMin) {
+    if (store.currentConstraint == null
+        || min <= oldMin && max >= oldMax
+        || min > max
+        || min > oldMax
+        || max < oldMin) {
       return false;
     }
     long run = store.consistencyRuns();

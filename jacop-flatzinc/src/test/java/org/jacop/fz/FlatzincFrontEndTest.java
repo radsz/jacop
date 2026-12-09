@@ -14781,4 +14781,29 @@ class FlatzincFrontEndTest {
     assertTrue(
         out[0] != null && out[0].contains("obj = -1;") && out[0].contains("=========="), out[0]);
   }
+
+  /**
+   * x0 * x1 * x1 = -0.5 with x0 + x1 = 0.5 has the one root (-0.5, 1), where float_times shrank the
+   * width only as one over the square root of the passes: the first propagation never ended, and
+   * the run printed UNKNOWN at the time-out (ran forever without -t).
+   */
+  @Test
+  void aSlowlyConvergingFloatProductIsSolvedQuickly() throws IOException {
+    String model =
+        """
+        var -0.5219032488834527..-0.4511718587745797: x0 :: output_var;
+        var -0.6913413159003383..2.581447438593339: x1 :: output_var;
+        var float: t1;
+        var float: t;
+        var float: s;
+        constraint float_times(x0, x1, t1);
+        constraint float_times(t1, x1, t);
+        constraint float_eq(t, -0.5);
+        constraint float_plus(x0, x1, s);
+        constraint float_eq(s, 0.5);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-t", "10000");
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+  }
 }
