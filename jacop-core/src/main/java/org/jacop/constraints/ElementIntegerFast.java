@@ -185,7 +185,7 @@ public class ElementIntegerFast extends AbstractElement
           store.level, value, list[maxIndex - 1 - indexOffset], list[minIndex - 1 - indexOffset]);
     }
     IntervalDomain indexDom = buildIndexDomForDisjoint(list[maxIndex - 1 - indexOffset], true);
-    index.domain.in(store.level, index, indexDom.complement());
+    index.domain.inComplement(store.level, index, indexDom);
   }
 
   private IntervalDomain buildIndexDomForDisjoint(int breakAtVal, boolean breakWhenReached) {
@@ -241,7 +241,7 @@ public class ElementIntegerFast extends AbstractElement
     if (asc) {
       order.update(ASCENDING);
     }
-    index.domain.in(store.level, index, indexDom.complement());
+    index.domain.inComplement(store.level, index, indexDom);
     value.domain.in(store.level, value, min, max);
     maybeRemoveConstraintWhenSingleton(store);
   }
@@ -260,7 +260,7 @@ public class ElementIntegerFast extends AbstractElement
         max = Math.max(max, val);
       }
     }
-    index.domain.in(store.level, index, indexDom.complement());
+    index.domain.inComplement(store.level, index, indexDom);
     value.domain.in(store.level, value, min, max);
     maybeRemoveConstraintWhenSingleton(store);
   }

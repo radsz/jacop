@@ -195,7 +195,7 @@ public class ElementSetVariable extends AbstractElement
           lub.unionAdapt(list[position].domain.lub());
         }
       }
-      index.domain.in(store.level, index, indexDom.complement());
+      index.domain.inComplement(store.level, index, indexDom);
       value.domain.in(store.level, value, glb, lub);
       again = !index.singleton() && AinB.openness(value) != open;
     } while (again);

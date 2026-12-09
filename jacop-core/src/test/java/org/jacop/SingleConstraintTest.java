@@ -18482,4 +18482,25 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new ElementInteger(i, new int[] {top + 2, 5, top + 1}, v, 0));
     assertThat(countAllSolutions(store, new IntVar[] {i, v})).isEqualTo(2);
   }
+
+  @Test
+  void elementKeepsIndexValuesBeyondTheDomainRange() {
+    // the index lost its values beyond MIN_INT..MAX_INT when the unsupported positions were
+    // removed through the complement, which ends at MIN_INT..MAX_INT
+    int top = IntDomain.MAX_INT;
+    for (int kind = 0; kind < 3; kind++) {
+      Store store = new Store();
+      IntVar i = new IntVar(store, "i", top + 1, top + 3);
+      IntVar v = new IntVar(store, "v", 1, 2);
+      int[] list = {1, 2, 3};
+      IntVar[] vars = {new IntVar(store, 1, 1), new IntVar(store, 2, 2), new IntVar(store, 3, 3)};
+      store.impose(
+          switch (kind) {
+            case 0 -> new ElementInteger(i, list, v, top);
+            case 1 -> new ElementIntegerFast(i, list, v, top);
+            default -> new ElementVariableFast(i, vars, v, top);
+          });
+      assertThat(countAllSolutions(store, new IntVar[] {i, v})).as("kind %d", kind).isEqualTo(2);
+    }
+  }
 }
