@@ -14891,4 +14891,18 @@ class FlatzincFrontEndTest {
                     "on"))[0];
     assertTrue(out.contains("b = 1;"), out);
   }
+
+  @Test
+  void intPlusWithTheConstantIntegerMinValueFindsItsSolution() throws IOException {
+    // XplusCeqZ shifted z by -c, which wraps for c = Integer.MIN_VALUE: x lost every value
+    String out =
+        run(
+            """
+            var 0..1000: x :: output_var;
+            constraint int_plus(x, -2147483648, -2147483000);
+            solve satisfy;
+            """)[
+            0];
+    assertTrue(out.contains("x = 648;"), out);
+  }
 }

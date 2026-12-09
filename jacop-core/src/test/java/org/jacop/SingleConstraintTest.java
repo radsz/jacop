@@ -19297,4 +19297,24 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(expected[k]);
     }
   }
+
+  @Test
+  void xplusCeqZWithCIntegerMinValueKeepsItsSolutions() {
+    // x = z - c shifted z by -c, which is Integer.MIN_VALUE again for c = Integer.MIN_VALUE: x lost
+    // every value, and the negation removed z - c from x for a z >= 0
+    for (int k = 0; k < 3; k++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 2147483642, 2147483647);
+      IntVar z = new IntVar(store, "z", -3, 2);
+      IntVar b = new IntVar(store, "b", 0, 1);
+      PrimitiveConstraint c =
+          k == 2 ? new XplusCneqZ(x, Integer.MIN_VALUE, z) : new XplusCeqZ(x, Integer.MIN_VALUE, z);
+      store.impose(k == 0 ? c : new Reified(c, b));
+      // x - 2^31 lies in -6..-1, so z = -3..-1 each has one x
+      int expected = k == 0 ? 3 : 36;
+      assertThat(countAllSolutions(store, k == 0 ? new IntVar[] {z, x} : new IntVar[] {b, z, x}))
+          .as("case %d", k)
+          .isEqualTo(expected);
+    }
+  }
 }
