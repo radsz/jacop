@@ -19006,4 +19006,11 @@ class SingleConstraintTest extends TestHelper {
     checkCostNetworkBoundShifted(600_000_000L, 5);
     checkCostNetworkBoundShifted(-700_000_000L, 5);
   }
+
+  @Test
+  void costNetworkBoundTellsTheNeighboursOfAVariableFreedFromIntegerMinValue() {
+    // a variable fixed to Integer.MIN_VALUE looked not fixed, so freeing it on backtracking did not
+    // tell its neighbours, which kept the costs of the fixed value and pruned solutions
+    checkCostNetworkBoundShifted(Integer.MIN_VALUE, 20);
+  }
 }
