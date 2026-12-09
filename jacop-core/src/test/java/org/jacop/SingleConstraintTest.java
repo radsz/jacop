@@ -19490,4 +19490,88 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(expected);
     }
   }
+
+  @Test
+  void linearIntAndSumIntKeepBoundsBeyondTheIntRange() {
+    // a bound or a value beyond the int range was clamped to its end: a minimum above
+    // Integer.MAX_VALUE kept x = Integer.MAX_VALUE, != removed Integer.MAX_VALUE, and SumInt's
+    // satisfied() tested sum.min() - 1 and sum.max() + 1 in int
+    int[][][] cases = {
+      {
+        {-2, -1, 0, 2},
+        {1073741821},
+        {1073741821, 1073741824, 1073741826},
+        {2147483643, 2147483645, 2147483647}
+      },
+      {{2147483642, 2147483643, 2147483644, 2147483646}, {-2147483648}},
+      {
+        {1073741821, 1073741823},
+        {1073741821, 1073741824, 1073741825},
+        {2},
+        {2147483646, 2147483647}
+      },
+      {
+        {-1073741826, -1073741824, -1073741823, -1073741822},
+        {2147483645, 2147483646, 2147483647},
+        {1073741823}
+      }
+    };
+    String[] rel = {"!=", "<", ">", "!="};
+    for (int k = 0; k < cases.length; k++) {
+      int[][] c = cases[k];
+      int n = c.length;
+      for (int mode = 0; mode < 2; mode++) {
+        Store store = new Store();
+        IntVar[] v = new IntVar[n + 1];
+        for (int i = 0; i < n; i++) {
+          IntervalDomain d = new IntervalDomain();
+          for (int value : c[i]) {
+            d.unionAdapt(value, value);
+          }
+          v[i] = new IntVar(store, "v" + i, d);
+        }
+        v[n] = new IntVar(store, "r", mode == 0 ? 1 : 0, 1);
+        IntVar[] terms = Arrays.copyOf(v, n - 1);
+        PrimitiveConstraint con =
+            k == 3
+                ? new LinearInt(new IntVar[] {v[0], v[1], v[2]}, new int[] {1, -1, 3}, rel[k], 0)
+                : new SumInt(terms, rel[k], v[n - 1]);
+        store.impose(mode == 0 ? con : new Reified(con, v[n]));
+        int expected = 0;
+        int all = 0;
+        int[] t = new int[n];
+        int size = 1;
+        for (int[] values : c) {
+          size *= values.length;
+        }
+        for (int index = 0; index < size; index++) {
+          long left = 0;
+          int rest = index;
+          for (int i = 0; i < n; i++) {
+            t[i] = c[i][rest % c[i].length];
+            rest /= c[i].length;
+          }
+          long right = k == 3 ? -3221225469L : t[n - 1];
+          if (k == 3) {
+            left = (long) t[0] - t[1];
+          } else {
+            for (int i = 0; i < n - 1; i++) {
+              left += t[i];
+            }
+          }
+          boolean holds =
+              switch (rel[k]) {
+                case "<" -> left < right;
+                case ">" -> left > right;
+                default -> left != right;
+              };
+          expected += holds ? 1 : 0;
+          all++;
+        }
+        assertThat(countAllSolutions(store, v))
+            .as("case %d mode %d", k, mode)
+            .isEqualTo(mode == 0 ? expected : all);
+      }
+    }
+  }
 }

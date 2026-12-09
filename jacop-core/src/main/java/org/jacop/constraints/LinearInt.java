@@ -855,7 +855,11 @@ public class LinearInt extends PrimitiveConstraint implements Copyable<LinearInt
 
   private boolean pruneMin(IntVar x, long min) {
     if (min > x.min()) {
-      x.domain.inMin(store.level, x, long2int(min));
+      // a minimum above every int leaves x no value; clamped it would keep Integer.MAX_VALUE
+      if (min > Integer.MAX_VALUE) {
+        throw Store.failException;
+      }
+      x.domain.inMin(store.level, x, (int) min);
       return true;
     } else {
       return false;
@@ -864,7 +868,10 @@ public class LinearInt extends PrimitiveConstraint implements Copyable<LinearInt
 
   private boolean pruneMax(IntVar x, long max) {
     if (max < x.max()) {
-      x.domain.inMax(store.level, x, long2int(max));
+      if (max < Integer.MIN_VALUE) {
+        throw Store.failException;
+      }
+      x.domain.inMax(store.level, x, (int) max);
       return true;
     } else {
       return false;
@@ -879,7 +886,10 @@ public class LinearInt extends PrimitiveConstraint implements Copyable<LinearInt
 
       boolean boundsChanged = d == x.min() || d == x.max();
 
-      x.domain.inComplement(store.level, x, long2int(d));
+      // a d beyond the int range is no value of x; clamped it would remove an end of the range
+      if (d == (int) d) {
+        x.domain.inComplement(store.level, x, (int) d);
+      }
 
       return boundsChanged;
     }
