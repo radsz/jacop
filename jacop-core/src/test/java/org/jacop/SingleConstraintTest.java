@@ -19422,4 +19422,40 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void distanceComputesItsBoundsInLong() {
+    // |x - y|, x +- z and y +- z were int sums that wrap near the ends of the int range: solutions
+    // were lost, alone and reified
+    int[][] boxes = {
+      {-3, 2, 2147483642, 2147483647, 2147483642, 2147483647},
+      {-2147483647, -2147483642, -2, 2, 2147483642, 2147483647},
+      {-2147483648, -2147483643, 0, 0, 2147483642, 2147483647},
+      {-2147483648, -2147483643, -2147483647, -2147483642, 0, 5}
+    };
+    for (int k = 0; k < boxes.length; k++) {
+      int[] b = boxes[k];
+      int expected = 0;
+      for (long x = b[0]; x <= b[1]; x++) {
+        for (long y = b[2]; y <= b[3]; y++) {
+          for (long z = b[4]; z <= b[5]; z++) {
+            expected += Math.abs(x - y) == z ? 1 : 0;
+          }
+        }
+      }
+      int all = (b[1] - b[0] + 1) * (b[3] - b[2] + 1) * (b[5] - b[4] + 1);
+      for (int mode = 0; mode < 3; mode++) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", b[0], b[1]);
+        IntVar y = new IntVar(store, "y", b[2], b[3]);
+        IntVar z = new IntVar(store, "z", b[4], b[5]);
+        IntVar r = new IntVar(store, "r", mode == 1 ? 0 : 1, 1);
+        Distance c = new Distance(x, y, z);
+        store.impose(mode == 0 ? c : mode == 1 ? new Reified(c, r) : new Not(c));
+        assertThat(countAllSolutions(store, new IntVar[] {r, x, y, z}))
+            .as("box %d mode %d", k, mode)
+            .isEqualTo(mode == 0 ? expected : mode == 1 ? all : all - expected);
+      }
+    }
+  }
 }
