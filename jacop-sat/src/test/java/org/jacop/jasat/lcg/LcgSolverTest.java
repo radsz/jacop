@@ -8256,4 +8256,20 @@ class LcgSolverTest {
       }
     }
   }
+
+  @Test
+  void splitDecisionOnADomainWiderThanIntegerMaxValue() {
+    // the middle of x.min()..x.max() was computed in int, which overflowed for a span above
+    // Integer.MAX_VALUE and gave a literal outside the domain (IllegalStateException)
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", Integer.MIN_VALUE, Integer.MIN_VALUE);
+    x.addDom(1 << 30, 1 << 30);
+    IntVar y = new IntVar(store, "y", Integer.MIN_VALUE, Integer.MIN_VALUE);
+    y.addDom(1 << 30, 1 << 30);
+    store.impose(new XneqY(x, y));
+    LcgSolver solver = new LcgSolver(store);
+    solver.setChecking(true);
+    assertThat(solver.solve()).isEqualTo(CdclSolver.SAT);
+    assertThat(solver.value(x)).isNotEqualTo(solver.value(y));
+  }
 }

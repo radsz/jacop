@@ -9967,7 +9967,7 @@ public final class LcgSolver implements ExternalPropagator {
     }
     return switch (valueChoice) {
       case "max" -> geLit(i, x.max());
-      case "split" -> -geLit(i, x.min() + (x.max() - x.min()) / 2 + 1);
+      case "split" -> -geLit(i, (int) (x.min() + ((long) x.max() - x.min()) / 2 + 1));
       default -> -geLit(i, x.min() + 1);
     };
   }
