@@ -18503,4 +18503,19 @@ class SingleConstraintTest extends TestHelper {
       assertThat(countAllSolutions(store, new IntVar[] {i, v})).as("kind %d", kind).isEqualTo(2);
     }
   }
+
+  @Test
+  void elementVariableFastKeepsTheValueMinValue() {
+    // Integer.MIN_VALUE marked a position without support, so a position whose only common value
+    // with the value variable is Integer.MIN_VALUE was removed from the index
+    int bottom = Integer.MIN_VALUE;
+    Store store = new Store();
+    IntVar i = new IntVar(store, "i", 1, 2);
+    IntVar v = new IntVar(store, "v", bottom, bottom + 3);
+    IntVar a = new IntVar(store, "a", bottom, bottom);
+    a.addDom(bottom + 5, bottom + 6);
+    IntVar b = new IntVar(store, "b", bottom + 2, bottom + 3);
+    store.impose(new ElementVariableFast(i, new IntVar[] {a, b}, v, 0));
+    assertThat(countAllSolutions(store, new IntVar[] {i, v, a, b})).isEqualTo(8);
+  }
 }
