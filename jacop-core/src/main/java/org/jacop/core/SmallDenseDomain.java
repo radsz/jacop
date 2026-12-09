@@ -1233,7 +1233,8 @@ public class SmallDenseDomain extends IntDomain {
   }
 
   @Override
-  public void inShift(int storeLevel, Var v, IntDomain domain, int shift) {
+  public void inShift(int storeLevel, Var v, IntDomain shifted, int shift) {
+    IntDomain domain = shiftable(shifted, shift);
 
     if (domain.domainId() == LAZY_BIT_SET_DOMAIN_ID) {
       in(storeLevel, v, window(domain, shift));

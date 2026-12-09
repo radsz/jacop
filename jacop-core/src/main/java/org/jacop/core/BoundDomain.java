@@ -562,7 +562,8 @@ class BoundDomain extends IntDomain {
   }
 
   @Override
-  public void inShift(int storeLevel, Var v, IntDomain domain, int shift) {
+  public void inShift(int storeLevel, Var v, IntDomain shifted, int shift) {
+    IntDomain domain = shiftable(shifted, shift);
 
     if (domain.isEmpty()) {
       throw failException;

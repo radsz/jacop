@@ -3088,7 +3088,8 @@ public class IntervalDomain extends IntDomain {
    * <p>Example: {1..4} + 3 = 4..7
    */
   @Override
-  public void inShift(int storeLevel, Var v, IntDomain domain, int shift) {
+  public void inShift(int storeLevel, Var v, IntDomain shifted, int shift) {
+    IntDomain domain = shiftable(shifted, shift);
 
     if (domain.domainId() == LAZY_BIT_SET_DOMAIN_ID) {
       inRuns(storeLevel, v, domain, shift);

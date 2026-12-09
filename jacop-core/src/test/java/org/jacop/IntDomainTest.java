@@ -47,6 +47,7 @@ import java.util.TreeSet;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
 import org.jacop.constraints.XneqC;
+import org.jacop.constraints.XplusCeqZ;
 import org.jacop.core.AffineView;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.FailException;
@@ -1481,5 +1482,43 @@ class IntDomainTest {
     assertThat(base.min()).isEqualTo(2);
     assertThat(base.max()).isEqualTo(4);
     assertThat(view.max()).isEqualTo(9);
+  }
+
+  @Test
+  void shiftedDomainsKeepTheValuesWhoseShiftIsAnInt() {
+    // a value whose shift lies beyond Integer.MIN_VALUE..Integer.MAX_VALUE wrapped to the other end
+    // of the range, so values with support at the extremes were removed
+    int bottom = Integer.MIN_VALUE;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", new IntervalDomain(bottom, bottom + 5));
+    IntervalDomain z = new IntervalDomain(bottom + 2, bottom + 3);
+    z.unionAdapt(bottom + 7, bottom + 9);
+    x.domain.inShift(store.level, x, z, -4);
+    assertThat(x.min()).isEqualTo(bottom + 3);
+    assertThat(x.max()).isEqualTo(bottom + 5);
+    IntVar w = new IntVar(store, "w", new IntervalDomain(bottom, bottom + 5));
+    w.domain.inShiftFast(store.level, w, new IntervalDomain(bottom + 2, bottom + 5), -4);
+    assertThat(w.min()).isEqualTo(bottom);
+    assertThat(w.max()).isEqualTo(bottom + 1);
+
+    int top = Integer.MAX_VALUE;
+    IntVar y = new IntVar(store, "y", new IntervalDomain(top - 30, top));
+    IntervalDomain e = new IntervalDomain(top - 4, top - 3);
+    e.unionAdapt(top - 1, top);
+    y.domain.inShift(store.level, y, e, 3);
+    assertThat(y.min()).isEqualTo(top - 1);
+    assertThat(y.max()).isEqualTo(top);
+
+    Store s = new Store();
+    IntervalDomain da = new IntervalDomain(bottom, bottom + 1);
+    da.unionAdapt(bottom + 3, bottom + 3);
+    da.unionAdapt(bottom + 5, bottom + 5);
+    IntVar a = new IntVar(s, "a", da);
+    IntervalDomain db = new IntervalDomain(bottom, bottom);
+    db.unionAdapt(bottom + 2, bottom + 5);
+    IntVar b = new IntVar(s, "b", db);
+    s.impose(new XplusCeqZ(a, 2, b));
+    assertThat(s.consistency()).isTrue();
+    assertThat(a.getSize()).isEqualTo(3);
   }
 }

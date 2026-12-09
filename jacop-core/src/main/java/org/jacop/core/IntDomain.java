@@ -1264,6 +1264,28 @@ public abstract class IntDomain extends Domain {
   public abstract void inShift(int storeLevel, Var v, IntDomain domain, int shift);
 
   /**
+   * Returns the values of a domain whose shift is an int: the domain itself when every value is,
+   * else its values that the shift keeps within Integer.MIN_VALUE..Integer.MAX_VALUE, since the
+   * others shift to no int value.
+   *
+   * @param domain the domain to shift
+   * @param shift the shift
+   * @return the domain, or its values that shift to int values
+   */
+  static IntDomain shiftable(IntDomain domain, int shift) {
+    if (domain.isEmpty()) {
+      return domain;
+    }
+    if (shift > 0 && domain.max() > Integer.MAX_VALUE - shift) {
+      return domain.intersect(Integer.MIN_VALUE, Integer.MAX_VALUE - shift);
+    }
+    if (shift < 0 && domain.min() < Integer.MIN_VALUE - shift) {
+      return domain.intersect(Integer.MIN_VALUE - shift, Integer.MAX_VALUE);
+    }
+    return domain;
+  }
+
+  /**
    * It does {@link #inShift(int, Var, IntDomain, int)}. A domain without holes shifts to one
    * interval, which needs neither a walk over the domain nor a new domain when nothing changes (x +
    * y = z with a fixed x shifts such domains on every call).
@@ -1273,7 +1295,8 @@ public abstract class IntDomain extends Domain {
    * @param domain the domain according to which the domain is updated.
    * @param shift the shift which is used to shift the domain supplied as argument.
    */
-  public final void inShiftFast(int storeLevel, Var v, IntDomain domain, int shift) {
+  public final void inShiftFast(int storeLevel, Var v, IntDomain shifted, int shift) {
+    IntDomain domain = shiftable(shifted, shift);
     if (domain.domainId() == INTERVAL_DOMAIN_ID
         ? ((IntervalDomain) domain).size == 1
         : !domain.isEmpty() && domain.getSize() == (long) domain.max() - domain.min() + 1) {
