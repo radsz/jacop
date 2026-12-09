@@ -18747,4 +18747,28 @@ class SingleConstraintTest extends TestHelper {
     assertThat(counts[0]).isPositive();
     assertThat(counts[1]).isEqualTo(counts[0]);
   }
+
+  /**
+   * The edge finding of Cumulative (org.jacop.constraints) started the new earliest start of a task
+   * from MIN_INT and raised the start to it even when no task pushed it, so tasks starting at
+   * MIN_INT - 1 failed.
+   */
+  @Test
+  void cumulativeEdgeFindingKeepsStartsBelowMinInt() {
+    int start = IntDomain.MIN_INT - 1;
+    Store store = new Store();
+    IntVar[] starts = new IntVar[3];
+    IntVar[] durations = new IntVar[3];
+    IntVar[] resources = new IntVar[3];
+    int[] duration = {1, 1, 2};
+    for (int i = 0; i < 3; i++) {
+      starts[i] = new IntVar(store, "s" + i, start, start);
+      durations[i] = new IntVar(store, "d" + i, duration[i], duration[i]);
+      resources[i] = new IntVar(store, "r" + i, 1, 1);
+    }
+    store.impose(
+        new org.jacop.constraints.Cumulative(
+            starts, durations, resources, new IntVar(store, "limit", 3, 3), true, false));
+    assertThat(store.consistency()).isTrue();
+  }
 }
