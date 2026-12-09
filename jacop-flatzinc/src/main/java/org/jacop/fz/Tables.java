@@ -217,6 +217,8 @@ public class Tables {
 
   // vehicle routes found in the model and not imposed, for the route neighbourhoods of LNS
   private final ArrayList<Routes> lnsRoutes = new ArrayList<>();
+
+  private final ArrayList<IntVar[]> lnsSuccessors = new ArrayList<>();
   // IntVar zero, one;
   Store store;
   int numberBoolVariables;
@@ -1129,6 +1131,13 @@ public class Tables {
       t.overlapUnitRows.add(new LinearForm(vs, f.weights(), f.c(), f.relation()));
     }
     lnsRoutes.forEach(r -> t.lnsRoutes.add(r.copy(map)));
+    for (IntVar[] x : lnsSuccessors) {
+      IntVar[] y = new IntVar[x.length];
+      for (int k = 0; k < y.length; k++) {
+        y[k] = map.get(x[k]);
+      }
+      t.lnsSuccessors.add(y);
+    }
     t.zeroSums = zeroSums == null ? null : zeroSums.copy(map);
     t.indexDisjunctions = indexDisjunctions == null ? null : indexDisjunctions.copy(map);
     // the built-ins of on_restart fix variables of the searched store at the root of every run
@@ -2061,6 +2070,25 @@ public class Tables {
    */
   public List<Routes> lnsRoutes() {
     return lnsRoutes;
+  }
+
+  /**
+   * Records an all-different list of successors (every variable may point to itself), not imposed
+   * as a circuit, for the route neighbourhoods of large neighbourhood search.
+   *
+   * @param successors the successors, numbered from 1
+   */
+  public void addLnsSuccessors(IntVar[] successors) {
+    lnsSuccessors.add(successors);
+  }
+
+  /**
+   * Returns the successor lists recorded for large neighbourhood search.
+   *
+   * @return the successor lists
+   */
+  public List<IntVar[]> lnsSuccessors() {
+    return lnsSuccessors;
   }
 
   /**
