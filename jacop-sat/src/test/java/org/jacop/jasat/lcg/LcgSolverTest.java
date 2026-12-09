@@ -123,6 +123,7 @@ import org.jacop.constraints.netflow.simplex.Node;
 import org.jacop.constraints.regular.Regular;
 import org.jacop.constraints.table.HybridTable;
 import org.jacop.constraints.table.Restriction;
+import org.jacop.core.AffineView;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
@@ -8214,5 +8215,19 @@ class LcgSolverTest {
         store.setLevel(store.level - 1);
       }
     }
+  }
+
+  @Test
+  void affineViewsAreRejected() {
+    // a view had atoms of its own while its domain is the base's: over x = 12 - t and z = t + 1,
+    // x <= z (t = 6) was found unsatisfiable
+    Store store = new Store();
+    IntVar t = new IntVar(store, "t", 3, 6);
+    IntVar x = new AffineView(store, "x", t, -1, 12);
+    IntVar z = new AffineView(store, "z", t, 1, 1);
+    store.impose(new XplusClteqZ(x, 0, z));
+    assertThatThrownBy(() -> new LcgSolver(store))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("affine views");
   }
 }
