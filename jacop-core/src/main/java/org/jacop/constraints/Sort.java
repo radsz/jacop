@@ -352,8 +352,8 @@ public class Sort extends Constraint implements SatisfiedPresent, Copyable<Sort>
       int a = firstMaxAtLeast(xl[i]);
       int b = lastMinAtMost(xh[i]);
       if (permutation) {
-        a = Math.max(a, z[i].min() - zOffset);
-        b = Math.min(b, z[i].max() - zOffset);
+        a = (int) Math.max(a, (long) z[i].min() - zOffset);
+        b = (int) Math.min(b, (long) z[i].max() - zOffset);
       }
       if (a > b) {
         throw Store.failException;
@@ -725,8 +725,12 @@ public class Sort extends Constraint implements SatisfiedPresent, Copyable<Sort>
     if (z != null) {
       boolean[] used = new boolean[n];
       for (int i = 0; i < n; i++) {
-        int j = z[i].value() - zOffset;
-        if (j < 0 || j >= n || used[j] || y[j].value() != xs[i]) {
+        long p = (long) z[i].value() - zOffset;
+        if (p < 0 || p >= n) {
+          return false;
+        }
+        int j = (int) p;
+        if (used[j] || y[j].value() != xs[i]) {
           return false;
         }
         used[j] = true;

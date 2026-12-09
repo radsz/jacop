@@ -19090,4 +19090,29 @@ class SingleConstraintTest extends TestHelper {
     assertThat(countAllSolutions(store, new IntVar[] {x[0], x[1], y[0], y[1], z[0], z[1]}))
         .isEqualTo(3);
   }
+
+  @Test
+  void sortKeepsPermutationValuesFarFromTheOffset() {
+    // z - zOffset wrapped for z far below the offset, which put the position past the end
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+    IntVar[] y = {new IntVar(store, "y0", 0, 1), new IntVar(store, "y1", 0, 1)};
+    IntVar[] z = {
+      new IntVar(store, "z0", Integer.MIN_VALUE, Integer.MAX_VALUE),
+      new IntVar(store, "z1", Integer.MIN_VALUE, Integer.MAX_VALUE)
+    };
+    store.impose(new Sort(x, y, z, 1000));
+    // x = (0, 0) and (1, 1) with two permutations each, (0, 1) and (1, 0) with one
+    assertThat(countAllSolutions(store, new IntVar[] {x[0], x[1], y[0], y[1], z[0], z[1]}))
+        .isEqualTo(6);
+    // with offset MAX_VALUE, z = MIN_VALUE wrapped to position 1: (MIN_VALUE, MAX_VALUE) is no
+    // permutation
+    Store fixed = new Store();
+    IntVar[] zeros = {new IntVar(fixed, 0, 0), new IntVar(fixed, 0, 0)};
+    IntVar[] ends = {
+      new IntVar(fixed, Integer.MIN_VALUE, Integer.MIN_VALUE),
+      new IntVar(fixed, Integer.MAX_VALUE, Integer.MAX_VALUE)
+    };
+    assertThat(new Sort(zeros, zeros, ends, Integer.MAX_VALUE).satisfied()).isFalse();
+  }
 }
