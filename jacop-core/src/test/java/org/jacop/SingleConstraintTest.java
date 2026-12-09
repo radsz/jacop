@@ -238,6 +238,7 @@ import org.jacop.constraints.netflow.Arithmetic;
 import org.jacop.constraints.netflow.NetworkBuilder;
 import org.jacop.constraints.netflow.NetworkFlow;
 import org.jacop.constraints.netflow.simplex.Node;
+import org.jacop.constraints.regular.CostMdd;
 import org.jacop.constraints.regular.CostRegular;
 import org.jacop.constraints.regular.MultiCostRegular;
 import org.jacop.constraints.regular.Regular;
@@ -18851,5 +18852,59 @@ class SingleConstraintTest extends TestHelper {
     assertThat(counts[0]).isPositive();
     assertThat(counts[1]).isEqualTo(counts[0]);
     assertThat(counts[2]).isEqualTo(counts[0]);
+  }
+
+  /**
+   * CostRegular, MultiCostRegular, CostMdd and StockingCost bounded the cost by MIN_INT..MAX_INT,
+   * so a cost above MAX_INT failed although the cost variable holds it.
+   */
+  @Test
+  void costConstraintsKeepCostsBeyondMaxInt() {
+    int big = 300_000_000;
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+    IntVar cost = new IntVar(store, "cost", 0, Integer.MAX_VALUE - 1);
+    store.impose(
+        new CostRegular(
+            x, new int[][] {{0, 0}}, 0, 0, new int[] {0}, new int[][] {{big, big + 1}}, cost));
+    assertThat(countAllSolutions(store, new IntVar[] {x[0], x[1], cost})).isEqualTo(4);
+
+    store = new Store();
+    x = new IntVar[] {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+    cost = new IntVar(store, "cost", 0, Integer.MAX_VALUE - 1);
+    store.impose(
+        new MultiCostRegular(
+            x,
+            new int[][] {{0, 0}},
+            0,
+            0,
+            new int[] {0},
+            new int[][][] {{{big, big + 1}}},
+            new IntVar[] {cost}));
+    assertThat(countAllSolutions(store, new IntVar[] {x[0], x[1], cost})).isEqualTo(4);
+
+    // two edges of the root on value 0, of costs 2 big and 2 big + 1, and one on value 1
+    store = new Store();
+    IntVar y = new IntVar(store, "y", 0, 1);
+    cost = new IntVar(store, "cost", 0, 700_000_000);
+    store.impose(
+        new CostMdd(
+            new IntVar[] {y},
+            new int[] {1},
+            new int[] {1, 1},
+            new IntDomain[] {new IntervalDomain(0, 1), new IntervalDomain(0, 0)},
+            new int[] {2 * big, 2 * big + 1},
+            new int[] {0, 0},
+            cost));
+    assertThat(countAllSolutions(store, new IntVar[] {y, cost})).isEqualTo(3);
+
+    // one order due at 1000 produced at 0 costs 1000 * 600,001
+    store = new Store();
+    IntVar period = new IntVar(store, "period", 0, 0);
+    cost = new IntVar(store, "cost", 0, 700_000_000);
+    store.impose(
+        new StockingCost(new IntVar[] {period}, new int[] {1000}, new int[] {600_001}, cost, 1));
+    assertThat(store.consistency()).isTrue();
+    assertThat(cost.min()).isEqualTo(600_001_000);
   }
 }
