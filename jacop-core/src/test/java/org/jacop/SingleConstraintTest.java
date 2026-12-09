@@ -19135,4 +19135,27 @@ class SingleConstraintTest extends TestHelper {
     IntVar min = new IntVar(fixed, Integer.MIN_VALUE, Integer.MIN_VALUE);
     assertThat(new XexpYeqZ(one, minusOne, min).satisfied()).isFalse();
   }
+
+  @Test
+  void amongVarEndsOnValuesUpToIntegerMaxValue() {
+    // the value loops over a segment counted v++ up to its end, which never ends at MAX_VALUE
+    int m = Integer.MIN_VALUE;
+    int big = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", m, m + 1);
+    x.addDom(0, 0);
+    x.addDom(big - 1, big - 1);
+    IntVar y0 = new IntVar(store, "y0", m + 1, m + 2);
+    y0.addDom(big - 1, big);
+    IntVar y1 = new IntVar(store, "y1", m, m);
+    y1.addDom(1, 1);
+    y1.addDom(big - 1, big - 1);
+    IntVar n = new IntVar(store, "n", 1, 1);
+    store.impose(new AmongVar(new IntVar[] {x}, new IntVar[] {y0, y1}, n));
+    // the pairs (y0, y1) with the number of values of x among them
+    int count =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(10), () -> countAllSolutions(store, new IntVar[] {x, y0, y1}));
+    assertThat(count).isEqualTo(13);
+  }
 }
