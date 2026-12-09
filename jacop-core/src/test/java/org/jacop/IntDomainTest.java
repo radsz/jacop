@@ -45,6 +45,7 @@ import java.util.NoSuchElementException;
 import java.util.Random;
 import java.util.TreeSet;
 import org.jacop.constraints.XeqC;
+import org.jacop.constraints.XeqY;
 import org.jacop.constraints.XneqC;
 import org.jacop.core.AffineView;
 import org.jacop.core.FailException;
@@ -1352,5 +1353,41 @@ class IntDomainTest {
     SmallDenseDomain far = new SmallDenseDomain(2_000_000_000, 2_000_000_010);
     assertThatThrownBy(() -> z.domain.inShift(store.level, z, far, 0))
         .isInstanceOf(FailException.class);
+  }
+
+  @Test
+  void smallDenseDomainAgainstFarDomainsDoesNotWrap() {
+    // distances between this window and the values of the other domain were int differences,
+    // which wrapped for values more than Integer.MAX_VALUE apart
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -536_870_853, -536_870_808);
+    IntVar y = new IntVar(store, "y", 2_147_483_584, 2_147_483_627);
+    assertThat(x.dom().isIntersecting(y.dom())).isFalse();
+    assertThat(x.dom().intersect(y.dom()).isEmpty()).isTrue();
+    assertThat(x.dom().subtract(y.dom()).getSize()).isEqualTo(x.getSize());
+    // XeqY looped forever, each in() bringing back the values the other removed
+    store.impose(new XeqY(x, y));
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10), () -> assertThat(store.consistency()).isFalse());
+
+    SmallDenseDomain small = new SmallDenseDomain(-20, -5);
+    assertThat(
+            small
+                .intersect(new IntervalDomain(-10, Integer.MAX_VALUE))
+                .eq(new IntervalDomain(-10, -5)))
+        .isTrue();
+    assertThat(small.sizeOfIntersection(new IntervalDomain(-10, Integer.MAX_VALUE))).isEqualTo(6);
+
+    // inShift with an interval domain reaching Integer.MAX_VALUE kept nothing
+    Store store2 = new Store();
+    IntVar z = new IntVar(store2, "z", new SmallDenseDomain(-536_870_910, -536_870_847));
+    z.domain.inShift(store2.level, z, new IntervalDomain(-536_870_985, Integer.MAX_VALUE), 42);
+    assertThat(z.getSize()).isEqualTo(64);
+    // in() of a window at Integer.MIN_VALUE threw ArrayIndexOutOfBoundsException
+    IntVar w =
+        new IntVar(store2, "w", new SmallDenseDomain(Integer.MIN_VALUE, Integer.MIN_VALUE + 63));
+    IntervalDomain mid = new IntervalDomain(71, 115);
+    mid.unionAdapt(119, 167);
+    assertThatThrownBy(() -> w.domain.in(store2.level, w, mid)).isInstanceOf(FailException.class);
   }
 }
