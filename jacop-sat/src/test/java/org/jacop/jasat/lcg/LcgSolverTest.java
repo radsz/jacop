@@ -8293,4 +8293,65 @@ class LcgSolverTest {
     assertThat(status).isEqualTo(CdclSolver.SAT);
     assertThat(solver.value(m)).isEqualTo(top - 4);
   }
+
+  /**
+   * The reason of the count's upper bound of Values walked the values of every other variable with
+   * an int loop, which never ends at a variable fixed to Integer.MAX_VALUE.
+   */
+  @Test
+  void valuesExplainsTheCountWithAVariableAtIntegerMaxValue() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          for (long seed = 1; seed <= 30; seed++) {
+            assertThat(valuesAtMaxValue(seed, true))
+                .as("seed %d", seed)
+                .isEqualTo(valuesAtMaxValue(seed, false));
+          }
+        });
+  }
+
+  private static boolean valuesAtMaxValue(long seed, boolean lcg) {
+    Random r = new Random(seed);
+    Store store = new Store();
+    int n = 5 + r.nextInt(5);
+    IntVar[] x = new IntVar[n];
+    for (int i = 0; i < n; i++) {
+      x[i] = new IntVar(store, "x" + i);
+      for (int v = 1; v <= 5; v++) {
+        if (r.nextInt(3) > 0 || v == 1) {
+          x[i].addDom(v, v);
+        }
+      }
+    }
+    IntVar[] list = Arrays.copyOf(x, n + 1);
+    IntVar k = new IntVar(store, "k", new IntervalDomain(Integer.MAX_VALUE, Integer.MAX_VALUE));
+    list[n] = k;
+    if (r.nextBoolean()) {
+      list[n] = list[0];
+      list[0] = k;
+    }
+    IntVar count = new IntVar(store, "count", 1, n + 1);
+    store.impose(new Values(list, count));
+    for (int j = 0; j < n; j++) {
+      int a = r.nextInt(n);
+      int b = r.nextInt(n);
+      if (a != b) {
+        store.impose(r.nextBoolean() ? new XneqY(x[a], x[b]) : new XeqY(x[a], x[b]));
+      }
+    }
+    int need = 2 + r.nextInt(n);
+    store.impose(r.nextBoolean() ? new XgteqC(count, need) : new XlteqC(count, need));
+    if (!lcg) {
+      if (!store.consistency()) {
+        return false;
+      }
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      return search.labeling(store, new SimpleSelect<>(x, null, new IndomainMin<>()));
+    }
+    LcgSolver solver = new LcgSolver(store);
+    solver.setChecking(true);
+    return solver.solve() == CdclSolver.SAT;
+  }
 }
