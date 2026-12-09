@@ -18564,4 +18564,47 @@ class SingleConstraintTest extends TestHelper {
     // 64 tuples over {1, 2, top + 1, top + 2}, less the 28 where a 2 comes before every 1
     assertThat(countAllSolutions(store, x)).isEqualTo(36);
   }
+
+  @Test
+  void exitChildListenersOfAPrioritySearchStoppedAtItsSolutionLimitCountFromTheRootAgain() {
+    // a priority search below a master search stops at its first solution with an exception; the
+    // node of y = 1 (a discrepancy) was left open in Lds and the credit search, so at the next x
+    // the solution y = 2, z = 1 was cut: 1 or 2 solutions instead of 3
+    for (int kind = 0; kind < 2; kind++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 1, 3);
+      IntVar y = new IntVar(store, "y", 1, 2);
+      IntVar z = new IntVar(store, "z", 1, 2);
+      BooleanVar b1 = new BooleanVar(store, "b1");
+      BooleanVar b2 = new BooleanVar(store, "b2");
+      store.impose(new XneqY(y, z));
+      store.impose(new Reified(new XeqC(y, 2), b1));
+      store.impose(new Reified(new XeqC(z, 1), b2));
+      store.impose(new XplusYgtC(b1, b2, 0));
+      DepthFirstSearch<IntVar> sub = new DepthFirstSearch<>();
+      sub.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y, z}, null, new IndomainMin<>()));
+      sub.setPrintInfo(false);
+      if (kind == 0) {
+        sub.setExitChildListener(new Lds<>(1));
+      } else {
+        CreditCalculator<IntVar> credit = new CreditCalculator<>(2, 0);
+        sub.setExitChildListener(credit);
+        sub.setConsistencyListener(credit);
+        sub.setTimeOutListener(credit);
+        sub.setExitListener(credit);
+      }
+      @SuppressWarnings("unchecked")
+      DepthFirstSearch<IntVar>[] subs = new DepthFirstSearch[] {sub};
+      PrioritySearch<IntVar> priority =
+          new PrioritySearch<>(new IntVar[] {y}, new SmallestDomain<>(), subs);
+      priority.setPrintInfo(false);
+      DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+      master.setPrintInfo(false);
+      master.addChildSearch(priority);
+      master.getSolutionListener().searchAll(true);
+      master.getSolutionListener().recordSolutions(false);
+      master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()));
+      assertThat(master.getSolutionListener().solutionsNo()).as("kind " + kind).isEqualTo(3);
+    }
+  }
 }

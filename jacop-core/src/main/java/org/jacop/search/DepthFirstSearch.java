@@ -913,7 +913,16 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     }
     store.setLevel(store.level);
     store.impose(new Not(choice));
-    boolean consistent = label(firstVariable);
+    boolean consistent;
+    try {
+      consistent = label(firstVariable);
+    } catch (RuntimeException e) {
+      // closes the node as a stop after a solution does, as for the left child
+      if (exitChildListener != null) {
+        exitChildListener.rightChild(choice, true);
+      }
+      throw e;
+    }
     if (exitChildListener != null) {
       exitChildListener.rightChild(choice, consistent);
     }
@@ -937,7 +946,16 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     } else if (fdv instanceof IntVar v) {
       ((IntDomain) fdv.dom()).inComplement(store.level, v, val);
     }
-    boolean consistent = label(firstVariable);
+    boolean consistent;
+    try {
+      consistent = label(firstVariable);
+    } catch (RuntimeException e) {
+      // closes the node as a stop after a solution does, as for the left child
+      if (exitChildListener != null) {
+        exitChildListener.rightChild(fdv, val, true);
+      }
+      throw e;
+    }
     if (exitChildListener != null) {
       exitChildListener.rightChild(fdv, val, consistent);
     }
@@ -1010,6 +1028,12 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     openRightBranches++;
     try {
       consistent = label(heuristic.getIndex());
+    } catch (RuntimeException e) {
+      // an exception that stops the search, such as the solution limit of a priority search,
+      // closes the node for the exit child listeners as a stop after a solution does, so that
+      // their counts (discrepancies, credits) hold for the next labeling
+      shouldExitAfterLeftChild(fdv, val, choice, true);
+      throw e;
     } finally {
       openRightBranches--;
     }
