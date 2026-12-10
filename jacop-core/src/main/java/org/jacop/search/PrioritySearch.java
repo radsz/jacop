@@ -237,6 +237,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         branchesCut |= search.get(2 * subSearch).branchesCut;
       } catch (SolutionsLimitReached e) {
         if (e.owner != this) {
+          exitOnException();
           throw e;
         }
         removeLevelsAbove(searchLevel);
@@ -246,6 +247,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         if (printInfo) {
           log.info("Solution limit {} reached", solutionsLimit);
         }
+      } catch (RuntimeException e) {
+        exitOnException();
+        throw e;
       }
 
       visited.set(subSearch, false);
@@ -284,6 +288,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         branchesCut |= search.get(2 * subSearch).branchesCut;
       } catch (SolutionsLimitReached e) {
         if (e.owner != this) {
+          exitOnException();
           throw e;
         }
         removeLevelsAbove(searchLevel);
@@ -293,6 +298,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         if (printInfo) {
           log.info("Solution limit {} reached", solutionsLimit);
         }
+      } catch (RuntimeException e) {
+        exitOnException();
+        throw e;
       }
 
       visited.set(subSearch, false);
@@ -303,6 +311,16 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     depth--;
 
     return result;
+  }
+
+  /**
+   * Runs the exit listener when an exception that this search does not handle, such as the solution
+   * limit of an enclosing priority search, stops it, as a depth first search does: it gives back
+   * what the initialize listener set. The catcher removes the levels.
+   */
+  private void exitOnException() {
+    depth--;
+    notifyExitListener(noSolutions);
   }
 
   /**

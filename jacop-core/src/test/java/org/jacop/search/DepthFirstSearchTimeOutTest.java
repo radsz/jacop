@@ -354,4 +354,59 @@ class DepthFirstSearchTimeOutTest {
     }
     assertThat(calls).containsExactly(2, 2);
   }
+
+  @Test
+  void nestedPrioritySearchRunsItsExitListenerAtTheLimitOfTheEnclosingOne() {
+    // the solution limit of a priority search is an exception that passes through a priority
+    // search nested in it, which skipped its exit listener
+    for (int limit : new int[] {1, 2, 100}) {
+      int[] calls = new int[2];
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 3);
+      IntVar y = new IntVar(store, "y", 0, 3);
+      DepthFirstSearch<IntVar> sx = new DepthFirstSearch<>();
+      sx.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {x, y}, null, new IndomainMin<>()));
+      sx.setPrintInfo(false);
+      @SuppressWarnings("unchecked")
+      PrioritySearch<IntVar> inner =
+          new PrioritySearch<>(new IntVar[] {x}, null, new DepthFirstSearch[] {sx});
+      inner.setPrintInfo(false);
+      inner.setInitializeListener(
+          new InitializeListener() {
+            @Override
+            public void executedAtInitialize(Store s) {
+              calls[0]++;
+            }
+
+            @Override
+            public void setChildrenListeners(InitializeListener[] children) {}
+
+            @Override
+            public void setChildrenListeners(InitializeListener child) {}
+          });
+      inner.setExitListener(
+          new ExitListener() {
+            @Override
+            public void executedAtExit(Store s, int solutionsNo) {
+              calls[1]++;
+            }
+
+            @Override
+            public void setChildrenListeners(ExitListener[] children) {}
+
+            @Override
+            public void setChildrenListeners(ExitListener child) {}
+          });
+      @SuppressWarnings("unchecked")
+      PrioritySearch<IntVar> outer =
+          new PrioritySearch<>(new IntVar[] {y}, null, new DepthFirstSearch[] {inner});
+      outer.setPrintInfo(false);
+      outer.setSolutionLimit(limit);
+
+      assertThat(outer.labeling(store)).isTrue();
+      assertThat(outer.noSolutions()).isEqualTo(Math.min(limit, 16));
+      assertThat(calls).as("limit %d", limit).containsExactly(1, 1);
+      assertThat(store.level).isZero();
+    }
+  }
 }
