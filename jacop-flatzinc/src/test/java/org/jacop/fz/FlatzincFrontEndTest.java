@@ -15332,4 +15332,23 @@ class FlatzincFrontEndTest {
       assertEquals(run(longForm)[0], out[0], search[0]);
     }
   }
+
+  @Test
+  void cumulativeOfUnitTasksKeepsAVariableLimitAtOne() throws IOException {
+    // two or more tasks of length 1 and use 1 under a limit 0..1 were posted as Alldiff of the
+    // starts alone, so the limit 0 stayed allowed: the optimum was b = 0 and -a gave each
+    // placement twice; brute force: 4 * 3 = 12 placements, all with b = 1
+    String model =
+        "var 0..3: s1 :: output_var;\n"
+            + "var 0..3: s2 :: output_var;\n"
+            + "var 0..1: b :: output_var;\n"
+            + "constraint jacop_cumulative([s1,s2],[1,1],[1,1],b);\n";
+    for (String lcg : new String[] {"off", "on"}) {
+      String out = run(model + "solve satisfy;\n", "-a", "--lcg", lcg)[0];
+      assertEquals(12, out.split("----------", -1).length - 1, out);
+      assertFalse(out.contains("b = 0;"), out);
+      String opt = run(model + "solve minimize b;\n", "--lcg", lcg)[0];
+      assertTrue(opt.contains("b = 1;\n----------\n=========="), opt);
+    }
+  }
 }

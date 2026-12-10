@@ -117,6 +117,7 @@ import org.jacop.constraints.WeightedSubcircuits;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
 import org.jacop.constraints.XgtC;
+import org.jacop.constraints.XgteqC;
 import org.jacop.constraints.XgteqY;
 import org.jacop.constraints.XltY;
 import org.jacop.constraints.XlteqC;
@@ -503,6 +504,8 @@ class GlobalConstraints implements ParserTreeConstants {
       // the same start variable twice means two overlapping tasks
       checkForDuplicateVariables(s);
       support.pose(new Alldiff(s));
+      // a limit 0..1: each task of use 1 runs, so the limit is 1
+      support.pose(new XgteqC(b, 1));
     } else {
       support.delayedConstraints.add(new CumulativeUnary(s, d, r, b, true));
     }
