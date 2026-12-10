@@ -15199,4 +15199,39 @@ class FlatzincFrontEndTest {
       assertEquals(expected, new TreeSet<>(solveAllInOrder(model, "--lcg", "on")), chain);
     }
   }
+
+  @Test
+  void occurrenceCountingDetectorsKeepAnObjectiveTheyWouldDrop() throws IOException {
+    // the counts of the absolute difference and min-of-sums detectors read the arguments of the
+    // solve item but not its objective, so a = |x - y| and z = x + y, used by no other constraint,
+    // were dropped with their definition and the first solution was reported optimal
+    String abs =
+        """
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        var -5..5: t :: var_is_introduced :: is_defined_var;
+        var 0..5: a :: var_is_introduced :: is_defined_var;
+        constraint int_lin_eq([1,-1,-1],[x,y,t],0) :: defines_var(t);
+        constraint int_abs(t,a) :: defines_var(a);
+        constraint int_lin_eq([1,1],[x,y],3);
+        solve minimize a;
+        """;
+    String out = run(abs)[0];
+    assertTrue(out.matches("(?s).*x = [12];\ny = [12];\n----------\n==========\n"), out);
+    String minOfSums =
+        """
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        var 0..9: w;
+        var 0..10: z :: var_is_introduced :: is_defined_var;
+        var 0..10: m;
+        constraint int_lin_eq([1,1,-1],[x,y,z],0) :: defines_var(z);
+        constraint int_min(z,w,m);
+        constraint int_lin_eq([1,-1],[x,y],1);
+        constraint int_le(m, 4);
+        solve maximize z;
+        """;
+    out = run(minOfSums)[0];
+    assertTrue(out.endsWith("x = 5;\ny = 4;\n----------\n==========\n"), out);
+  }
 }
