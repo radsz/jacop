@@ -14967,4 +14967,51 @@ class FlatzincFrontEndTest {
       assertEquals(expected, found, model);
     }
   }
+
+  @Test
+  void linearRowWithConstantBeyondIntegerRangeFoldsItIntoTheRightHandSide() throws IOException {
+    // the two-variable forms added the bounds of the literal 2147483646 to those of x in int and
+    // rejected the model as an overflow, although -x - 2147483646 = -2147483647 is x = 1
+    long lit = 2147483646L;
+    Object[][] rows = {
+      {"int_lin_eq_reif", -2147483647L},
+      {"int_lin_eq_imp", -2147483647L},
+      {"int_lin_eq_imp", -1L},
+      {"int_lin_le_reif", -2147483647L},
+      {"int_lin_ne_reif", -2147483647L},
+      {"int_lin_eq", -2147483647L},
+      {"int_lin_le", -2147483647L},
+      {"int_lin_ne", -2147483647L}
+    };
+    for (Object[] row : rows) {
+      String name = (String) row[0];
+      long c = (Long) row[1];
+      boolean reif = name.endsWith("_reif") || name.endsWith("_imp");
+      String model =
+          "var -1..2: x:: output_var;\n"
+              + (reif ? "var bool: b:: output_var;\n" : "")
+              + "constraint %s([-1,-1],[x,%d],%d%s);\nsolve satisfy;\n"
+                  .formatted(name, lit, c, reif ? ",b" : "");
+      Set<String> expected = new TreeSet<>();
+      for (int x = -1; x <= 2; x++) {
+        long sum = -x - lit;
+        boolean holds =
+            name.startsWith("int_lin_le")
+                ? sum <= c
+                : name.startsWith("int_lin_eq") ? sum == c : sum != c;
+        if (!reif) {
+          if (holds) {
+            expected.add("x = %d;".formatted(x));
+          }
+          continue;
+        }
+        for (boolean b : new boolean[] {false, true}) {
+          if (name.endsWith("_reif") ? b == holds : !b || holds) {
+            expected.add("b = %s; x = %d;".formatted(b, x));
+          }
+        }
+      }
+      assertEquals(expected, solveAll(model), model);
+    }
+  }
 }
