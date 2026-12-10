@@ -15537,4 +15537,30 @@ class FlatzincFrontEndTest {
       assertEquals(4, out.split("----------", -1).length - 1, out);
     }
   }
+
+  @Test
+  void anIntParameterAsABoundOfASetLiteralKeepsItsValue() throws IOException {
+    // the grammar accepts an identifier as a bound of lo..hi but kept 0 for it: 3..n was the
+    // empty set and n..7 was 0..7
+    String[][] cases = {
+      {"constraint set_in(x, 3..n);\n", "3 4 5"},
+      {"constraint set_in(x, n..7);\n", "5 6 7"},
+      {"set of int: S = n..6;\nconstraint set_in(x, S);\n", "5 6"},
+      {
+        "var bool: b :: output_var;\nconstraint set_in_reif(x, n..7, b);\nconstraint bool_eq(b, true);\n",
+        "5 6 7"
+      }
+    };
+    for (String[] c : cases) {
+      String model = "int: n = 5;\nvar 1..10: x :: output_var;\n" + c[0] + "solve satisfy;\n";
+      String out = run(model, "-a")[0];
+      StringBuilder xs = new StringBuilder();
+      for (String line : out.split("\n")) {
+        if (line.startsWith("x = ")) {
+          xs.append(xs.isEmpty() ? "" : " ").append(line.substring(4, line.length() - 1));
+        }
+      }
+      assertEquals(c[1], xs.toString(), model + out);
+    }
+  }
 }
