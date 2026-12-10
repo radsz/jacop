@@ -15444,4 +15444,23 @@ class FlatzincFrontEndTest {
       assertTrue(guard >= 0 && guard < text.indexOf("min(index_set("), file + "\n" + text);
     }
   }
+
+  @Test
+  void diffnLibraryHoldsForNoRectangle() throws IOException {
+    // fzn_diffn and fzn_diffn_nonstrict took lb_array of the sizes, an evaluation error in
+    // MiniZinc for an empty array, and the k-dimensional forms took lb_array or the minimum of an
+    // empty index set, so diffn of no rectangle stopped the flattening or failed, while the
+    // standard decompositions (forall over pairs) hold
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file : List.of("fzn_diffn.mzn", "fzn_diffn_nonstrict.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("if length(x) = 0 then\n      true\n    elseif lb_array(dx)");
+      assertTrue(guard >= 0 && guard < text.indexOf("lb_array(dx) >= 0"), file + "\n" + text);
+    }
+    for (String file : List.of("fzn_diffn_k.mzn", "fzn_diffn_nonstrict_k.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("if card(BOXES) = 0 then\n       true\n     elseif card(DIMS) = 2");
+      assertTrue(guard >= 0, file + "\n" + text);
+    }
+  }
 }

@@ -8,7 +8,11 @@ predicate fzn_diffn_nonstrict_k(array[int,int] of var int: box_posn,
        set of int: DIMS = index_set_2of2(box_posn);
        set of int: BOXES = index_set_1of2(box_posn)
      } in
-     if card(DIMS) = 2 then
+     % no box: holds, as in the standard decomposition (lb_array and the minimum of an empty
+     % index set are undefined)
+     if card(BOXES) = 0 then
+       true
+     elseif card(DIMS) = 2 then
        diffn_nonstrict([ box_posn[i,min(DIMS)] | i in BOXES ],
                        [ box_posn[i,max(DIMS)] | i in BOXES ],
                        [ box_size[i,min(DIMS)] | i in BOXES ],
