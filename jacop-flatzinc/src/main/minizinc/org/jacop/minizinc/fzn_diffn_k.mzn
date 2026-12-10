@@ -18,13 +18,16 @@ predicate fzn_diffn_k(array[int,int] of var int: box_posn,
              [ box_size[i,min(DIMS)] | i in BOXES ],
              [ box_size[i,max(DIMS)] | i in BOXES ] )
      else if is_fixed(box_size) then % all sizes are constants
+        % geost numbers the dimensions 1..k
         let {
-          array[BOXES, DIMS] of int: rect_size = array2d(BOXES, DIMS,  [fix(box_size[i,j]) | i in BOXES, j in DIMS]);
-          array[BOXES, DIMS] of int: rect_offset = array2d(BOXES, DIMS, [0 | i in BOXES, j in DIMS]);
+          int: k = card(DIMS);
+          array[BOXES, 1..k] of int: rect_size = array2d(BOXES, 1..k,  [fix(box_size[i,j]) | i in BOXES, j in DIMS]);
+          array[BOXES, 1..k] of int: rect_offset = array2d(BOXES, 1..k, [0 | i in BOXES, j in DIMS]);
+          array[BOXES, 1..k] of var int: posn = array2d(BOXES, 1..k, [box_posn[i,j] | i in BOXES, j in DIMS]);
           array[BOXES] of set of int: shape = array1d(BOXES, [{i} | i in BOXES]);
           array[BOXES] of var int: kind = array1d(BOXES, [i | i in BOXES]);
         } in
-          geost(card(DIMS), rect_size, rect_offset, shape, box_posn, kind)
+          geost(k, rect_size, rect_offset, shape, posn, kind)
      else if lb_array(box_size) >= 0 then
         jacop_diffn_k([ box_posn[i,j] | i in BOXES, j in DIMS ],
                       [ box_size[i,j] | i in BOXES, j in DIMS ], card(DIMS), true)

@@ -15373,4 +15373,18 @@ class FlatzincFrontEndTest {
       restoreProperty("fz_cumulative_use_disjunctions", old);
     }
   }
+
+  @Test
+  void diffnKLibraryNumbersTheDimensionsOfGeostFromOne() throws IOException {
+    // diffn_k with fixed sizes in k != 2 dimensions posts geost, whose dimensions are 1..k: with
+    // box_posn over array[BOXES, 0..2] the arrays kept the dimensions 0..2, so geost's index
+    // checks failed or its decomposition (a zero size) read x[o, 1..3] and lost dimension 0
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_diffn_k.mzn"),
+            StandardCharsets.UTF_8);
+    assertFalse(text.contains("array[BOXES, DIMS]"), text);
+    assertEquals(3, text.split("= array2d\\(BOXES, 1\\.\\.k,", -1).length - 1, text);
+    assertTrue(text.contains("geost(k, rect_size, rect_offset, shape, posn, kind)"), text);
+  }
 }
