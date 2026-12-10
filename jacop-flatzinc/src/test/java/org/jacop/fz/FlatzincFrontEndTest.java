@@ -15387,4 +15387,35 @@ class FlatzincFrontEndTest {
     assertEquals(3, text.split("= array2d\\(BOXES, 1\\.\\.k,", -1).length - 1, text);
     assertTrue(text.contains("geost(k, rect_size, rect_offset, shape, posn, kind)"), text);
   }
+
+  @Test
+  void lastSubtreeBoundIgnoresSubtreesThatAChildSearchCut() throws IOException {
+    // lds(0) of the second search of seq_search cut x = 0, a = 1 (obj = 0) under the first value
+    // of x; the master's last subtree x = 1 still reported its bound obj >= 1 as a bound of the
+    // whole search, so --gap 70 stopped after obj = 3, (3 - 1) / 3 < 70 %, before obj = 2
+    String model =
+        """
+        var 0..1: x :: output_var;
+        var 0..1: a :: output_var;
+        var 0..2: p1 :: output_var;
+        var 0..2: p2 :: output_var;
+        var 0..2: p3 :: output_var;
+        var 0..3: obj :: output_var;
+        var bool: ab; var bool: b; var bool: ob; var bool: c1; var bool: c2; var bool: c3;
+        constraint int_ne(p1,p2); constraint int_ne(p1,p3); constraint int_ne(p2,p3);
+        constraint int_le(x,obj);
+        constraint int_eq_reif(a,1,ab); constraint int_eq_reif(obj,0,ob);
+        constraint int_le_reif(p1,1,c1); constraint int_le_reif(p2,1,c2);
+        constraint int_le_reif(p3,1,c3);
+        constraint bool_clause([ab,b],[ob]);
+        constraint bool_clause([c1],[b]); constraint bool_clause([c2],[b]);
+        constraint bool_clause([c3],[b]);
+        solve :: seq_search([int_search([x], input_order, indomain_min, complete),
+          int_search([a,p1,p2,p3], input_order, indomain_min, lds(0)),
+          int_search([obj], input_order, indomain_max, lds(0))]) minimize obj;
+        """;
+    String out = run(model, "-a", "--lcg", "off", "--gap", "70")[0];
+    assertTrue(out.contains("obj = 2;"), out);
+    assertFalse(out.contains("=========="), out);
+  }
 }
