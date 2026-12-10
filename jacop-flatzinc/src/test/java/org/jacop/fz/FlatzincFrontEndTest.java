@@ -15861,4 +15861,20 @@ class FlatzincFrontEndTest {
     assertEquals(4, out.split("----------", -1).length - 1, out);
     assertTrue(out.endsWith("==========\n"), out);
   }
+
+  @Test
+  void portfolioClaimsNoOptimumBelowAnObjectiveCutByTheNarrowing() throws IOException {
+    // w = x1 is declared down to -2147483647, which x1 takes; narrowed, the best solution is w = 1.
+    // A portfolio thread that found no solution of its own under that bound reported UNSAT (or its
+    // bound), shown harmless only with the objective free to move, and w = 1 was claimed optimal
+    String model =
+        "var {2, 100}: x0 :: output_var;\n"
+            + "var {-2147483647, 1, 3, 4, 600000000}: x1 :: output_var;\n"
+            + "var -2147483647..3600000000: w :: output_var = x1;\nsolve minimize w;\n";
+    for (int i = 0; i < 8; i++) {
+      String out = run(model, "-p", "2")[0];
+      assertTrue(out.contains("w = 1;"), out);
+      assertFalse(out.contains("=========="), out);
+    }
+  }
 }
