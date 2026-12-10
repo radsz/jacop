@@ -35,7 +35,6 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
-import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Var;
 
@@ -186,37 +185,37 @@ public class LexChain implements ExternalConstraint {
         return null;
       }
       if (predecessor != null) {
-        Dbox f = below(predecessor.coords, c);
+        Dbox f = below(predecessor.coords, c, min);
         if (f != null) {
           return f;
         }
       }
-      return successor != null ? above(successor.coords, c) : null;
+      return successor != null ? above(successor.coords, c, min) : null;
     }
 
     /** The box of origins lexicographically smaller than the mins of bound that contains c. */
-    private Dbox below(IntVar[] bound, int[] c) {
+    private Dbox below(IntVar[] bound, int[] c, Geost.SweepDirection dir) {
       for (int j = 0; j < bound.length; j++) {
         int l = bound[j].min();
         if (c[j] > l) {
           return null;
         }
         if (c[j] < l) {
-          return box(c, j, IntDomain.MIN_INT, l);
+          return box(c, j, Long.MIN_VALUE, l, dir);
         }
       }
       return null;
     }
 
     /** The box of origins lexicographically larger than the maxes of bound that contains c. */
-    private Dbox above(IntVar[] bound, int[] c) {
+    private Dbox above(IntVar[] bound, int[] c, Geost.SweepDirection dir) {
       for (int j = 0; j < bound.length; j++) {
         int u = bound[j].max();
         if (c[j] < u) {
           return null;
         }
         if (c[j] > u) {
-          return box(c, j, u + 1, IntDomain.MAX_INT + 1);
+          return box(c, j, u + 1L, Long.MAX_VALUE, dir);
         }
       }
       return null;
@@ -224,20 +223,19 @@ public class LexChain implements ExternalConstraint {
 
     /**
      * The box made of c in the dimensions before j, [from, to) in dimension j, and everything in
-     * the later dimensions and in time.
+     * the later dimensions and in time, as far as an int length allows (the whole space was cut to
+     * IntDomain.MIN_INT..MAX_INT, which missed points beyond it).
      */
-    private static Dbox box(int[] c, int j, int from, int to) {
+    private static Dbox box(int[] c, int j, long from, long to, Geost.SweepDirection dir) {
       Dbox outBox = Dbox.getAllocatedInstance(c.length);
       for (int i = 0; i < c.length; i++) {
         if (i < j) {
           outBox.origin[i] = c[i];
           outBox.length[i] = 1;
         } else if (i == j) {
-          outBox.origin[i] = from;
-          outBox.length[i] = to - from;
+          outBox.setSpan(i, from, to, c[i], dir);
         } else {
-          outBox.origin[i] = IntDomain.MIN_INT;
-          outBox.length[i] = IntDomain.MAX_INT + 1 - IntDomain.MIN_INT;
+          outBox.setWhole(i, c[i], dir);
         }
       }
       return outBox;

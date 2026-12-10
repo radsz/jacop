@@ -20671,6 +20671,12 @@ class SingleConstraintTest extends TestHelper {
   // the area adds a hole to it
   private static long[] geostEndsCounts(
       int[][][] coords, int[][][] shapeBoxes, int[][] starts, int[] dims, int[] area) {
+    return geostEndsCounts(coords, shapeBoxes, starts, dims, area, false);
+  }
+
+  // the same with the origins of the objects lexicographically ordered by LexChain when lex holds
+  private static long[] geostEndsCounts(
+      int[][][] coords, int[][][] shapeBoxes, int[][] starts, int[] dims, int[] area, boolean lex) {
     Store store = new Store();
     int n = coords.length;
     int k = coords[0].length;
@@ -20715,6 +20721,15 @@ class SingleConstraintTest extends TestHelper {
         bruteForce(
                 vars,
                 t -> {
+                  for (int i = 0; lex && i + 1 < n; i++) {
+                    int order = 0;
+                    for (int j = 0; j < k && order == 0; j++) {
+                      order = Integer.compare(t[i * (k + 2) + j], t[(i + 1) * (k + 2) + j]);
+                    }
+                    if (order > 0) {
+                      return false;
+                    }
+                  }
                   for (int i = 0; i < n; i++) {
                     int oi = i * (k + 2);
                     for (int[] b : shapeBoxes[t[oi + k]]) {
@@ -20781,6 +20796,10 @@ class SingleConstraintTest extends TestHelper {
         holes.add(new Dbox(holeOrigin, holeLength));
       }
       constraints.add(new InArea(new Dbox(origin, length), holes));
+    }
+    if (lex) {
+      constraints.add(
+          new org.jacop.constraints.geost.LexChain(objects.toArray(new GeostObject[0])));
     }
     store.impose(new Geost(objects, constraints, shapes));
     return new long[] {countAllSolutions(store, vars), expected};
@@ -20907,5 +20926,39 @@ class SingleConstraintTest extends TestHelper {
             new int[] {0, 1},
             null);
     assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(6);
+  }
+
+  @Test
+  void geostOrdersObjectsLexicographicallyBelowIntDomainMinInt() {
+    // the region of origins lexicographically below the predecessor began at IntDomain.MIN_INT,
+    // and the later dimensions covered IntDomain.MIN_INT..MAX_INT only, so the box missed an origin
+    // beyond them: the sweep went back and ran forever
+    int low = Integer.MIN_VALUE;
+    long[] counts =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20),
+            () ->
+                geostEndsCounts(
+                    new int[][][] {
+                      {{low, low + 1, low + 2, IntDomain.MIN_INT - 3}}, {{low, 1}}, {{low + 1, 3}}
+                    },
+                    new int[][][] {{{0, 2}}, {{0, 1}}},
+                    null,
+                    new int[] {0},
+                    null,
+                    true));
+    assertThat(counts[0]).isEqualTo(counts[1]).isPositive();
+    counts =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20),
+            () ->
+                geostEndsCounts(
+                    new int[][][] {{{0, 1}, {low, low + 3}}, {{0, 1}, {low + 1, 5}}},
+                    new int[][][] {{{0, 1, 0, 1}}},
+                    null,
+                    new int[] {0, 1},
+                    null,
+                    true));
+    assertThat(counts[0]).isEqualTo(counts[1]).isPositive();
   }
 }
