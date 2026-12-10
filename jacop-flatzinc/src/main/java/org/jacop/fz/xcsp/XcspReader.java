@@ -2644,6 +2644,9 @@ public final class XcspReader {
       ls.add(items(lists.get(i).text.toString(), null, 0));
       offsets[i] = Integer.parseInt(lists.get(i).attrs.getOrDefault("offset", "1"));
       collects[i] = Integer.parseInt(lists.get(i).attrs.getOrDefault("collect", "1"));
+      if (offsets[i] < 1 || collects[i] < 1) {
+        throw new XcspException("slide with an offset or a collect below 1");
+      }
     }
     if (lists.size() == 1 && lists.get(0).attr("collect") == null) {
       // without a collect, a window holds the parameters of the template

@@ -1361,4 +1361,24 @@ class XcspReaderTest {
       assertTrue(out.contains("s UNSUPPORTED"), c + ": " + out);
     }
   }
+
+  /**
+   * A slide with an offset or a collect below 1 is unsupported: an offset of 0 never reached the
+   * end of the list and built windows until memory ran out.
+   */
+  @Test
+  @Timeout(20)
+  void aSlideWithAnOffsetOfZeroIsUnsupported() throws IOException {
+    for (String list : new String[] {"<list offset=\"0\">", "<list collect=\"0\">"}) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars(2, 0, 2)
+                  + "</variables><constraints><slide circular=\"true\">"
+                  + list
+                  + " x[] </list><list> x[] </list><intension> ne(%0,%1) </intension></slide>"
+                  + "</constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), list + ": " + out);
+    }
+  }
 }
