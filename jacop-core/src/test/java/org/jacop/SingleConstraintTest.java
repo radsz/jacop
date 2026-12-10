@@ -20150,4 +20150,25 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void strictIncreasingRejectsIntegerMaxValueBeforeIntegerMinValue() {
+    // x[i - 1].min() + 1 and x[i].max() - 1 wrapped for the constants MAX and MIN, so neither
+    // pass pruned and the chain MAX < MIN < x was accepted
+    int max = Integer.MAX_VALUE;
+    int min = Integer.MIN_VALUE;
+    for (boolean decreasing : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar a = new IntVar(store, "a", max, max);
+      IntVar b = new IntVar(store, "b", min, min);
+      IntVar x = new IntVar(store, "x", 0, 3);
+      store.impose(
+          decreasing
+              ? new Decreasing(new IntVar[] {x, b, a}, true)
+              : new Increasing(new IntVar[] {a, b, x}, true));
+      assertThat(countAllSolutions(store, new IntVar[] {x}))
+          .as("decreasing %b", decreasing)
+          .isZero();
+    }
+  }
 }
