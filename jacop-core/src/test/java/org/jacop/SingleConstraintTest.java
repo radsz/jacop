@@ -20353,4 +20353,29 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(3);
     }
   }
+
+  // Cumulatives bounded the duration of a task with a fixed start by its first forbidden time in
+  // int: a start near Integer.MIN_VALUE more than Integer.MAX_VALUE before it gave a negative bound
+  @Test
+  void cumulativesKeepsDurationsOfTasksMoreThanIntegerMaxValueApart() {
+    Store store = new Store();
+    IntVar s1 = new IntVar(store, "s1", 4, 4);
+    IntVar d1 = new IntVar(store, "d1", 1, 3);
+    IntVar s2 = new IntVar(store, "s2", Integer.MIN_VALUE, Integer.MIN_VALUE);
+    s2.addDom(4, 4);
+    IntVar d2 = new IntVar(store, "d2", 1, 2);
+    IntVar two = new IntVar(store, "two", 2, 2);
+    IntVar one = new IntVar(store, "one", 1, 1);
+    store.impose(
+        new Cumulatives(
+            new IntVar[] {s1, s2},
+            new IntVar[] {d1, d2},
+            new IntVar[] {two, two},
+            new IntVar[] {one, one},
+            new IntVar[] {two},
+            true,
+            1));
+    // the second task runs at Integer.MIN_VALUE, any durations
+    assertThat(countAllSolutions(store, new IntVar[] {s1, d1, s2, d2})).isEqualTo(6);
+  }
 }
