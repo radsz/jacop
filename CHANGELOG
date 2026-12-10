@@ -10002,6 +10002,20 @@ Version 5.0 (unreleased)
    instances that it fires on keep their times.
    --free-config lns-successors=0 switches it off.
 
+554. Free search (-f) on an optimisation model now also runs the
+   annotation's search without learning for its short first slice (at
+   most a second) before LCG, as fixed search does since 5.0; LCG then
+   keeps the search. On mapping mesh_star_mpeg (MiniZinc Challenge 2021)
+   LCG lowered the cost one step at a time from 788 to 515 in 15 to 85 s,
+   while the annotation's search finds 515 in about 100 nodes, and LCG
+   proves it at once (5.5 s). On the 240 instances of the wide set with
+   -f at 240 s, total time 0.953, 200 solved instead of 196; on the 114
+   where the slice runs total time 0.744 (fast-food ff58 144 s to 4.5 s,
+   javarouting trip_7_2 82 s to 4.7 s, liner-sf-repositioning tp7_4 67 s
+   to 3.5 s, graph-clear planar_n30 and saeling j0050 proved in 8 to 11 s
+   instead of not in 240 s). --free-config fixed-first-free=0 leaves -f
+   as before.
+
 Version 4.11
 =============
 

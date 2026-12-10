@@ -230,6 +230,80 @@ class FixedFirstFlatzincTest {
   }
 
   @Test
+  void runsUnderFreeSearch() throws IOException {
+    Random random = new Random(Long.getLong("fixedfirst.seed", 20261204L));
+    int trials = Integer.getInteger("fixedfirst.trials", 4);
+    for (int t = 0; t < trials; t++) {
+      String model = cityModel(random, 5, 4 + random.nextInt(2));
+      int optimum = optimum(model);
+      // -f takes the annotation's search first as well (fixed-first-lcg=0 would make LCG give way
+      // at once without -f), and fixed-first-free=0 leaves it out
+      String out =
+          runWith(
+              model,
+              List.of("--lcg", "-f"),
+              "fixed-first-lcg=0,fixed-first-lcg-min=0,fixed-first-rate=0",
+              "");
+      checkCosts(out, optimum, "trial " + t + "\n" + model + "\n" + out);
+      // and LCG never gives way to it under -f
+      assertTrue(out.contains("fixedFirst=lcg") || out.contains("fixedFirst=decided"), out);
+      out = runWith(model, List.of("--lcg", "-f"), "fixed-first-free=0", "");
+      checkCosts(out, optimum, "trial " + t + " off\n" + model + "\n" + out);
+      assertTrue(!out.contains("fixedFirst="), out);
+    }
+  }
+
+  @Test
+  void lpProbeAfterTheSliceKeepsTheOptimum() throws IOException {
+    // under -f the LP probe runs after a slice of the annotation's search that stopped with a
+    // solution: the probe found none of its own, but the slice's solutions made it hand LCG a hint
+    // with the bound lcgLastCost, still 0, and LCG proved the slice's solution optimal at once
+    // (MiniZinc Challenge 2012 fast-food ff83: the 20 ms slice ends at about 1,100, optimum 1,024)
+    String probe = System.getProperty("org.jacop.fz.lpProbe");
+    String size = System.getProperty("org.jacop.fz.lpProbeSize");
+    // a probe too short to find a solution, on any root LP
+    System.setProperty("org.jacop.fz.lpProbe", "1");
+    System.setProperty("org.jacop.fz.lpProbeSize", "0");
+    try {
+      String model = Files.readString(Path.of("src/test/fz/regression/fastfood_ff83.fzn"));
+      String out =
+          runArgs(
+              model,
+              List.of("-s", "-t", "20000", "--lcg", "-f", "--free-config", "fixed-first-max=20"));
+      int last = out.lastIndexOf("p = ");
+      assertTrue(last >= 0 && out.contains("=========="), out);
+      assertTrue(out.startsWith("p = array1d(1..3, [24, 187, 421]);", last), out);
+    } finally {
+      restore("org.jacop.fz.lpProbe", probe);
+      restore("org.jacop.fz.lpProbeSize", size);
+    }
+  }
+
+  private static void restore(String key, String value) {
+    if (value == null) {
+      System.clearProperty(key);
+    } else {
+      System.setProperty(key, value);
+    }
+  }
+
+  private String runArgs(String model, List<String> args) throws IOException {
+    Path fzn = tmp.resolve("run.fzn");
+    Files.writeString(fzn, model, StandardCharsets.UTF_8);
+    List<String> all = new ArrayList<>(args);
+    all.add(fzn.toString());
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    PrintStream originalOut = System.out;
+    try (PrintStream capture = new PrintStream(out, true, StandardCharsets.UTF_8)) {
+      System.setOut(capture);
+      new Fz2jacop().callMain(all.toArray(new String[0]));
+    } finally {
+      System.setOut(originalOut);
+    }
+    return out.toString(StandardCharsets.UTF_8);
+  }
+
+  @Test
   void diffnByPairsUnderLcg() throws IOException {
     Random random = new Random(Long.getLong("fixedfirst.seed", 20261121L));
     int trials = Integer.getInteger("fixedfirst.trials", 4);

@@ -4324,7 +4324,16 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         worker == null && (free || fixedLabel != null) && !enumerate && options.proof() == null
             ? slowLcgCheck(costVar, !free)
             : null;
-    Thread firstCheck = fixedFirstMillis > 0 ? fixedFirstCheck(lcg) : null;
+    // under -f LCG keeps the search after the annotation's search: it gave way on 4 of the 115
+    // models of the wide set where that search runs, and at 600 s the search without learning
+    // proved 1 of them, LCG 3 (crosswords grid-05.04_dict-80 in 315 s, generalized peaceable queens
+    // n9_q5 in 170 s)
+    Thread firstCheck = null;
+    if (fixedFirstMillis > 0 && free) {
+      fixedFirstOutcome = 2;
+    } else if (fixedFirstMillis > 0) {
+      firstCheck = fixedFirstCheck(lcg);
+    }
     if (lpProbing) {
       linearRelaxation.rememberSearchStart();
       lcg.atRootAfter(lpProbeMs * 1_000_000L, this::resumeRelaxation);
@@ -6678,6 +6687,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * 1,900 propagations of the order literals of domains of a million values, and backjumps one
    * level a conflict. JaCoP 4.10 proved city-5-05 in 52 s, and 5.0 not in 240 s.
    *
+   * <p>It runs under -f too (fixed-first-free, default 1; 0 = only without -f): free search may
+   * take the annotation's decisions, and on some models they find the optimum at once while LCG
+   * with its own decisions improves the cost by one at a time. MiniZinc Challenge 2021 mapping
+   * mesh_star_mpeg: LCG went from 788 down to 515 in 60 solutions over 15 to 85 s, and the
+   * annotation's search finds 515 in about 100 nodes, after which LCG proves it at once (5.5 s).
+   *
    * @param label the annotation's search
    * @param select its choice points
    * @param costVar the cost variable
@@ -6688,7 +6703,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       DepthFirstSearch<T> label, SelectChoicePoint<T> select, Var costVar, String solveType) {
     double share = Double.parseDouble(options.freeConfig("fixed-first", "0.005"));
     if (share <= 0
-        || options.freeSearch()
+        || options.freeSearch() && "0".equals(options.freeConfig("fixed-first-free", "1"))
         || options.getTimeOut() <= 0
         || options.portfolioWorker() != null
         || options.proof() != null
@@ -6719,6 +6734,16 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     try {
       for (IntVar[][] clause : sat.collectedClauses()) {
         store.impose(new BoolClause(clause[0], clause[1]));
+      }
+      // under -f free search first may have printed solutions already: the slice only prints
+      // better ones (labs 22 printed 1295 after 55)
+      int best = bestPrintedCost.get();
+      if (best < Integer.MAX_VALUE) {
+        store.impose(new XlteqC((IntVar) costVar, best - 1));
+        if (!store.consistency()) {
+          fixedFirstOutcome = 2;
+          return false;
+        }
       }
       executeNonRestartSearch(label, select, costVar, solveType);
     } finally {
@@ -10229,6 +10254,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     assert propagated() : "freeLpProbe opens a level with propagation queued";
     store.setLevel(level + 1);
     LcgSolver probe = new LcgSolver(store);
+    // solutions printed before the probe (the annotation's first slice, free search first)
+    int solutionsBefore = numberSolutions;
     probe.setSeed(options.getRandomSeed());
     probe.setUnusedVariables(dictionary.unusedVariables);
     probe.setUnusedVariables(
@@ -10274,7 +10301,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     probe.detach();
     store.removeLevel(level + 1);
     store.setLevel(level);
-    if (numberSolutions > 0) {
+    // only a solution of the probe itself is a hint, whose cost lcgLastCost holds and which
+    // bounds the search: after a slice of the annotation's search before it, the bound was the
+    // initial 0, and LCG proved the slice's solution optimal at once (ff13 85 instead of 4)
+    if (numberSolutions > solutionsBefore) {
       List<IntVar> hinted = new ArrayList<>();
       List<Integer> values = new ArrayList<>();
       for (IntVar x : hintedVariables()) {
