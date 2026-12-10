@@ -20476,6 +20476,21 @@ class SingleConstraintTest extends TestHelper {
     }
   }
 
+  // Diff2 and Disjoint started the bounding box of their area check at 0 and IntDomain.MAX_INT and
+  // computed widths, distances and areas in int: rectangles near Integer.MIN_VALUE or more than
+  // Integer.MAX_VALUE apart failed
+  @Test
+  void diff2AndDisjointKeepRectanglesMoreThanIntegerMaxValueApart() {
+    Random r = new Random(8);
+    for (int run = 0; run < 150; run++) {
+      int[][][] box = farApartRectangles(r, 2 + r.nextInt(2));
+      long expected = countRectanglePlacements(box);
+      for (int kind = 4; kind < 6; kind++) {
+        assertThat(countRectangles(box, kind)).as("run %d kind %d", run, kind).isEqualTo(expected);
+      }
+    }
+  }
+
   /**
    * Random rectangles {x, lx, y, ly} (value lists) whose origins lie near Integer.MIN_VALUE, near
    * Integer.MAX_VALUE, near 0 and at +-2000000000, often several of them in one domain, and that
