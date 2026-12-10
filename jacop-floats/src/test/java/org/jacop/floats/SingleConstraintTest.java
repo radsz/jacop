@@ -81,6 +81,7 @@ import org.jacop.floats.constraints.PgteqC;
 import org.jacop.floats.constraints.PgteqQ;
 import org.jacop.floats.constraints.PltC;
 import org.jacop.floats.constraints.PltQ;
+import org.jacop.floats.constraints.PlteqC;
 import org.jacop.floats.constraints.PlteqQ;
 import org.jacop.floats.constraints.PmulCeqR;
 import org.jacop.floats.constraints.PmulQeqR;
@@ -2224,6 +2225,36 @@ class SingleConstraintTest {
       assertThat(store.consistency()).as("x from %d", far).isTrue();
       assertThat(x.min()).as("x from %d", far).isEqualTo(far + 2);
       assertThat(x.max()).as("x from %d", far).isEqualTo(far + 3);
+    }
+  }
+
+  /**
+   * A bound constraint such as PlteqC prunes once, when it is imposed, and is never woken again, so
+   * a narrowing of it that the stall rule (after 1000 narrowings of the variable in one
+   * propagation) or org.jacop.floats.minReduction skipped was lost for good: x = 999.7 was accepted
+   * with x {@literal <=} 999.5, and y {@literal >=} 0 left y in -0.5..1000.
+   */
+  @Test
+  void oneShotBoundIsNeverSkipped() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 1000);
+    for (int i = 0; i < 1100; i++) {
+      store.impose(new PlteqC(x, 1000 - i * 1e-4));
+    }
+    store.impose(new PlteqC(x, 999.5));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isLessThanOrEqualTo(999.5);
+
+    double ratio = FloatDomain.minReduction();
+    FloatDomain.setMinReduction(0.01);
+    try {
+      Store other = new Store();
+      FloatVar y = new FloatVar(other, "y", -0.5, 1000);
+      other.impose(new PgteqC(y, 0.0));
+      assertThat(other.consistency()).isTrue();
+      assertThat(y.min()).isGreaterThanOrEqualTo(0.0);
+    } finally {
+      FloatDomain.setMinReduction(ratio);
     }
   }
 }

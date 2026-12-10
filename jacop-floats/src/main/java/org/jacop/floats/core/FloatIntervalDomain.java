@@ -2266,7 +2266,19 @@ public class FloatIntervalDomain extends FloatDomain {
         || intervals[size - 1].max() == 0.0 && newMax < 0.0) {
       return false;
     }
-    return negligible(newMin, newMax) && inPropagation(v) || stalled(v, newMin, newMax);
+    return (negligible(newMin, newMax) && inPropagation(v) || stalled(v, newMin, newMax))
+        && wokenAgain(v);
+  }
+
+  /**
+   * Tells whether the constraint that is propagating is woken again when v changes, so that a
+   * narrowing of v it makes may be skipped. One that is not (pruning event NONE, such as PlteqC,
+   * which prunes once when it is imposed) never runs again on v: its skipped narrowing would be
+   * lost for the rest of the search, and nothing checks it at a solution.
+   */
+  private static boolean wokenAgain(Var v) {
+    Constraint constraint = v.store == null ? null : v.store.currentConstraint;
+    return constraint != null && constraint.getConsistencyPruningEvent(v) != NONE;
   }
 
   /**
@@ -2551,8 +2563,8 @@ public class FloatIntervalDomain extends FloatDomain {
     FloatIntervalDomain result = computeIntersection(input.intervals, input.size, 0.0);
 
     if (result == null
-        || negligible(result) && inPropagation(v)
-        || stalled(v, result.min(), result.max())) {
+        || (negligible(result) && inPropagation(v) || stalled(v, result.min(), result.max()))
+            && wokenAgain(v)) {
       return;
     }
 
