@@ -21423,4 +21423,26 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void interDistanceRemovesNoWideRegionValueByValueUnderLcg() {
+    // inter_distance([x0, x1], 1000000): once x0 is in 0..10, x1 has no value within 10 - p + 1..p
+    // -
+    // 1, and under lazy clause generation every value removed from that region was an atom; with
+    // values near 2^29 the run ran out of memory
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", -2_000_000, 2_000_000);
+    IntVar x1 = new IntVar(store, "x1", -2_000_000, 2_000_000);
+    store.impose(new InterDistance(new IntVar[] {x0, x1}, 1_000_000));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x0.domain.in(store.level, x0, 0, 10);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, -999_989, 999_999);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }
