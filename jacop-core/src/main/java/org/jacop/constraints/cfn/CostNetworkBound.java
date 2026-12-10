@@ -1056,7 +1056,9 @@ public final class CostNetworkBound extends Constraint
     int start = out.size();
     long cheapPlain = HARD;
     long cheapFull = HARD;
-    for (int w = lo; w <= hi; w++) {
+    // long: w <= hi never ends for hi = Integer.MAX_VALUE
+    for (long value = lo; value <= hi; value++) {
+      int w = (int) value;
       if (!root.contains(w)) {
         continue;
       }

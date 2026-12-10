@@ -20235,4 +20235,67 @@ class SingleConstraintTest extends TestHelper {
           trail.detach();
         });
   }
+
+  @Test
+  void tableCoverAndCostNetworkBoundExplainRemovalsUpToIntegerMaxValue() {
+    // the walks over the removed values ran on an int, and w <= Integer.MAX_VALUE always holds:
+    // TableCover walked the whole int range before it gave up (the generic reason) and
+    // CostNetworkBound never ended
+    int max = Integer.MAX_VALUE;
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", max - 3, max);
+          IntVar y = new IntVar(store, "y", max - 3, max);
+          AtomicTrail trail = new AtomicTrail(store);
+          store.setLevel(1);
+          // group 0 covers max, so the tuple of group 1 on max is removed
+          TableCover c =
+              new TableCover(
+                  new IntVar[][] {{x}, {y}}, new int[][][] {{{max}}, {{max - 1}, {max}}}, false);
+          store.impose(c);
+          assertThat(store.consistency()).isTrue();
+          assertThat(y.max()).isEqualTo(max - 1);
+          int explained = 0;
+          for (int e = 0; e < trail.size(); e++) {
+            if (trail.reason(e) == c) {
+              assertThat(c.explain(trail, e, new EntryList())).as(trail.atomString(e)).isTrue();
+              explained++;
+            }
+          }
+          assertThat(explained).isPositive();
+          trail.detach();
+        });
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", max - 1, max);
+          IntVar w = new IntVar(store, "w", 0, 1);
+          IntVar z = new IntVar(store, "z", 0, 20);
+          CostNetwork network = new CostNetwork(new int[][] {{max - 1, max}, {0, 1}});
+          network.addUnary(0, 1, 10);
+          network.addUnary(1, 1, 3);
+          AtomicTrail trail = new AtomicTrail(store);
+          CostNetworkBound c = new CostNetworkBound(z, false, new IntVar[] {x, w}, network);
+          store.impose(c);
+          assertThat(store.consistency()).isTrue();
+          store.setLevel(1);
+          z.domain.inMax(1, z, 5);
+          assertThat(store.consistency()).isTrue();
+          assertThat(x.max()).isEqualTo(max - 1);
+          int explained = 0;
+          for (int e = 0; e < trail.size(); e++) {
+            if (trail.reason(e) == c && trail.variable(e) == x) {
+              EntryList reason = new EntryList();
+              assertThat(c.explain(trail, e, reason)).isTrue();
+              assertThat(reason.size()).isPositive();
+              explained++;
+            }
+          }
+          assertThat(explained).isPositive();
+          trail.detach();
+        });
+  }
 }

@@ -519,7 +519,9 @@ public class TableCover extends Constraint
     } else {
       trail.addUpperBound(x, entry, out);
     }
-    for (int w = from; w <= to; w++) {
+    // long: w <= to never ends for to = Integer.MAX_VALUE
+    for (long value = from; value <= to; value++) {
+      int w = (int) value;
       if (!trail.excludedBefore(x, w, entry, out) && !removed(trail, v, w, entry, out)) {
         return false;
       }
