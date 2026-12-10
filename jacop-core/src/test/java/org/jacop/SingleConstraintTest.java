@@ -20016,4 +20016,27 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(first == max ? 3 : 6);
     }
   }
+
+  @Test
+  void fsmTuplesReachMaxValue() {
+    // Fsm.transformIntoTuples walked the values of each arc with an int, which never passes
+    // Integer.MAX_VALUE: an arc holding Integer.MAX_VALUE never ended
+    int max = Integer.MAX_VALUE;
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          Fsm fsm = new Fsm();
+          FsmState q0 = new FsmState();
+          FsmState q1 = new FsmState();
+          fsm.initState = q0;
+          fsm.allStates.add(q0);
+          fsm.allStates.add(q1);
+          fsm.finalStates.add(q1);
+          q0.addTransition(new FsmTransition(new IntervalDomain(max - 1, max), q1));
+          IntVar x = new IntVar(store, "x", max - 2, max);
+          assertThat(fsm.transformIntoTuples(new IntVar[] {x}))
+              .isDeepEqualTo(new int[][] {{max - 1}, {max}});
+        });
+  }
 }
