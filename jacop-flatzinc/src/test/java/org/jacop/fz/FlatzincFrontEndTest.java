@@ -15234,4 +15234,23 @@ class FlatzincFrontEndTest {
     out = run(minOfSums)[0];
     assertTrue(out.endsWith("x = 5;\ny = 4;\n----------\n==========\n"), out);
   }
+
+  @Test
+  void presolveKeepsAnObjectiveThatIsAnElementOfAnIntegerArray() throws IOException {
+    // the frozen variables of presolve read the objective oa[2] as an element of a float array
+    // too, and the lookup of a float array named oa failed: the model ended in an error
+    String model =
+        """
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        array [1..2] of var int: oa = [x, y];
+        constraint int_lin_le([1,1],[x,y],7);
+        solve maximize oa[2];
+        """;
+    for (String[] options :
+        new String[][] {{}, {"--presolve", "on"}, {"--presolve", "on", "--lcg", "on"}}) {
+      String[] out = run(model, options);
+      assertTrue(out[0].endsWith("y = 5;\n----------\n==========\n"), out[0] + out[1]);
+    }
+  }
 }

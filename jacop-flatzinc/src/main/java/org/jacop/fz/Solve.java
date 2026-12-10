@@ -2281,10 +2281,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         Var v = dictionary.getVariable(cost.getIdent());
         frozen.add(v != null ? v : dictionary.getFloatVariable(cost.getIdent()));
       } else {
+        // an element of an integer array, or else of a float array: the float lookup rejects the
+        // name of an integer array
         Var[] a = dictionary.getVariableArray(cost.getIdent());
-        frozen.add(a != null ? a[cost.getIndex()] : null);
-        Var[] fa = dictionary.getVariableFloatArray(cost.getIdent());
-        frozen.add(fa != null ? fa[cost.getIndex()] : null);
+        if (a == null) {
+          a = dictionary.getVariableFloatArray(cost.getIdent());
+        }
+        frozen.add(a[cost.getIndex()]);
       }
     }
     addSearchVariables(node, frozen);
