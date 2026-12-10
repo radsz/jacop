@@ -15845,4 +15845,20 @@ class FlatzincFrontEndTest {
       assertFalse(out.contains("x = -"), out);
     }
   }
+
+  @Test
+  void elementWithAFixedIndexCopiesNoHolesIntoALargeValueUnderLcg() throws IOException {
+    // once x1 = 4 selects x2 in {-1, 536870909}, the value v (declared int) took the domain of x2:
+    // under lazy clause generation every value removed between -1 and 536870909 became an atom,
+    // and the enumeration ran out of memory after two of its four solutions
+    String model =
+        "var 3..4: x1 :: output_var;\nvar {-1, 536870909}: x2 :: output_var;\n"
+            + "var int: v :: output_var;\n"
+            + "constraint array_var_int_element(x1, [1, 2, 5, x2], v);\nsolve satisfy;\n";
+    String out = run(model, "--lcg", "on", "-a")[0];
+    assertTrue(out.contains("x1 = 4;\nx2 = 536870909;\nv = 536870909;\n"), out);
+    assertTrue(out.contains("x1 = 4;\nx2 = -1;\nv = -1;\n"), out);
+    assertEquals(4, out.split("----------", -1).length - 1, out);
+    assertTrue(out.endsWith("==========\n"), out);
+  }
 }

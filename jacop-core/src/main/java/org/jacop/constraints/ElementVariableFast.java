@@ -503,6 +503,16 @@ public class ElementVariableFast extends AbstractElement
     return -1;
   }
 
+  // value == x for the selected position x; with lazy clause generation a large domain takes only
+  // the bounds of the other (AtomicTrail.in): every value removed between its bounds is an atom,
+  // and copying {-1, 536870909} into a domain of the whole range made hundreds of millions of them
+  private static void equate(Store store, IntVar value, IntVar x) {
+    do {
+      AtomicTrail.in(store, value, x.domain);
+      AtomicTrail.in(store, x, value.domain);
+    } while (value.min() != x.min() || value.max() != x.max());
+  }
+
   @Override
   public void consistency(Store store) {
 
@@ -536,8 +546,7 @@ public class ElementVariableFast extends AbstractElement
         rewriteTo(store, new XeqY(list[position], value));
         return;
       }
-      value.domain.in(store.level, value, list[position].domain);
-      list[position].domain.in(store.level, list[position], value.domain);
+      equate(store, value, list[position]);
       if (value.singleton()) {
         removeConstraint();
       }
@@ -616,8 +625,7 @@ public class ElementVariableFast extends AbstractElement
     if (index.singleton()) {
       // index is singleton; value == list[index - 1 - offset]
       IntVar lp = list[index.value() - 1 - indexOffset];
-      value.domain.in(store.level, value, lp.domain);
-      lp.domain.in(store.level, lp, value.domain);
+      equate(store, value, lp);
       if (value.singleton()) {
         removeConstraint();
       }
