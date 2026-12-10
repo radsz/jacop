@@ -1711,4 +1711,18 @@ class SingleConstraintTest {
     store.impose(new Not(new SinA(new IntervalDomain(1, 2), g)));
     assertThat(store.consistency()).isFalse();
   }
+
+  @Test
+  void sumWeightedSetBoundsTheTotalByTheHeaviestElementsTheCardinalityAllows() {
+    // the upper bound of the total added the weight of the last required element, which belongs
+    // to the lower bound only: a in {}..{1,2,3} with card 2..3 and weights 1,2,3 gave 3..8
+    Store store = new Store();
+    SetVar a = new SetVar(store, "a", 1, 3);
+    store.impose(new CardA(a, 2, 3));
+    IntVar total = new IntVar(store, "total", 0, 100);
+    store.impose(new SumWeightedSet(a, new int[] {1, 2, 3}, new int[] {1, 2, 3}, total));
+    assertThat(store.consistency()).isTrue();
+    assertThat(total.min()).isEqualTo(3);
+    assertThat(total.max()).isEqualTo(6);
+  }
 }

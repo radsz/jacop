@@ -198,7 +198,9 @@ public class SumWeightedSet extends Constraint
           store.level,
           totalWeight,
           long2int(glbSum + weightOfLastRequiredEl),
-          long2int(lubSum + weightOfLastRequiredEl));
+          // lubSum already takes the heaviest elements the cardinality allows; the weight of the
+          // last required element only completes the lower bound
+          long2int(lubSum));
 
       // narrower bounds of the total weight prune a again (the store does not re-queue a
       // constraint for its own changes)
