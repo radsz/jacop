@@ -121,6 +121,11 @@ final class SuccessorRoutes extends RouteStructure {
    *
    * @return the number of successor variables.
    */
+  /** Tells whether these routes are over the same successor variables, in the same order. */
+  boolean sameSuccessors(IntVar[] x) {
+    return Arrays.equals(successors, x);
+  }
+
   int size() {
     return n;
   }

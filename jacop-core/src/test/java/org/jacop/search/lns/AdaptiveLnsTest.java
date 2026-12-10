@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import org.jacop.constraints.Alldifferent;
+import org.jacop.constraints.ElementVariable;
 import org.jacop.constraints.LinearInt;
 import org.jacop.constraints.XeqY;
 import org.jacop.constraints.cumulative.Cumulative;
@@ -128,6 +129,44 @@ class AdaptiveLnsTest {
           kind + " " + lns.statistics());
     }
     assertEquals(400, lns.runs());
+  }
+
+  @Test
+  void successorListsWithSelfLoopsGiveRoutes() {
+    // next[i] = i + 1 leaves node i out; time[next[i]] = time[i] + 1 rules out subtours, as in
+    // the multi-agent graph coverage model of the MiniZinc Challenge 2023
+    Store s = new Store();
+    int n = 8;
+    IntVar[] next = new IntVar[n];
+    IntVar[] time = new IntVar[n];
+    for (int i = 0; i < n; i++) {
+      next[i] = new IntVar(s, "next" + i, 1, n);
+      time[i] = new IntVar(s, "time" + i, 0, 2 * n);
+    }
+    s.impose(new Alldifferent(next));
+    IntVar[] after = new IntVar[n];
+    for (int i = 0; i < n; i++) {
+      after[i] = new IntVar(s, "after" + i, 0, 2 * n);
+      s.impose(new ElementVariable(next[i], time, after[i]));
+    }
+    IntVar end = new IntVar(s, "end", 0, 2 * n);
+    IntVar[] terms = Arrays.copyOf(time, n + 1);
+    terms[n] = end;
+    int[] w = new int[n + 1];
+    Arrays.fill(w, 1);
+    w[n] = -1;
+    s.impose(new LinearInt(terms, w, "==", 0));
+    assertTrue(s.consistency());
+    AdaptiveLns lns = new AdaptiveLns(s, next, end, new Random(1));
+    assertFalse(lns.usable(AdaptiveLns.Kind.ROUTES));
+    lns.addSuccessors(next, 1);
+    assertTrue(lns.usable(AdaptiveLns.Kind.ROUTES));
+    assertTrue(lns.usable(AdaptiveLns.Kind.RELATED));
+
+    // a permutation that indexes nothing is no route
+    AdaptiveLns plain = new AdaptiveLns(store, x, cost, new Random(1));
+    plain.addSuccessors(x, 0);
+    assertFalse(plain.usable(AdaptiveLns.Kind.ROUTES));
   }
 
   @Test

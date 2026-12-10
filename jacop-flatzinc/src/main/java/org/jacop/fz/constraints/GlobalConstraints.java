@@ -941,6 +941,30 @@ class GlobalConstraints implements ParserTreeConstants {
     return Integer.getInteger("org.jacop.fz.alldiffDomainSize", 64);
   }
 
+  /**
+   * Tells whether an all-different list reads as successors numbered from 1 where a node may point
+   * to itself: every variable takes values in 1..n, its own index among them, and some variable can
+   * point to another node.
+   */
+  static boolean successorList(IntVar[] v) {
+    int n = v.length;
+    if (n < 4) {
+      return false;
+    }
+    boolean moves = false;
+    int loops = 0;
+    for (int i = 0; i < n; i++) {
+      if (v[i].min() < 1 || v[i].max() > n) {
+        return false;
+      }
+      if (v[i].domain.contains(i + 1)) {
+        loops++;
+      }
+      moves |= !v[i].singleton();
+    }
+    return moves && loops >= n - 2;
+  }
+
   void gen_jacop_alldiff(SimpleNode node) {
     IntVar[] v = support.getVarArray((SimpleNode) node.jjtGetChild(0));
 
@@ -954,6 +978,9 @@ class GlobalConstraints implements ParserTreeConstants {
 
     checkForDuplicateVariables(v);
     support.alldifferentLists.add(v);
+    if (successorList(v)) {
+      support.dictionary.addLnsSuccessors(v);
+    }
 
     IntervalDomain dom = new IntervalDomain();
     for (IntVar vv : v) {

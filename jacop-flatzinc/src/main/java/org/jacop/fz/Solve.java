@@ -8112,6 +8112,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       for (Routes r : dictionary.lnsRoutes()) {
         lns.addRoutes(r);
       }
+      if (!"0".equals(options.freeConfig("lns-successors", "1"))) {
+        for (IntVar[] x : dictionary.lnsSuccessors()) {
+          lns.addSuccessors(x, 1);
+        }
+      }
     } else {
       lns.disable(AdaptiveLns.Kind.ROUTES).disable(AdaptiveLns.Kind.RELATED);
     }

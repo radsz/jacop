@@ -353,6 +353,8 @@ public class Options {
                 lns-stall-min=<ms> (with --lcg: the shortest such pause, default 30000),
                 lns-routes=0|1 (route removal and related-customer neighbourhoods over the vehicle
                 routes of two-index vrp models, default 1),
+                lns-successors=0|1 (the same neighbourhoods over all_different successor lists with
+                self-loops that index the variables of the nodes, default 1),
                 lns-defined=0|1 (leave variables defined by a constraint out of the neighbourhoods,
                 default 1), lns-kinds=<kind>+<kind>... (the neighbourhoods used, of random, graph,
                 propagation, objective, constraints, scheduling, packing, routes, related, blocks, rins;

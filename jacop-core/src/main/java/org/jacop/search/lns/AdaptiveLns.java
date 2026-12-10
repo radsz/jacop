@@ -399,6 +399,40 @@ public final class AdaptiveLns {
   }
 
   /**
+   * Adds the successors of routes that no circuit constraint holds, such as an all-different list
+   * where a node may point to itself and other constraints exclude subtours, for the {@link
+   * Kind#ROUTES} and {@link Kind#RELATED} neighbourhoods. A list already held by an imposed circuit
+   * is skipped. It is called before the first solution.
+   *
+   * @param successors the successor of each node.
+   * @param offset the value of the first node.
+   * @return this object.
+   */
+  public AdaptiveLns addSuccessors(IntVar[] successors, int offset) {
+    for (RouteStructure known : routings) {
+      if (known instanceof SuccessorRoutes r && r.sameSuccessors(successors)) {
+        return this;
+      }
+    }
+    // a permutation reads as successors too; a successor indexes a list of variables over the
+    // nodes, such as the start times in visit[next[i]] = visit[i] + d[i]
+    int indexing = 0;
+    for (IntVar x : successors) {
+      for (Constraint c : x.constraintsWithWatches()) {
+        if ((c instanceof ElementVariable || c instanceof ElementVariableFast)
+            && ((AbstractElement) c).index() == x) {
+          indexing++;
+          break;
+        }
+      }
+    }
+    if (2 * indexing >= successors.length) {
+      addCircuit(successors, offset);
+    }
+    return this;
+  }
+
+  /**
    * The routes of a circuit's successors; their costs come from element constraints over a
    * successor and a list of integers (the distance from the node to each next node), preferring the
    * one whose value is a term of the objective.
