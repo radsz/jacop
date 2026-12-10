@@ -831,8 +831,11 @@ public class KnapsackDP extends Constraint
       weight += (long) quantity[i].value() * weights[i];
       profit += (long) quantity[i].value() * profits[i];
     }
-    return knapsackCapacity.singleton(Constraint.long2int(weight))
-        && knapsackProfit.singleton(Constraint.long2int(profit));
+    // in long: a sum past Integer.MAX_VALUE equals no capacity or profit
+    return knapsackCapacity.singleton()
+        && knapsackCapacity.value() == weight
+        && knapsackProfit.singleton()
+        && knapsackProfit.value() == profit;
   }
 
   @Override

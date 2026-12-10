@@ -20081,4 +20081,24 @@ class SingleConstraintTest extends TestHelper {
             sum));
     assertThat(countAllSolutions(store, new IntVar[] {x, sum})).isEqualTo(14);
   }
+
+  @Test
+  void knapsackDpIsNotSatisfiedBySumsPastMaxValue() {
+    // KnapsackDP.satisfied() clamped the weight and profit sums to the int range, so a weight of
+    // Integer.MAX_VALUE + 1 matched the capacity Integer.MAX_VALUE
+    int max = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntVar[] quantity = {new IntVar(store, "q0", 1, 1), new IntVar(store, "q1", 1, 1)};
+    IntVar capacity = new IntVar(store, "capacity", max, max);
+    IntVar profit = new IntVar(store, "profit", max, max);
+    KnapsackDP weightPast =
+        new KnapsackDP(new int[] {max - 1, 1}, new int[] {max, 1}, quantity, capacity, profit);
+    assertThat(weightPast.satisfied()).isFalse();
+    KnapsackDP profitPast =
+        new KnapsackDP(new int[] {max, 1}, new int[] {max - 1, 1}, quantity, capacity, profit);
+    assertThat(profitPast.satisfied()).isFalse();
+    KnapsackDP exact =
+        new KnapsackDP(new int[] {max - 1, 1}, new int[] {max - 1, 1}, quantity, capacity, profit);
+    assertThat(exact.satisfied()).isTrue();
+  }
 }
