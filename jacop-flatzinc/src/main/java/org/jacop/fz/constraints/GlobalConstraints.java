@@ -4235,16 +4235,19 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(1));
 
     if (c.length > 1) {
-      HashSet<Integer> values = new HashSet<>();
-      for (int v : c) {
-        if (!values.add(v)) {
-          throw new IllegalArgumentException(
-              "%% Values in int_value_precede_chain must be distinct");
-        }
-      }
       // a later occurrence of a variable equals its first one and adds nothing to the
       // precedences, so only first occurrences are kept
       IntVar[] xs = Arrays.stream(x).distinct().toArray(IntVar[]::new);
+
+      if (Arrays.stream(c).distinct().count() < c.length) {
+        // MiniZinc's decomposition is value_precede(c[i - 1], c[i], x) for each i, whatever the
+        // values: with a repeated value the chain is that conjunction (c[i - 1] = c[i] keeps the
+        // value out of x)
+        for (int i = 1; i < c.length; i++) {
+          support.pose(new ValuePrecede(c[i - 1], c[i], xs));
+        }
+        return;
+      }
 
       // c[i] takes the role of i and other values the role of 0 (Gange and Stuckey): one domain
       // consistent propagator for the whole chain instead of pairwise ValuePrecede

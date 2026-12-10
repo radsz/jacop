@@ -15167,4 +15167,36 @@ class FlatzincFrontEndTest {
     String out = run(fzn, "--presolve", "on", "--lcg", "off")[0];
     assertTrue(out.contains("u_x15 = 12;\n----------\n==========\n"), out);
   }
+
+  @Test
+  void valuePrecedeChainWithRepeatedValuesIsThePairwiseDecomposition() throws IOException {
+    // MiniZinc's decomposition is value_precede(c[i - 1], c[i], x) for each i and accepts repeated
+    // values; the front end rejected them as an error
+    for (int[] c : new int[][] {{1, 2, 1}, {0, 0}, {2, 1, 2}, {0, 1, 1}}) {
+      Set<String> expected = new TreeSet<>();
+      for (int t = 0; t < 27; t++) {
+        int[] x = {t / 9, t / 3 % 3, t % 3};
+        boolean ok = true;
+        for (int i = 1; i < c.length; i++) {
+          boolean seen = false;
+          for (int v : x) {
+            if (v == c[i] && !seen) {
+              ok = false;
+            }
+            seen |= v == c[i - 1];
+          }
+        }
+        if (ok) {
+          expected.add("x1 = %d; x2 = %d; x3 = %d;".formatted(x[0], x[1], x[2]));
+        }
+      }
+      String chain = Arrays.toString(c).replace(" ", "");
+      String model =
+          "var 0..2: x1:: output_var;\nvar 0..2: x2:: output_var;\nvar 0..2: x3:: output_var;\n"
+              + "constraint jacop_value_precede_chain_int(%s,[x1,x2,x3,x1]);\nsolve satisfy;\n"
+                  .formatted(chain);
+      assertEquals(expected, solveAll(model), chain);
+      assertEquals(expected, new TreeSet<>(solveAllInOrder(model, "--lcg", "on")), chain);
+    }
+  }
 }
