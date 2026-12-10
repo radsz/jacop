@@ -216,6 +216,7 @@ import org.jacop.constraints.cumulative.CumulativeBasic;
 import org.jacop.constraints.cumulative.CumulativeOptional;
 import org.jacop.constraints.cumulative.CumulativeUnary;
 import org.jacop.constraints.cumulative.CumulativeUnaryOptional;
+import org.jacop.constraints.cumulative.Cumulatives;
 import org.jacop.constraints.cumulative.EnergyPrecedence;
 import org.jacop.constraints.cumulative.MultiCumulative;
 import org.jacop.constraints.cumulative.UnaryTransition;
@@ -19987,5 +19988,32 @@ class SingleConstraintTest extends TestHelper {
     IntVar[] vars = {index, value};
     assertThat(countAllSolutions(store, vars)).isEqualTo(2);
     assertThat(value.dom().toString()).isEqualTo("{5, 7}");
+  }
+
+  @Test
+  void cumulativesKeepsMachinesUpToMaxValue() {
+    // Cumulatives restricted the machines to firstMachine..firstMachine + m - 1 in int: with
+    // machines numbered past Integer.MAX_VALUE the upper end wrapped and every task failed,
+    // although the machines up to Integer.MAX_VALUE can run it
+    int max = Integer.MAX_VALUE;
+    for (int first : new int[] {max - 2, max - 1, max}) {
+      Store store = new Store();
+      IntVar start = new IntVar(store, "start", 0, 2);
+      IntVar machine = new IntVar(store, "machine", max - 1, max);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar[] bounds = {one, one, one};
+      store.impose(
+          new Cumulatives(
+              new IntVar[] {start},
+              new IntVar[] {one},
+              new IntVar[] {one},
+              new IntVar[] {machine},
+              bounds,
+              true,
+              first));
+      assertThat(countAllSolutions(store, new IntVar[] {start, machine}))
+          .as("first machine %d", first)
+          .isEqualTo(first == max ? 3 : 6);
+    }
   }
 }

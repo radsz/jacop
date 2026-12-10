@@ -216,7 +216,12 @@ public class Cumulatives extends Constraint
   public void impose(Store store) {
     super.impose(store);
     for (IntVar v : machines) {
-      v.domain.in(store.level, v, firstMachine, firstMachine + m - 1);
+      // the machines past Integer.MAX_VALUE are no values: the last machine is at most that
+      v.domain.in(
+          store.level,
+          v,
+          firstMachine,
+          (int) Math.min((long) firstMachine + m - 1, Integer.MAX_VALUE));
     }
   }
 
