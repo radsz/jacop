@@ -21295,4 +21295,44 @@ class SingleConstraintTest extends TestHelper {
     assertThat(x1.singleton(2_000_000)).isTrue();
     trail.detach();
   }
+
+  @Test
+  void elementVariableMovesWideSupportsByIntervalsUnderLcg() {
+    // array_var_int_element(k, [x1, x3, x2], v) :: domain: once x2 <= -5 and then k != 3, the
+    // values x2 supported were checked one by one for another support and removed from v one by
+    // one; under lazy clause generation each was an atom, and with x2 up to 2^29 the run ran out
+    // of memory
+    Store store = new Store();
+    IntVar k = new IntVar(store, "k", 1, 3);
+    IntVar x1 = new IntVar(store, "x1", -1, -1);
+    x1.addDom(2_000_000, 2_000_000);
+    IntVar x3 = new IntVar(store, "x3", -2, -2);
+    x3.addDom(1_999_999, 1_999_999);
+    IntVar x2 = new IntVar(store, "x2", -10, 1_999_990);
+    IntVar v = new IntVar(store, "v", -10, 2_000_000);
+    store.impose(new ElementVariable(k, new IntVar[] {x1, x3, x2}, v));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, -10, -5);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(v.min()).isEqualTo(-10);
+    assertThat(v.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    k.domain.inComplement(store.level, k, 3);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(v.min()).isEqualTo(-2);
+    assertThat(v.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    v.domain.in(store.level, v, -1, 1_999_999);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(store.level + 1);
+    v.domain.inComplement(store.level, v, 1_999_999);
+    assertThat(store.consistency()).isTrue();
+    assertThat(v.singleton(-1)).isTrue();
+    assertThat(k.singleton(1)).isTrue();
+    trail.detach();
+  }
 }
