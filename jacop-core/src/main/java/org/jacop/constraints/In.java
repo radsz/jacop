@@ -33,7 +33,6 @@ package org.jacop.constraints;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jacop.api.Copyable;
 import org.jacop.api.VarMap;
-import org.jacop.core.Domain;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Interval;
@@ -86,21 +85,25 @@ public class In extends PrimitiveConstraint implements Copyable<In>, Explainable
 
   @Override
   public void consistency(Store store) {
-    x.domain.in(store.level, x, dom);
+    // under lazy clause generation a large x takes only the bounds of its values in dom (every
+    // value removed between them would be an atom), so the constraint stays until x is in dom
+    AtomicTrail.in(store, x, dom);
 
-    removeConstraint();
+    if (store.domainChangeRecorder == null || dom.contains(x.domain)) {
+      removeConstraint();
+    }
   }
 
   @Override
   public int getDefaultConsistencyPruningEvent() {
-    return Domain.NONE;
+    return IntDomain.ANY;
   }
 
   @Override
   public void notConsistency(Store store) {
     // removes the values of dom: dom.complement() ends at MIN_INT..MAX_INT, and x may hold values
     // beyond them
-    x.domain.inComplement(store.level, x, dom);
+    AtomicTrail.inComplement(store, x, dom);
   }
 
   @Override
@@ -143,7 +146,7 @@ public class In extends PrimitiveConstraint implements Copyable<In>, Explainable
 
   @Override
   protected int getDefaultNotConsistencyPruningEvent() {
-    return Domain.NONE;
+    return IntDomain.ANY;
   }
 
   // the values the constraint (or its negation) rules out need no reason

@@ -21044,4 +21044,34 @@ class SingleConstraintTest extends TestHelper {
             null);
     assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(2);
   }
+
+  @Test
+  void reifiedInRemovesNoWideRangeValueByValueUnderLcg() {
+    // set_in_reif(y, {-1, 2000000}, b) with b fixed in search: under lazy clause generation every
+    // value of y removed between -1 and 2000000 was a != atom of its own; with values near 2^29
+    // the enumeration ran out of memory. A large y now takes the bounds of its values in the set
+    // and the holes come once it is small, in both directions of the reification
+    IntervalDomain set = new IntervalDomain(-1, -1);
+    set.unionAdapt(2_000_000, 2_000_000);
+    for (int positive = 0; positive < 2; positive++) {
+      Store store = new Store();
+      IntVar y = new IntVar(store, "y", -5, 2_000_000);
+      IntVar b = new IntVar(store, "b", 0, 1);
+      store.impose(
+          new Reified(new In(y, positive == 1 ? set : new IntervalDomain(-4, 1_999_999)), b));
+      assertThat(store.consistency()).isTrue();
+      AtomicTrail trail = new AtomicTrail(store);
+      store.setLevel(store.level + 1);
+      b.domain.in(store.level, b, positive, positive);
+      assertThat(store.consistency()).isTrue();
+      assertThat(trail.size()).isLessThan(10);
+      assertThat(y.min()).isEqualTo(positive == 1 ? -1 : -5);
+      assertThat(y.max()).isEqualTo(2_000_000);
+      store.setLevel(store.level + 1);
+      y.domain.inComplement(store.level, y, y.min());
+      assertThat(store.consistency()).isTrue();
+      assertThat(y.singleton(2_000_000)).isTrue();
+      trail.detach();
+    }
+  }
 }

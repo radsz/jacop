@@ -199,11 +199,11 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
 
   /**
    * Intersects the domain of x with d, as {@code x.domain.in} does, but while a trail records the
-   * changes and x has more than {@link #HOLE_LIMIT} values only with d's bounds. Every value
-   * removed between the bounds is a {@code !=} atom with its own literals, so copying a sparse
-   * domain into a large one (an equality between a variable of millions of values and one of a few)
-   * would make millions of them. The weaker pruning is sound; the holes come once x is small
-   * enough.
+   * changes and x has more than {@link #HOLE_LIMIT} values only with the bounds of the
+   * intersection. Every value removed between the bounds is a {@code !=} atom with its own
+   * literals, so copying a sparse domain into a large one (an equality between a variable of
+   * millions of values and one of a few) would make millions of them. The weaker pruning is sound;
+   * the holes come once x is small enough.
    *
    * @param store the store
    * @param x the variable
@@ -211,9 +211,39 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
    */
   public static void in(Store store, IntVar x, IntDomain d) {
     if (store.domainChangeRecorder != null && x.getSize() > HOLE_LIMIT) {
-      x.domain.in(store.level, x, d.min(), d.max());
+      // the bounds of x and d together, so that both bounds of x are values of d
+      IntDomain both = x.domain.intersect(d);
+      if (both.isEmpty()) {
+        x.domain.in(store.level, x, d);
+        return;
+      }
+      x.domain.in(store.level, x, both.min(), both.max());
     } else {
       x.domain.in(store.level, x, d);
+    }
+  }
+
+  /**
+   * Removes the values of d from the domain of x, as {@code x.domain.inComplement} does, but while
+   * a trail records the changes and x has more than {@link #HOLE_LIMIT} values only by moving the
+   * bounds of x to its first and last values not in d: removing a wide interval of d from the
+   * middle of x would make a {@code !=} atom of every value in it. The holes come once x is small
+   * enough.
+   *
+   * @param store the store
+   * @param x the variable
+   * @param d the values x is to take none of
+   */
+  public static void inComplement(Store store, IntVar x, IntDomain d) {
+    if (store.domainChangeRecorder != null && x.getSize() > HOLE_LIMIT) {
+      IntDomain rest = x.domain.subtract(d);
+      if (rest.isEmpty()) {
+        x.domain.inComplement(store.level, x, d);
+        return;
+      }
+      x.domain.in(store.level, x, rest.min(), rest.max());
+    } else {
+      x.domain.inComplement(store.level, x, d);
     }
   }
 
