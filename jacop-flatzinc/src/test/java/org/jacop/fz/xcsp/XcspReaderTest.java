@@ -1472,4 +1472,43 @@ class XcspReaderTest {
         doms,
         t -> t[1] != 0 && t[2] == t[0] / t[1]);
   }
+
+  /**
+   * An integer that may lie outside 0..1 in a Boolean position is unsupported: it was read as true
+   * when not 0, while the XCSP3 checker compares it with 1 (a constraint x holds for x = 1 only) or
+   * with the other operands (iff(2,1) is false). An integer within 0..1 stays a Boolean.
+   */
+  @Test
+  void anIntegerOutsideZeroOneInABooleanPositionIsUnsupported() throws IOException {
+    String[] constraints = {
+      "<intension> iff(x[0],x[1]) </intension>",
+      "<intension> x[0] </intension>",
+      "<intension> or(x[0],eq(x[1],1)) </intension>",
+      "<intension> not(add(x[0],x[1])) </intension>",
+      "<intension> 2 </intension>",
+      "<intension> and(eq(x[0],1),3) </intension>",
+      "<intension> or(sub(x[0],x[1]),eq(x[0],1)) </intension>"
+    };
+    for (String c : constraints) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars(2, 0, 2)
+                  + "</variables><constraints>"
+                  + c
+                  + "</constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), c + ": " + out);
+    }
+    String within = "<var id=\"x\"> 0..1 </var><var id=\"y\"> 0 1 </var><var id=\"z\"> 1 </var>";
+    check(
+        within,
+        "<intension> iff(x,y) </intension><intension> or(z,x) </intension>",
+        new int[][] {{0, 1}, {0, 1}, {1}},
+        t -> t[0] == t[1]);
+    check(
+        within,
+        "<intension> or(mul(x,y),and(not(x),1)) </intension>",
+        new int[][] {{0, 1}, {0, 1}, {1}},
+        t -> t[0] * t[1] == 1 || t[0] == 0);
+  }
 }

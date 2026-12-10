@@ -496,16 +496,16 @@ final class ExprCompiler {
     return lit(e);
   }
 
-  /** The literal of a Boolean expression (an integer one is true when not 0). */
+  /** The literal of a Boolean expression (an integer one within 0..1 is true when 1). */
   Lit lit(Expr e) {
     switch (e.kind) {
       case INT:
-        return Lit.of(e.value != 0);
+        return Lit.of(zeroOne(Lin.constant(e.value), e).c != 0);
       case VAR:
         if (e.var.bool) {
           return new Lit(e.var, false);
         }
-        return m.lit("ne", Lin.of(e.var));
+        return m.lit("ne", zeroOne(Lin.of(e.var), e));
       case OP:
         break;
       default:
@@ -611,8 +611,19 @@ final class ExprCompiler {
           return m.or(List.of(m.and(List.of(c, x)), m.and(List.of(c.not(), y))));
         }
       default:
-        return m.lit("ne", lin(e));
+        return m.lit("ne", zeroOne(lin(e), e));
     }
+  }
+
+  /**
+   * An integer in a Boolean position: the XCSP3 checker compares it with 1 or with the other
+   * operands (iff(2,1) is false), so only one within 0..1 is read as a Boolean.
+   */
+  private static Lin zeroOne(Lin l, Expr e) {
+    if (l.min() < 0 || l.max() > 1) {
+      throw new XcspException("an integer that may be outside 0..1 as a Boolean: " + e);
+    }
+    return l;
   }
 
   private List<Lit> lits(Expr[] a) {
@@ -671,7 +682,7 @@ final class ExprCompiler {
   void post(Expr e) {
     switch (e.kind) {
       case INT:
-        if (e.value == 0) {
+        if (zeroOne(Lin.constant(e.value), e).c == 0) {
           m.fail();
         }
         return;
