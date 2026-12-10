@@ -2504,7 +2504,8 @@ public final class XcspReader {
     }
     Elem conditions = c.child("conditions");
     if (conditions != null) {
-      // one condition per bin 0..m-1, on its load
+      // one condition per bin start..start+m-1, on its load
+      long start = Long.parseLong(conditions.attrs.getOrDefault("startIndex", "0").trim());
       List<Condition> conds = new ArrayList<>();
       String t = conditions.trimmed();
       for (int open = t.indexOf('('); open >= 0; open = t.indexOf('(', open + 1)) {
@@ -2512,13 +2513,21 @@ public final class XcspReader {
       }
       List<Expr> load = new ArrayList<>();
       for (Expr x : xs) {
-        m.restrict(ec.var(x), Dom.range(0, conds.size() - 1L));
+        m.restrict(ec.var(x), Dom.range(start, start + conds.size() - 1L));
       }
       for (int b = 0; b < conds.size(); b++) {
         load.add(Expr.of(m.aux(0, total)));
       }
       m.constraint(
-          "jacop_bin_packing(" + array(xs) + "," + array(load) + "," + ints(sizes) + ",0)");
+          "jacop_bin_packing("
+              + array(xs)
+              + ","
+              + array(load)
+              + ","
+              + ints(sizes)
+              + ","
+              + start
+              + ")");
       for (int b = 0; b < conds.size(); b++) {
         post(ec.lin(load.get(b)), conds.get(b));
       }

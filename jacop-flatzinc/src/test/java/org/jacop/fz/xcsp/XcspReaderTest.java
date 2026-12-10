@@ -1313,4 +1313,27 @@ class XcspReaderTest {
           return t[0] != t[1] && n == t[2] && o == t[3];
         });
   }
+
+  /**
+   * The startIndex of the conditions of a binPacking numbers the bins: the first condition was
+   * always put on bin 0.
+   */
+  @Test
+  void binPackingConditionsWithAStartIndex() throws IOException {
+    int[] sizes = {2, 1, 1};
+    check(
+        vars(3, 0, 3),
+        "<binPacking><list> x[] </list><sizes> 2 1 1 </sizes>"
+            + "<conditions startIndex=\"1\"> (le,2) (in,1..2) </conditions></binPacking>",
+        3,
+        0,
+        3,
+        t -> {
+          int[] load = new int[4];
+          for (int i = 0; i < 3; i++) {
+            load[t[i]] += sizes[i];
+          }
+          return load[0] == 0 && load[3] == 0 && load[1] <= 2 && load[2] >= 1 && load[2] <= 2;
+        });
+  }
 }
