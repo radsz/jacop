@@ -20667,7 +20667,8 @@ class SingleConstraintTest extends TestHelper {
   // shapeBoxes (each box {offset0, length0, offset1, length1, ...}), a start in starts[i] (0 when
   // starts is null) and duration 1, with NonOverlapping on dims (time is dimension k) and, when
   // area is not null, InArea of the box {origin0, length0, ...}: the solutions found by search
-  // and, as the second element, by brute force in longs
+  // and, as the second element, by brute force in longs; {hole origin0, hole length0, ...} after
+  // the area adds a hole to it
   private static long[] geostEndsCounts(
       int[][][] coords, int[][][] shapeBoxes, int[][] starts, int[] dims, int[] area) {
     Store store = new Store();
@@ -20717,6 +20718,16 @@ class SingleConstraintTest extends TestHelper {
                   for (int i = 0; i < n; i++) {
                     int oi = i * (k + 2);
                     for (int[] b : shapeBoxes[t[oi + k]]) {
+                      boolean inHole = area != null && area.length > 2 * k;
+                      for (int j = 0; inHole && j < k; j++) {
+                        long from = (long) t[oi + j] + b[2 * j];
+                        long hole = area[2 * k + 2 * j];
+                        inHole =
+                            from < hole + area[2 * k + 2 * j + 1] && hole < from + b[2 * j + 1];
+                      }
+                      if (inHole) {
+                        return false;
+                      }
                       for (int j = 0; area != null && j < k; j++) {
                         long from = (long) t[oi + j] + b[2 * j];
                         if (from < area[2 * j]
@@ -20759,7 +20770,17 @@ class SingleConstraintTest extends TestHelper {
         origin[j] = area[2 * j];
         length[j] = area[2 * j + 1];
       }
-      constraints.add(new InArea(new Dbox(origin, length), null));
+      List<Dbox> holes = new ArrayList<>();
+      if (area.length > 2 * k) {
+        int[] holeOrigin = new int[k];
+        int[] holeLength = new int[k];
+        for (int j = 0; j < k; j++) {
+          holeOrigin[j] = area[2 * k + 2 * j];
+          holeLength[j] = area[2 * k + 2 * j + 1];
+        }
+        holes.add(new Dbox(holeOrigin, holeLength));
+      }
+      constraints.add(new InArea(new Dbox(origin, length), holes));
     }
     store.impose(new Geost(objects, constraints, shapes));
     return new long[] {countAllSolutions(store, vars), expected};
@@ -20822,5 +20843,39 @@ class SingleConstraintTest extends TestHelper {
               () -> geostEndsCounts(instance, shape, null, new int[] {0, 1}, null));
       assertThat(counts[0]).as("instance %d", t).isEqualTo(counts[1]).isEqualTo(t == 0 ? 12 : 4);
     }
+  }
+
+  @Test
+  void geostKeepsObjectsInAnAreaFarFromThem() {
+    // the outbox of an allowed area before or after an object reached 2^30 - 1 past the area, so
+    // it missed an object farther away and the sweep went back and ran forever; a forbidden area
+    // covered the times in [-2^30, 2^30) only, and its outbox wrapped next to the ends
+    int top = Integer.MAX_VALUE;
+    int a = -2_000_000_000;
+    long[] counts =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20),
+            () ->
+                geostEndsCounts(
+                    new int[][][] {
+                      {{top - 4, top - 3, top - 2}, {a + 2}}, {{-top + 1, -a}, {0, 1}}
+                    },
+                    new int[][][] {{{0, 1, -1, 3}}},
+                    null,
+                    new int[] {0, 1},
+                    new int[] {top - 4, 2, a + 1, 8}));
+    assertThat(counts[0]).isEqualTo(counts[1]).isZero();
+    int low = Integer.MIN_VALUE;
+    counts =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20),
+            () ->
+                geostEndsCounts(
+                    new int[][][] {{{low, low + 1, low + 2, low + 4}}, {{low + 1, low + 3}}},
+                    new int[][][] {{{0, 1}}, {{0, 2}}},
+                    new int[][] {{-a, 0}, {a, 1}},
+                    new int[] {0},
+                    new int[] {low, 9, low + 2, 2}));
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(12);
   }
 }

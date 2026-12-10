@@ -45,8 +45,6 @@ import org.jacop.core.Var;
  */
 public class AllowedArea extends InternalConstraint {
 
-  private static final int HALF_MAX = (Integer.MAX_VALUE - 1) / 2;
-
   final Geost geost;
 
   final int[] origin;
@@ -117,43 +115,30 @@ public class AllowedArea extends InternalConstraint {
     // counter for the number of times the point is in the allowed domain
     int inCount = 0;
 
+    // in longs, and the outbox is unbounded on the side away from the area: boxes of a fixed
+    // length around the area did not contain points more than 2^30 away from it, and the sweep
+    // went back
     for (int i = 0; i < dimension; i++) {
-      if (c[i] + constrainedBox.origin[i] < origin[i]) {
-        // beginning of other box is before beginning of area
+      long areaFrom = (long) origin[i] - constrainedBox.origin[i];
+      long areaTo =
+          (long) origin[i] + length[i] - constrainedBox.length[i] - constrainedBox.origin[i];
+      if (c[i] < areaFrom) {
         // point is before area, outbox covers all up to the area limit
-        outbox.origin[i] = -HALF_MAX + origin[i] - constrainedBox.origin[i];
-        /*
-         * this +1 is needed because of the definition of an outbox: the lexicographcally smallest
-         * point of the outbox is not feasible (but the largest is)
-         */
-
-        outbox.length[i] = HALF_MAX;
-      } else if (c[i] + constrainedBox.length[i] + constrainedBox.origin[i]
-          <= origin[i] + length[i]) {
+        outbox.setSpan(i, Long.MIN_VALUE, areaFrom, c[i], min);
+      } else if (c[i] <= areaTo) {
         // point is inside area
-
-        // increment inside count
         inCount++;
-
         // outbox covers everything
-        outbox.origin[i] = origin[i] - HALF_MAX;
-        outbox.length[i] = Integer.MAX_VALUE;
+        outbox.setWhole(i, c[i], min);
       } else {
         // point is after area, outbox covers everything from area boundary
-        outbox.origin[i] =
-            origin[i]
-                + length[i]
-                - constrainedBox.length[i]
-                - constrainedBox.origin[i]
-                + 1; // +1 for same reason as before
-        outbox.length[i] = HALF_MAX;
+        outbox.setSpan(i, areaTo + 1, Long.MAX_VALUE, c[i], min);
       }
     }
 
     // the allowed area is the same at any time, thus the box covers the whole space in that
     // dimension
-    outbox.origin[dimension] = -HALF_MAX;
-    outbox.length[dimension] = Integer.MAX_VALUE;
+    outbox.setWhole(dimension, c[dimension], min);
 
     if (inCount == dimension) {
       // point is inside for all dimensions, no forbidden domain
