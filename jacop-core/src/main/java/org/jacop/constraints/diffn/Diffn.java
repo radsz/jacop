@@ -1247,7 +1247,8 @@ public class Diffn extends Nooverlap {
 
     IntVar byMin = new IntVar(store, yMin, yMax);
     IntVar byMax = new IntVar(store, yMin, yMax);
-    IntVar by = new IntVar(store, 0, yMax - yMin);
+    // a span past Integer.MAX_VALUE cannot be a variable: subtractExact rejects it
+    IntVar by = new IntVar(store, 0, Math.subtractExact(yMax, yMin));
     auxVar.add(byMin);
     auxVar.add(byMax);
     auxVar.add(by);
@@ -1271,7 +1272,7 @@ public class Diffn extends Nooverlap {
 
     IntVar bxMin = new IntVar(store, store.freshVariableId("bxMin"), xMin, xMax);
     IntVar bxMax = new IntVar(store, store.freshVariableId("bxMax"), xMin, xMax);
-    IntVar bx = new IntVar(store, 0, xMax - xMin);
+    IntVar bx = new IntVar(store, 0, Math.subtractExact(xMax, xMin));
     auxVar.add(bxMin);
     auxVar.add(bxMax);
     auxVar.add(bx);

@@ -222,6 +222,7 @@ import org.jacop.constraints.cumulative.EnergyPrecedence;
 import org.jacop.constraints.cumulative.MultiCumulative;
 import org.jacop.constraints.cumulative.UnaryTransition;
 import org.jacop.constraints.diffn.Diffn;
+import org.jacop.constraints.diffn.DiffnDecomposed;
 import org.jacop.constraints.diffn.DiffnK;
 import org.jacop.constraints.diffn.Nooverlap;
 import org.jacop.constraints.geost.Dbox;
@@ -20452,6 +20453,26 @@ class SingleConstraintTest extends TestHelper {
       for (int kind = 0; kind < 4; kind++) {
         assertThat(countRectangles(box, kind)).as("run %d kind %d", run, kind).isEqualTo(expected);
       }
+    }
+  }
+
+  // the decompositions of Diffn and DiffnDecomposed made the span of the rectangles a variable
+  // 0..max - min computed in int, empty for a span past Integer.MAX_VALUE: such spans are rejected
+  @Test
+  void diffnDecompositionsRejectSpansPastIntegerMaxValue() {
+    for (boolean own : new boolean[] {true, false}) {
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", Integer.MIN_VALUE, Integer.MIN_VALUE);
+      IntVar x1 = new IntVar(store, "x1", 2_000_000_000, 2_000_000_000);
+      IntVar zero = new IntVar(store, "zero", 0, 0);
+      IntVar one = new IntVar(store, "one", 1, 1);
+      IntVar[][] rectangles = {{x0, zero, one, one}, {x1, zero, one, one}};
+      assertThatThrownBy(
+              () ->
+                  store.imposeDecomposition(
+                      own ? new DiffnDecomposed(rectangles) : new Diffn(rectangles)))
+          .as("own %b", own)
+          .isInstanceOf(ArithmeticException.class);
     }
   }
 

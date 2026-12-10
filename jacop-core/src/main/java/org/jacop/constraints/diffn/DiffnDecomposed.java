@@ -246,7 +246,7 @@ public class DiffnDecomposed extends DecomposedConstraint<Constraint> {
     int max = IntDomain.MIN_INT;
     for (int i = 0; i < origins.length; i++) {
       min = Math.min(min, origins[i].min());
-      max = Math.max(max, origins[i].max() + lengths[i].max());
+      max = Math.max(max, Math.addExact(origins[i].max(), lengths[i].max()));
       ends[i] =
           new IntVar(
               store, origins[i].min() + lengths[i].min(), origins[i].max() + lengths[i].max());
@@ -256,7 +256,8 @@ public class DiffnDecomposed extends DecomposedConstraint<Constraint> {
 
     IntVar bMin = new IntVar(store, min, max);
     IntVar bMax = new IntVar(store, min, max);
-    IntVar b = new IntVar(store, 0, max - min);
+    // a span past Integer.MAX_VALUE cannot be a variable: subtractExact rejects it
+    IntVar b = new IntVar(store, 0, Math.subtractExact(max, min));
     auxVar.add(bMin);
     auxVar.add(bMax);
     auxVar.add(b);
