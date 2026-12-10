@@ -21508,4 +21508,31 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void countVarKeepsTheBoundsOfTheSupportedValuesOfALargeVariableUnderLcg() {
+    // count_eq([x0, x1], y, c): once c = 1 and x1 can equal no value of y, x0 took the values of
+    // y in {-1999997, 1..3}; under lazy clause generation every value removed between them was an
+    // atom, and with values near 2^29 the run ran out of memory
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", -2_000_000, 6);
+    IntVar x1 = new IntVar(store, "x1", -1_999_996, -1_999_994);
+    x1.addDom(1_999_982, 1_999_982);
+    IntVar c = new IntVar(store, "c", 0, 1);
+    IntVar y = new IntVar(store, "y", -1_999_997, -1_999_997);
+    y.addDom(1, 3);
+    store.impose(new CountVar(new IntVar[] {x0, x1}, c, y));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    c.domain.in(store.level, c, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x0.min()).isEqualTo(-1_999_997);
+    assertThat(x0.max()).isEqualTo(3);
+    store.setLevel(store.level + 1);
+    x0.domain.in(store.level, x0, -5, 0);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }

@@ -259,7 +259,9 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
         v.domain.inComplement(store.level, v, support);
       }
     } else {
-      v.domain.in(store.level, v, kept);
+      // under lazy clause generation a large v takes only the bounds of kept (AtomicTrail):
+      // every value removed between them would be an atom
+      AtomicTrail.in(store, v, kept);
     }
   }
 
