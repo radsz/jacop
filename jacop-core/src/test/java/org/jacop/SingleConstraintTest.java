@@ -21009,4 +21009,39 @@ class SingleConstraintTest extends TestHelper {
             null);
     assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(12);
   }
+
+  @Test
+  void geostRejectsBoxesBeyondTheIntegers() {
+    // the sweep computes the boxes of an object in ints, so a box that can reach beyond them
+    // wrapped: overlaps were accepted and solutions lost. Such an object is rejected
+    int top = Integer.MAX_VALUE;
+    int low = Integer.MIN_VALUE;
+    assertThatThrownBy(
+            () ->
+                geostEndsCounts(
+                    new int[][][] {{{top}, {top}}, {{top}, {1, 2}}, {{top}, {0}}},
+                    new int[][][] {{{-1, 2, 0, 3}, {2, 2, 0, 1}}},
+                    null,
+                    new int[] {0, 1},
+                    null))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () ->
+                geostEndsCounts(
+                    new int[][][] {{{low, low + 1}}, {{0}}},
+                    new int[][][] {{{-2, 3}}},
+                    null,
+                    new int[] {0},
+                    null))
+        .isInstanceOf(IllegalArgumentException.class);
+    // the end of a box at Integer.MAX_VALUE and its start at Integer.MIN_VALUE are kept
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {{{low + 2, top - 3}}, {{low + 2, top - 3}}},
+            new int[][][] {{{-2, 3}}},
+            null,
+            new int[] {0},
+            null);
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(2);
+  }
 }

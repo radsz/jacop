@@ -662,9 +662,22 @@ public class Geost extends Constraint
           throw new IllegalArgumentException(
               "shape id " + sid + " does not correspond to any shape");
         }
+        checkBoxesWithinIntegers(o, idShapeMap.get(sid).boundingBox());
       }
     }
     return new int[] {dim, idMax};
+  }
+
+  // the sweep computes the boxes of an object in ints: a box that can reach beyond them (its end
+  // Integer.MAX_VALUE + 1 included) is rejected
+  private static void checkBoxesWithinIntegers(GeostObject o, Dbox bb) {
+    for (int i = 0; i < Math.min(o.dimension, bb.origin.length); i++) {
+      if ((long) o.coords[i].min() + bb.origin[i] < Integer.MIN_VALUE
+          || (long) o.coords[i].max() + bb.origin[i] + bb.length[i] > Integer.MAX_VALUE) {
+        throw new IllegalArgumentException(
+            "a box of object " + o.no + " can reach beyond the integers in dimension " + i);
+      }
+    }
   }
 
   /**
