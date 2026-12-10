@@ -15136,4 +15136,35 @@ class FlatzincFrontEndTest {
     String out = run(fzn, "--lcg", "on", "--presolve", "on")[0];
     assertTrue(out.matches("(?s)a = ([45]);\nb = \\1;\nc = 5;\n----------\n.*"), out);
   }
+
+  @Test
+  void dominanceNogoodsSkipAViewAndItsBase() throws IOException {
+    // presolve makes k1_x9 an affine view of k1_x7, and the dominance nogoods of the pair were
+    // posted as a table over a view and its base, which HybridTable rejects as a repeated variable
+    String fzn =
+        """
+        predicate jacop_count_values(array[int] of var int: x, array[int] of int: cover, \
+        array[int] of var int: counter);
+        var -1..3: k0_x0;
+        var -1..0: k0_x1 :: output_var;
+        var 0..2: k0_x2;
+        var 0..2: k0_x3;
+        var 0..4: k1_x4 :: output_var;
+        var 0..4: k1_x5 :: output_var;
+        var 0..4: k1_x6;
+        var {2,3,5,6,7}: k1_x7 :: output_var;
+        var 0..4: k1_x8 :: output_var;
+        var 0..5: k1_x9;
+        var bool: u_b14 :: output_var;
+        var -6..14: u_x15 :: output_var;
+        constraint jacop_count_values([k0_x1,k0_x0],[1,0],[k0_x2,k0_x3]);
+        constraint int_lin_eq([-1,1],[k1_x9,k1_x6],0);
+        constraint int_lin_eq([1,1,1],[k1_x7,k1_x8,k1_x9],5);
+        constraint int_eq_reif(k1_x7,5,u_b14);
+        constraint int_lin_eq([2,-1,1,1,-1,-1],[k1_x4,k1_x5,k1_x6,k0_x2,k0_x3,u_x15],0);
+        solve maximize u_x15;
+        """;
+    String out = run(fzn, "--presolve", "on", "--lcg", "off")[0];
+    assertTrue(out.contains("u_x15 = 12;\n----------\n==========\n"), out);
+  }
 }
