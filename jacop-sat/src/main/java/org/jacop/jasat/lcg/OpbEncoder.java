@@ -574,7 +574,7 @@ final class OpbEncoder implements PbModel {
         continue;
       }
       grow((long) d.max() - d.min());
-      for (long vLong = d.min() + 1; vLong <= d.max(); vLong++) {
+      for (long vLong = (long) d.min() + 1; vLong <= d.max(); vLong++) {
         int v = (int) vLong;
         s.append(a).append(' ').append(ge(i, v)).append(' ');
       }
@@ -1171,7 +1171,7 @@ final class OpbEncoder implements PbModel {
         continue;
       }
       grow((long) d.max() - d.min());
-      for (long vLong = d.min() + 1; vLong <= d.max(); vLong++) {
+      for (long vLong = (long) d.min() + 1; vLong <= d.max(); vLong++) {
         int v = (int) vLong;
         terms.merge(ge(id.applyAsInt(x[j]), v), w[j], Math::addExact);
       }

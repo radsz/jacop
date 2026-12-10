@@ -2889,7 +2889,7 @@ public final class LcgSolver implements ExternalPropagator {
         continue;
       }
       int value = solution[i];
-      for (long vLong = rootMin[i] + 1; vLong <= rootMax[i]; vLong++) {
+      for (long vLong = (long) rootMin[i] + 1; vLong <= rootMax[i]; vLong++) {
         int v = (int) vLong;
         lits.add(v <= value ? OpbEncoder.ge(i, v) : "~" + OpbEncoder.ge(i, v));
       }
@@ -2956,7 +2956,7 @@ public final class LcgSolver implements ExternalPropagator {
       return;
     }
     StringBuilder s = new StringBuilder("rup");
-    for (long vLong = d.min() + 1; vLong <= d.max(); vLong++) {
+    for (long vLong = (long) d.min() + 1; vLong <= d.max(); vLong++) {
       int v = (int) vLong;
       s.append(" 1 ").append(OpbEncoder.ge(objective, v));
     }

@@ -245,7 +245,7 @@ public class Min extends AbstractMinMax
       lo = Math.min(lo, model.domain(x).min());
       hi = Math.max(hi, model.domain(x).max());
     }
-    for (long vLong = lo + 1; vLong <= hi; vLong++) {
+    for (long vLong = (long) lo + 1; vLong <= hi; vLong++) {
       int v = (int) vLong;
       String t = model.atLeast(target, v);
       String[] some = new String[list.length + 1];

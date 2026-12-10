@@ -607,7 +607,7 @@ public class Binpacking extends Constraint
       IntDomain d = it.bin().dom();
       // in long: a domain wider than the bins passes the int range from minBin
       long from = Math.max((long) d.min() - minBin, 0);
-      long to = Math.min((long) d.max() - minBin, bins - 1);
+      long to = Math.min((long) d.max() - minBin, (long) bins - 1);
       for (long position = from; position <= to; position++) {
         int i = (int) position;
         if (d.contains(i + minBin)) {
@@ -627,7 +627,7 @@ public class Binpacking extends Constraint
       IntDomain d = item[k].bin().dom();
       // in long: a domain wider than the bins passes the int range from minBin
       long from = Math.max((long) d.min() - minBin, 0);
-      long to = Math.min((long) d.max() - minBin, bins - 1);
+      long to = Math.min((long) d.max() - minBin, (long) bins - 1);
       for (long position = from; position <= to; position++) {
         int i = (int) position;
         if (d.contains(i + minBin)) {

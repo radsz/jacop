@@ -114,7 +114,7 @@ public final class DomainTranslator implements WrapperComponent {
       /*
        * rule 3) ¬ [x=d] \/ ¬ [x<=d-1]
        */
-      for (long iLong = domain.getMin() + 1; iLong <= domain.getMax(); iLong++) {
+      for (long iLong = (long) domain.getMin() + 1; iLong <= domain.getMax(); iLong++) {
         int i = (int) iLong;
         clause.clear();
         clause.add(-domain.cpValueToBoolVar(i, true));
