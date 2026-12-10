@@ -1266,4 +1266,24 @@ class XcspReaderTest {
                 && t[1] != t[4]
                 && t[2] != t[5]);
   }
+
+  /**
+   * ne of more than two operands is pairwise different, as the XCSP3 tools evaluate it, at the top
+   * level and inside a formula: it was read as not all equal.
+   */
+  @Test
+  void naryNeIsPairwiseDifferent() throws IOException {
+    check(
+        vars(4, 0, 2),
+        "<intension> ne(x[0],x[1],x[2]) </intension>"
+            + "<intension> or(ne(x[1],x[2],x[3]),eq(x[0],0)) </intension>",
+        4,
+        0,
+        2,
+        t ->
+            t[0] != t[1]
+                && t[0] != t[2]
+                && t[1] != t[2]
+                && (t[1] != t[2] && t[1] != t[3] && t[2] != t[3] || t[0] == 0));
+  }
 }
