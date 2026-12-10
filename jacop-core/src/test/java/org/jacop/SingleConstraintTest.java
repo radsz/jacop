@@ -21130,4 +21130,31 @@ class SingleConstraintTest extends TestHelper {
     assertThat(x1.singleton(2_000_000)).isTrue();
     trail.detach();
   }
+
+  @Test
+  void memberCopiesNoHolesIntoALargeValueUnderLcg() {
+    // member([x1, x2], y): once x2 <= -5 leaves only x1 in {-1, 2000000} for y >= -4, y took the
+    // domain of x1 and under lazy clause generation every value removed between the two was an
+    // atom; with values near 2^29 the enumeration ran out of memory
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", -1, -1);
+    x1.addDom(2_000_000, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", -10, 1_999_999);
+    IntVar y = new IntVar(store, "y", -4, 2_000_000);
+    store.impose(new Member(new IntVar[] {x1, x2}, y));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, -10, -5);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(y.min()).isEqualTo(-1);
+    assertThat(y.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    y.domain.inComplement(store.level, y, -1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.singleton(2_000_000)).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    trail.detach();
+  }
 }

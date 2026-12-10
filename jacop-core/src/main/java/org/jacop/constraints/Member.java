@@ -137,9 +137,11 @@ public class Member extends PrimitiveConstraint implements Copyable<Member>, Exp
       throw Store.failException;
     }
 
-    e.domain.in(store.level, e, d);
+    // under lazy clause generation a large e takes only the bounds of the union (every value
+    // removed between them would be an atom), so the constraint stays until e is in it
+    AtomicTrail.in(store, e, d);
 
-    if (l - start == numberGround && !e.singleton()) {
+    if (l - start == numberGround && !e.singleton() && d.contains(e.domain)) {
       removeConstraint();
       return;
     }
@@ -212,8 +214,7 @@ public class Member extends PrimitiveConstraint implements Copyable<Member>, Exp
 
   private void handleSingleRemainingVariable(Store store, int start) {
     if (start == l - 1) {
-      x[l - 1].domain.in(store.level, x[l - 1], e.domain);
-      e.domain.in(store.level, e, x[l - 1].domain);
+      AtomicTrail.equate(store, x[l - 1], e);
     }
   }
 
