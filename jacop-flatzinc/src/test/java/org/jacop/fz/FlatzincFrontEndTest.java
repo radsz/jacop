@@ -15014,4 +15014,45 @@ class FlatzincFrontEndTest {
       assertEquals(expected, solveAll(model), model);
     }
   }
+
+  @Test
+  void ifThenElseWithoutElseBranchLeavesTheResultFreeWhenNoConditionHolds() throws IOException {
+    // MiniZinc writes true as the last condition; without it, MiniZinc's decomposition leaves y
+    // free when every condition is false. The two-branch forms enforced the second branch, the
+    // int and bool forms asked for some selected branch, and three float branches were rejected
+    String bs = "var bool: b1:: output_var;\nvar bool: b2:: output_var;\n";
+    Set<String> ints = new TreeSet<>();
+    for (int y = 5; y <= 6; y++) {
+      ints.add("b1 = false; b2 = false; y = %d;".formatted(y));
+    }
+    assertEquals(
+        ints,
+        solveAll(
+            bs
+                + "var 0..6: y:: output_var;\nconstraint int_le(5, y);\n"
+                + "constraint jacop_if_then_else_int([b1,b2],[1,2],y);\nsolve satisfy;\n"));
+    assertEquals(
+        Set.of("b1 = false; b2 = false; x1 = false; x2 = false;"),
+        solveAll(
+            bs
+                + "var bool: x1:: output_var;\nvar bool: x2:: output_var;\n"
+                + "constraint bool_clause([],[x1]);\nconstraint bool_clause([],[x2]);\n"
+                + "constraint jacop_if_then_else_bool([b1,b2],[x1,x2],true);\nsolve satisfy;\n"));
+    assertEquals(
+        Set.of("b1 = false; b2 = false; y = 3..3;", "b1 = false; b2 = false; y = 2..3;"),
+        solveAll(
+            bs
+                + "var set of 2..3: y:: output_var;\nconstraint set_in(3, y);\n"
+                + "constraint jacop_if_then_else_set([b1,b2],[{1},{2}],y);\nsolve satisfy;\n"));
+    for (String xs : new String[] {"[1.0,2.0]", "[1.0,2.0,3.0]"}) {
+      String model =
+          "var bool: b1;\nvar bool: b2;\nvar bool: b3;\nvar 0.0..9.0: y:: output_var;\n"
+              + "constraint bool_clause([],[b1]);\nconstraint bool_clause([],[b2]);\n"
+              + "constraint bool_clause([],[b3]);\nconstraint float_le(5.0, y);\n"
+              + "constraint jacop_if_then_else_float([b1,b2%s],%s,y);\nsolve satisfy;\n"
+                  .formatted(xs.length() > 9 ? ",b3" : "", xs);
+      String out = run(model)[0];
+      assertTrue(out.contains("y = 5.0"), model + out);
+    }
+  }
 }

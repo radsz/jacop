@@ -4671,6 +4671,10 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[][] filtered = filterFalseEntries(b, x);
     b = filtered[0];
     x = filtered[1];
+    if (!hasElseBranch(b)) {
+      b = withBranch(b, support.dictionary.getConstantBoolean(1));
+      x = withBranch(x, y);
+    }
 
     if (x.length == 2 && tryPoseIfThenElseBoolTwoBranches(b, x, y)) {
       return;
@@ -4719,6 +4723,10 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[][] filtered = filterFalseEntries(b, x);
     b = filtered[0];
     x = filtered[1];
+    if (!hasElseBranch(b)) {
+      b = withBranch(b, support.dictionary.getConstantBoolean(1));
+      x = withBranch(x, y);
+    }
 
     int n = x.length;
     if (n == 2 && tryEarlyReturnForIfThenElseIntTwoBranches(b, x, y)) {
@@ -4796,6 +4804,10 @@ class GlobalConstraints implements ParserTreeConstants {
     FloatVar[] x =
         support.decimalConstants(support.getFloatVarArray((SimpleNode) node.jjtGetChild(1)));
     FloatVar y = support.getFloatVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+    if (!hasElseBranch(b)) {
+      b = withBranch(b, support.dictionary.getConstantBoolean(1));
+      x = withBranch(x, y);
+    }
 
     PrimitiveConstraint[] cs = createFloatEqualityConstraints(x, y);
     poseConditionalConstraints(b, cs);
@@ -4805,9 +4817,29 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] b = support.getVarArray((SimpleNode) node.jjtGetChild(0));
     SetVar[] x = support.getSetVarArray((SimpleNode) node.jjtGetChild(1));
     SetVar y = support.getSetVariable(node, 2);
+    if (!hasElseBranch(b)) {
+      b = withBranch(b, support.dictionary.getConstantBoolean(1));
+      x = withBranch(x, y);
+    }
 
     PrimitiveConstraint[] cs = createSetEqualityConstraints(x, y);
     poseConditionalConstraints(b, cs);
+  }
+
+  /**
+   * Whether the last condition of an if_then_else is the constant true, its else branch, as
+   * MiniZinc writes it. Without it no branch is selected when every condition is false, and y is
+   * then free, as in MiniZinc's decomposition (each condition that holds with none before it gives
+   * y its branch): a last branch with the condition true and the value y itself says so.
+   */
+  private static boolean hasElseBranch(IntVar[] b) {
+    return b.length > 0 && b[b.length - 1].singleton(1);
+  }
+
+  private static <T> T[] withBranch(T[] a, T last) {
+    T[] r = Arrays.copyOf(a, a.length + 1);
+    r[a.length] = last;
+    return r;
   }
 
   private PrimitiveConstraint[] createFloatEqualityConstraints(FloatVar[] x, FloatVar y) {
