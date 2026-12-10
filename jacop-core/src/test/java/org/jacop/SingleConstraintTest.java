@@ -20116,4 +20116,38 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new Binpacking(new IntVar[] {item}, load, new int[] {1}, -1));
     assertThat(countAllSolutions(store, new IntVar[] {item, load[0], load[1]})).isEqualTo(2);
   }
+
+  @Test
+  void binpackingKeepsBinsUpToMaxValue() {
+    // Binpacking restricted the items to minBin..minBin + m - 1 in int, which wrapped past
+    // Integer.MAX_VALUE so imposing failed, and walked the bins of an item to last + 1, which
+    // wrapped for last = Integer.MAX_VALUE so the walk never ended
+    int max = Integer.MAX_VALUE;
+    for (int minBin : new int[] {max - 2, max - 1}) {
+      for (boolean counted : new boolean[] {false, true}) {
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(10),
+            () -> {
+              Store store = new Store();
+              IntVar[] items = {
+                new IntVar(store, "a", max - 1, max), new IntVar(store, "b", max - 1, max)
+              };
+              IntVar[] load = new IntVar[3];
+              IntVar[] card = new IntVar[3];
+              for (int j = 0; j < 3; j++) {
+                load[j] = new IntVar(store, "l" + j, 0, 3);
+                card[j] = new IntVar(store, "c" + j, 0, 2);
+              }
+              store.impose(
+                  counted
+                      ? new Binpacking(items, load, new int[] {1, 2}, minBin, card)
+                      : new Binpacking(items, load, new int[] {1, 2}, minBin));
+              // both items in MAX - 1 and MAX: four packings
+              assertThat(countAllSolutions(store, items))
+                  .as("minBin %d counted %b", minBin, counted)
+                  .isEqualTo(4);
+            });
+      }
+    }
+  }
 }
