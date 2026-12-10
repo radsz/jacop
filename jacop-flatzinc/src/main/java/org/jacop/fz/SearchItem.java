@@ -226,8 +226,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         ASTAnnExpr expr3 = (ASTAnnExpr) ann.jjtGetChild(2).jjtGetChild(0);
         indomain = valueChoice(((ASTScalarFlatExpr) expr3.jjtGetChild(0)).getIdent());
 
-        ASTAnnotation expr4 = (ASTAnnotation) ann.jjtGetChild(3);
-        explorationType(expr4);
+        explorationType(ann, 3);
       }
       case "set_search" -> {
         SimpleNode expr1 = (SimpleNode) ann.jjtGetChild(0);
@@ -239,8 +238,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         ASTAnnExpr expr3 = (ASTAnnExpr) ann.jjtGetChild(2).jjtGetChild(0);
         indomain = valueChoice(((ASTScalarFlatExpr) expr3.jjtGetChild(0)).getIdent());
 
-        ASTAnnotation expr4 = (ASTAnnotation) ann.jjtGetChild(3);
-        explorationType(expr4);
+        explorationType(ann, 3);
       }
       case "float_search" -> {
         floatSearch = true;
@@ -254,8 +252,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         ASTAnnExpr expr3 = (ASTAnnExpr) ann.jjtGetChild(3).jjtGetChild(0);
         indomain = ((ASTScalarFlatExpr) expr3.jjtGetChild(0)).getIdent();
 
-        ASTAnnotation expr4 = (ASTAnnotation) ann.jjtGetChild(4);
-        explorationType(expr4);
+        explorationType(ann, 4);
 
         ASTAnnExpr expr5 = (ASTAnnExpr) ann.jjtGetChild(1).jjtGetChild(0);
         precision = annotationFloat(expr5.jjtGetChild(0));
@@ -290,8 +287,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         ASTAnnotation expr2 = (ASTAnnotation) ann.jjtGetChild(2);
         varSelectionHeuristic = getVarSelectHeuristic(expr2);
 
-        ASTAnnotation expr3 = (ASTAnnotation) ann.jjtGetChild(3);
-        explorationType(expr3);
+        explorationType(ann, 3);
         if (!COMPLETE.equals(explore)) {
           FzConsole.printlnSearchWarningErr(WARNING_EXPLORATION_USE_COMPLETE);
           // as the warning says: an lds or credit of the priority search itself is not applied,
@@ -558,6 +554,14 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     } else {
       throw new RuntimeException(
           "Error: Non vector definitionion in seq_search; execution aborted");
+    }
+  }
+
+  // the exploration is the last argument of a search; MiniZinc's forms without it explore
+  // completely
+  private void explorationType(ASTAnnotation ann, int position) {
+    if (ann.jjtGetNumChildren() > position) {
+      explorationType((ASTAnnotation) ann.jjtGetChild(position));
     }
   }
 

@@ -15289,4 +15289,36 @@ class FlatzincFrontEndTest {
     assertEquals(12, expected.split("----------", -1).length - 1, expected);
     assertEquals(expected, run(sweep, "-a")[0]);
   }
+
+  @Test
+  void searchAnnotationsWithoutExplorationExploreCompletely() throws IOException {
+    // MiniZinc's int_search(x, select, choice) and float_search(x, prec, select, choice) mean the
+    // complete exploration; the front end read the missing argument and stopped with an
+    // ArrayIndexOutOfBoundsException
+    String vars =
+        """
+        var 0..3: x :: output_var;
+        var bool: b :: output_var;
+        var 0.0..1.0: f :: output_var;
+        var set of 1..2: s :: output_var;
+        constraint float_lin_le([1.0],[f],0.5);
+        """;
+    String[][] searches = {
+      {"int_search([x], input_order, indomain_max", ")"},
+      {"bool_search([b], input_order, indomain_max", ")"},
+      {"float_search([f], 0.1, input_order, indomain_reverse_split", ")"},
+      {"set_search([s], input_order, indomain_max", ")"},
+      {
+        "priority_search([x], [int_search([x], input_order, indomain_max, complete)], input_order",
+        ")"
+      }
+    };
+    for (String[] search : searches) {
+      String shortForm = vars + "solve :: " + search[0] + search[1] + " satisfy;\n";
+      String longForm = vars + "solve :: " + search[0] + ", complete" + search[1] + " satisfy;\n";
+      String[] out = run(shortForm);
+      assertTrue(out[0].contains("----------"), search[0] + "\n" + out[0] + out[1]);
+      assertEquals(run(longForm)[0], out[0], search[0]);
+    }
+  }
 }
