@@ -21103,4 +21103,31 @@ class SingleConstraintTest extends TestHelper {
     assertThat(x1.singleton(2_000_000)).isTrue();
     trail.detach();
   }
+
+  @Test
+  void countVarCopiesNoHolesIntoALargeValueUnderLcg() {
+    // count_var([x1], y, c): once c = 1, y took the domain of x1 in {-1, 2000000} and under lazy
+    // clause generation every value removed between the two was an atom; with values near 2^29
+    // the search ran out of memory
+    Store store = new Store();
+    IntVar c = new IntVar(store, "c", 0, 1);
+    IntVar x1 = new IntVar(store, "x1", -1, -1);
+    x1.addDom(2_000_000, 2_000_000);
+    IntVar y = new IntVar(store, "y", -10, 2_000_000);
+    store.impose(new CountVar(new IntVar[] {x1}, c, y));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    c.domain.in(store.level, c, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(y.min()).isEqualTo(-1);
+    assertThat(y.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    y.domain.inComplement(store.level, y, -1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.singleton(2_000_000)).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    trail.detach();
+  }
 }

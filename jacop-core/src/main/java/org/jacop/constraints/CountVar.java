@@ -115,14 +115,16 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
 
       if (numberEq + numberMayBe == counter.min()) {
         // every undecided variable equals the value: first narrow the value to all of them, then
-        // each of them to the value
+        // each of them to the value (under lazy clause generation a large one takes only the
+        // bounds of a sparse other, since every value removed between them would be an atom; the
+        // loop repeats until nothing changes)
         for (int i = start; i < list.length; i++) {
           IntVar v = list[i];
-          value.domain.in(store.level, value, v.domain);
+          AtomicTrail.in(store, value, v.domain);
         }
         for (int i = start; i < list.length; i++) {
           IntVar v = list[i];
-          v.domain.in(store.level, v, value.domain);
+          AtomicTrail.in(store, v, value.domain);
         }
         if (value.singleton()) {
           counter.domain.inValue(store.level, counter, numberEq + numberMayBe);
