@@ -20662,4 +20662,125 @@ class SingleConstraintTest extends TestHelper {
     assertThat(new XmulYeqZ(fixed(store, -3), fixed(store, 5), fixed(store, -15)).satisfied())
         .isTrue();
   }
+
+  // A geost model: object i has the coordinate values coords[i][j] in dimension j, any shape of
+  // shapeBoxes (each box {offset0, length0, offset1, length1, ...}), a start in starts[i] (0 when
+  // starts is null) and duration 1, with NonOverlapping on dims (time is dimension k) and, when
+  // area is not null, InArea of the box {origin0, length0, ...}: the solutions found by search
+  // and, as the second element, by brute force in longs
+  private static long[] geostEndsCounts(
+      int[][][] coords, int[][][] shapeBoxes, int[][] starts, int[] dims, int[] area) {
+    Store store = new Store();
+    int n = coords.length;
+    int k = coords[0].length;
+    List<Shape> shapes = new ArrayList<>();
+    for (int s = 0; s < shapeBoxes.length; s++) {
+      List<Dbox> boxes = new ArrayList<>();
+      for (int[] b : shapeBoxes[s]) {
+        int[] origin = new int[k];
+        int[] length = new int[k];
+        for (int j = 0; j < k; j++) {
+          origin[j] = b[2 * j];
+          length[j] = b[2 * j + 1];
+        }
+        boxes.add(new Dbox(origin, length));
+      }
+      shapes.add(new Shape(s, boxes));
+    }
+    IntVar[] vars = new IntVar[n * (k + 2)];
+    List<GeostObject> objects = new ArrayList<>();
+    for (int i = 0; i < n; i++) {
+      IntVar[] origin = new IntVar[k];
+      for (int j = 0; j < k; j++) {
+        origin[j] = new IntVar(store);
+        for (int v : coords[i][j]) {
+          origin[j].addDom(v, v);
+        }
+        vars[i * (k + 2) + j] = origin[j];
+      }
+      IntVar shape = new IntVar(store, 0, shapeBoxes.length - 1);
+      IntVar start = new IntVar(store);
+      IntVar end = new IntVar(store);
+      for (int t : starts == null ? new int[] {0} : starts[i]) {
+        start.addDom(t, t);
+        end.addDom(t + 1, t + 1);
+      }
+      vars[i * (k + 2) + k] = shape;
+      vars[i * (k + 2) + k + 1] = start;
+      objects.add(new GeostObject(i, origin, shape, start, new IntVar(store, 1, 1), end));
+    }
+    boolean time = dims[dims.length - 1] == k;
+    long expected =
+        bruteForce(
+                vars,
+                t -> {
+                  for (int i = 0; i < n; i++) {
+                    int oi = i * (k + 2);
+                    for (int[] b : shapeBoxes[t[oi + k]]) {
+                      for (int j = 0; area != null && j < k; j++) {
+                        long from = (long) t[oi + j] + b[2 * j];
+                        if (from < area[2 * j]
+                            || from + b[2 * j + 1] > (long) area[2 * j] + area[2 * j + 1]) {
+                          return false;
+                        }
+                      }
+                    }
+                    for (int i2 = i + 1; i2 < n; i2++) {
+                      int oj = i2 * (k + 2);
+                      if (time && t[oi + k + 1] != t[oj + k + 1]) {
+                        continue;
+                      }
+                      for (int[] b : shapeBoxes[t[oi + k]]) {
+                        for (int[] c : shapeBoxes[t[oj + k]]) {
+                          boolean overlap = true;
+                          for (int j : dims) {
+                            if (j < k) {
+                              long from = (long) t[oi + j] + b[2 * j];
+                              long other = (long) t[oj + j] + c[2 * j];
+                              overlap &= from < other + c[2 * j + 1] && other < from + b[2 * j + 1];
+                            }
+                          }
+                          if (overlap) {
+                            return false;
+                          }
+                        }
+                      }
+                    }
+                  }
+                  return true;
+                })
+            .size();
+    List<ExternalConstraint> constraints = new ArrayList<>();
+    constraints.add(new NonOverlapping(objects, dims));
+    if (area != null) {
+      int[] origin = new int[k];
+      int[] length = new int[k];
+      for (int j = 0; j < k; j++) {
+        origin[j] = area[2 * j];
+        length[j] = area[2 * j + 1];
+      }
+      constraints.add(new InArea(new Dbox(origin, length), null));
+    }
+    store.impose(new Geost(objects, constraints, shapes));
+    return new long[] {countAllSolutions(store, vars), expected};
+  }
+
+  @Test
+  void geostPlacesAnObjectAtIntegerMinValue() {
+    // pruneMin and pruneMax answered Integer.MAX_VALUE and MIN_VALUE for "no feasible position",
+    // so an object whose largest position was Integer.MIN_VALUE lost its shape, and the next
+    // candidate max + 1 wrapped at Integer.MAX_VALUE
+    int low = Integer.MIN_VALUE;
+    int far = -2_147_483_000;
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {
+              {{low + 4, low + 5}, {0, 1}}, {{low, low + 1, far, far + 1}, {0}},
+            },
+            new int[][][] {{{0, 2, 0, 1}}, {{0, 2, 0, 3}}},
+            null,
+            new int[] {0, 1},
+            null);
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(64);
+  }
 }
