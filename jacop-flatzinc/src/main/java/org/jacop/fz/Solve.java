@@ -3407,6 +3407,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private List<IntVar> unconstrainedAliases() {
     Set<Var> kept = Collections.newSetFromMap(new IdentityHashMap<>());
     kept.addAll(printedVariables());
+    // after presolve the aliases are the child's variables, and so are its printed ones: a printed
+    // variable merged with its alias is in no constraint once the others are fixed
+    kept.addAll(dictionary.outputVariables);
+    for (OutputArrayAnnotation a : dictionary.outputArray) {
+      kept.addAll(Arrays.asList(a.getArray()));
+    }
     kept.add(costVariable);
     kept.add(objectiveVariable);
     keepOnRestart(kept);

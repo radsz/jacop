@@ -15118,4 +15118,22 @@ class FlatzincFrontEndTest {
       FloatDomain.setMinReduction(ratio);
     }
   }
+
+  @Test
+  void printedAliasThatPresolveLeavesFreeIsFixedByLazyClauseGeneration() throws IOException {
+    // presolve merges the alias b of a with a and the dual reduction fixes c, so the merged
+    // variable is in no constraint: it was taken for an unprinted alias, which LCG never branches
+    // on, and the solution printed the domains a::{4..5} and b::{4..5}
+    String fzn =
+        """
+        var 4..7: a :: output_var;
+        var 4..7: b :: output_var;
+        var 1..5: c :: output_var;
+        constraint int_eq(a, b);
+        constraint int_le(b, c);
+        solve satisfy;
+        """;
+    String out = run(fzn, "--lcg", "on", "--presolve", "on")[0];
+    assertTrue(out.matches("(?s)a = ([45]);\nb = \\1;\nc = 5;\n----------\n.*"), out);
+  }
 }
