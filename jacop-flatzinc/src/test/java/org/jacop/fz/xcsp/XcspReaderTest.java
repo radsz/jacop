@@ -1411,4 +1411,65 @@ class XcspReaderTest {
                 + "</matrix></allDifferent></constraints></instance>");
     assertTrue(out.contains("s UNSUPPORTED"), out);
   }
+
+  /**
+   * The XCSP3 solution checker evaluates the second operand of a binary or, and or imp only when
+   * the first does not decide the result, so a division or a modulo there is guarded by the first
+   * operand: it was posted at the top level, which removed the divisor 0 from every tuple. An n-ary
+   * or, an if and the first operand are evaluated in full (a division by zero rejects the tuple).
+   */
+  @Test
+  void aPartialOperationGuardedByTheFirstOperandOfABinaryOrAndImpKeepsTheOtherTuples()
+      throws IOException {
+    int[][] doms = {{0, 1, 2, 3}, {-1, 0, 1, 2}, {0, 1, 2}};
+    String vars = "<var id=\"x\"> 0..3 </var><var id=\"y\"> -1..2 </var><var id=\"z\"> 0..2 </var>";
+    check(
+        vars,
+        "<intension> or(eq(y,0),eq(mod(x,y),1)) </intension>",
+        doms,
+        t -> t[1] == 0 || t[0] % t[1] == 1);
+    check(
+        vars,
+        "<intension> imp(ne(y,0),eq(div(x,y),z)) </intension>",
+        doms,
+        t -> t[1] == 0 || t[0] / t[1] == t[2]);
+    check(
+        vars,
+        "<intension> or(and(ne(y,0),eq(div(x,y),1)),eq(z,0)) </intension>",
+        doms,
+        t -> t[1] != 0 && t[0] / t[1] == 1 || t[2] == 0);
+    check(
+        vars,
+        "<intension> not(and(ne(y,0),eq(add(div(x,y),mod(x,y)),z))) </intension>",
+        doms,
+        t -> !(t[1] != 0 && t[0] / t[1] + t[0] % t[1] == t[2]));
+    check(
+        vars,
+        "<intension> or(gt(z,1),imp(ne(y,0),eq(div(x,y),z))) </intension>",
+        doms,
+        t -> t[2] > 1 || t[1] == 0 || t[0] / t[1] == t[2]);
+    // the same partial operation guarded and unguarded in one model
+    check(
+        vars,
+        "<intension> or(eq(y,0),eq(div(x,y),z)) </intension>"
+            + "<intension> or(eq(z,2),eq(div(x,y),z)) </intension>",
+        doms,
+        t -> (t[1] == 0 || t[0] / t[1] == t[2]) && (t[2] == 2 || t[1] != 0 && t[0] / t[1] == t[2]));
+    // evaluated in full: the first operand, an n-ary or, an if
+    check(
+        vars,
+        "<intension> or(eq(mod(x,y),1),eq(y,0)) </intension>",
+        doms,
+        t -> t[1] != 0 && t[0] % t[1] == 1);
+    check(
+        vars,
+        "<intension> or(eq(y,0),eq(mod(x,y),1),eq(z,5)) </intension>",
+        doms,
+        t -> t[1] != 0 && t[0] % t[1] == 1);
+    check(
+        vars,
+        "<intension> eq(z,if(eq(y,0),0,div(x,y))) </intension>",
+        doms,
+        t -> t[1] != 0 && t[2] == t[0] / t[1]);
+  }
 }
