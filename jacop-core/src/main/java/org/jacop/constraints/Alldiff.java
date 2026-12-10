@@ -68,7 +68,7 @@ public class Alldiff extends Alldifferent {
   protected Store store;
   private int[] t; // holds the critical capacity pointers; that is, t[i] points to the
   // predecessor of i in the bounds list.
-  private int[] d; // holds the differences between critical capacities; that is d[i] is
+  private long[] d; // holds the differences between critical capacities; that is d[i] is
   // the difference of capacities between bounds[i] and its predecessor
   // element in the list bounds[t[i]].
   private int[] h; // holds the Hall interval pointers; that is, if h[i] < i then the
@@ -76,7 +76,7 @@ public class Alldiff extends Alldifferent {
   // interval, and otherwise holds a pointer to the Hall interval it
   // belongs to. This Hall interval is represented by a tree, with the
   // root containing the value of its right end.
-  private int[] bounds; // is a sorted array of all min’s and max’s.
+  private long[] bounds; // is a sorted array of all min’s and max’s.
 
   private int nb; // holds the number of unique bounds.
 
@@ -106,9 +106,9 @@ public class Alldiff extends Alldifferent {
 
     int n = list.length;
     t = new int[2 * n + 2];
-    d = new int[2 * n + 2];
+    d = new long[2 * n + 2];
     h = new int[2 * n + 2];
-    bounds = new int[2 * n + 2];
+    bounds = new long[2 * n + 2];
 
     minsorted = new Element[n];
     maxsorted = new Element[n];
@@ -253,9 +253,11 @@ public class Alldiff extends Alldifferent {
     sortByMin(minsorted, n);
     sortByMax(maxsorted, n);
 
-    int min = minsorted[0].min;
-    int max = maxsorted[0].max + 1;
-    int last = min - 2;
+    // in long: the half-open bounds max + 1 and the sentinels pass the int range at its ends, and
+    // the capacity of an interval can exceed Integer.MAX_VALUE
+    long min = minsorted[0].min;
+    long max = maxsorted[0].max + 1L;
+    long last = min - 2;
     int numBounds = 0;
     bounds[0] = last;
     int i = 0;
@@ -281,7 +283,7 @@ public class Alldiff extends Alldifferent {
           break;
         }
 
-        max = maxsorted[j].max + 1;
+        max = maxsorted[j].max + 1L;
       }
     }
     this.nb = numBounds;
@@ -352,7 +354,7 @@ public class Alldiff extends Alldifferent {
       }
       if (h[x] > x) {
         int w = pathmax(h, h[x]);
-        maxsorted[i].v.domain.inMin(store.level, maxsorted[i].v, bounds[w]);
+        maxsorted[i].v.domain.inMin(store.level, maxsorted[i].v, (int) bounds[w]);
         pathset(h, x, w, w);
       }
       if (d[z] == bounds[z] - bounds[y]) {
@@ -388,7 +390,7 @@ public class Alldiff extends Alldifferent {
       }
       if (h[x] < x) {
         int w = pathmin(h, h[x]);
-        minsorted[i].v.domain.inMax(store.level, minsorted[i].v, bounds[w] - 1);
+        minsorted[i].v.domain.inMax(store.level, minsorted[i].v, (int) (bounds[w] - 1));
         pathset(h, x, w, w);
       }
       if (d[z] == bounds[y] - bounds[z]) {

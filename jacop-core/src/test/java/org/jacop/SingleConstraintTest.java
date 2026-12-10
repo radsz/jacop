@@ -19872,4 +19872,40 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void alldiffBoundsKeepTheEndsOfTheIntRange() {
+    // the Hall interval sweep of Alldiff works on half-open bounds max + 1 and on the capacities
+    // of intervals between bounds, in int: max + 1 of Integer.MAX_VALUE wrapped and a capacity
+    // beyond Integer.MAX_VALUE wrapped, so x = 0, y in {MAX - 4, MAX - 3, MAX - 1, MAX} kept one
+    // value of y
+    int max = Integer.MAX_VALUE;
+    int min = Integer.MIN_VALUE;
+    int[][][] domains = {
+      {{0}, {max - 4, max - 3, max - 1, max}},
+      {{max - 1, max}, {max - 1, max}, {max - 2, max - 1, max}},
+      {{min}, {max}, {min, 0, max}},
+      {{min, min + 1}, {min, min + 1}, {min, min + 1, min + 2}}
+    };
+    for (int k = 0; k < domains.length; k++) {
+      int kk = k;
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(10),
+          () -> {
+            Store store = new Store();
+            IntVar[] v = new IntVar[domains[kk].length];
+            for (int i = 0; i < v.length; i++) {
+              IntervalDomain d = new IntervalDomain();
+              for (int value : domains[kk][i]) {
+                d.unionAdapt(value, value);
+              }
+              v[i] = new IntVar(store, "v" + i, d);
+            }
+            store.impose(new Alldiff(v));
+            assertThat(countAllSolutions(store, v))
+                .as("case %d", kk)
+                .isEqualTo(new int[] {4, 2, 1, 2}[kk]);
+          });
+    }
+  }
 }
