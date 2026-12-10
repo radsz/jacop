@@ -21445,4 +21445,40 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void amongPrunesALargeVariableByItsBoundsOnlyUnderLcg() {
+    // among(n, [x0, x1], s): once n = 2 both variables took s, and once n = 0 both lost s; under
+    // lazy clause generation every value removed between the values of s, or inside an interval of
+    // s, was an atom, and with values near 2^29 the run ran out of memory
+    for (int count : new int[] {2, 0}) {
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", -2_000_000, 2_000_000);
+      IntVar x1 = new IntVar(store, "x1", -2_000_000, 2_000_000);
+      IntVar n = new IntVar(store, "n", 0, 2);
+      IntervalDomain s = new IntervalDomain();
+      if (count == 2) {
+        s.unionAdapt(-1_999_990, -1_999_990);
+        s.unionAdapt(-2, -2);
+        s.unionAdapt(1_999_990, 1_999_990);
+      } else {
+        s.unionAdapt(-1_999_990, 1_999_990);
+      }
+      store.impose(new Among(new IntVar[] {x0, x1}, s, n));
+      assertThat(store.consistency()).isTrue();
+      AtomicTrail trail = new AtomicTrail(store);
+      store.setLevel(store.level + 1);
+      n.domain.in(store.level, n, count, count);
+      assertThat(store.consistency()).isTrue();
+      assertThat(trail.size()).isLessThan(10);
+      store.setLevel(store.level + 1);
+      x0.domain.in(store.level, x0, -1, 5);
+      assertThat(store.consistency()).isEqualTo(false);
+      store.removeLevel(store.level);
+      store.setLevel(store.level - 1);
+      x1.domain.in(store.level, x1, -2, 5);
+      assertThat(store.consistency()).isEqualTo(count == 2);
+      trail.detach();
+    }
+  }
 }

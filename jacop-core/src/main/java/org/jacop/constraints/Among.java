@@ -237,27 +237,23 @@ public class Among extends Constraint
     if (currentLb != n.min() || !n.domain.singleton()) {
       return;
     }
-    for (int i = currentLb; i < currentUb; i++) {
+    int ub = currentUb;
+    for (int i = currentUb - 1; i >= currentLb; i--) {
       IntVar v = list[i];
       if (kSet.contains(v.domain)) {
         // one more variable inside kSet than n allows; it was not counted yet because its domain
         // changed in this call, when a view of the same base was pruned (n or a variable of list)
         throw Store.failException;
       }
-      if (!kSet.contains(v.domain)) {
-        if (debugAll) {
-          log.debug("lb >> The value before in of {}: {}", v.id, v.domain);
-          log.debug("lb >> subtrack {}", kSet);
-          log.debug("lb >> equals {}", v.domain.subtract(kSet));
-        }
-        v.domain.in(store.level, v, v.domain.subtract(kSet));
+      // under lazy clause generation a large v loses only its ends in kSet (AtomicTrail): every
+      // value removed from its middle would be an atom. It stays undecided then.
+      AtomicTrail.inComplement(store, v, kSet);
+      if (!kSet.isIntersecting(v.domain)) {
+        moveTo(v, i, --ub);
         v.removeConstraint(this);
-        if (debugAll) {
-          log.debug("lb >> The value after in of {}: {}", v.id, v.domain);
-        }
       }
     }
-    upperBorder.update(currentLb);
+    upperBorder.update(ub);
     if (debugAll) {
       log.debug("Simple Among is satisfied");
     }
@@ -267,14 +263,29 @@ public class Among extends Constraint
     if (currentUb != n.min() || !n.domain.singleton()) {
       return;
     }
+    int lb = currentLb;
     for (int i = currentLb; i < currentUb; i++) {
       IntVar v = list[i];
-      v.domain.in(store.level, v, kSet);
-      v.removeConstraint(this);
+      // under lazy clause generation a large v takes only the bounds of kSet (AtomicTrail)
+      AtomicTrail.in(store, v, kSet);
+      if (kSet.contains(v.domain)) {
+        moveTo(v, i, lb++);
+        v.removeConstraint(this);
+      }
     }
-    lowerBorder.update(currentUb);
+    lowerBorder.update(lb);
     if (debugAll) {
       log.debug("Simple Among is satisfied");
+    }
+  }
+
+  // swaps v at position from with the variable at position to
+  private void moveTo(IntVar v, int from, int to) {
+    if (from != to) {
+      list[from] = list[to];
+      list[to] = v;
+      position.put(v, to);
+      position.put(list[from], from);
     }
   }
 
