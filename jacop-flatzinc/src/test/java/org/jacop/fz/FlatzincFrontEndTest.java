@@ -15253,4 +15253,40 @@ class FlatzincFrontEndTest {
       assertTrue(out[0].endsWith("y = 5;\n----------\n==========\n"), out[0] + out[1]);
     }
   }
+
+  @Test
+  void cumulativesLibraryKeepsEveryTaskOnAMachineOfTheBounds() throws IOException {
+    // the upper bound branch of fzn_cumulatives posted one optional cumulative per machine of
+    // bound, so a task whose machine could lie outside index_set(bound) was free there; the
+    // standard decomposition reads bound[machine[i]] and Cumulatives restricts the machines
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file : List.of("fzn_cumulatives.mzn", "fzn_cumulatives_opt.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      assertTrue(
+          text.contains(
+              "lb_array(bound) >= 0 then\n"
+                  + "    forall (i in index_set(machine)) (machine[i] in index_set(bound)) /\\\n"),
+          file);
+    }
+    // the FlatZinc of cumulatives(s, [1, 1], [1, 1], m, upper_bound: [1, 1]) with m in 1..3: the
+    // library's (machines restricted to 1..2) and the native sweep have the same 12 solutions
+    String head = "var 0..1: s1 :: output_var;\nvar 0..1: s2 :: output_var;\n";
+    String perMachine =
+        head
+            + "var 1..2: m1 :: output_var;\nvar 1..2: m2 :: output_var;\n"
+            + "var bool: a1;\nvar bool: a2;\nvar bool: b1;\nvar bool: b2;\n"
+            + "constraint int_eq_reif(m1,1,a1);\nconstraint int_eq_reif(m2,1,a2);\n"
+            + "constraint int_eq_reif(m1,2,b1);\nconstraint int_eq_reif(m2,2,b2);\n"
+            + "constraint jacop_cumulative_optional([s1,s2],[1,1],[1,1],1,[a1,a2]);\n"
+            + "constraint jacop_cumulative_optional([s1,s2],[1,1],[1,1],1,[b1,b2]);\n"
+            + "solve satisfy;\n";
+    String sweep =
+        head
+            + "var 1..3: m1 :: output_var;\nvar 1..3: m2 :: output_var;\n"
+            + "constraint jacop_cumulatives([s1,s2],[1,1],[1,1],[m1,m2],[1,1],true,1);\n"
+            + "solve satisfy;\n";
+    String expected = run(perMachine, "-a")[0];
+    assertEquals(12, expected.split("----------", -1).length - 1, expected);
+    assertEquals(expected, run(sweep, "-a")[0]);
+  }
 }
