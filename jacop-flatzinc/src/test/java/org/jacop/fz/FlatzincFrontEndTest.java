@@ -15463,4 +15463,17 @@ class FlatzincFrontEndTest {
       assertTrue(guard >= 0, file + "\n" + text);
     }
   }
+
+  @Test
+  void disjunctiveStrictLibraryHoldsForNoTask() throws IOException {
+    // fzn_disjunctive_strict tested lb_array(d) > 0, an evaluation error in MiniZinc for an empty
+    // array, so disjunctive_strict([], []) stopped the flattening, while the standard
+    // decomposition (forall over pairs) holds
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_disjunctive_strict.mzn"),
+            StandardCharsets.UTF_8);
+    int guard = text.indexOf("if length(d) = 0 then\n           true\n        elseif");
+    assertTrue(guard >= 0 && guard < text.indexOf("(lb_array(d) > 0)"), text);
+  }
 }
