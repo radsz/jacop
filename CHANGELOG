@@ -9984,19 +9984,37 @@ Version 5.0 (unreleased)
    org.jacop.search.lpGuidedScanAlways=true scans at every decision as
    before.
 
-553. Free search (-f) on an optimisation model now also runs the
+553. Free search (-f) gives the route neighbourhoods of large neighbourhood
+   search (ROUTES and RELATED: route segment and related removal, P. Shaw,
+   CP 1998; S. Ropke and D. Pisinger, Transportation Science 40, 2006) to
+   successor lists that no circuit constraint holds: an all_different
+   over x[1..n] with values in 1..n where nearly every node may point to
+   itself (leaving it out of the routes), and at least half of the
+   successors index an element over a list of variables, as the visit
+   times in visit[next[i]] = visit[i] + d[i] that rule out subtours. A
+   permutation that indexes no such list stays out. Over 1,881 MiniZinc
+   Challenge FlatZinc files it fires on 30 (multi-agent-graph-coverage,
+   kidney-exchange, travelling-thief, p1f, open_stacks). At 600 s, three
+   seeds, multi-agent-graph-coverage rnd_n40 ends at 1,989-2,161 instead
+   of 2,489-3,354, rnd_n75 at 29,733-30,526 instead of 28,018-32,710 and
+   rnd_n20 at 232-238 instead of 237-257; p1f 12 proves in 559 s in total
+   instead of 711 s (at 240 s 3 of 3 instead of 0 of 3). The 12 solved
+   instances that it fires on keep their times.
+   --free-config lns-successors=0 switches it off.
+
+554. Free search (-f) on an optimisation model now also runs the
    annotation's search without learning for its short first slice (at
    most a second) before LCG, as fixed search does since 5.0; LCG then
    keeps the search. On mapping mesh_star_mpeg (MiniZinc Challenge 2021)
    LCG lowered the cost one step at a time from 788 to 515 in 15 to 85 s,
    while the annotation's search finds 515 in about 100 nodes, and LCG
    proves it at once (5.5 s). On the 240 instances of the wide set with
-   -f at 240 s, total time 0.915, 197 decided instead of 196; on the 115
-   where the slice runs, at 600 s, total time 0.877 (fast-food ff58 36 s
-   to 4 s, javarouting trip_7_2 120 s to 5 s, liner-sf-repositioning
-   tp7_4 92 s to 4 s, graph-clear planar_n30 and saeling j0050 proved in
-   8 to 10 s instead of not in 600 s). --free-config fixed-first-free=0
-   leaves -f as before.
+   -f at 240 s, total time 0.953, 200 solved instead of 196; on the 114
+   where the slice runs total time 0.744 (fast-food ff58 144 s to 4.5 s,
+   javarouting trip_7_2 82 s to 4.7 s, liner-sf-repositioning tp7_4 67 s
+   to 3.5 s, graph-clear planar_n30 and saeling j0050 proved in 8 to 11 s
+   instead of not in 240 s). --free-config fixed-first-free=0 leaves -f
+   as before.
 
 Version 4.11
 =============
