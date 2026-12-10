@@ -19933,4 +19933,38 @@ class SingleConstraintTest extends TestHelper {
           assertThat(y.max()).isEqualTo(max - 3);
         });
   }
+
+  @Test
+  void valuesWalksRunsEndingAtMaxValue() {
+    // Values walked each run of a domain up to its end with an int: a run ending at
+    // Integer.MAX_VALUE wrapped and indexed its value arrays out of bounds
+    int max = Integer.MAX_VALUE;
+    int[][][] domains = {
+      {{max - 1, max}, {max - 1, max}, {1, 2}},
+      {{max - 1, max}, {max}, {1, 2}},
+      {{max - 2, max - 1, max}, {max - 1, max}, {max}, {1, 3}},
+      {{0, max}, {0, max}, {max}, {1, 2}}
+    };
+    int[] expected = {4, 2, 6, 4};
+    for (int k = 0; k < domains.length; k++) {
+      int kk = k;
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(10),
+          () -> {
+            Store store = new Store();
+            int[][] c = domains[kk];
+            IntVar[] all = new IntVar[c.length];
+            for (int i = 0; i < c.length - 1; i++) {
+              IntervalDomain d = new IntervalDomain();
+              for (int value : c[i]) {
+                d.unionAdapt(value, value);
+              }
+              all[i] = new IntVar(store, "v" + i, d);
+            }
+            all[c.length - 1] = new IntVar(store, "n", c[c.length - 1][0], c[c.length - 1][1]);
+            store.impose(new Values(Arrays.copyOf(all, c.length - 1), all[c.length - 1]));
+            assertThat(countAllSolutions(store, all)).as("case %d", kk).isEqualTo(expected[kk]);
+          });
+    }
+  }
 }
