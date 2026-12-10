@@ -21363,4 +21363,37 @@ class SingleConstraintTest extends TestHelper {
     assertThat(y2.max()).isEqualTo(-1_999_990);
     trail.detach();
   }
+
+  @Test
+  void countValuesRestrictsALargeVariableToTheBoundsOfTheValuesUnderLcg() {
+    // global_cardinality_low_up([x0, x1, x2], [5, 1999990], [1, 1], [3, 3]): once x0 <= 51216
+    // takes neither value, x1 and x2 must take them, and under lazy clause generation every value
+    // removed between 5 and 1999990 was an atom; with values near 2^29 the run ran out of memory
+    for (boolean bounds : new boolean[] {true, false}) {
+      Store store = new Store();
+      IntVar[] x = new IntVar[3];
+      for (int i = 0; i < 3; i++) {
+        x[i] = new IntVar(store, "x" + i, -2_000_000, 2_000_000);
+      }
+      x[0].domain.inComplement(0, x[0], 5);
+      int[] values = {5, 1_999_990};
+      IntVar[] counters = {new IntVar(store, "c1", 1, 3), new IntVar(store, "c2", 1, 3)};
+      store.impose(
+          bounds
+              ? new CountValuesBounds(x, new int[] {1, 1}, new int[] {3, 3}, values)
+              : new CountValues(x, counters, values));
+      assertThat(store.consistency()).isTrue();
+      AtomicTrail trail = new AtomicTrail(store);
+      store.setLevel(store.level + 1);
+      x[0].domain.in(store.level, x[0], -2_000_000, 51_216);
+      assertThat(store.consistency()).isTrue();
+      assertThat(trail.size()).isLessThan(20);
+      assertThat(x[1].min()).isEqualTo(5);
+      assertThat(x[1].max()).isEqualTo(1_999_990);
+      store.setLevel(store.level + 1);
+      x[1].domain.in(store.level, x[1], 6, 1_999_989);
+      assertThat(store.consistency()).isFalse();
+      trail.detach();
+    }
+  }
 }
