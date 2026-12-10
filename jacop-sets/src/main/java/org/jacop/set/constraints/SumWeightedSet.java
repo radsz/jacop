@@ -192,6 +192,10 @@ public class SumWeightedSet extends Constraint
         continue;
       }
 
+      if (glbSum + weightOfLastRequiredEl > Integer.MAX_VALUE) {
+        // the least total exceeds every int (long2int would clamp it to Integer.MAX_VALUE)
+        throw Store.failException;
+      }
       int min = totalWeight.min();
       int max = totalWeight.max();
       totalWeight.domain.in(

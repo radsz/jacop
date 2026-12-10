@@ -1725,4 +1725,18 @@ class SingleConstraintTest {
     assertThat(total.min()).isEqualTo(3);
     assertThat(total.max()).isEqualTo(6);
   }
+
+  @Test
+  void sumWeightedSetFailsWhenTheRequiredWeightExceedsTheIntRange() {
+    // the lower bound of the total was clamped to Integer.MAX_VALUE by long2int, so required
+    // elements weighing 2 + 2147483646 accepted a total of Integer.MAX_VALUE
+    Store store = new Store();
+    SetVar a =
+        new SetVar(
+            store, "a", new BoundSetDomain(new IntervalDomain(1, 2), new IntervalDomain(1, 2)));
+    IntVar total = new IntVar(store, "total", 0, Integer.MAX_VALUE);
+    store.impose(
+        new SumWeightedSet(a, new int[] {1, 2}, new int[] {2, Integer.MAX_VALUE - 1}, total));
+    assertThat(store.consistency()).isFalse();
+  }
 }
