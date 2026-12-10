@@ -150,7 +150,9 @@ public class Max extends AbstractMinMax
     if (start
         == list.length
             - 1) { // one variable on the list is maximal; its is min > max of all other variables
-      list[start].domain.in(store.level, list[start], max.dom());
+      // under lazy clause generation a large variable takes only the bounds of a sparse max:
+      // every value removed between them would be an atom
+      AtomicTrail.in(store, list[start], max.dom());
 
       if (max.singleton()) {
         removeConstraint();

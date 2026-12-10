@@ -21157,4 +21157,32 @@ class SingleConstraintTest extends TestHelper {
     assertThat(x1.singleton(2_000_000)).isTrue();
     trail.detach();
   }
+
+  @Test
+  void maxCopiesNoHolesIntoALargeVariableUnderLcg() {
+    // jacop_maximum(m, [x1, x2]): once x2 <= -5 leaves x1 alone, x1 took the domain of m in {-1,
+    // 2_000_000}
+    // and under lazy clause generation every value removed between the two was an atom; with
+    // values near 2^29 the enumeration ran out of memory
+    Store store = new Store();
+    IntVar m = new IntVar(store, "m", -1, -1);
+    m.addDom(2_000_000, 2_000_000);
+    IntVar x1 = new IntVar(store, "x1", -10, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", -10, 10);
+    store.impose(new Max(new IntVar[] {x1, x2}, m));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, -10, -5);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x1.min()).isEqualTo(-1);
+    assertThat(x1.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    x1.domain.inComplement(store.level, x1, -1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    assertThat(m.singleton(2_000_000)).isTrue();
+    trail.detach();
+  }
 }
