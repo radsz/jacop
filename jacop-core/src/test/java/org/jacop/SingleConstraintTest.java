@@ -20101,4 +20101,19 @@ class SingleConstraintTest extends TestHelper {
         new KnapsackDP(new int[] {max - 1, 1}, new int[] {max - 1, 1}, quantity, capacity, profit);
     assertThat(exact.satisfied()).isTrue();
   }
+
+  @Test
+  void binpackingIndexesItemsWithDomainsWiderThanTheIntRange() {
+    // Binpacking listed the bins of an item from d.min() - minBin to d.max() - minBin in int: for
+    // the item {-2..0, MAX} and minBin = -1, MAX - (-1) wrapped and the item was in no bin, so the
+    // two packings were lost
+    int max = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntervalDomain d = new IntervalDomain(-2, 0);
+    d.unionAdapt(max, max);
+    IntVar item = new IntVar(store, "item", d);
+    IntVar[] load = {new IntVar(store, "l0", 0, 2), new IntVar(store, "l1", 0, 2)};
+    store.impose(new Binpacking(new IntVar[] {item}, load, new int[] {1}, -1));
+    assertThat(countAllSolutions(store, new IntVar[] {item, load[0], load[1]})).isEqualTo(2);
+  }
 }

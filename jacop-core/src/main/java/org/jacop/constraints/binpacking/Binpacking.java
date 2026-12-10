@@ -600,9 +600,11 @@ public class Binpacking extends Constraint
     int[] count = new int[bins];
     for (BinItem it : item) {
       IntDomain d = it.bin().dom();
-      int from = Math.max(d.min() - minBin, 0);
-      int to = Math.min(d.max() - minBin, bins - 1);
-      for (int i = from; i <= to; i++) {
+      // in long: a domain wider than the bins passes the int range from minBin
+      long from = Math.max((long) d.min() - minBin, 0);
+      long to = Math.min((long) d.max() - minBin, bins - 1);
+      for (long position = from; position <= to; position++) {
+        int i = (int) position;
         if (d.contains(i + minBin)) {
           count[i]++;
           if (++pairs > BIN_INDEX_LIMIT) {
@@ -618,9 +620,11 @@ public class Binpacking extends Constraint
     }
     for (int k = 0; k < item.length; k++) {
       IntDomain d = item[k].bin().dom();
-      int from = Math.max(d.min() - minBin, 0);
-      int to = Math.min(d.max() - minBin, bins - 1);
-      for (int i = from; i <= to; i++) {
+      // in long: a domain wider than the bins passes the int range from minBin
+      long from = Math.max((long) d.min() - minBin, 0);
+      long to = Math.min((long) d.max() - minBin, bins - 1);
+      for (long position = from; position <= to; position++) {
+        int i = (int) position;
         if (d.contains(i + minBin)) {
           index[i][count[i]++] = k;
         }
