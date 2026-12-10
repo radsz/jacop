@@ -53,6 +53,10 @@ import org.jacop.fz.xcsp.FznModel.Lit;
  */
 public final class XcspReader {
 
+  private static final String START_INDEX = "startIndex";
+
+  private static final String BIN_PACKING = "jacop_bin_packing(";
+
   private static final Set<String> FZN_KEYWORDS =
       Set.of(
           "ann",
@@ -525,7 +529,7 @@ public final class XcspReader {
 
   // the startIndex of an array declaration, or the given default
   private static int startIndex(Elem e, int otherwise) {
-    String s = e.attr("startIndex");
+    String s = e.attr(START_INDEX);
     return s == null ? otherwise : Integer.parseInt(s.trim());
   }
 
@@ -1701,7 +1705,7 @@ public final class XcspReader {
       List<Expr> idx = items(index.text.toString(), args, rest);
       // the list may be given without its tags, as element allows
       Elem list = c.child("list");
-      int start = Integer.parseInt(list == null ? "0" : list.attrs.getOrDefault("startIndex", "0"));
+      int start = Integer.parseInt(list == null ? "0" : list.attrs.getOrDefault(START_INDEX, "0"));
       String rank = index.attrs.getOrDefault("rank", "any");
       FznVar i = ec.var(idx.get(0));
       if (rank.equals("any")) {
@@ -1797,7 +1801,7 @@ public final class XcspReader {
     List<Expr> xs = mainList(c, args, rest);
     int start =
         Integer.parseInt(
-            c.child("list") == null ? "0" : c.child("list").attrs.getOrDefault("startIndex", "0"));
+            c.child("list") == null ? "0" : c.child("list").attrs.getOrDefault(START_INDEX, "0"));
     if (index == null) {
       // member: v is one of the items
       if (v == null) {
@@ -1931,7 +1935,7 @@ public final class XcspReader {
       return;
     }
     List<Expr> x = items(lists.get(0).text.toString(), args, rest);
-    int sx = Integer.parseInt(lists.get(0).attrs.getOrDefault("startIndex", "0"));
+    int sx = Integer.parseInt(lists.get(0).attrs.getOrDefault(START_INDEX, "0"));
     Elem value = c.child("value");
     if (value != null) {
       // x[i] = 1 iff v = i (x 0/1)
@@ -1959,7 +1963,7 @@ public final class XcspReader {
       return;
     }
     List<Expr> y = items(lists.get(1).text.toString(), args, rest);
-    int sy = Integer.parseInt(lists.get(1).attrs.getOrDefault("startIndex", "0"));
+    int sy = Integer.parseInt(lists.get(1).attrs.getOrDefault(START_INDEX, "0"));
     if (x.size() == y.size()) {
       inverse(x, sx, y, sy);
       return;
@@ -2115,6 +2119,9 @@ public final class XcspReader {
     List<Expr> h = list(c, "heights", args, rest);
     List<Expr> ends = list(c, "ends", args, rest);
     Condition cond = condition(c, args, rest);
+    if (cond == null) {
+      throw new XcspException("cumulative without condition");
+    }
     if (ends != null) {
       for (int i = 0; i < s.size(); i++) {
         ec.post(Expr.op("eq", Expr.op("add", s.get(i), d.get(i)), ends.get(i)));
@@ -2137,7 +2144,7 @@ public final class XcspReader {
   private void circuit(Elem c, List<Expr> args, int rest) {
     List<Expr> xs = mainList(c, args, rest);
     Elem l = c.child("list");
-    int start = Integer.parseInt(l == null ? "0" : l.attrs.getOrDefault("startIndex", "0"));
+    int start = Integer.parseInt(l == null ? "0" : l.attrs.getOrDefault(START_INDEX, "0"));
     List<Expr> size = list(c, "size", args, rest);
     int n = xs.size();
     List<FznVar> vs = new ArrayList<>();
@@ -2504,14 +2511,13 @@ public final class XcspReader {
       for (Expr x : xs) {
         m.restrict(ec.var(x), Dom.range(0, loads.size() - 1L));
       }
-      m.constraint(
-          "jacop_bin_packing(" + array(xs) + "," + array(loads) + "," + ints(sizes) + ",0)");
+      m.constraint(BIN_PACKING + array(xs) + "," + array(loads) + "," + ints(sizes) + ",0)");
       return;
     }
     Elem conditions = c.child("conditions");
     if (conditions != null) {
       // one condition per bin start..start+m-1, on its load
-      long start = Long.parseLong(conditions.attrs.getOrDefault("startIndex", "0").trim());
+      long start = Long.parseLong(conditions.attrs.getOrDefault(START_INDEX, "0").trim());
       List<Condition> conds = new ArrayList<>();
       String t = conditions.trimmed();
       for (int open = t.indexOf('('); open >= 0; open = t.indexOf('(', open + 1)) {
@@ -2525,15 +2531,7 @@ public final class XcspReader {
         load.add(Expr.of(m.aux(0, total)));
       }
       m.constraint(
-          "jacop_bin_packing("
-              + array(xs)
-              + ","
-              + array(load)
-              + ","
-              + ints(sizes)
-              + ","
-              + start
-              + ")");
+          BIN_PACKING + array(xs) + "," + array(load) + "," + ints(sizes) + "," + start + ")");
       for (int b = 0; b < conds.size(); b++) {
         post(ec.lin(load.get(b)), conds.get(b));
       }
@@ -2560,8 +2558,7 @@ public final class XcspReader {
         load.add(Expr.of(l));
         m.post("le", ExprCompiler.diff(Lin.of(l), ec.lin(limits.get(b))));
       }
-      m.constraint(
-          "jacop_bin_packing(" + array(xs) + "," + array(load) + "," + ints(sizes) + ",0)");
+      m.constraint(BIN_PACKING + array(xs) + "," + array(load) + "," + ints(sizes) + ",0)");
       return;
     }
     if (cond.op.equals("le") || cond.op.equals("lt")) {
@@ -2587,8 +2584,7 @@ public final class XcspReader {
     for (long b = lo; b <= hi; b++) {
       load.add(Expr.of(m.aux(0, total)));
     }
-    m.constraint(
-        "jacop_bin_packing(" + array(xs) + "," + array(load) + "," + ints(sizes) + "," + lo + ")");
+    m.constraint(BIN_PACKING + array(xs) + "," + array(load) + "," + ints(sizes) + "," + lo + ")");
     for (long b = lo; b <= hi; b++) {
       List<Lit> used = new ArrayList<>();
       for (Expr x : xs) {

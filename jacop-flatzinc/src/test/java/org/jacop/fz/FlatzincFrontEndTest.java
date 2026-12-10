@@ -15339,10 +15339,12 @@ class FlatzincFrontEndTest {
     // starts alone, so the limit 0 stayed allowed: the optimum was b = 0 and -a gave each
     // placement twice; brute force: 4 * 3 = 12 placements, all with b = 1
     String model =
-        "var 0..3: s1 :: output_var;\n"
-            + "var 0..3: s2 :: output_var;\n"
-            + "var 0..1: b :: output_var;\n"
-            + "constraint jacop_cumulative([s1,s2],[1,1],[1,1],b);\n";
+        """
+        var 0..3: s1 :: output_var;
+        var 0..3: s2 :: output_var;
+        var 0..1: b :: output_var;
+        constraint jacop_cumulative([s1,s2],[1,1],[1,1],b);
+        """;
     for (String lcg : new String[] {"off", "on"}) {
       String out = run(model + "solve satisfy;\n", "-a", "--lcg", lcg)[0];
       assertEquals(12, out.split("----------", -1).length - 1, out);
@@ -15358,12 +15360,14 @@ class FlatzincFrontEndTest {
     // got s1 + d1 <= s2 or s2 + 2 <= s1 although d1 = 0 lets task 1 sit inside task 2: 112
     // solutions instead of the 124 of the brute force
     String model =
-        "var 0..3: s1 :: output_var;\n"
-            + "var 0..3: s2 :: output_var;\n"
-            + "var 0..3: s3 :: output_var;\n"
-            + "var 0..2: d1 :: output_var;\n"
-            + "constraint jacop_cumulative([s1,s2,s3],[d1,2,1],[2,2,1],3);\n"
-            + "solve satisfy;\n";
+        """
+        var 0..3: s1 :: output_var;
+        var 0..3: s2 :: output_var;
+        var 0..3: s3 :: output_var;
+        var 0..2: d1 :: output_var;
+        constraint jacop_cumulative([s1,s2,s3],[d1,2,1],[2,2,1],3);
+        solve satisfy;
+        """;
     String old = System.getProperty("fz_cumulative_use_disjunctions");
     System.setProperty("fz_cumulative_use_disjunctions", "true");
     try {
@@ -15526,9 +15530,11 @@ class FlatzincFrontEndTest {
     // gen_jacop_regular_nfa skipped the empty-word test that jacop_regular and jacop_regular_set
     // make, so an automaton over no variable accepted although its start state is not final
     String rejecting =
-        "var 0..3: y :: output_var;\n"
-            + "constraint jacop_regular_nfa([],2,1..2,[{1},{2},{2},{2}],1,{2},1,1,2);\n"
-            + "solve satisfy;\n";
+        """
+        var 0..3: y :: output_var;
+        constraint jacop_regular_nfa([],2,1..2,[{1},{2},{2},{2}],1,{2},1,1,2);
+        solve satisfy;
+        """;
     String accepting = rejecting.replace(",1,{2},1,1,2)", ",1,{1},1,1,2)");
     for (String[] options : new String[][] {{"-a", "--lcg", "off"}, {"-a", "--lcg", "on"}}) {
       String out = run(rejecting, options)[0];
@@ -15569,11 +15575,13 @@ class FlatzincFrontEndTest {
     // an index given by a parameter was taken 0-based while a literal index is 1-based: a[k] with
     // k = 1 was a[2]
     String model =
-        "int: k = 1;\n"
-            + "array [1..2] of var 0..1: a :: output_array([1..2]);\n"
-            + "constraint int_eq(a[k], 1);\n"
-            + "constraint int_eq(a[2], 0);\n"
-            + "solve satisfy;\n";
+        """
+        int: k = 1;
+        array [1..2] of var 0..1: a :: output_array([1..2]);
+        constraint int_eq(a[k], 1);
+        constraint int_eq(a[2], 0);
+        solve satisfy;
+        """;
     String out = run(model, "-a")[0];
     assertTrue(out.contains("a = array1d(1..2, [1, 0]);"), out);
     assertEquals(1, out.split("----------", -1).length - 1, out);
