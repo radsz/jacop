@@ -19908,4 +19908,29 @@ class SingleConstraintTest extends TestHelper {
           });
     }
   }
+
+  @Test
+  void alldistinctWalksIntervalsEndingAtMaxValue() {
+    // with more values than its bit sets hold, Alldistinct lists the values of each interval with
+    // an int that never passed an interval ending at Integer.MAX_VALUE: the walk wrapped and threw
+    // ArrayIndexOutOfBoundsException at imposition
+    int max = Integer.MAX_VALUE;
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", max - 1000, max);
+          IntVar y = new IntVar(store, "y", max - 1000, max);
+          IntVar z = new IntVar(store, "z", max - 1, max);
+          IntVar u = new IntVar(store, "u", max - 1, max);
+          store.impose(new Alldistinct(new IntVar[] {x, y, z, u}));
+          assertThat(store.consistency()).isTrue();
+          assertThat(x.max()).isEqualTo(max - 2);
+          assertThat(y.max()).isEqualTo(max - 2);
+          store.setLevel(1);
+          x.domain.in(1, x, max - 2, max - 2);
+          assertThat(store.consistency()).isTrue();
+          assertThat(y.max()).isEqualTo(max - 3);
+        });
+  }
 }
