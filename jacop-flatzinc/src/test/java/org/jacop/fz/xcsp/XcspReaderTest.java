@@ -1205,4 +1205,40 @@ class XcspReaderTest {
                 + "<intension> eq(x[3],1) </intension></constraints></instance>");
     assertTrue(out.contains("s SATISFIABLE") && out.contains("x[1] x[2] x[3]"), out);
   }
+
+  /**
+   * A reified, half-reified or soft constraint, or a cumulative over several machines, is reported
+   * unsupported: the attributes and the machines were not read, so the hard single-resource
+   * constraint was posted, which printed non-solutions and claimed UNSATISFIABLE on satisfiable
+   * instances.
+   */
+  @Test
+  void reifiedSoftAndMultiMachineConstraintsAreUnsupported() throws IOException {
+    String[] constraints = {
+      "<intension reifiedBy=\"b\"> gt(x,1) </intension><intension> le(x,1) </intension>",
+      "<intension hreifiedFrom=\"b\"> gt(x,1) </intension><intension> le(x,1) </intension>",
+      "<intension hreifiedTo=\"b\"> gt(x,1) </intension><intension> le(x,1) </intension>",
+      "<group><intension reifiedBy=\"%0\"> gt(x,%1) </intension><args> b 1 </args></group>"
+          + "<intension> le(x,1) </intension>",
+      "<intension type=\"soft\" violationCost=\"3\"> gt(x,1) </intension>"
+          + "<intension> le(x,1) </intension>",
+      "<cumulative><origins> x b </origins><lengths> 2 1 </lengths><heights> 1 1 </heights>"
+          + "<machines> b b </machines><conditions> (le,0) (le,1) </conditions></cumulative>"
+    };
+    for (String c : constraints) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0..3 </var>"
+                  + "<var id=\"b\"> 0 1 </var></variables><constraints>"
+                  + c
+                  + "</constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), c + ": " + out);
+    }
+    // a hard constraint that says so is posted
+    check(
+        "<var id=\"x\"> 0..3 </var>",
+        "<intension violable=\"false\"> gt(x,1) </intension>",
+        new int[][] {{0, 1, 2, 3}},
+        t -> t[0] > 1);
+  }
 }

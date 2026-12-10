@@ -955,6 +955,15 @@ public final class XcspReader {
    * @param rest the first argument {@code %...} stands for
    */
   void post(Elem c, List<Expr> args, int rest) {
+    // a reified or soft constraint is not the hard constraint: posting it hard loses solutions
+    for (String a : new String[] {"reifiedBy", "hreifiedFrom", "hreifiedTo"}) {
+      if (c.attr(a) != null) {
+        throw new XcspException(c.name + " with attribute " + a);
+      }
+    }
+    if ("soft".equals(c.attr("type")) || "true".equals(c.attr("violable"))) {
+      throw new XcspException("soft " + c.name);
+    }
     switch (c.name) {
       case "intension" -> intension(c, args, rest);
       case "extension" -> extension(c, args, rest);
@@ -2083,6 +2092,9 @@ public final class XcspReader {
   }
 
   private void cumulative(Elem c, List<Expr> args, int rest) {
+    if (c.child("machines") != null) {
+      throw new XcspException("cumulative with machines");
+    }
     List<Expr> s = list(c, "origins", args, rest);
     List<Expr> d = list(c, "lengths", args, rest);
     List<Expr> h = list(c, "heights", args, rest);
