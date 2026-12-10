@@ -1381,4 +1381,19 @@ class XcspReaderTest {
       assertTrue(out.contains("s UNSUPPORTED"), list + ": " + out);
     }
   }
+
+  /**
+   * A table written without parentheses on two variables is unsupported, as other arities that do
+   * not match: it restricted the first variable only.
+   */
+  @Test
+  void aUnaryTableOnSeveralVariablesIsUnsupported() throws IOException {
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + vars(2, 0, 3)
+                + "</variables><constraints><extension><list> x[0] x[1] </list>"
+                + "<supports> 1 2 </supports></extension></constraints></instance>");
+    assertTrue(out.contains("s UNSUPPORTED"), out);
+  }
 }

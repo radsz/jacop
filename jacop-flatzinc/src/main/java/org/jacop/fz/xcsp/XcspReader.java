@@ -1029,6 +1029,9 @@ public final class XcspReader {
       throw new XcspException("extension without supports or conflicts");
     }
     Table t = s.table;
+    if (t.unary && xs.size() != 1) {
+      throw new XcspException("table of arity 1 on " + xs.size() + " variables");
+    }
     if (t.unary || xs.size() == 1) {
       Dom d = t.unary ? t.values() : unaryValues(t);
       Expr x = xs.get(0);
