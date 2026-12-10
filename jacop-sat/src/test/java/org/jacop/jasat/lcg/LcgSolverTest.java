@@ -47,6 +47,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 import java.util.function.ToLongBiFunction;
@@ -90,6 +91,7 @@ import org.jacop.constraints.Or;
 import org.jacop.constraints.OverlappingAlldiff;
 import org.jacop.constraints.Reified;
 import org.jacop.constraints.Routes;
+import org.jacop.constraints.Same;
 import org.jacop.constraints.SeqPrecedeChain;
 import org.jacop.constraints.Subcircuit;
 import org.jacop.constraints.SumBool;
@@ -8473,5 +8475,50 @@ class LcgSolverTest {
       }
     }
     assertThat(sat[1]).isEqualTo(sat[0]);
+  }
+
+  /** It solves v with depth-first search and with LCG (checking, 20 s limit) and compares. */
+  private static void assertLcgAgreesNearMaxValue(int[][] domains, Consumer<IntVar[]> post) {
+    int m = Integer.MAX_VALUE - 4;
+    boolean[] sat = new boolean[2];
+    for (int lcg = 0; lcg < 2; lcg++) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[domains.length];
+      for (int i = 0; i < v.length; i++) {
+        IntervalDomain d = new IntervalDomain();
+        for (int u : domains[i]) {
+          d.unionAdapt(m + u, m + u);
+        }
+        v[i] = new IntVar(store, "v" + i, d);
+      }
+      post.accept(v);
+      if (lcg == 0) {
+        DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+        search.setPrintInfo(false);
+        sat[0] = search.labeling(store, new SimpleSelect<>(v, null, new IndomainMin<>()));
+      } else {
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20),
+            () -> {
+              LcgSolver solver = new LcgSolver(store);
+              solver.setChecking(true);
+              sat[1] = solver.solve() == CdclSolver.SAT;
+            });
+      }
+    }
+    assertThat(sat[1]).isEqualTo(sat[0]);
+  }
+
+  @Test
+  void sameExplanationEndsItsValueWalkAtIntegerMaxValue() {
+    // AbstractSame explained with the root values of each variable walked from its minimum to its
+    // maximum with an int, which never passes Integer.MAX_VALUE: the solver hung
+    assertLcgAgreesNearMaxValue(
+        new int[][] {{0, 1, 2}, {0, 1, 2, 4}, {0, 2, 3, 4}},
+        v -> {
+          Store store = v[0].getStore();
+          store.impose(new Alldistinct(new IntVar[] {v[2], v[1]}));
+          store.impose(new Same(new IntVar[] {v[1]}, new IntVar[] {v[2]}));
+        });
   }
 }

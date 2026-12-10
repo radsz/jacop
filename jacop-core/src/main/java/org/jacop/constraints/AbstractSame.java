@@ -342,7 +342,8 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
       TreeSet<Integer> seen = new TreeSet<>();
       for (int i = 0; i < n + p; i++) {
         IntDomain root = reason.root(all[i]);
-        for (int v = lo[i]; v <= hi[i]; v++) {
+        for (long vLong = lo[i]; vLong <= hi[i]; vLong++) {
+          int v = (int) vLong;
           if (root.contains(v)) {
             seen.add(v);
           }
