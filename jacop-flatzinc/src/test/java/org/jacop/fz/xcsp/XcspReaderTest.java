@@ -1241,4 +1241,29 @@ class XcspReaderTest {
         new int[][] {{0, 1, 2, 3}},
         t -> t[0] > 1);
   }
+
+  /**
+   * A matrix given as an array reference that leaves out the last dimension, x[0..1] of a 2 x 3
+   * array, has rows of the whole last dimension: the row length was taken from the range of the
+   * first dimension.
+   */
+  @Test
+  void aMatrixReferenceWithoutItsLastDimensionHasWholeRows() throws IOException {
+    check(
+        "<array id=\"x\" size=\"[2][3]\"> 0..2 </array>",
+        "<allDifferent><matrix> x[0..1] </matrix></allDifferent>",
+        6,
+        0,
+        2,
+        t ->
+            t[0] != t[1]
+                && t[0] != t[2]
+                && t[1] != t[2]
+                && t[3] != t[4]
+                && t[3] != t[5]
+                && t[4] != t[5]
+                && t[0] != t[3]
+                && t[1] != t[4]
+                && t[2] != t[5]);
+  }
 }

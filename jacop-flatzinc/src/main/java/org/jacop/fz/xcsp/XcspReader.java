@@ -1346,7 +1346,8 @@ public final class XcspReader {
     // rows of the last dimension of the selection
     int cols = a.dims[a.dims.length - 1];
     String last = ref.substring(ref.lastIndexOf('[') + 1, ref.lastIndexOf(']')).trim();
-    if (!last.isEmpty()) {
+    // a reference that leaves out the last dimension takes all of it
+    if (!last.isEmpty() && ref.chars().filter(ch -> ch == '[').count() == a.dims.length) {
       int dots = last.indexOf("..");
       cols =
           dots < 0
