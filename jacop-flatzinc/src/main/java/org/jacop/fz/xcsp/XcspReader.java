@@ -157,10 +157,13 @@ public final class XcspReader {
     final String id;
     final int[] dims;
     final FznVar[] cells;
+    // the index of the first cell of each dimension (attribute startIndex)
+    final int start;
 
-    ArrayOfVars(String id, int[] dims) {
+    ArrayOfVars(String id, int[] dims, int start) {
       this.id = id;
       this.dims = dims;
+      this.start = start;
       long n = 1;
       for (int d : dims) {
         n *= d;
@@ -179,7 +182,7 @@ public final class XcspReader {
         flat /= dims[d];
       }
       for (int i : idx) {
-        s.append('[').append(i).append(']');
+        s.append('[').append(i + start).append(']');
       }
       return s.toString();
     }
@@ -451,7 +454,9 @@ public final class XcspReader {
         throw new XcspException("unknown array " + as);
       }
       String size = e.attr("size");
-      ArrayOfVars a = new ArrayOfVars(id, size != null ? dims(size) : like.dims.clone());
+      ArrayOfVars a =
+          new ArrayOfVars(
+              id, size != null ? dims(size) : like.dims.clone(), startIndex(e, like.start));
       if (a.cells.length == like.cells.length) {
         for (int i = 0; i < a.cells.length; i++) {
           if (like.cells[i] != null) {
@@ -481,7 +486,7 @@ public final class XcspReader {
       declared.add(new Declared(id, a, null));
       return;
     }
-    ArrayOfVars a = new ArrayOfVars(id, dims(e.attr("size")));
+    ArrayOfVars a = new ArrayOfVars(id, dims(e.attr("size")), startIndex(e, 0));
     arrays.put(id, a);
     boolean sym = isSymbolic(e);
     Dom[] doms = new Dom[a.cells.length];
@@ -518,6 +523,12 @@ public final class XcspReader {
     declared.add(new Declared(id, a, null));
   }
 
+  // the startIndex of an array declaration, or the given default
+  private static int startIndex(Elem e, int otherwise) {
+    String s = e.attr("startIndex");
+    return s == null ? otherwise : Integer.parseInt(s.trim());
+  }
+
   // the flat cells of an array reference such as x[1][] or x[2..4][0]
   private static List<Integer> cellsOf(ArrayOfVars a, String ref) {
     int open = ref.indexOf('[');
@@ -543,10 +554,11 @@ public final class XcspReader {
         if (dots >= 0) {
           ranges[d] =
               new int[] {
-                Integer.parseInt(in.substring(0, dots)), Integer.parseInt(in.substring(dots + 2))
+                Integer.parseInt(in.substring(0, dots)) - a.start,
+                Integer.parseInt(in.substring(dots + 2)) - a.start
               };
         } else {
-          int v = Integer.parseInt(in);
+          int v = Integer.parseInt(in) - a.start;
           ranges[d] = new int[] {v, v};
         }
       }
@@ -568,7 +580,7 @@ public final class XcspReader {
     }
     for (int v = ranges[d][0]; v <= ranges[d][1]; v++) {
       if (v < 0 || v >= a.dims[d]) {
-        throw new XcspException("index " + v + " out of the bounds of " + a.id);
+        throw new XcspException("index " + (v + a.start) + " out of the bounds of " + a.id);
       }
       collect(a, ranges, d + 1, flat * a.dims[d] + v, out);
     }

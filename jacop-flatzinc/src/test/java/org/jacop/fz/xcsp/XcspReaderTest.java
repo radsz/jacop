@@ -1179,4 +1179,30 @@ class XcspReaderTest {
       assertTrue(!err.contains("Option -a ignored"), all + ": " + err);
     }
   }
+
+  /**
+   * An array with startIndex="1" names its first cell x[1] in references, in the domains given by
+   * "for" and in the solution: its cells were numbered from 0, so x[1] was the second cell and the
+   * last index was out of the bounds.
+   */
+  @Test
+  void arraysWithAStartIndexNumberTheirCellsFromIt() throws IOException {
+    check(
+        "<array id=\"x\" size=\"[3]\" startIndex=\"1\"> 0..2 </array>"
+            + "<array id=\"y\" size=\"[2][2]\" startIndex=\"1\">"
+            + "<domain for=\"y[1][]\"> 1..2 </domain><domain for=\"others\"> 0..2 </domain></array>",
+        "<intension> lt(x[1],x[2]) </intension>"
+            + "<intension> eq(x[3],add(x[1],1)) </intension>"
+            + "<sum><list> y[2][] </list><condition> (eq,x[3]) </condition></sum>"
+            + "<intension> gt(y[1][2],y[1][1]) </intension>",
+        new int[][] {{0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {1, 2}, {1, 2}, {0, 1, 2}, {0, 1, 2}},
+        t -> t[0] < t[1] && t[2] == t[0] + 1 && t[5] + t[6] == t[2] && t[4] > t[3]);
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + "<array id=\"x\" size=\"[3]\" startIndex=\"1\"> 0..2 </array></variables>"
+                + "<constraints><intension> eq(x[1],2) </intension>"
+                + "<intension> eq(x[3],1) </intension></constraints></instance>");
+    assertTrue(out.contains("s SATISFIABLE") && out.contains("x[1] x[2] x[3]"), out);
+  }
 }
