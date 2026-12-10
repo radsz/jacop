@@ -15476,4 +15476,17 @@ class FlatzincFrontEndTest {
     int guard = text.indexOf("if length(d) = 0 then\n           true\n        elseif");
     assertTrue(guard >= 0 && guard < text.indexOf("(lb_array(d) > 0)"), text);
   }
+
+  @Test
+  void linkSetToBooleansLibraryHoldsForNoBoolean() throws IOException {
+    // fzn_link_set_to_booleans tested min(index_set(b)) < 0, which MiniZinc leaves undefined for
+    // an empty b, so link_set_to_booleans(s, []) made the model unsatisfiable, while the standard
+    // decomposition (forall over index_set(b)) holds
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_link_set_to_booleans.mzn"),
+            StandardCharsets.UTF_8);
+    int guard = text.indexOf("if length(b) = 0 then\n    true\n  elseif");
+    assertTrue(guard >= 0 && guard < text.indexOf("min(index_set(b)) < 0"), text);
+  }
 }
