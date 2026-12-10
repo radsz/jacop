@@ -10229,6 +10229,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     assert propagated() : "freeLpProbe opens a level with propagation queued";
     store.setLevel(level + 1);
     LcgSolver probe = new LcgSolver(store);
+    // solutions printed before the probe (the annotation's first slice, free search first)
+    int solutionsBefore = numberSolutions;
     probe.setSeed(options.getRandomSeed());
     probe.setUnusedVariables(dictionary.unusedVariables);
     probe.setUnusedVariables(
@@ -10274,7 +10276,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     probe.detach();
     store.removeLevel(level + 1);
     store.setLevel(level);
-    if (numberSolutions > 0) {
+    // only a solution of the probe itself is a hint, whose cost lcgLastCost holds and which
+    // bounds the search: after a slice of the annotation's search before it, the bound was the
+    // initial 0, and LCG proved the slice's solution optimal at once (ff13 85 instead of 4)
+    if (numberSolutions > solutionsBefore) {
       List<IntVar> hinted = new ArrayList<>();
       List<Integer> values = new ArrayList<>();
       for (IntVar x : hintedVariables()) {
