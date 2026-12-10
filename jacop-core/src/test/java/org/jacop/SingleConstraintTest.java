@@ -21481,4 +21481,31 @@ class SingleConstraintTest extends TestHelper {
       trail.detach();
     }
   }
+
+  @Test
+  void amongVarPrunesALargeVariableByItsBoundsOnlyUnderLcg() {
+    // among_var(n, [x0], [y0, y1]): once n = 1, x0 took the values of y0 in {-1999990, 1999990}
+    // and y1 in {-2, 5}; under lazy clause generation every value removed between them was an
+    // atom, and with values near 2^29 the run ran out of memory
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", -2_000_000, 2_000_000);
+    IntVar y0 = new IntVar(store, "y0", -1_999_990, -1_999_990);
+    y0.addDom(1_999_990, 1_999_990);
+    IntVar y1 = new IntVar(store, "y1", -2, -2);
+    y1.addDom(5, 5);
+    IntVar n = new IntVar(store, "n", 0, 2);
+    store.impose(new AmongVar(new IntVar[] {x0}, new IntVar[] {y0, y1}, n));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    n.domain.in(store.level, n, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x0.min()).isEqualTo(-1_999_990);
+    assertThat(x0.max()).isEqualTo(1_999_990);
+    store.setLevel(store.level + 1);
+    x0.domain.in(store.level, x0, -1, 4);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }
