@@ -515,7 +515,9 @@ public class ConjunctionSum extends Constraint
   // adds w to costs at the values of u that satisfy t's literals on u
   private void addCost(long[] costs, int t, int u, long w) {
     int o = offset[u] - base[u];
-    int eq = Integer.MIN_VALUE;
+    // a flag, not a sentinel value: a literal u = Integer.MIN_VALUE is a literal like any other
+    boolean anyEq = false;
+    int eq = 0;
     boolean anyNe = false;
     for (int k = start[t]; k < start[t + 1]; k++) {
       if (litVar[k] != u) {
@@ -523,14 +525,15 @@ public class ConjunctionSum extends Constraint
       }
       if (!litEq[k]) {
         anyNe = true;
-      } else if (eq == Integer.MIN_VALUE) {
+      } else if (!anyEq) {
+        anyEq = true;
         eq = litValue[k];
       } else if (eq != litValue[k]) {
         // two different values: no value satisfies the term
         return;
       }
     }
-    if (eq != Integer.MIN_VALUE) {
+    if (anyEq) {
       // a literal u = a: only a can satisfy the term
       if (eq >= base[u]
           && eq - (long) base[u] < offset[u + 1] - offset[u]

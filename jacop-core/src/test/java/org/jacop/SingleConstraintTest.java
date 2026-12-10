@@ -20063,4 +20063,22 @@ class SingleConstraintTest extends TestHelper {
           assertThat(countAllSolutions(store, new IntVar[] {x, sum})).isEqualTo(14);
         });
   }
+
+  @Test
+  void conjunctionSumKeepsLiteralsOnMinValue() {
+    // ConjunctionSum marked "no literal x = a yet" with a = Integer.MIN_VALUE, so a term
+    // x = Integer.MIN_VALUE charged every value of x and removed the solutions with sum < 3
+    int min = Integer.MIN_VALUE;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", min, min + 3);
+    IntVar sum = new IntVar(store, "sum", 1, 4);
+    store.impose(
+        new ConjunctionSum(
+            new IntVar[][] {{x}},
+            new int[][] {{min}},
+            new boolean[][] {{true}},
+            new int[] {3},
+            sum));
+    assertThat(countAllSolutions(store, new IntVar[] {x, sum})).isEqualTo(14);
+  }
 }
