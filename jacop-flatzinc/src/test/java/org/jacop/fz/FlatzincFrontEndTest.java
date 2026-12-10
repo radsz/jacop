@@ -15351,4 +15351,26 @@ class FlatzincFrontEndTest {
       assertTrue(opt.contains("b = 1;\n----------\n=========="), opt);
     }
   }
+
+  @Test
+  void impliedCumulativeDisjunctionsKeepAZeroDurationTaskInsideAnother() throws IOException {
+    // with fz_cumulative_use_disjunctions the pair (s1, s2), whose uses 2 + 2 exceed the limit 3,
+    // got s1 + d1 <= s2 or s2 + 2 <= s1 although d1 = 0 lets task 1 sit inside task 2: 112
+    // solutions instead of the 124 of the brute force
+    String model =
+        "var 0..3: s1 :: output_var;\n"
+            + "var 0..3: s2 :: output_var;\n"
+            + "var 0..3: s3 :: output_var;\n"
+            + "var 0..2: d1 :: output_var;\n"
+            + "constraint jacop_cumulative([s1,s2,s3],[d1,2,1],[2,2,1],3);\n"
+            + "solve satisfy;\n";
+    String old = System.getProperty("fz_cumulative_use_disjunctions");
+    System.setProperty("fz_cumulative_use_disjunctions", "true");
+    try {
+      String out = run(model, "-a")[0];
+      assertEquals(124, out.split("----------", -1).length - 1, out);
+    } finally {
+      restoreProperty("fz_cumulative_use_disjunctions", old);
+    }
+  }
 }

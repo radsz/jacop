@@ -780,7 +780,8 @@ class GlobalConstraints implements ParserTreeConstants {
     // greater than the cumulative capacity bound.
     for (int i = 0; i < s.length; i++) {
       for (int j = i + 1; j < s.length; j++) {
-        if (r[i].min() + r[j].min() > b.max()) {
+        // a task of duration 0 uses nothing and may sit inside the other task
+        if (r[i].min() + r[j].min() > b.max() && d[i].min() > 0 && d[j].min() > 0) {
           if (d[i].singleton() && d[j].singleton()) {
             support.pose(
                 new Or(
