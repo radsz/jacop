@@ -21074,4 +21074,33 @@ class SingleConstraintTest extends TestHelper {
       trail.detach();
     }
   }
+
+  @Test
+  void conditionalSelectCopiesNoHolesIntoALargeValueUnderLcg() {
+    // if_then_else_int([c, true], [x1, x2], y): once c = 1 selects x1 in {-1, 2000000}, y took its
+    // domain and under lazy clause generation every value removed between the two was an atom;
+    // with values near 2^29 the enumeration ran out of memory
+    Store store = new Store();
+    IntVar c = new IntVar(store, "c", 0, 1);
+    IntVar x1 = new IntVar(store, "x1", -1, -1);
+    x1.addDom(2_000_000, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", -10, -5);
+    IntVar y = new IntVar(store, "y", -10, 2_000_000);
+    store.impose(
+        new ConditionalSelect(new IntVar[] {c, new IntVar(store, 1, 1)}, new IntVar[] {x1, x2}, y));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    c.domain.in(store.level, c, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(y.min()).isEqualTo(-1);
+    assertThat(y.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    y.domain.inComplement(store.level, y, -1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.singleton(2_000_000)).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    trail.detach();
+  }
 }

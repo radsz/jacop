@@ -151,8 +151,9 @@ public class ConditionalSelect extends Constraint
           }
         }
         b[last].domain.inValue(store.level, b[last], 1);
-        y.domain.in(store.level, y, x[last].dom());
-        x[last].domain.in(store.level, x[last], y.dom());
+        // under lazy clause generation a large y or x[last] takes only the bounds of a sparse
+        // other: every value removed between them would be an atom
+        AtomicTrail.equate(store, y, x[last]);
         if (y.singleton() && x[last].singleton()) {
           removeConstraint();
           return;

@@ -224,6 +224,22 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
   }
 
   /**
+   * Makes x and y equal as far as {@link #in} does: each takes the other's domain until their
+   * bounds agree, so that a large one takes only the bounds of a sparse one while a trail records
+   * the changes.
+   *
+   * @param store the store
+   * @param x a variable
+   * @param y the variable equal to x
+   */
+  public static void equate(Store store, IntVar x, IntVar y) {
+    do {
+      in(store, x, y.domain);
+      in(store, y, x.domain);
+    } while (x.min() != y.min() || x.max() != y.max());
+  }
+
+  /**
    * Removes the values of d from the domain of x, as {@code x.domain.inComplement} does, but while
    * a trail records the changes and x has more than {@link #HOLE_LIMIT} values only by moving the
    * bounds of x to its first and last values not in d: removing a wide interval of d from the
