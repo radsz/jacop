@@ -171,9 +171,9 @@ class MaxSatFlatzincTest {
     for (int trial = 0; trial < 30; trial++) {
       Model model = randomModel(random);
       String[][] modes = {
-        {"--lcg", "on", "-f", "--search-statistics"},
+        {"--lcg", "on", "-f", "--search-statistics", "--free-config", "fixed-first=0"},
         {"--lcg", "on", "--search-statistics"},
-        {"--lcg", "on", "-f", "--free-config", "maxsat=0"}
+        {"--lcg", "on", "-f", "--free-config", "maxsat=0,fixed-first=0"}
       };
       for (String[] mode : modes) {
         String out = run(model.fzn(), mode);
@@ -183,7 +183,7 @@ class MaxSatFlatzincTest {
           unsat++;
           continue;
         }
-        if (mode.length < 5 && out.contains("maxsatVariables=")) {
+        if (!String.join(" ", mode).contains("maxsat=0") && out.contains("maxsatVariables=")) {
           fired++;
         }
         assertTrue(out.contains("=========="), tag);
@@ -262,8 +262,15 @@ class MaxSatFlatzincTest {
       }
       // with no patience, an assignment the local search did not reach at once comes from JaSAT
       String[][] modes = {
-        {"--lcg", "on", "-f", "--search-statistics"},
-        {"--lcg", "on", "-f", "--search-statistics", "--free-config", "maxsat-patience=0"}
+        {"--lcg", "on", "-f", "--search-statistics", "--free-config", "fixed-first=0"},
+        {
+          "--lcg",
+          "on",
+          "-f",
+          "--search-statistics",
+          "--free-config",
+          "maxsat-patience=0,fixed-first=0"
+        }
       };
       for (String[] mode : modes) {
         String out = run(model.fzn(), mode);

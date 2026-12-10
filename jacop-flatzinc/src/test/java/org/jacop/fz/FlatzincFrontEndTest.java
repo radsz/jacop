@@ -1908,7 +1908,14 @@ class FlatzincFrontEndTest {
     Path fzn = tmp.resolve("late.fzn");
     Files.writeString(fzn, model.toString(), StandardCharsets.UTF_8);
     String[] args = {
-      "--lcg", "-f", "-debug", "--free-config", "lcg-slow-at=0", "-t", "20000", fzn.toString()
+      "--lcg",
+      "-f",
+      "-debug",
+      "--free-config",
+      "lcg-slow-at=0,fixed-first=0",
+      "-t",
+      "20000",
+      fzn.toString()
     };
     // lcg-slow-at=0 gives way at once, after LCG's root propagation
     assertTrue(runInThisJvm(new Options(args), fzn).contains("free search without learning"));
@@ -4790,7 +4797,7 @@ class FlatzincFrontEndTest {
             "-t",
             "1000",
             "--free-config",
-            "lcg-branching=activity")[0];
+            "lcg-branching=activity,fixed-first=0")[0];
     Matcher u = Pattern.compile("used = (\\d+);").matcher(out);
     assertTrue(u.find() && Integer.parseInt(u.group(1)) >= 6, out);
     Matcher m = Pattern.compile("lcgAnnotationDecisions=(\\d+)").matcher(out);
@@ -11272,7 +11279,8 @@ class FlatzincFrontEndTest {
     // local search printed makespans 499 and 493 and then ended on a worse schedule, whose cost
     // 682 LCG took as its incumbent: the solution printed was 493, the objective statistic 682
     String model = Files.readString(Path.of("src/test/fz/regression/rcpsp_j3033_2.fzn"));
-    String out = run(model, "--lcg", "on", "-f", "-s", "-t", "20000")[0];
+    String out =
+        run(model, "--lcg", "on", "-f", "--free-config", "fixed-first=0", "-s", "-t", "20000")[0];
     assertTrue(out.contains("objective = 493;\n") && out.contains("----------\n=========="), out);
     assertTrue(out.contains("%%%mzn-stat: objective=493\n"), out);
   }
@@ -11493,7 +11501,10 @@ class FlatzincFrontEndTest {
     for (boolean late : new boolean[] {false, true}) {
       // the time-out passes for the check before the solver is set up, and only there
       Options opt =
-          new Options(new String[] {"-t", "60000", "-f", "--lcg", "on", fzn.toString()}) {
+          new Options(
+              new String[] {
+                "-t", "60000", "-f", "--lcg", "on", "--free-config", "fixed-first=0", fzn.toString()
+              }) {
             @Override
             public boolean timeOutPassed() {
               return late

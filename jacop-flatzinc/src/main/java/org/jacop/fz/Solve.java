@@ -6710,6 +6710,16 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       for (IntVar[][] clause : sat.collectedClauses()) {
         store.impose(new BoolClause(clause[0], clause[1]));
       }
+      // under -f free search first may have printed solutions already: the slice only prints
+      // better ones (labs 22 printed 1295 after 55)
+      int best = bestPrintedCost.get();
+      if (best < Integer.MAX_VALUE) {
+        store.impose(new XlteqC((IntVar) costVar, best - 1));
+        if (!store.consistency()) {
+          fixedFirstOutcome = 2;
+          return false;
+        }
+      }
       executeNonRestartSearch(label, select, costVar, solveType);
     } finally {
       store.removeLevel(root + 1);

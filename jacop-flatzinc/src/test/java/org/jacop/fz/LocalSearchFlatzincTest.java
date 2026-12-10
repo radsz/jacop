@@ -93,6 +93,8 @@ class LocalSearchFlatzincTest {
             "--lcg",
             "-f",
             "-a",
+            "--free-config",
+            "fixed-first=0",
             "--search-statistics",
             "-t",
             "5000");

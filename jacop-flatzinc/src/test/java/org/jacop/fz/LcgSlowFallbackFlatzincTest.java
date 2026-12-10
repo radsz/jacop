@@ -101,7 +101,7 @@ class LcgSlowFallbackFlatzincTest {
   void optimumAfterGivingWayAtOnce() throws IOException {
     // without the MaxSAT local search, whose optimal first solution leaves LCG nothing to give way
     // on
-    String out = run("lcg-slow-rate=1,lcg-slow-at=0,maxsat=0");
+    String out = run("lcg-slow-rate=1,lcg-slow-at=0,maxsat=0,fixed-first=0");
     // LCG gives way at its first test; only the core-guided probe's trimming of its first cores
     // can have made a few conflicts by then
     Matcher conflicts = Pattern.compile("lcgSlowConflicts=(\\d+)").matcher(out);
@@ -410,7 +410,7 @@ class LcgSlowFallbackFlatzincTest {
     String weak =
         "lcg-slow-rate=0.001,lcg-slow-literal=0,lcg-slow-at=0.05,lcg-slow-stall=0.01,"
             + "lcg-slow-gain=1,lcg-slow-bound-gain=1,lcg-opt-jump=1000,lcg-opt-lbd=0,maxsat=0,"
-            + "lns=0";
+            + "lns=0,fixed-first=0";
     String handed = run(pairCost(), weak);
     String kept = run(pairCost(), weak + ",lcg-opt-probe=off");
     assertTrue(handed.contains("lcgWeak=true"), handed);

@@ -74,7 +74,7 @@ class LpProbeFlatzincTest {
 
   @Test
   void probedSearchKeepsTheOptimumUnderFreeSearch() throws IOException {
-    check(new Random(20261116), 30, true, "-f", "--lcg", "on");
+    check(new Random(20261116), 30, true, "-f", "--lcg", "on", "--free-config", "fixed-first=0");
   }
 
   // with table, a table over three of the variables: free search's probe solver takes it as

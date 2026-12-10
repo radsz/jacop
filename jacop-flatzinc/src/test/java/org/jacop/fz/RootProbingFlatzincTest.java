@@ -99,7 +99,16 @@ class RootProbingFlatzincTest {
    */
   @Test
   void freeSearchProbesByDefault() throws IOException {
-    String free = solve(SMALL_MINIMISATION, "-f", "--lcg", "-s", "-t", "5000");
+    String free =
+        solve(
+            SMALL_MINIMISATION,
+            "-f",
+            "--lcg",
+            "--free-config",
+            "fixed-first=0",
+            "-s",
+            "-t",
+            "5000");
     assertTrue(free.contains("lcgProbeTime="), free);
     assertTrue(free.contains("=========="), free);
     String model = solve(SMALL_MINIMISATION, "--lcg", "-s", "-t", "5000");

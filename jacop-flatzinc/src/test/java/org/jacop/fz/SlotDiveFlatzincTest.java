@@ -196,8 +196,9 @@ class SlotDiveFlatzincTest {
     int dived = 0;
     for (int trial = 0; trial < 40; trial++) {
       Model model = randomModel(random);
-      String on = run(model.fzn(), "--lcg", "on", "-f", "-debug");
-      String off = run(model.fzn(), "--lcg", "on", "-f", "--free-config", "slot-dive=off");
+      String on = run(model.fzn(), "--lcg", "on", "-f", "--free-config", "fixed-first=0", "-debug");
+      String off =
+          run(model.fzn(), "--lcg", "on", "-f", "--free-config", "slot-dive=off,fixed-first=0");
       if (on.contains("% slot dive: " + model.bins() * model.bins() + " slots, a solution")) {
         dived++;
       }
@@ -221,7 +222,7 @@ class SlotDiveFlatzincTest {
     for (int trial = 0; trial < 10; trial++) {
       Model model = randomModel(random);
       String fzn = "var 0..5: outside:: output_var;\n" + model.fzn();
-      String on = run(fzn, "--lcg", "on", "-f", "-debug");
+      String on = run(fzn, "--lcg", "on", "-f", "--free-config", "fixed-first=0", "-debug");
       assertTrue(
           on.contains("% slot dive: " + model.bins() * model.bins() + " slots, a solution"),
           "trial " + trial + "\n" + on);
