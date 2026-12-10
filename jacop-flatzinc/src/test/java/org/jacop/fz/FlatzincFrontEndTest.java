@@ -15506,4 +15506,18 @@ class FlatzincFrontEndTest {
     String load = Files.readString(lib.resolve("fzn_bin_packing_load.mzn"), StandardCharsets.UTF_8);
     assertTrue(load.contains("forall (b in index_set(load)) (load[b] = 0)"), load);
   }
+
+  @Test
+  void argSortLibraryHoldsForAnEmptyArray() throws IOException {
+    // fzn_arg_sort_int declared its sorted copy over lb_array(x)..ub_array(x), an evaluation
+    // error in MiniZinc for an empty x, so arg_sort([], []) stopped the flattening, while the
+    // standard decomposition is all_different(p) and a forall over no pair
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_arg_sort_int.mzn"),
+            StandardCharsets.UTF_8);
+    int guard = text.indexOf("if length(x) = 0 then\n      all_different(p)\n    else");
+    assertTrue(guard >= 0 && guard < text.indexOf("lb_array(x)"), text);
+    assertTrue(text.contains("include \"all_different.mzn\";"), text);
+  }
 }
