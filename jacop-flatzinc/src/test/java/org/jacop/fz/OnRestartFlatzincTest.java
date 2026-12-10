@@ -32,6 +32,7 @@ package org.jacop.fz;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -40,6 +41,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -307,5 +309,23 @@ class OnRestartFlatzincTest {
       assertFalse(out.contains("UNSATISFIABLE"), out);
       assertTrue(out.contains("x = 2;"), out);
     }
+  }
+
+  @Test
+  void freeSearchStopsAtTheTimeOutWhenTheBuiltInsFailInEveryRun() {
+    // st >= 3 fails status START at the root of every run: such a run visits no node, where free
+    // search checked its time-out, so the search never stopped (Fz2jacop alone was ended by its
+    // watchdog, but not a search in process)
+    String fzn =
+        """
+        var 1..5: st;
+        var 1..3: x:: output_var;
+        constraint jacop_on_restart_status(st);
+        constraint int_le(3,st);
+        solve :: restart_constant(5):: int_search([x],input_order,indomain_min,complete) satisfy;
+        """;
+    String out =
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> run(fzn, "-f", "-t", "1000"));
+    assertTrue(out.contains("=====UNKNOWN====="), out);
   }
 }

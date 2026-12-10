@@ -686,7 +686,9 @@ public final class FreeSearch {
       store.recentlyFailedConstraint = null;
       runEndedBySolution = false;
       runEndedByFailure = false;
-      return RunEnd.EXHAUSTED;
+      // such a run visits no node, where the limits are checked: when the hook fails in every
+      // run, the search would never stop
+      return outOfLimits() ? RunEnd.STOP : RunEnd.EXHAUSTED;
     }
     return run();
   }
