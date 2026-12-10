@@ -250,21 +250,22 @@ public final class AffineDomain extends IntDomain {
   @Override
   public int nextValue(int value) {
     // the smallest u with a*u + b > value when a > 0, the largest when a < 0
-    int u = a > 0 ? atOrAbove(floorPre(value) + 1) : atOrBelow(ceilPre(value) - 1);
-    return u == NO_VALUE ? value : image(u);
+    long u = a > 0 ? atOrAbove(floorPre(value) + 1) : atOrBelow(ceilPre(value) - 1);
+    return u == NO_VALUE ? value : image((int) u);
   }
 
   @Override
   public int previousValue(int value) {
     // the largest u with a*u + b < value when a > 0, the smallest when a < 0
-    int u = a > 0 ? atOrBelow(ceilPre(value) - 1) : atOrAbove(floorPre(value) + 1);
-    return u == NO_VALUE ? value : image(u);
+    long u = a > 0 ? atOrBelow(ceilPre(value) - 1) : atOrAbove(floorPre(value) + 1);
+    return u == NO_VALUE ? value : image((int) u);
   }
 
-  private static final int NO_VALUE = Integer.MIN_VALUE;
+  // no int: a base value may be Integer.MIN_VALUE
+  private static final long NO_VALUE = Long.MIN_VALUE;
 
   /** The smallest base value at or above w, or NO_VALUE. */
-  private int atOrAbove(long w) {
+  private long atOrAbove(long w) {
     IntDomain d = base.domain;
     if (d.isEmpty() || w > d.max()) {
       return NO_VALUE;
@@ -277,7 +278,7 @@ public final class AffineDomain extends IntDomain {
   }
 
   /** The largest base value at or below w, or NO_VALUE. */
-  private int atOrBelow(long w) {
+  private long atOrBelow(long w) {
     IntDomain d = base.domain;
     if (d.isEmpty() || w < d.min()) {
       return NO_VALUE;

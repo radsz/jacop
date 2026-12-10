@@ -1521,4 +1521,24 @@ class IntDomainTest {
     assertThat(s.consistency()).isTrue();
     assertThat(a.getSize()).isEqualTo(3);
   }
+
+  @Test
+  void affineViewStepsToTheImageOfABaseValueAtIntegerMinValue() {
+    // nextValue and previousValue of an affine view marked "no base value" with
+    // Integer.MIN_VALUE, which a base can hold: the view of {MIN_VALUE, -2e9} answered that no
+    // value lies below the image of -2e9, nor above it for a negative factor
+    Store store = new Store();
+    IntervalDomain d = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE);
+    d.unionAdapt(-2_000_000_000, -2_000_000_000);
+    IntVar x = new IntVar(store, "x", d);
+    int b = IntDomain.MIN_INT - Integer.MIN_VALUE;
+    IntVar v = new AffineView(store, "v", x, 1, b);
+    assertThat(v.dom().previousValue(-2_000_000_000 + b)).isEqualTo(IntDomain.MIN_INT);
+    assertThat(v.dom().nextValue(IntDomain.MIN_INT)).isEqualTo(-2_000_000_000 + b);
+    int c = IntDomain.MAX_INT + Integer.MIN_VALUE;
+    IntVar w = new AffineView(store, "w", x, -1, c);
+    assertThat(w.max()).isEqualTo(IntDomain.MAX_INT);
+    assertThat(w.dom().nextValue(2_000_000_000 + c)).isEqualTo(IntDomain.MAX_INT);
+    assertThat(w.dom().previousValue(IntDomain.MAX_INT)).isEqualTo(2_000_000_000 + c);
+  }
 }
