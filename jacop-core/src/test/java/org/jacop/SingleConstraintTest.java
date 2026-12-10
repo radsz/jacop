@@ -21335,4 +21335,32 @@ class SingleConstraintTest extends TestHelper {
     assertThat(k.singleton(1)).isTrue();
     trail.detach();
   }
+
+  @Test
+  void lexChainRemovesNoWideGapValueByValueUnderLcg() {
+    // jacop_lex_chain_lesseq_int: between (z, 1999990) and (w, -1999990), once w = 1 the middle
+    // vector (y1, y2) has no y2 strictly between -1999990 and 1999990; under lazy clause
+    // generation every value removed from that gap was an atom, and with values near 2^29 the run
+    // ran out of memory
+    Store store = new Store();
+    IntVar z = new IntVar(store, "z", 0, 1);
+    IntVar w = new IntVar(store, "w", 1, 2);
+    IntVar y1 = new IntVar(store, "y1", 0, 1);
+    IntVar y2 = new IntVar(store, "y2", -2_000_000, 2_000_000);
+    IntVar c1 = new IntVar(store, "c1", 1_999_990, 1_999_990);
+    IntVar c2 = new IntVar(store, "c2", -1_999_990, -1_999_990);
+    store.impose(new LexChain(new IntVar[][] {{z, c1}, {y1, y2}, {w, c2}}, false));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    w.domain.in(store.level, w, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    y1.domain.in(store.level, y1, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y2.min()).isEqualTo(-2_000_000);
+    assertThat(y2.max()).isEqualTo(-1_999_990);
+    trail.detach();
+  }
 }
