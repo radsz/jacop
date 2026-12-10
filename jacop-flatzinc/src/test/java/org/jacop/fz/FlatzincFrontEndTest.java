@@ -15800,4 +15800,34 @@ class FlatzincFrontEndTest {
                 + "constraint int_lin_le([2, 1], [x, y], 5);\nsolve minimize y;\n")[0];
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void productDeclaredAsAListIsNotPostedSaturated() throws IOException {
+    // z declared {1, 2116000000} (or with 3) is narrowed to {1} (or {1, 3}): it holds no end of the
+    // range to saturate to, and the list restricts the products. Posted as XmulYeqZSaturated over
+    // that domain, x = y = 46000 was lost: a wrong optimum and a wrong UNSAT
+    String product = "var {1, 46000}: x :: output_var;\nvar {1, 46000}: y :: output_var;\n";
+    String[] models = {
+      product
+          + "var {1, 2116000000}: z;\nconstraint int_times(x, y, z);\nconstraint int_ne(z, 2);\n"
+          + "solve maximize x;\n",
+      product
+          + "var {1, 3, 2116000000}: z;\nconstraint int_times(x, y, z);\n"
+          + "constraint int_ne(z, 1);\nsolve satisfy;\n"
+    };
+    for (String model : models) {
+      for (String lcg : new String[] {"on", "off"}) {
+        String out = run(model, "--lcg", lcg)[0];
+        assertFalse(out.contains("=====UNSATISFIABLE====="), model + out);
+        assertFalse(out.contains("=========="), model + out);
+      }
+    }
+    // declared as an interval, the product is saturated and the claim stands
+    String out =
+        run(
+            product
+                + "var 1..2116000000: z;\nconstraint int_times(x, y, z);\n"
+                + "constraint int_le(z, 100);\nsolve maximize x;\n")[0];
+    assertTrue(out.contains("x = 1;\ny = 1;\n----------\n=========="), out);
+  }
 }
