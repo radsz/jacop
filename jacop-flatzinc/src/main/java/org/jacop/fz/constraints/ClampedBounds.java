@@ -103,6 +103,9 @@ public final class ClampedBounds {
   private final Map<Integer, int[]> otherOccurrences = new HashMap<>();
   // ids of narrowed variables -> rows they occur in
   private final Map<Integer, List<Integer>> rowsOf = new HashMap<>();
+  // ids of narrowed variables -> their domains as narrowed: a domain declared as a list keeps
+  // only its values within the range, which need not include the end of the range
+  private final Map<Integer, IntDomain> narrowedDomains = new HashMap<>();
 
   // functional constraints whose result is bounded by its arguments: {kind, result, args...}, or
   // for an element over constants {ELEMENT_CONST, result, low, high}
@@ -166,6 +169,7 @@ public final class ClampedBounds {
         clamped.add(id);
         otherOccurrences.put(id, new int[1]);
         rowsOf.put(id, new ArrayList<>());
+        narrowedDomains.put(id, v.dom().cloneLight());
       }
     }
     support.forEachConstraint(astTree, node -> collect(support, node));
@@ -759,6 +763,9 @@ public final class ClampedBounds {
     if (lo[c] < IntDomain.MIN_INT || lo[c] > IntDomain.MAX_INT || hi[c] <= IntDomain.MAX_INT) {
       return false;
     }
+    if (narrowedDomains.get(c).max() < lo[c]) {
+      return false; // a list domain with no value from the least one within the range
+    }
     for (int r : rowsOf.get(c)) {
       long[] a = coefficients.get(r);
       int[] x = rowVars.get(r);
@@ -859,6 +866,10 @@ public final class ClampedBounds {
     // the value the cut ones move to, which the variable's own bounds must allow
     long to = cutHigh ? IntDomain.MAX_INT : IntDomain.MIN_INT;
     if (to < lo[id] || to > hi[id]) {
+      return false;
+    }
+    if (!rowsOf.get(id).isEmpty() && !narrowedDomains.get(id).contains((int) to)) {
+      // a list domain without the end of the range: no value of it need satisfy the rows
       return false;
     }
     for (int r : rowsOf.get(id)) {

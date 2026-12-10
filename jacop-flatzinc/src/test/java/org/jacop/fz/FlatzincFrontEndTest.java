@@ -15767,4 +15767,37 @@ class FlatzincFrontEndTest {
     }
     return result;
   }
+
+  @Test
+  void listDomainNarrowedToTheRangeIsNotMovedToTheEndOfTheRange() throws IOException {
+    // narrowing {-2000000000, 3, 100} to JaCoP's range keeps {3, 100}, not the end of the range:
+    // the solution x = -2000000000 of 2 * x <= 5 was taken as movable to -536870910, which the
+    // narrowed domain does not hold, and the failure at translation was reported as UNSAT
+    String[] models = {
+      "var {-2000000000, 3, 100}: x :: output_var;\nconstraint int_lin_le([2], [x], 5);\n"
+          + "solve satisfy;\n",
+      "var {-2000000000, 3, 100}: x :: output_var;\nvar 0..5: y :: output_var;\n"
+          + "constraint int_lin_le([2, 1], [x, y], 5);\nsolve satisfy;\n",
+      "var {3, 100, 2000000000}: x :: output_var;\nvar 0..5: y :: output_var;\n"
+          + "constraint int_lin_le([-1, 1], [x, y], -200);\nsolve satisfy;\n",
+      "var {3, 100, 2000000000}: x :: output_var;\nvar 0..5: y :: output_var;\n"
+          + "constraint int_lin_le([-1, 1], [x, y], -101);\nsolve minimize y;\n",
+      // y = 2 with x = 100 is the best within the range, y = 5 with x = 2000000000 the optimum
+      "var {3, 100, 2000000000}: x :: output_var;\nvar 0..5: y :: output_var;\n"
+          + "constraint int_lin_le([-1, 1], [x, y], -98);\nsolve maximize y;\n"
+    };
+    for (String model : models) {
+      for (String lcg : new String[] {"on", "off"}) {
+        String out = run(model, "--lcg", lcg)[0];
+        assertFalse(out.contains("=====UNSATISFIABLE====="), model + out);
+        assertFalse(out.contains("=========="), model + out);
+      }
+    }
+    // an interval narrowed to the range holds the end of the range: the claim stands
+    String out =
+        run(
+            "var -2000000000..3: x :: output_var;\nvar 0..5: y :: output_var;\n"
+                + "constraint int_lin_le([2, 1], [x, y], 5);\nsolve minimize y;\n")[0];
+    assertTrue(out.contains("=========="), out);
+  }
 }
