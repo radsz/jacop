@@ -76,6 +76,7 @@ import org.jacop.constraints.knapsack.Knapsack;
 import org.jacop.constraints.lp.LinearRelaxation;
 import org.jacop.constraints.regular.LayeredGraphConstraint;
 import org.jacop.constraints.table.HybridTable;
+import org.jacop.core.AffineView;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
@@ -629,8 +630,28 @@ public final class LcgSolver implements ExternalPropagator {
    * domains then are the root facts.
    *
    * @param store the store with its variables and constraints
+   * @throws IllegalArgumentException if the store has an affine view: its atoms would be those of a
+   *     variable of its own, while its domain is the base's, so the reasons over two views of one
+   *     base are wrong. Also if a variable with constraints is neither an integer variable nor
+   *     mirrored by integer variables (a float variable, or a set variable without {@code
+   *     SetMirror}): the solver has no atoms for its domain, so the reasons over the integer
+   *     variables alone are not implied.
    */
   public LcgSolver(Store store) {
+    for (int i = 0; i < store.size(); i++) {
+      Var v = store.vars[i];
+      if (v instanceof AffineView view) {
+        throw new IllegalArgumentException(
+            "LcgSolver does not support affine views such as " + view.id());
+      }
+      if (!(v instanceof IntVar)
+          && !(v instanceof Mirrored m && m.mirror() != null)
+          && !v.singleton()
+          && v.sizeConstraints() > 0) {
+        throw new IllegalArgumentException(
+            "LcgSolver supports only integer variables and mirrored set variables, not " + v.id());
+      }
+    }
     this.store = store;
     rootFailed = !store.consistency();
     if (rootFailed) {
@@ -2868,7 +2889,8 @@ public final class LcgSolver implements ExternalPropagator {
         continue;
       }
       int value = solution[i];
-      for (int v = rootMin[i] + 1; v <= rootMax[i]; v++) {
+      for (long vLong = (long) rootMin[i] + 1; vLong <= rootMax[i]; vLong++) {
+        int v = (int) vLong;
         lits.add(v <= value ? OpbEncoder.ge(i, v) : "~" + OpbEncoder.ge(i, v));
       }
     }
@@ -2934,7 +2956,8 @@ public final class LcgSolver implements ExternalPropagator {
       return;
     }
     StringBuilder s = new StringBuilder("rup");
-    for (int v = d.min() + 1; v <= d.max(); v++) {
+    for (long vLong = (long) d.min() + 1; vLong <= d.max(); vLong++) {
+      int v = (int) vLong;
       s.append(" 1 ").append(OpbEncoder.ge(objective, v));
     }
     long id = proof.lemma(s.append(" >= ").append(lower - d.min()).append(" ;\n"));
@@ -9946,7 +9969,7 @@ public final class LcgSolver implements ExternalPropagator {
     }
     return switch (valueChoice) {
       case "max" -> geLit(i, x.max());
-      case "split" -> -geLit(i, x.min() + (x.max() - x.min()) / 2 + 1);
+      case "split" -> -geLit(i, (int) (x.min() + ((long) x.max() - x.min()) / 2 + 1));
       default -> -geLit(i, x.min() + 1);
     };
   }

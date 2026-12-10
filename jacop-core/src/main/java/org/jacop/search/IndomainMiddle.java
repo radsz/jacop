@@ -71,7 +71,7 @@ public class IndomainMiddle<T extends IntVar> implements Indomain<T> {
     if (domain.singleton()) {
       return dMin;
     }
-    int middle = dMin + ((dMax - dMin) >> 1);
+    int middle = middle(dMin, dMax);
     if (domain.contains(middle)) {
       return middle;
     }
@@ -84,13 +84,20 @@ public class IndomainMiddle<T extends IntVar> implements Indomain<T> {
       iAfter--;
     }
     if (iBefore > iAfter) {
-      return middle - domain.rightElement(iAfter) > domain.leftElement(iBefore) - middle
+      return (long) middle - domain.rightElement(iAfter)
+              > (long) domain.leftElement(iBefore) - middle
           ? domain.leftElement(iBefore)
           : domain.rightElement(iAfter);
     }
-    return middle - domain.rightElement(iBefore) > domain.leftElement(iAfter) - middle
+    return (long) middle - domain.rightElement(iBefore) > (long) domain.leftElement(iAfter) - middle
         ? domain.leftElement(iAfter)
         : domain.rightElement(iBefore);
+  }
+
+  // the floor of the mean; dMax - dMin passes Integer.MAX_VALUE for a span of more than
+  // 2^31 values
+  private static int middle(int dMin, int dMax) {
+    return dMin + (int) (((long) dMax - dMin) >> 1);
   }
 
   private int indomainGeneric(IntDomain dom) {
@@ -99,7 +106,7 @@ public class IndomainMiddle<T extends IntVar> implements Indomain<T> {
     if (dom.singleton()) {
       return dMin;
     }
-    int middle = dMin + ((dMax - dMin) >> 1);
+    int middle = middle(dMin, dMax);
     if (dom.contains(middle)) {
       return middle;
     }
@@ -112,11 +119,13 @@ public class IndomainMiddle<T extends IntVar> implements Indomain<T> {
       iAfter--;
     }
     if (iBefore > iAfter) {
-      return middle - dom.getInterval(iAfter).max() > dom.getInterval(iBefore).min() - middle
+      return (long) middle - dom.getInterval(iAfter).max()
+              > (long) dom.getInterval(iBefore).min() - middle
           ? dom.getInterval(iBefore).min()
           : dom.getInterval(iAfter).max();
     }
-    return middle - dom.getInterval(iBefore).max() > dom.getInterval(iAfter).min() - middle
+    return (long) middle - dom.getInterval(iBefore).max()
+            > (long) dom.getInterval(iAfter).min() - middle
         ? dom.getInterval(iAfter).min()
         : dom.getInterval(iBefore).max();
   }

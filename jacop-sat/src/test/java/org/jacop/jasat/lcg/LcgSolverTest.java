@@ -47,6 +47,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 import java.util.function.ToLongBiFunction;
@@ -61,6 +62,7 @@ import org.jacop.constraints.Alldistinct;
 import org.jacop.constraints.Among;
 import org.jacop.constraints.And;
 import org.jacop.constraints.AndBool;
+import org.jacop.constraints.ArgMax;
 import org.jacop.constraints.AtLeast;
 import org.jacop.constraints.Circuit;
 import org.jacop.constraints.Constraint;
@@ -89,10 +91,12 @@ import org.jacop.constraints.Or;
 import org.jacop.constraints.OverlappingAlldiff;
 import org.jacop.constraints.Reified;
 import org.jacop.constraints.Routes;
+import org.jacop.constraints.Same;
 import org.jacop.constraints.SeqPrecedeChain;
 import org.jacop.constraints.Subcircuit;
 import org.jacop.constraints.SumBool;
 import org.jacop.constraints.SumInt;
+import org.jacop.constraints.SymmetricAlldifferent;
 import org.jacop.constraints.Values;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
@@ -123,6 +127,7 @@ import org.jacop.constraints.netflow.simplex.Node;
 import org.jacop.constraints.regular.Regular;
 import org.jacop.constraints.table.HybridTable;
 import org.jacop.constraints.table.Restriction;
+import org.jacop.core.AffineView;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
@@ -8214,5 +8219,323 @@ class LcgSolverTest {
         store.setLevel(store.level - 1);
       }
     }
+  }
+
+  @Test
+  void affineViewsAreRejected() {
+    // a view had atoms of its own while its domain is the base's: over x = 12 - t and z = t + 1,
+    // x <= z (t = 6) was found unsatisfiable
+    Store store = new Store();
+    IntVar t = new IntVar(store, "t", 3, 6);
+    IntVar x = new AffineView(store, "x", t, -1, 12);
+    IntVar z = new AffineView(store, "z", t, 1, 1);
+    store.impose(new XplusClteqZ(x, 0, z));
+    assertThatThrownBy(() -> new LcgSolver(store))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("affine views");
+  }
+
+  /**
+   * A set variable without its mirror has no atoms, so the reasons over the integer variables of
+   * its constraints alone are wrong: the solver rejects such a store and accepts it once mirrored.
+   */
+  @Test
+  void rejectsSetVariablesWithoutMirror() {
+    for (boolean mirrored : new boolean[] {false, true}) {
+      Store store = new Store();
+      SetVar a = new SetVar(store, "a", 0, 5);
+      IntVar card = new IntVar(store, "card", 0, 6);
+      store.impose(new CardAeqX(a, card));
+      store.impose(new XgteqC(card, 2));
+      if (mirrored) {
+        store.impose(new SetMirror(a));
+      }
+      if (!mirrored) {
+        assertThatThrownBy(() -> new LcgSolver(store)).isInstanceOf(IllegalArgumentException.class);
+      } else {
+        LcgSolver solver = new LcgSolver(store);
+        solver.setChecking(true);
+        assertThat(solver.minimize(card)).isEqualTo(CdclSolver.SAT);
+        assertThat(solver.value(card)).isEqualTo(2);
+      }
+    }
+  }
+
+  @Test
+  void splitDecisionOnADomainWiderThanIntegerMaxValue() {
+    // the middle of x.min()..x.max() was computed in int, which overflowed for a span above
+    // Integer.MAX_VALUE and gave a literal outside the domain (IllegalStateException)
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", Integer.MIN_VALUE, Integer.MIN_VALUE);
+    x.addDom(1 << 30, 1 << 30);
+    IntVar y = new IntVar(store, "y", Integer.MIN_VALUE, Integer.MIN_VALUE);
+    y.addDom(1 << 30, 1 << 30);
+    store.impose(new XneqY(x, y));
+    LcgSolver solver = new LcgSolver(store);
+    solver.setChecking(true);
+    assertThat(solver.solve()).isEqualTo(CdclSolver.SAT);
+    assertThat(solver.value(x)).isNotEqualTo(solver.value(y));
+  }
+
+  @Test
+  void atomsOfADomainWithHolesUpToIntegerMaxValue() {
+    // the holes of a narrowed domain were listed run by run with runEnd + 1, which wrapped from
+    // MAX_VALUE to MIN_VALUE and listed the values from there again without end (OutOfMemoryError)
+    int top = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", top - 5, top - 4);
+    x0.addDom(top - 2, top - 2);
+    x0.addDom(top, top);
+    IntVar x1 = new IntVar(store, "x1", top - 5, top - 4);
+    x1.addDom(top - 2, top);
+    IntVar m = new IntVar(store, "m", top - 4, top - 4);
+    m.addDom(top - 2, top);
+    store.impose(new Max(new IntVar[] {x0, x1}, m));
+    LcgSolver solver = new LcgSolver(store);
+    solver.setChecking(true);
+    int status = assertTimeoutPreemptively(Duration.ofSeconds(20), () -> solver.minimize(m));
+    assertThat(status).isEqualTo(CdclSolver.SAT);
+    assertThat(solver.value(m)).isEqualTo(top - 4);
+  }
+
+  /**
+   * The reason of the count's upper bound of Values walked the values of every other variable with
+   * an int loop, which never ends at a variable fixed to Integer.MAX_VALUE.
+   */
+  @Test
+  void valuesExplainsTheCountWithAVariableAtIntegerMaxValue() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          for (long seed = 1; seed <= 30; seed++) {
+            assertThat(valuesAtMaxValue(seed, true))
+                .as("seed %d", seed)
+                .isEqualTo(valuesAtMaxValue(seed, false));
+          }
+        });
+  }
+
+  private static boolean valuesAtMaxValue(long seed, boolean lcg) {
+    Random r = new Random(seed);
+    Store store = new Store();
+    int n = 5 + r.nextInt(5);
+    IntVar[] x = new IntVar[n];
+    for (int i = 0; i < n; i++) {
+      x[i] = new IntVar(store, "x" + i);
+      for (int v = 1; v <= 5; v++) {
+        if (r.nextInt(3) > 0 || v == 1) {
+          x[i].addDom(v, v);
+        }
+      }
+    }
+    IntVar[] list = Arrays.copyOf(x, n + 1);
+    IntVar k = new IntVar(store, "k", new IntervalDomain(Integer.MAX_VALUE, Integer.MAX_VALUE));
+    list[n] = k;
+    if (r.nextBoolean()) {
+      list[n] = list[0];
+      list[0] = k;
+    }
+    IntVar count = new IntVar(store, "count", 1, n + 1);
+    store.impose(new Values(list, count));
+    for (int j = 0; j < n; j++) {
+      int a = r.nextInt(n);
+      int b = r.nextInt(n);
+      if (a != b) {
+        store.impose(r.nextBoolean() ? new XneqY(x[a], x[b]) : new XeqY(x[a], x[b]));
+      }
+    }
+    int need = 2 + r.nextInt(n);
+    store.impose(r.nextBoolean() ? new XgteqC(count, need) : new XlteqC(count, need));
+    if (!lcg) {
+      if (!store.consistency()) {
+        return false;
+      }
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      return search.labeling(store, new SimpleSelect<>(x, null, new IndomainMin<>()));
+    }
+    LcgSolver solver = new LcgSolver(store);
+    solver.setChecking(true);
+    return solver.solve() == CdclSolver.SAT;
+  }
+
+  @Test
+  void mulExplanationEndsItsValueWalksAtIntegerMaxValue() {
+    // the explanation of a failure of XmulYeqZ walked the values lo..hi of a variable with an int,
+    // which never passes hi = Integer.MAX_VALUE: the solver hung
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntervalDomain xd = new IntervalDomain(-3, -1);
+          xd.unionAdapt(2, 2);
+          IntVar x = new IntVar(store, "x", xd);
+          IntervalDomain yd = new IntervalDomain(-2147483646, -2147483643);
+          yd.unionAdapt(2147483646, 2147483646);
+          IntVar y = new IntVar(store, "y", yd);
+          IntVar z = new IntVar(store, "z", Integer.MAX_VALUE, Integer.MAX_VALUE);
+          store.impose(new XmulYeqZ(x, y, z));
+          LcgSolver solver = new LcgSolver(store);
+          solver.setChecking(true);
+          // no product of x and y is Integer.MAX_VALUE
+          assertThat(solver.solve()).isEqualTo(CdclSolver.UNSAT);
+        });
+  }
+
+  @Test
+  void elementAndCardinalityExplanationsEndTheirValueWalksAtIntegerMaxValue() {
+    // ElementVariableExplanation walked the index values up to the index maximum, and
+    // CardinalityExplanation the values up to a variable's maximum, with an int, which never
+    // passes Integer.MAX_VALUE: the solver hung on these models over the top five ints
+    int m = Integer.MAX_VALUE - 4;
+    int[][][] domains = {
+      {{0, 1}, {0, 1, 2, 3}, {0, 2, 3, 4}, {0, 1, 2, 3}, {1, 4}},
+      {{0, 2, 3, 4}, {0, 1, 2, 3}, {1, 3, 4}, {1, 2, 4}}
+    };
+    for (int k = 0; k < 2; k++) {
+      boolean[] sat = new boolean[2];
+      for (int lcg = 0; lcg < 2; lcg++) {
+        Store store = new Store();
+        IntVar[] v = new IntVar[domains[k].length];
+        for (int i = 0; i < v.length; i++) {
+          IntervalDomain d = new IntervalDomain();
+          for (int u : domains[k][i]) {
+            d.unionAdapt(m + u, m + u);
+          }
+          v[i] = new IntVar(store, "v" + i, d);
+        }
+        if (k == 0) {
+          store.impose(new ElementVariable(v[2], new IntVar[] {v[2], v[3], v[0]}, v[1], m + 1));
+          store.impose(
+              new ElementVariable(v[1], new IntVar[] {v[1], v[3], v[4], v[3], v[1]}, v[4], m - 2));
+        } else {
+          int[][] lists = {{3, 1}, {0, 2, 1}, {2, 3, 1}};
+          for (int[] list : lists) {
+            IntVar[] x = new IntVar[list.length];
+            for (int i = 0; i < list.length; i++) {
+              x[i] = v[list[i]];
+            }
+            IntVar[] counters = new IntVar[5];
+            for (int i = 0; i < 5; i++) {
+              counters[i] = new IntVar(store, 0, 1 + i % 2);
+            }
+            store.impose(new GCC(x, counters, m));
+          }
+        }
+        if (lcg == 0) {
+          DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+          search.setPrintInfo(false);
+          sat[0] = search.labeling(store, new SimpleSelect<>(v, null, new IndomainMin<>()));
+        } else {
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(20),
+              () -> {
+                LcgSolver solver = new LcgSolver(store);
+                solver.setChecking(true);
+                sat[1] = solver.solve() == CdclSolver.SAT;
+              });
+        }
+      }
+      assertThat(sat[1]).as("model %d", k).isEqualTo(sat[0]);
+    }
+  }
+
+  @Test
+  void argMaxExplanationKeepsTheEndsOfTheIntRange() {
+    // the explanation of a bound of an ArgMax argument walked oriented values with
+    // Integer.MAX_VALUE and Integer.MIN_VALUE as the sentinels "no value left", which are values
+    // too: an argument kept at Integer.MAX_VALUE read as none left, and the bound x <= MAX - 1 got
+    // an empty reason (wrong explanation); the ArgMin orientation -x also wrapped -MIN_VALUE
+    int m = Integer.MAX_VALUE - 4;
+    int[][] domains = {{0, 3, 4}, {3, 4}, {0, 2, 4}, {0, 1}};
+    boolean[] sat = new boolean[2];
+    for (int lcg = 0; lcg < 2; lcg++) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[domains.length];
+      for (int i = 0; i < v.length; i++) {
+        IntervalDomain d = new IntervalDomain();
+        for (int u : domains[i]) {
+          d.unionAdapt(m + u, m + u);
+        }
+        v[i] = new IntVar(store, "v" + i, d);
+      }
+      store.impose(new ArgMax(new IntVar[] {v[1], v[1], v[2], v[2]}, v[3], m - 1));
+      IntVar[] counters = new IntVar[5];
+      for (int i = 0; i < 5; i++) {
+        counters[i] = new IntVar(store, 0, 1 + i % 2);
+      }
+      store.impose(new GCC(new IntVar[] {v[3], v[0]}, counters, m));
+      if (lcg == 0) {
+        DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+        search.setPrintInfo(false);
+        sat[0] = search.labeling(store, new SimpleSelect<>(v, null, new IndomainMin<>()));
+      } else {
+        LcgSolver solver = new LcgSolver(store);
+        solver.setChecking(true);
+        sat[1] = solver.solve() == CdclSolver.SAT;
+      }
+    }
+    assertThat(sat[1]).isEqualTo(sat[0]);
+  }
+
+  /** It solves v with depth-first search and with LCG (checking, 20 s limit) and compares. */
+  private static void assertLcgAgreesNearMaxValue(int[][] domains, Consumer<IntVar[]> post) {
+    int m = Integer.MAX_VALUE - 4;
+    boolean[] sat = new boolean[2];
+    for (int lcg = 0; lcg < 2; lcg++) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[domains.length];
+      for (int i = 0; i < v.length; i++) {
+        IntervalDomain d = new IntervalDomain();
+        for (int u : domains[i]) {
+          d.unionAdapt(m + u, m + u);
+        }
+        v[i] = new IntVar(store, "v" + i, d);
+      }
+      post.accept(v);
+      if (lcg == 0) {
+        DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+        search.setPrintInfo(false);
+        sat[0] = search.labeling(store, new SimpleSelect<>(v, null, new IndomainMin<>()));
+      } else {
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20),
+            () -> {
+              LcgSolver solver = new LcgSolver(store);
+              solver.setChecking(true);
+              sat[1] = solver.solve() == CdclSolver.SAT;
+            });
+      }
+    }
+    assertThat(sat[1]).isEqualTo(sat[0]);
+  }
+
+  @Test
+  void sameExplanationEndsItsValueWalkAtIntegerMaxValue() {
+    // AbstractSame explained with the root values of each variable walked from its minimum to its
+    // maximum with an int, which never passes Integer.MAX_VALUE: the solver hung
+    assertLcgAgreesNearMaxValue(
+        new int[][] {{0, 1, 2}, {0, 1, 2, 4}, {0, 2, 3, 4}},
+        v -> {
+          Store store = v[0].getStore();
+          store.impose(new Alldistinct(new IntVar[] {v[2], v[1]}));
+          store.impose(new Same(new IntVar[] {v[1]}, new IntVar[] {v[2]}));
+        });
+  }
+
+  @Test
+  void symmetricAlldifferentExplanationEndsItsValueWalkAtIntegerMaxValue() {
+    // SymmetricAlldifferent rebuilt its graph for an explanation by walking each variable's values
+    // up to min(max, offset + n - 1) with an int, which never passes Integer.MAX_VALUE: with
+    // offset + n - 1 = Integer.MAX_VALUE the solver hung
+    assertLcgAgreesNearMaxValue(
+        new int[][] {{1, 3}, {0, 1}, {0, 1, 2, 4}, {1, 2}, {2, 3, 4}, {4}},
+        v ->
+            v[0].getStore()
+                .impose(
+                    new SymmetricAlldifferent(
+                        new IntVar[] {v[5], v[4], v[3], v[0], v[2]},
+                        Integer.MAX_VALUE - 4,
+                        false)));
   }
 }

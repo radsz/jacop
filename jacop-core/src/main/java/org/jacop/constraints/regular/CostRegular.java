@@ -629,7 +629,8 @@ public class CostRegular extends Constraint
 
     long shortest = bMin[0];
     long longest = bMax[0];
-    if (shortest > IntDomain.MAX_INT || longest < IntDomain.MIN_INT) {
+    // the cost may lie beyond MIN_INT..MAX_INT, up to the int range
+    if (shortest > Integer.MAX_VALUE || longest < Integer.MIN_VALUE) {
       throw Store.failException;
     }
     if (shortest > costMin || longest < costMax) {
@@ -638,8 +639,8 @@ public class CostRegular extends Constraint
         cost.domain.in(
             store.level,
             cost,
-            (int) Math.max(shortest, IntDomain.MIN_INT),
-            (int) Math.min(longest, IntDomain.MAX_INT));
+            (int) Math.max(shortest, Integer.MIN_VALUE),
+            (int) Math.min(longest, Integer.MAX_VALUE));
       } finally {
         pruning = false;
       }

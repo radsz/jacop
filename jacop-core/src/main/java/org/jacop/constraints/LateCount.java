@@ -405,7 +405,7 @@ public class LateCount extends Constraint
             && sure + weight(i) + late(origin, k, kept, false) > max) {
           s.domain.inMax(store.level, s, (int) lastOnTime(i));
         } else if ((!uniform || !kept[k]) && sure + late(origin, k, kept, true) > max) {
-          if (lastOnTime(i) >= IntDomain.MAX_INT) {
+          if (lastOnTime(i) >= Integer.MAX_VALUE) {
             throw Store.failException;
           }
           s.domain.inMin(store.level, s, (int) (lastOnTime(i) + 1));
@@ -522,10 +522,10 @@ public class LateCount extends Constraint
       IntVar si = starts[i];
       IntVar sj = starts[j];
       if (sj.max() <= lastOnTime(j) && si.max() > lastOnTime(i)) {
-        si.domain.inMax(store.level, si, (int) Math.max(lastOnTime(i), IntDomain.MIN_INT));
+        si.domain.inMax(store.level, si, (int) Math.max(lastOnTime(i), Integer.MIN_VALUE));
       }
       if (si.min() > lastOnTime(i) && sj.min() <= lastOnTime(j)) {
-        sj.domain.inMin(store.level, sj, (int) Math.min(lastOnTime(j) + 1, IntDomain.MAX_INT));
+        sj.domain.inMin(store.level, sj, (int) Math.min(lastOnTime(j) + 1, Integer.MAX_VALUE));
       }
     }
   }

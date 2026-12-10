@@ -91,8 +91,18 @@ public class XlteqY extends AbstractXcompY implements Copyable<XlteqY>, LinearEx
       // same variable would not reach a fixpoint in one call
       throw Store.failException;
     }
-    x.domain.inMin(store.level, x, y.min() + 1);
-    y.domain.inMax(store.level, y, x.max() - 1);
+    // x > y: y.min() + 1 and x.max() - 1 wrap only for y = Integer.MAX_VALUE and
+    // x = Integer.MIN_VALUE, which no value of the other variable exceeds
+    int yMin = y.min();
+    if (yMin == Integer.MAX_VALUE) {
+      throw Store.failException;
+    }
+    x.domain.inMin(store.level, x, yMin + 1);
+    int xMax = x.max();
+    if (xMax == Integer.MIN_VALUE) {
+      throw Store.failException;
+    }
+    y.domain.inMax(store.level, y, xMax - 1);
   }
 
   @Override

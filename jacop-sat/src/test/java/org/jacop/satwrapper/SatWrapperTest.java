@@ -33,8 +33,10 @@ package org.jacop.satwrapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -480,5 +482,36 @@ class SatWrapperTest {
       }
       return b.append(" trace: ").append(trace).toString();
     }
+  }
+
+  @Test
+  void variablesEndingAtMaxValueAreRegistered() {
+    // registering a variable wrote the clauses not [x = d] or not [x <= d - 1] for d up to the
+    // maximum with an int, which never passes Integer.MAX_VALUE: the walk went on adding clauses
+    int max = Integer.MAX_VALUE;
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", max - 2, max);
+          IntVar y = new IntVar(store, "y", max - 2, max);
+          SatWrapper wrapper = new SatWrapper();
+          store.impose(wrapper);
+          wrapper.register(x);
+          wrapper.register(y);
+          for (int v = max - 2; v != Integer.MIN_VALUE; v++) {
+            wrapper.addModelClause(
+                new int[] {
+                  -wrapper.cpVarToBoolVar(x, v, true), -wrapper.cpVarToBoolVar(y, v, true)
+                });
+          }
+          DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+          search.setPrintInfo(false);
+          search.setAssignSolution(false);
+          search.getSolutionListener().searchAll(true);
+          search.labeling(
+              store, new InputOrderSelect<>(store, new IntVar[] {x, y}, new IndomainMin<>()));
+          assertEquals(6, search.getSolutionListener().solutionsNo());
+        });
   }
 }

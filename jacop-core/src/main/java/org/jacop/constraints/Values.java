@@ -623,7 +623,8 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
     int max = d.max();
     for (int value = d.min(); ; value = d.nextValue(value)) {
       int end = d.runEnd(value);
-      for (int v = value; v <= end; v++) {
+      for (long vLong = value; vLong <= end; vLong++) {
+        int v = (int) vLong;
         if (singletonStamp[v - base] == singletonMark) {
           return true;
         }
@@ -742,7 +743,8 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
     int max = d.max();
     for (int value = d.min(); ; value = d.nextValue(value)) {
       int end = d.runEnd(value);
-      for (int v = value; v <= end; v++) {
+      for (long vLong = value; vLong <= end; vLong++) {
+        int v = (int) vLong;
         if (ownerStamp[v - base] != ownStamp) {
           assign(i, v);
           return true;
@@ -755,7 +757,8 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
     }
     for (int value = d.min(); ; value = d.nextValue(value)) {
       int end = d.runEnd(value);
-      for (int v = value; v <= end; v++) {
+      for (long vLong = value; vLong <= end; vLong++) {
+        int v = (int) vLong;
         int index = v - base;
         if (visitStamp[index] != visit) {
           visitStamp[index] = visit;

@@ -114,6 +114,8 @@ abstract class AbstractDiff extends Constraint
                   + r.length[d]
                   + " that can be negative");
         }
+        // the rules compute the end of a rectangle as an int
+        Math.addExact(r.origin[d].max(), r.length[d].max());
       }
     }
     super.impose(store);
@@ -173,13 +175,13 @@ abstract class AbstractDiff extends Constraint
       ProfileItem p = barrier.get(k);
       int hinderStart = p.min;
       int hinderStop = p.max;
-      if (hinderStart - currentJposition >= durJ) {
+      if ((long) hinderStart - currentJposition >= durJ) {
         excludedState = false;
       }
       currentJposition = hinderStop;
       k++;
     }
-    if (excludedState && maxJ - currentJposition >= durJ) {
+    if (excludedState && (long) maxJ - currentJposition >= durJ) {
       excludedState = false;
     }
     return excludedState;
@@ -200,7 +202,7 @@ abstract class AbstractDiff extends Constraint
     final int rLengthiMin = r.length[i].min();
 
     durMax = new ArrayList<>();
-    durMax.add(IntDomain.MAX_INT);
+    durMax.add(Integer.MAX_VALUE);
     segmentStart = r.origin[i].min();
 
     if (!profileCandidates.isEmpty() && doProfile) {
@@ -208,7 +210,7 @@ abstract class AbstractDiff extends Constraint
     }
 
     durMax = new ArrayList<>();
-    durMax.add(IntDomain.MAX_INT);
+    durMax.add(Integer.MAX_VALUE);
     segmentStart = r.origin[i].min();
 
     if (usedRect.isEmpty()) {
@@ -223,7 +225,7 @@ abstract class AbstractDiff extends Constraint
       consideredRect.clear();
       for (IntRectangle t : usedRectArray) {
         int tCompletion = t.origins[i] + t.lengths[i];
-        if (t.origins[i] <= s && s - rLengthiMin < tCompletion) {
+        if (t.origins[i] <= s && (long) s - rLengthiMin < tCompletion) {
           consideredRect.add(t);
         }
       }
@@ -282,12 +284,14 @@ abstract class AbstractDiff extends Constraint
     if (exclude.max == -1) {
       return;
     }
-    IntervalDomain update = outside((long) exclude.min - r.length[i].min(), exclude.max);
     if (traceNarrOn) {
       log.debug(
-          "7. Obligatory rectangles Narrow {} in {} --> {}", r.origin[i], update, r.origin[i]);
+          "7. Obligatory rectangles Narrow {} in {} --> {}",
+          r.origin[i],
+          outside((long) exclude.min - r.length[i].min(), exclude.max),
+          r.origin[i]);
     }
-    r.origin[i].domain.in(currentStore.level, r.origin[i], update);
+    removeBetween(currentStore, r.origin[i], (long) exclude.min - r.length[i].min(), exclude.max);
     computeNewMaxDuration(r.origin[i], exclude.min, exclude.max);
   }
 
@@ -296,7 +300,7 @@ abstract class AbstractDiff extends Constraint
     // start for the length, and the least start of the segment (not of the interval of the domain
     // that meets the exclusion, which a hole may separate from it) leaves the most
     if (segmentStart <= excludeMin && meets(start, excludeMin, excludeMax)) {
-      int dMax = excludeMin - segmentStart;
+      int dMax = long2int((long) excludeMin - segmentStart);
       if (dMax < durMax.getLast()) {
         durMax.set(durMax.size() - 1, dMax);
       }
@@ -304,7 +308,7 @@ abstract class AbstractDiff extends Constraint
     // the starts after the excluded interval begin a new segment, whose length is not limited yet;
     // the start domain may have a hole at excludeMax itself
     if (start.max() >= excludeMax) {
-      durMax.add(IntDomain.MAX_INT);
+      durMax.add(Integer.MAX_VALUE);
       segmentStart = Math.max(segmentStart, start.dom().nextValue(excludeMax - 1));
     }
     if (traceOn) {
@@ -315,6 +319,16 @@ abstract class AbstractDiff extends Constraint
   // the values up to below and from above on; a forbidden interval or a profile item can end one
   // past IntDomain.MAX_INT, and the values below it can end below IntDomain.MIN_INT: such parts
   // are left out
+  static void removeBetween(Store store, IntVar v, long below, long above) {
+    // removes the values strictly between below and above: a domain made of the values outside
+    // would end at MIN_INT..MAX_INT, and v may hold values beyond them
+    long lo = Math.max(below + 1, Integer.MIN_VALUE);
+    long hi = Math.min(above - 1, Integer.MAX_VALUE);
+    if (lo <= hi) {
+      v.domain.inComplement(store.level, v, (int) lo, (int) hi);
+    }
+  }
+
   private static IntervalDomain outside(long below, long above) {
     IntervalDomain update = new IntervalDomain();
     if (below >= IntDomain.MIN_INT) {
@@ -449,7 +463,7 @@ abstract class AbstractDiff extends Constraint
     int minSizeAfterBarier = IntDomain.MAX_INT;
     for (ProfileItem p : barrier) {
       if (p.value < minSizeAfterBarier) {
-        if (p.value == minimalAfter && p.max - p.min >= durJ) {
+        if (p.value == minimalAfter && (long) p.max - p.min >= durJ) {
           minSizeAfterBarier = minimalAfter;
           break;
         }
@@ -474,7 +488,7 @@ abstract class AbstractDiff extends Constraint
   protected boolean needsStartNarrowing(
       ProfileItem p, int limit, IntVar resources, int dur, IntDomain startDom) {
     return limit - p.value < resources.min()
-        && p.min - dur + 1 <= startDom.max()
+        && (long) p.min - dur + 1 <= startDom.max()
         && p.max - 1 >= startDom.min();
   }
 
@@ -508,13 +522,11 @@ abstract class AbstractDiff extends Constraint
    */
   protected void narrowStartDomain(
       Store store, IntVar start, ProfileItem p, int dur, String traceMessage) {
-    IntervalDomain update = outside((long) p.min - dur, p.max);
-
     if (traceNarrOn && traceMessage != null) {
-      log.debug(traceMessage, start, update, start);
+      log.debug(traceMessage, start, outside((long) p.min - dur, p.max), start);
     }
 
-    start.domain.in(store.level, start, update);
+    removeBetween(store, start, (long) p.min - dur, p.max);
   }
 
   /**
@@ -597,7 +609,7 @@ abstract class AbstractDiff extends Constraint
     IntVar dur = r.length[i];
     IntVar resUse = r.length[j];
     IntDomain rOriginJdom = r.origin[j].dom();
-    int limit = rOriginJdom.max() + resUse.max() - rOriginJdom.min();
+    int limit = long2int((long) rOriginJdom.max() + resUse.max() - rOriginJdom.min());
 
     if (traceOn) {
       log.debug("Start time = {}, resource use = {}", s, resUse);
@@ -796,8 +808,8 @@ abstract class AbstractDiff extends Constraint
     int[] rMax = new int[dim];
     for (int i = 0; i < startMin.length; i++) {
       IntDomain rLengthDom = r.length[i].dom();
-      startMin[i] = IntDomain.MAX_INT;
-      stopMax[i] = 0;
+      startMin[i] = Integer.MAX_VALUE;
+      stopMax[i] = Integer.MIN_VALUE;
       minLength[i] = rLengthDom.min();
 
       IntDomain rOriginDom = r.origin[i].dom();
@@ -890,18 +902,19 @@ abstract class AbstractDiff extends Constraint
             area += sArea;
           } // profile candidate end
 
-          // calculate area within rectangle r possible placement
+          // calculate area within rectangle r possible placement, in long: the rectangles can lie
+          // more than Integer.MAX_VALUE apart
           for (int i = 0; i < dim; i++) {
+            long part = sLengthMin[i];
             if (sOriginMin[i] <= rMin[i]) {
               if (sOriginMax[i] <= rMax[i]) {
-                int distance1 = sOriginMin[i] + sLengthMin[i] - rMin[i];
-                sLengthMin[i] = Math.max(distance1, 0);
+                part = Math.max((long) sOriginMin[i] + sLengthMin[i] - rMin[i], 0);
               } else {
                 // sOriginMax[i] > rMax[i])
-                int rmax = r.origin[i].max() + r.length[i].min();
+                long rmax = (long) r.origin[i].max() + r.length[i].min();
 
-                int distance1 = sOriginMin[i] + sLengthMin[i] - rMin[i];
-                int distance2 = sLengthMin[i] - (sOriginMax[i] - rmax);
+                long distance1 = (long) sOriginMin[i] + sLengthMin[i] - rMin[i];
+                long distance2 = sLengthMin[i] - (sOriginMax[i] - rmax);
                 if (distance1 > rmax - rMin[i]) {
                   distance1 = rmax - rMin[i];
                 }
@@ -909,40 +922,33 @@ abstract class AbstractDiff extends Constraint
                   distance2 = rmax - rMin[i];
                 }
                 if (distance1 < distance2) {
-                  sLengthMin[i] = Math.max(distance1, 0);
+                  part = Math.max(distance1, 0);
                 } else if (distance2 > 0) {
-                  if (distance2 < sLengthMin[i]) {
-                    sLengthMin[i] = distance2;
-                  }
+                  part = Math.min(distance2, part);
                 } else {
-                  sLengthMin[i] = 0;
+                  part = 0;
                 }
               }
             } else // sOriginMin[i] > rMin[i]
             if (sOriginMax[i] > rMax[i]) {
-              int distance2 =
-                  sLengthMin[i] - (sOriginMax[i] - (r.origin[i].max() + r.length[i].min()));
+              long distance2 =
+                  sLengthMin[i] - (sOriginMax[i] - ((long) r.origin[i].max() + r.length[i].min()));
               if (distance2 > 0) {
-                if (distance2 < sLengthMin[i]) {
-                  sLengthMin[i] = distance2;
-                }
+                part = Math.min(distance2, part);
               } else {
-                sLengthMin[i] = 0;
+                part = 0;
               }
             }
-            partialCommonArea = partialCommonArea * sLengthMin[i];
+            partialCommonArea = partialCommonArea * part;
           }
           commonArea += partialCommonArea;
           // when other rectangles may overlap each other only the area s itself must take within
           // the placement region of r counts
-          if (!checkAreaAlways
-              && partialCommonArea + r.minArea()
-                  > (long) (rMax[0] - rMin[0]) * (rMax[1] - rMin[1])) {
+          if (!checkAreaAlways && partialCommonArea + r.minArea() > placementArea(rMin, rMax)) {
             throw Store.failException;
           }
         }
-        if (checkAreaAlways
-            && commonArea + r.minArea() > (long) (rMax[0] - rMin[0]) * (rMax[1] - rMin[1])) {
+        if (checkAreaAlways && commonArea + r.minArea() > placementArea(rMin, rMax)) {
           throw Store.failException;
         }
       }
@@ -968,9 +974,10 @@ abstract class AbstractDiff extends Constraint
       }
       boolean checkRectNumber = true;
       for (int i = 0; i < startMin.length; i++) {
-        availArea = availArea * (stopMax[i] - startMin[i]);
+        long side = (long) stopMax[i] - startMin[i];
+        availArea = area(availArea, side);
         if (minLength[i] != 0) {
-          rectNumber *= (stopMax[i] - startMin[i]) / minLength[i];
+          rectNumber = area(rectNumber, side / minLength[i]);
         } else {
           checkRectNumber = false;
         }
@@ -982,6 +989,18 @@ abstract class AbstractDiff extends Constraint
     }
 
     return contains;
+  }
+
+  // the area of the placement region [rMin, rMax) of a rectangle, Long.MAX_VALUE past the long
+  // range
+  private static long placementArea(int[] rMin, int[] rMax) {
+    return area((long) rMax[0] - rMin[0], (long) rMax[1] - rMin[1]);
+  }
+
+  // the product of two non-negative sides, Long.MAX_VALUE when it passes the long range
+  static long area(long width, long height) {
+    long a = width * height;
+    return Math.multiplyHigh(width, height) == 0 && a >= 0 ? a : Long.MAX_VALUE;
   }
 
   record Pair(int min, int max) {}

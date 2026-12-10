@@ -185,7 +185,8 @@ final class SubcircuitExplanation {
     }
     SubcircuitExplanation e = new SubcircuitExplanation(trail, entry, list, offset, circuit, roots);
     e.build();
-    for (int w = first; w <= last; w++) {
+    for (long wLong = first; wLong <= last; wLong++) {
+      int w = (int) wLong;
       int t = w - offset;
       // a node of a circuit never points to itself
       if (circuit && t == v || !root.contains(w) || trail.excludedBefore(y, w, entry, out)) {

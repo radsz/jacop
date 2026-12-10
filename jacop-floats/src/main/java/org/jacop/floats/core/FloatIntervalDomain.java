@@ -2256,6 +2256,50 @@ public class FloatIntervalDomain extends FloatDomain {
   }
 
   /**
+   * Tells whether narrowing the variable v of this domain to [newMin, newMax] is skipped: it is
+   * negligible ({@link FloatDomain#minReduction()}) or a step of a slow convergence ({@link
+   * #stalled}). Moving a bound off 0.0 is never skipped: PdivQeqR removes the float 0.0 from the
+   * divisor and repeats until it is gone, and a bound leaves 0.0 at most once per propagation.
+   */
+  private boolean negligible(Var v, double newMin, double newMax) {
+    if (intervals[0].min() == 0.0 && newMin > 0.0
+        || intervals[size - 1].max() == 0.0 && newMax < 0.0) {
+      return false;
+    }
+    return (negligible(newMin, newMax) && inPropagation(v) || stalled(v, newMin, newMax))
+        && wokenAgain(v);
+  }
+
+  /**
+   * Tells whether the constraint that is propagating is woken again when v changes, so that a
+   * narrowing of v it makes may be skipped. One that is not (pruning event NONE, such as PlteqC,
+   * which prunes once when it is imposed) never runs again on v: its skipped narrowing would be
+   * lost for the rest of the search, and nothing checks it at a solution.
+   */
+  private static boolean wokenAgain(Var v) {
+    Constraint constraint = v.store == null ? null : v.store.currentConstraint;
+    return constraint != null && constraint.getConsistencyPruningEvent(v) != NONE;
+  }
+
+  /**
+   * Tells whether v is narrowed by the propagation of a constraint. Narrowings made outside it
+   * (search decisions, the cost bound of branch and bound) are applied whatever they remove: the
+   * search relies on them, and nothing runs them again.
+   */
+  private static boolean inPropagation(Var v) {
+    return v.store != null && v.store.currentConstraint != null;
+  }
+
+  /**
+   * Tells whether narrowing the variable of this domain to [newMin, newMax] is a step of a slow
+   * convergence that every float propagator skips ({@link FloatVar#stalledNarrowing(double,
+   * double)}), so that propagation reaches a weak fixpoint in bounded work.
+   */
+  private static boolean stalled(Var v, double newMin, double newMax) {
+    return v instanceof FloatVar f && f.stalledNarrowing(newMin, newMax);
+  }
+
+  /**
    * Tells whether narrowing this domain to [newMin, newMax] is too small to apply: it removes less
    * than {@link FloatDomain#minReduction()} of the width and does not make the domain a singleton.
    * Skipping such narrowings is sound (the domain stays a superset) and stops the slow convergence
@@ -2312,7 +2356,7 @@ public class FloatIntervalDomain extends FloatDomain {
       throw failException;
     }
 
-    if (min <= intervals[0].min() || negligible(min, intervals[size - 1].max())) {
+    if (min <= intervals[0].min() || negligible(v, min, intervals[size - 1].max())) {
       return;
     }
 
@@ -2377,7 +2421,7 @@ public class FloatIntervalDomain extends FloatDomain {
     }
 
     double currentMax = intervals[size - 1].max();
-    if (max >= currentMax || negligible(intervals[0].min(), max)) {
+    if (max >= currentMax || negligible(v, intervals[0].min(), max)) {
       return;
     }
 
@@ -2447,7 +2491,7 @@ public class FloatIntervalDomain extends FloatDomain {
       throw failException;
     }
 
-    if (min <= intervals[0].min() && max >= currentMax || negligible(min, max)) {
+    if (min <= intervals[0].min() && max >= currentMax || negligible(v, min, max)) {
       return;
     }
 
@@ -2518,7 +2562,9 @@ public class FloatIntervalDomain extends FloatDomain {
 
     FloatIntervalDomain result = computeIntersection(input.intervals, input.size, 0.0);
 
-    if (result == null || negligible(result)) {
+    if (result == null
+        || (negligible(result) && inPropagation(v) || stalled(v, result.min(), result.max()))
+            && wokenAgain(v)) {
       return;
     }
 

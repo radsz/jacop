@@ -207,11 +207,12 @@ public class SmallDenseDomain extends IntDomain {
    * @return the aligned bits
    */
   private long alignBits(SmallDenseDomain input) {
+    // in long: domains at the two int extremes are more than Integer.MAX_VALUE values apart
     if (minBound <= input.minBound) {
-      int shift = input.minBound - minBound;
+      long shift = (long) input.minBound - minBound;
       return shift < 64 ? input.bits >>> shift : 0;
     } else {
-      int shift = minBound - input.minBound;
+      long shift = (long) minBound - input.minBound;
       return shift < 64 ? input.bits << shift : 0;
     }
   }
@@ -224,22 +225,46 @@ public class SmallDenseDomain extends IntDomain {
    * @return the bits of the input values that this domain could hold
    */
   private long windowBits(IntervalDomain input) {
+    return windowBits(input, 0);
+  }
+
+  /**
+   * Returns the values of an interval domain shifted by shift which lie within [minBound ..
+   * minBound + 63], as bits aligned with this domain, computed in long so that values far from this
+   * domain do not wrap. This domain must not be empty.
+   *
+   * @param input the interval domain
+   * @param shift the shift applied to the values of the input
+   * @return the bits of the shifted input values that this domain could hold
+   */
+  private long windowBits(IntervalDomain input, int shift) {
     long result = 0;
-    int windowMax = (int) Math.min(Integer.MAX_VALUE, (long) minBound + 63);
+    long windowMax = Math.min(Integer.MAX_VALUE, (long) minBound + 63);
     for (int i = 0; i < input.size; i++) {
-      int intervalMin = input.bounds[2 * i];
-      int intervalMax = input.bounds[2 * i + 1];
+      long intervalMin = (long) input.bounds[2 * i] + shift;
+      long intervalMax = (long) input.bounds[2 * i + 1] + shift;
       if (intervalMax < minBound) {
         continue;
       }
       if (intervalMin > windowMax) {
         break;
       }
-      int low = Math.max(intervalMin, minBound) - minBound;
-      int high = Math.min(intervalMax, windowMax) - minBound;
+      int low = (int) (Math.max(intervalMin, minBound) - minBound);
+      int high = (int) (Math.min(intervalMax, windowMax) - minBound);
       result |= SEQ_ARRAY[high - low] << (63 - high);
     }
     return result;
+  }
+
+  /**
+   * Tells whether the int arithmetic of convertIntervalsToBits is safe for the input shifted by
+   * shift: the shifted values are ints and lie with this domain within Integer.MAX_VALUE of each
+   * other.
+   */
+  private boolean closeToWindow(IntervalDomain input, int shift) {
+    long low = Math.min((long) input.bounds[0] + shift, minBound);
+    long high = Math.max((long) input.bounds[2 * input.size - 1] + shift, max);
+    return low >= Integer.MIN_VALUE && high <= Integer.MAX_VALUE && high - low <= Integer.MAX_VALUE;
   }
 
   /**
@@ -1008,9 +1033,9 @@ public class SmallDenseDomain extends IntDomain {
 
       IntervalDomain input = (IntervalDomain) domain;
 
-      if (input.size > 0 && (input.min() < MIN_INT || input.max() > MAX_INT)) {
+      if (input.size > 0 && !closeToWindow(input, 0)) {
         // a set of values built from parameters, such as Integer.MAX_VALUE, reaches beyond the
-        // range: the distances between its intervals can exceed an int
+        // range, or lies at the other int extreme: the distances can exceed an int
         in(storeLevel, v, windowBits(input));
         return;
       }
@@ -1186,6 +1211,10 @@ public class SmallDenseDomain extends IntDomain {
 
   private void applyInShiftForIntervalDomain(
       int storeLevel, Var v, IntervalDomain input, int shift) {
+    if (input.size > 0 && !closeToWindow(input, shift)) {
+      in(storeLevel, v, windowBits(input, shift));
+      return;
+    }
     int i = findFirstOverlappingInterval(input, shift);
     if (i == input.size) {
       throw Store.failException;
@@ -1204,7 +1233,8 @@ public class SmallDenseDomain extends IntDomain {
   }
 
   @Override
-  public void inShift(int storeLevel, Var v, IntDomain domain, int shift) {
+  public void inShift(int storeLevel, Var v, IntDomain shifted, int shift) {
+    IntDomain domain = shiftable(shifted, shift);
 
     if (domain.domainId() == LAZY_BIT_SET_DOMAIN_ID) {
       in(storeLevel, v, window(domain, shift));
@@ -1234,7 +1264,17 @@ public class SmallDenseDomain extends IntDomain {
       return;
     }
 
-    in(storeLevel, v, domain.min() + shift, domain.max() + shift);
+    // in long: a far shift moves the values beyond the int range
+    long low = (long) domain.min() + shift;
+    long high = (long) domain.max() + shift;
+    if (high < Integer.MIN_VALUE || low > Integer.MAX_VALUE) {
+      throw Store.failException;
+    }
+    in(
+        storeLevel,
+        v,
+        (int) Math.max(low, Integer.MIN_VALUE),
+        (int) Math.min(high, Integer.MAX_VALUE));
   }
 
   /**
@@ -1252,6 +1292,11 @@ public class SmallDenseDomain extends IntDomain {
     }
 
     long inBits = 0;
+
+    if (input.size > 0 && !closeToWindow(input, shift)) {
+      inBits = windowBits(input, shift) & bits;
+      return inBits == 0 ? emptyDomain : new SmallDenseDomain(this.minBound, inBits);
+    }
 
     int i = findFirstOverlappingInterval(input, shift);
 
@@ -1410,11 +1455,17 @@ public class SmallDenseDomain extends IntDomain {
 
       final int previousMin = minBound;
       final int previousMax = max;
+      final int previousSize = size;
 
       setDomain(result);
 
       if (isEmpty()) {
         return GROUND;
+      }
+
+      if (size == previousSize) {
+        // the result is a subset of this domain: nothing was removed
+        return NONE;
       }
 
       return computeEventType(singleton, previousMin, minBound, previousMax, max);
@@ -1424,16 +1475,10 @@ public class SmallDenseDomain extends IntDomain {
 
       BoundDomain input = (BoundDomain) domain;
 
-      final int previousMin = minBound;
-      final int previousMax = max;
+      // NONE when the bounds keep every value
+      int event = intersectAdapt(input.min(), input.max());
 
-      intersectAdapt(input.min(), input.max());
-
-      if (isEmpty()) {
-        return GROUND;
-      }
-
-      return computeEventType(singleton, previousMin, minBound, previousMax, max);
+      return isEmpty() ? GROUND : event;
     }
 
     // any other domain, such as an affine view, through the values within the bit window
@@ -1629,7 +1674,17 @@ public class SmallDenseDomain extends IntDomain {
    * is in the given domain, as a small dense domain.
    */
   private SmallDenseDomain window(IntDomain domain, int shift) {
-    return new SmallDenseDomain(minBound, Long.reverse(domain.bitsFrom(minBound - shift)));
+    // in long: a far shift moves the window beyond the int range
+    long low = (long) minBound - shift;
+    if (low > Integer.MAX_VALUE || low + 63 < Integer.MIN_VALUE) {
+      return new SmallDenseDomain(minBound, 0L);
+    }
+    if (low < Integer.MIN_VALUE) {
+      long below = Integer.MIN_VALUE - low;
+      return new SmallDenseDomain(
+          minBound, Long.reverse(domain.bitsFrom(Integer.MIN_VALUE) << below));
+    }
+    return new SmallDenseDomain(minBound, Long.reverse(domain.bitsFrom((int) low)));
   }
 
   @Override
@@ -1849,23 +1904,7 @@ public class SmallDenseDomain extends IntDomain {
 
       SmallDenseDomain input = (SmallDenseDomain) domain;
 
-      long negBits;
-
-      if (input.minBound >= this.minBound) {
-        int shift = input.minBound - this.minBound;
-        if (shift < 64) {
-          negBits = input.bits >>> shift;
-        } else {
-          negBits = 0;
-        }
-      } else {
-        int shift = this.minBound - input.minBound;
-        if (shift < 64) {
-          negBits = input.bits << shift;
-        } else {
-          negBits = 0;
-        }
-      }
+      long negBits = alignBits(input);
 
       long result = this.bits & (~negBits);
 

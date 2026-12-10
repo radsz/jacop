@@ -135,23 +135,26 @@ public class ElementSet extends Constraint
     IntDomain newValueLub = new IntervalDomain();
 
     ValueEnumeration enumer = indexDom.valueEnumeration();
-    int el;
+    // in long: an index value minus 1 + indexOffset wraps for an index at the ends of the int range
+    long el;
 
     // Only the indexes whose set is compatible with the current domain of value (bounds and
     // cardinality) remain, and only those support the new bounds of value; otherwise pruning
     // index would require another run.
     while (enumer.hasMoreElements()) {
-      el = enumer.nextElement() - 1 - indexOffset;
+      int i = enumer.nextElement();
+      el = (long) i - 1 - indexOffset;
       if (el >= 0) {
         if (el >= list.length) {
           break;
         }
-        if (valueDom.lub().contains(list[el])
-            && list[el].contains(valueDom.glb())
-            && valueDom.card().contains(list[el].getSize())) {
-          newIndex.unionAdapt(el + 1 + indexOffset, el + 1 + indexOffset);
-          newValueGlb = newValueGlb.intersect(list[el]);
-          newValueLub.addDom(list[el]);
+        IntDomain set = list[(int) el];
+        if (valueDom.lub().contains(set)
+            && set.contains(valueDom.glb())
+            && valueDom.card().contains(set.getSize())) {
+          newIndex.unionAdapt(i, i);
+          newValueGlb = newValueGlb.intersect(set);
+          newValueLub.addDom(set);
         }
       }
     }
@@ -237,8 +240,8 @@ public class ElementSet extends Constraint
   // set; the bounds of the index cited narrow the range
   private boolean indexesImpossible(
       AtomicTrail trail, SetMirror m, int lo, int hi, int position, EntryList out) {
-    int from = Math.max(lo, 1 + indexOffset);
-    int to = Math.min(hi, list.length + indexOffset);
+    int from = (int) Math.max(lo, 1L + indexOffset);
+    int to = (int) Math.min(hi, (long) list.length + indexOffset);
     if (from < trail.minBefore(index, position)) {
       trail.addLowerBound(index, position, out);
       from = trail.minBefore(index, position);
@@ -247,7 +250,8 @@ public class ElementSet extends Constraint
       trail.addUpperBound(index, position, out);
       to = trail.maxBefore(index, position);
     }
-    for (int v = from; v <= to; v++) {
+    for (long w = from; w <= to; w++) {
+      int v = (int) w;
       if (!trail.excludedBefore(index, v, position, out)
           && !incompatible(trail, m, v, position, out)) {
         return false;
@@ -258,11 +262,11 @@ public class ElementSet extends Constraint
 
   // whether the set of index value v cannot be value just before the position
   private boolean incompatible(AtomicTrail trail, SetMirror m, int v, int position, EntryList out) {
-    int i = v - 1 - indexOffset;
+    long i = (long) v - 1 - indexOffset;
     if (i < 0 || i >= list.length) {
       return true;
     }
-    IntDomain set = list[i];
+    IntDomain set = list[(int) i];
     for (ValueEnumeration e = set.valueEnumeration(); e.hasMoreElements(); ) {
       if (SetExplanation.membership(trail, value, e.nextElement(), position, false, out)) {
         return true;
@@ -315,12 +319,12 @@ public class ElementSet extends Constraint
       }
     }
     boolean in = kind == AtomicTrail.GE || (kind == AtomicTrail.NE && v == 0);
-    int from = Math.max(1 + indexOffset, trail.minBefore(index, entry));
-    int to = Math.min(list.length + indexOffset, trail.maxBefore(index, entry));
+    long from = Math.max(1L + indexOffset, trail.minBefore(index, entry));
+    long to = Math.min((long) list.length + indexOffset, trail.maxBefore(index, entry));
     trail.addLowerBound(index, entry, out);
     trail.addUpperBound(index, entry, out);
-    for (int w = from; w <= to; w++) {
-      IntDomain set = list[w - 1 - indexOffset];
+    for (long w = from; w <= to; w++) {
+      IntDomain set = list[(int) (w - 1 - indexOffset)];
       boolean holds;
       if (isCard) {
         holds =
@@ -332,7 +336,7 @@ public class ElementSet extends Constraint
       } else {
         holds = set.contains(element) == in;
       }
-      if (!holds && !trail.excludedBefore(index, w, entry, out)) {
+      if (!holds && !trail.excludedBefore(index, (int) w, entry, out)) {
         return false;
       }
     }
@@ -344,8 +348,8 @@ public class ElementSet extends Constraint
     if (!grounded()) {
       return false;
     }
-    int position = index.value() - 1 - indexOffset;
-    return position >= 0 && position < list.length && list[position].eq(value.domain.glb());
+    long position = (long) index.value() - 1 - indexOffset;
+    return position >= 0 && position < list.length && list[(int) position].eq(value.domain.glb());
   }
 
   @Override
@@ -382,15 +386,15 @@ public class ElementSet extends Constraint
     List<Integer> indexes = new ArrayList<>();
     for (ValueEnumeration e = model.domain(index).valueEnumeration(); e.hasMoreElements(); ) {
       int i = e.nextElement();
-      int k = i - 1 - indexOffset;
+      long k = (long) i - 1 - indexOffset;
       String eq = PbModel.not(model.equalTo(index, i));
       if (k < 0 || k >= list.length) {
         model.clause(eq);
         continue;
       }
       indexes.add(i);
-      universe = universe.union(list[k]);
-      int size = list[k].getSize();
+      universe = universe.union(list[(int) k]);
+      int size = list[(int) k].getSize();
       model.clause(eq, SetPb.cardinalityAtLeast(model, value, size));
       model.clause(eq, PbModel.not(SetPb.cardinalityAtLeast(model, value, size + 1)));
     }
@@ -401,7 +405,7 @@ public class ElementSet extends Constraint
       List<String> withoutV = new ArrayList<>(List.of(in));
       for (int i : indexes) {
         String eq = model.equalTo(index, i);
-        if (list[i - 1 - indexOffset].contains(v)) {
+        if (list[(int) ((long) i - 1 - indexOffset)].contains(v)) {
           model.clause(PbModel.not(eq), in);
           withV.add(eq);
         } else {

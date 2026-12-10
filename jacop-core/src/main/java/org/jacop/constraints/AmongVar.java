@@ -560,7 +560,9 @@ public class AmongVar extends Constraint
     int lastIndex = lastIndexRef[0];
     for (int h = 0; h < mustBeCoveredNow.size; h++) {
       Interval inv = mustBeCoveredNow.getInterval(h);
-      for (int v = inv.min(); v <= inv.max(); v++) {
+      // a long counter: v++ past Integer.MAX_VALUE would wrap and never end
+      for (long value = inv.min(); value <= inv.max(); value++) {
+        int v = (int) value;
         int cardinalityV = 0;
         int last = -1;
         for (int i = yGrounded.value(); i < listOfY.length; i++) {
@@ -996,7 +998,8 @@ public class AmongVar extends Constraint
                 }
               }
             } else {
-              for (int v = a; v <= b; v++) {
+              for (long value = a; value <= b; value++) {
+                int v = (int) value;
                 if (DEBUG_ALL) {
                   log.debug(">>>>>>>>>>>>>>>>>>>{}", v);
                 }
@@ -1259,7 +1262,7 @@ public class AmongVar extends Constraint
         IntDomain d = listOfX[i].domain;
         for (int k = 0; k < d.noIntervals(); k++) {
           cuts = addCut(cuts, count, d.leftElement(k));
-          cuts[count + 1] = d.rightElement(k) + 1;
+          cuts[count + 1] = cutAfter(d.rightElement(k));
           count += 2;
         }
       }
@@ -1273,12 +1276,20 @@ public class AmongVar extends Constraint
   private static int[] addCut(int[] cuts, int count, int v) {
     int[] c = count + 2 > cuts.length ? Arrays.copyOf(cuts, 2 * cuts.length + 2) : cuts;
     c[count] = v;
-    c[count + 1] = v + 1;
+    c[count + 1] = cutAfter(v);
     return c;
+  }
+
+  /** The cut after v, v + 1; no value follows Integer.MAX_VALUE, so it repeats v there. */
+  private static int cutAfter(int v) {
+    return v == Integer.MAX_VALUE ? v : v + 1;
   }
 
   /** The last value of the segment that starts at v, at most max. */
   private static int segmentEnd(int[] cuts, int v, int max) {
+    if (v == max) {
+      return max;
+    }
     int k = Arrays.binarySearch(cuts, v + 1);
     if (k < 0) {
       k = -k - 1;

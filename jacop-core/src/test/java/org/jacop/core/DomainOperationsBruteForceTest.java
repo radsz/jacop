@@ -816,4 +816,37 @@ class DomainOperationsBruteForceTest {
     SmallDenseDomain dense = new SmallDenseDomain(0, 5);
     assertThatThrownBy(() -> dense.setDomain(0, 64)).isInstanceOf(IllegalArgumentException.class);
   }
+
+  /** Sizes, enumeration and complement of a BoundDomain spanning more values than an int. */
+  @Test
+  void boundDomainAtTheIntExtremesMatchesIntervalDomain() {
+    int[][] spans = {
+      {Integer.MIN_VALUE, Integer.MAX_VALUE},
+      {-2000000000, 2000000000},
+      {Integer.MIN_VALUE, 0},
+      {Integer.MIN_VALUE, Integer.MIN_VALUE + 3},
+      {IntDomain.MAX_INT + 1, Integer.MAX_VALUE}
+    };
+    for (int[] span : spans) {
+      BoundDomain bound = new BoundDomain(span[0], span[1]);
+      IntervalDomain interval = new IntervalDomain(span[0], span[1]);
+      String what = "[" + span[0] + ".." + span[1] + "]";
+      assertThat(bound.getSize()).as(what).isEqualTo(interval.getSize());
+      assertThat(bound.eq(interval)).as(what).isTrue();
+      assertThat(interval.eq(bound)).as(what).isTrue();
+      assertThat(bound.sizeOfIntersection(interval))
+          .as(what)
+          .isEqualTo(interval.sizeOfIntersection(interval));
+      ValueEnumeration values = bound.valueEnumeration();
+      assertThat(values.hasMoreElements()).as(what).isTrue();
+      assertThat(values.nextElement()).as(what).isEqualTo(span[0]);
+      assertThat(bound.getElementAt(3)).as(what).isEqualTo(span[0] + 3);
+      assertThat(bound.complement().toString())
+          .as(what)
+          .isEqualTo(interval.complement().toString());
+    }
+    IntervalDomain holey = new IntervalDomain(Integer.MIN_VALUE, -1);
+    holey.unionAdapt(1, Integer.MAX_VALUE);
+    assertThat(new BoundDomain(Integer.MIN_VALUE, Integer.MAX_VALUE).eq(holey)).isFalse();
+  }
 }

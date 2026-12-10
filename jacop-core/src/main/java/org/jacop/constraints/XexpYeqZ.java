@@ -70,10 +70,10 @@ public class XexpYeqZ extends AbstractXopYeqZ implements Copyable<XexpYeqZ>, Exp
   /** The most pairs of x and y values whose powers are enumerated for domain consistency. */
   static final int SUPPORT_LIMIT = 64;
 
-  // Outside the domain of every IntVar, so it cannot be mistaken for a negative power.
-  private static final int NO_VALUE = Integer.MIN_VALUE;
+  // Outside the int range, so it cannot be mistaken for a power such as (-2)^31 = MIN_VALUE.
+  private static final long NO_VALUE = Long.MIN_VALUE;
 
-  private int computeZi(int xi, int yi, IntVar zvar) {
+  private long computeZi(int xi, int yi, IntVar zvar) {
     if (xi == 0) {
       if (yi == 0) {
         return 1;
@@ -92,7 +92,7 @@ public class XexpYeqZ extends AbstractXopYeqZ implements Copyable<XexpYeqZ>, Exp
     if (zl < zvar.min() || zl > zvar.max()) {
       return NO_VALUE;
     }
-    return long2int(zl);
+    return zl;
   }
 
   private void propagateSupportedValues(IntDomain xdomain, IntDomain ydomain, IntDomain zdomain) {
@@ -100,10 +100,11 @@ public class XexpYeqZ extends AbstractXopYeqZ implements Copyable<XexpYeqZ>, Exp
       int xi = ex.nextElement();
       for (ValueEnumeration ey = y.domain.valueEnumeration(); ey.hasMoreElements(); ) {
         int yi = ey.nextElement();
-        int zi = computeZi(xi, yi, z);
-        if (zi == NO_VALUE) {
+        long zl = computeZi(xi, yi, z);
+        if (zl == NO_VALUE) {
           continue;
         }
+        int zi = (int) zl;
         if (z.domain.contains(zi)) {
           xdomain.unionAdapt(xi);
           ydomain.unionAdapt(yi);

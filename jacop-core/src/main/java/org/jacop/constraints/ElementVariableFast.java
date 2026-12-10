@@ -544,8 +544,9 @@ public class ElementVariableFast extends AbstractElement
       return;
     }
 
-    int min = IntDomain.MAX_INT;
-    int max = IntDomain.MIN_INT;
+    // the positions may hold values beyond MIN_INT..MAX_INT
+    int min = Integer.MAX_VALUE;
+    int max = Integer.MIN_VALUE;
     int valueMin = value.min();
     // the values of the selectable positions, as bits from valueMin, when the value spans 64 values
     boolean smallValue = !value.singleton() && (long) value.max() - valueMin < 64;
@@ -578,11 +579,11 @@ public class ElementVariableFast extends AbstractElement
       } else {
         int lo = list[position].min();
         int hi = list[position].max();
-        if (lo < min) {
+        if (lowest < 0 || lo < min) {
           min = lo;
           lowest = position;
         }
-        if (hi > max) {
+        if (highest < 0 || hi > max) {
           max = hi;
           highest = position;
         }
@@ -602,7 +603,7 @@ public class ElementVariableFast extends AbstractElement
     coveredValues = supportBits;
 
     if (indexDomNonEmpty) {
-      index.domain.in(store.level, index, indexDom.complement());
+      index.domain.inComplement(store.level, index, indexDom);
     }
     value.domain.in(store.level, value, min, max);
     if (smallValue && (value.domain.bitsFrom(valueMin) & ~supportBits) != 0) {
@@ -639,7 +640,8 @@ public class ElementVariableFast extends AbstractElement
     }
     r = commonValue(x, v);
     residue[position] = r;
-    return r != NO_SUPPORT;
+    // NO_SUPPORT is Integer.MIN_VALUE, which can also be the common value
+    return r != NO_SUPPORT || x.contains(NO_SUPPORT) && v.contains(NO_SUPPORT);
   }
 
   /**
@@ -795,11 +797,11 @@ public class ElementVariableFast extends AbstractElement
 
   @Override
   public long violation(ToIntFunction<IntVar> value) {
-    int i = value.applyAsInt(index) - indexOffset - 1;
+    long i = (long) value.applyAsInt(index) - indexOffset - 1;
     if (i < 0 || i >= list.length) {
       return 1;
     }
-    return value.applyAsInt(list[i]) == value.applyAsInt(this.value) ? 0 : 1;
+    return value.applyAsInt(list[(int) i]) == value.applyAsInt(this.value) ? 0 : 1;
   }
 
   @Override
@@ -834,12 +836,12 @@ public class ElementVariableFast extends AbstractElement
 
   @Override
   public int functionalValue(ToIntFunction<IntVar> value) {
-    int i = value.applyAsInt(index) - indexOffset - 1;
+    long i = (long) value.applyAsInt(index) - indexOffset - 1;
     if (i < 0 || i >= list.length) {
       // The constraint is violated whatever the result, so the result keeps its value.
       return value.applyAsInt(this.value);
     }
-    return value.applyAsInt(list[i]);
+    return value.applyAsInt(list[(int) i]);
   }
 
   /**

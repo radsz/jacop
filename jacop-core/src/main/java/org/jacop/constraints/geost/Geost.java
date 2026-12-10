@@ -138,11 +138,11 @@ public class Geost extends Constraint
    */
   static final boolean DEBUG_ALL = false;
 
-  // the results of pruneMin and pruneMax when no placement is feasible: beyond every domain, since
-  // a coordinate may be IntDomain.MIN_INT or MAX_INT itself
-  private static final int NO_LOWER_BOUND = Integer.MAX_VALUE;
+  // the results of pruneMin and pruneMax when no placement is feasible: beyond every int, since a
+  // coordinate may be Integer.MIN_VALUE or Integer.MAX_VALUE itself
+  private static final long NO_LOWER_BOUND = Long.MAX_VALUE;
 
-  private static final int NO_UPPER_BOUND = Integer.MIN_VALUE;
+  private static final long NO_UPPER_BOUND = Long.MIN_VALUE;
 
   static final boolean DEBUG_MAIN = DEBUG_ALL;
 
@@ -239,8 +239,11 @@ public class Geost extends Constraint
   /** A preallocated array of ints used extensively within sweeping algorithm. */
   final int[] c;
 
-  /** A preallocated array of ints used extensively within sweeping algorithm. */
-  final int[] n;
+  /**
+   * A preallocated array used extensively within sweeping algorithm: the next candidate of each
+   * coordinate, which may lie one step beyond the int range.
+   */
+  final long[] n;
 
   /**
    * It stores all variables which have been grounded. It is used to upon backtracking to update
@@ -428,6 +431,11 @@ public class Geost extends Constraint
   /** A preallocated array for the lower extreme infeasible point of an internal constraint. */
   private final long[] lowerInfeasible;
 
+  /** The region the boxes of the object being pruned can cover, see buildDomainBoxForObject. */
+  private final long[] domainFrom;
+
+  private final long[] domainTo;
+
   /**
    * It is set by queueVariable after a time variable has been changed. It indicates that we should
    * run the consistency function of the time constraint.
@@ -520,8 +528,10 @@ public class Geost extends Constraint
     }
 
     c = new int[dimension + 1];
-    n = new int[dimension + 1];
+    n = new long[dimension + 1];
     lowerInfeasible = new long[dimension + 1];
+    domainFrom = new long[dimension + 1];
+    domainTo = new long[dimension + 1];
 
     double[] averageSizes = computeAverageSizes(objects);
     order = new PredefinedOrder(computeDimensionOrdering(averageSizes), 0);
@@ -652,9 +662,22 @@ public class Geost extends Constraint
           throw new IllegalArgumentException(
               "shape id " + sid + " does not correspond to any shape");
         }
+        checkBoxesWithinIntegers(o, idShapeMap.get(sid).boundingBox());
       }
     }
     return new int[] {dim, idMax};
+  }
+
+  // the sweep computes the boxes of an object in ints: a box that can reach beyond them (its end
+  // Integer.MAX_VALUE + 1 included) is rejected
+  private static void checkBoxesWithinIntegers(GeostObject o, Dbox bb) {
+    for (int i = 0; i < Math.min(o.dimension, bb.origin.length); i++) {
+      if ((long) o.coords[i].min() + bb.origin[i] < Integer.MIN_VALUE
+          || (long) o.coords[i].max() + bb.origin[i] + bb.length[i] > Integer.MAX_VALUE) {
+        throw new IllegalArgumentException(
+            "a box of object " + o.no + " can reach beyond the integers in dimension " + i);
+      }
+    }
   }
 
   /**
@@ -798,16 +821,15 @@ public class Geost extends Constraint
    * @param currentShape the shape of the object
    * @param d the current most significant dimension
    * @param limit stop pruning if going beyond this value
-   * @return the bound found if there is one, and Integer.MAX_VALUE if there is no feasible
-   *     placement.
+   * @return the bound found if there is one, and Long.MAX_VALUE if there is no feasible placement.
    */
-  protected int pruneMin(
+  protected long pruneMin(
       Store store,
       GeostObject o,
       int currentShape,
       int d,
       //        Set<InternalConstraint> I,
-      int limit) {
+      long limit) {
 
     if (DEBUG_MAIN) {
       log.debug("pruneMin");
@@ -866,16 +888,16 @@ public class Geost extends Constraint
     final int size = o.dimension;
     for (int i = 0; i < size; i++) {
       c[i] = o.coords[i].min();
-      n[i] = o.coords[i].max() + 1;
+      n[i] = (long) o.coords[i].max() + 1;
     }
     c[dimension] = o.start.min();
-    n[dimension] = o.start.max() + 1;
+    n[dimension] = (long) o.start.max() + 1;
   }
 
   private void updateNfromForbiddenBoxPruneMin(GeostObject o, Dbox f) {
     final int size1 = o.dimension + 1;
     for (int i = 0; i < size1; i++) {
-      n[i] = Math.min(n[i], f.origin[i] + f.length[i]);
+      n[i] = Math.min(n[i], (long) f.origin[i] + f.length[i]);
       if (ASSERTS_ENABLED && n[i] <= c[i]) {
         throw new IllegalStateException(String.valueOf("n is not larger than c in pruneMin"));
       }
@@ -887,11 +909,12 @@ public class Geost extends Constraint
       int lexI = order.dimensionAt(i);
       final int domainMin = lexI != dimension ? o.coords[lexI].min() : o.start.min();
       final int domainMax = lexI != dimension ? o.coords[lexI].max() : o.start.max();
-      c[lexI] = n[lexI];
-      n[lexI] = domainMax + 1;
-      if (c[lexI] <= domainMax) {
+      if (n[lexI] <= domainMax) {
+        c[lexI] = (int) n[lexI];
+        n[lexI] = (long) domainMax + 1;
         return true;
       }
+      n[lexI] = (long) domainMax + 1;
       c[lexI] = domainMin;
     }
     return false;
@@ -908,16 +931,15 @@ public class Geost extends Constraint
    * @param d the current most significant dimension
    * @param currentShape the shape of the object
    * @param limit stop pruning if going beyond this value
-   * @return the bound found if there is one, and Integer.MIN_VALUE if there is no feasible
-   *     placement.
+   * @return the bound found if there is one, and Long.MIN_VALUE if there is no feasible placement.
    */
-  protected int pruneMax(
+  protected long pruneMax(
       Store store,
       GeostObject o,
       int currentShape,
       int d,
       //          Set<InternalConstraint> I,
-      int limit) {
+      long limit) {
 
     if (DEBUG_MAIN) {
       log.debug("pruneMax");
@@ -975,16 +997,16 @@ public class Geost extends Constraint
     final int size2 = o.dimension;
     for (int i = 0; i < size2; i++) {
       c[i] = o.coords[i].max();
-      n[i] = o.coords[i].min() - 1;
+      n[i] = (long) o.coords[i].min() - 1;
     }
     c[dimension] = o.end.max();
-    n[dimension] = o.end.min() - 1;
+    n[dimension] = (long) o.end.min() - 1;
   }
 
   private void updateNfromForbiddenBoxPruneMax(GeostObject o, Dbox f) {
     final int size3 = o.dimension + 1;
     for (int i = 0; i < size3; i++) {
-      n[i] = Math.max(n[i], f.origin[i] - 1);
+      n[i] = Math.max(n[i], (long) f.origin[i] - 1);
       if (ASSERTS_ENABLED && n[i] >= c[i]) {
         throw new IllegalStateException(String.valueOf("n is not smaller than c in pruneMax"));
       }
@@ -996,11 +1018,12 @@ public class Geost extends Constraint
       int lexI = order.dimensionAt(i);
       final int domainMin = lexI != dimension ? o.coords[lexI].min() : o.end.min();
       final int domainMax = lexI != dimension ? o.coords[lexI].max() : o.end.max();
-      c[lexI] = n[lexI];
-      n[lexI] = domainMin - 1;
-      if (c[lexI] >= domainMin) {
+      if (n[lexI] >= domainMin) {
+        c[lexI] = (int) n[lexI];
+        n[lexI] = (long) domainMin - 1;
         return true;
       }
+      n[lexI] = (long) domainMin - 1;
       c[lexI] = domainMax;
     }
     return false;
@@ -1214,9 +1237,9 @@ public class Geost extends Constraint
           if (needPruning) {
 
             // It specifies the lowest lower bound found for the origin across multiple shapes.
-            int minLowerBound = NO_LOWER_BOUND;
+            long minLowerBound = NO_LOWER_BOUND;
             // It specifies the highest upper bound for for the origin across multiple shapes.
-            int maxUpperBound = NO_UPPER_BOUND;
+            long maxUpperBound = NO_UPPER_BOUND;
 
             int lastSidIndex = 0;
             boolean bestShapeIDFound = false;
@@ -1245,8 +1268,8 @@ public class Geost extends Constraint
               lastSidIndex--;
             }
 
-            int bestLowerBound = NO_LOWER_BOUND;
-            int bestUpperBound = NO_UPPER_BOUND;
+            long bestLowerBound = NO_LOWER_BOUND;
+            long bestUpperBound = NO_UPPER_BOUND;
 
             for (int i = 0; i <= lastSidIndex; i++) {
 
@@ -1260,7 +1283,7 @@ public class Geost extends Constraint
                 pruneMinCount++;
               }
 
-              int lowerBound =
+              long lowerBound =
                   pruneMin(
                       store,
                       o,
@@ -1293,7 +1316,7 @@ public class Geost extends Constraint
                   pruneMaxCount++;
                 }
 
-                int upperBound =
+                long upperBound =
                     pruneMax(
                         store,
                         o,
@@ -1330,10 +1353,10 @@ public class Geost extends Constraint
               }
             }
 
-            if (ASSERTS_ENABLED && minLowerBound < IntDomain.MIN_INT) {
+            if (ASSERTS_ENABLED && minLowerBound < Integer.MIN_VALUE) {
               throw new IllegalStateException("Assertion failed");
             }
-            if (ASSERTS_ENABLED && maxUpperBound > IntDomain.MAX_INT) {
+            if (ASSERTS_ENABLED && maxUpperBound > Integer.MAX_VALUE) {
               throw new IllegalStateException("Assertion failed");
             }
 
@@ -1348,7 +1371,7 @@ public class Geost extends Constraint
                 }
               }
 
-              prunedVariable.domain.inMin(store.level, prunedVariable, minLowerBound);
+              prunedVariable.domain.inMin(store.level, prunedVariable, (int) minLowerBound);
 
               if (oneTimeVarChanged) {
                 o.timeConstraint.consistencyStartPlusDurationEqEnd(store);
@@ -1371,7 +1394,7 @@ public class Geost extends Constraint
                 }
               }
 
-              prunedVariable.domain.inMax(store.level, prunedVariable, maxUpperBound);
+              prunedVariable.domain.inMax(store.level, prunedVariable, (int) maxUpperBound);
 
               if (oneTimeVarChanged) {
                 o.timeConstraint.consistencyStartPlusDurationEqEnd(store);
@@ -1463,18 +1486,17 @@ public class Geost extends Constraint
     }
     Dbox bb = Dbox.boundingBox(workingList).copyInto(Dbox.newBox(dimension));
 
-    Dbox domainBox = buildDomainBoxForObject(o, bb);
+    buildDomainBoxForObject(o, bb);
 
     lastConstraintToCheck = 0;
     for (InternalConstraint localC : objectConstraints[o.no]) {
-      if (localC.cardInfeasible() > 0 && mayBeInfeasibleWithin(localC, domainBox)) {
+      if (localC.cardInfeasible() > 0 && mayBeInfeasibleWithin(localC)) {
         stillUsefulInternalConstraints[lastConstraintToCheck] = localC;
         lastConstraintToCheck++;
       }
     }
 
     Dbox.dispatchBox(bb);
-    Dbox.dispatchBox(domainBox);
   }
 
   /**
@@ -1483,7 +1505,7 @@ public class Geost extends Constraint
    * Internal constraints use extreme values (up to Integer.MIN_VALUE and Integer.MAX_VALUE) for
    * unbounded dimensions, so the bounds are compared as longs.
    */
-  private boolean mayBeInfeasibleWithin(InternalConstraint c, Dbox domainBox) {
+  private boolean mayBeInfeasibleWithin(InternalConstraint c) {
     int[] lowerBound = c.absInfeasible(Geost.SweepDirection.PRUNEMIN);
     // copied, the arrays returned by absInfeasible may be reused by the next call
     long[] lower = lowerInfeasible;
@@ -1493,8 +1515,8 @@ public class Geost extends Constraint
     int[] upperBound = c.absInfeasible(Geost.SweepDirection.PRUNEMAX);
     for (int i = 0; i < dimension + 1; i++) {
       long upper = (long) upperBound[i] + 1;
-      long from = Math.max(lower[i], domainBox.origin[i]);
-      long to = Math.min(upper + 1, (long) domainBox.origin[i] + domainBox.length[i]);
+      long from = Math.max(lower[i], domainFrom[i]);
+      long to = Math.min(upper + 1, domainTo[i]);
       if (to <= from) {
         return false;
       }
@@ -1502,18 +1524,15 @@ public class Geost extends Constraint
     return true;
   }
 
-  private Dbox buildDomainBoxForObject(GeostObject o, Dbox bb) {
-    Dbox domainBox = Dbox.newBox(dimension + 1);
-    int[] domainBoxOriginShifted = domainBox.origin;
-    int[] domainBoxLengthShifted = domainBox.length;
+  // the region [domainFrom, domainTo) that the boxes of o can cover, in longs: wider than
+  // Integer.MAX_VALUE in a wide domain, and the time of o can be beyond IntDomain.MIN_INT..MAX_INT
+  private void buildDomainBoxForObject(GeostObject o, Dbox bb) {
     for (int i = 0; i < dimension; i++) {
-      domainBoxOriginShifted[i] = o.coords[i].min() + bb.origin[i];
-      domainBoxLengthShifted[i] =
-          o.coords[i].max() + bb.origin[i] + bb.length[i] - domainBoxOriginShifted[i];
+      domainFrom[i] = (long) o.coords[i].min() + bb.origin[i];
+      domainTo[i] = (long) o.coords[i].max() + bb.origin[i] + bb.length[i];
     }
-    domainBoxOriginShifted[dimension] = IntDomain.MIN_INT;
-    domainBoxLengthShifted[dimension] = IntDomain.MAX_INT * 2;
-    return domainBox;
+    domainFrom[dimension] = Integer.MIN_VALUE;
+    domainTo[dimension] = Integer.MAX_VALUE + 1L;
   }
 
   private void collectAllConstraintsWithCardInfeasible(GeostObject o) {

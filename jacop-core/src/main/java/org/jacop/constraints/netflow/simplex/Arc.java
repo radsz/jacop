@@ -92,12 +92,21 @@ public final class Arc {
    * @param head head of the arc
    * @param cost cost-per-unit of the arc
    * @param lowerCapacity lower capacity of the arc
-   * @param upperCapacity upper capacity of the arc
+   * @param upperCapacity upper capacity of the arc, at most Integer.MAX_VALUE above the lower one
    */
   public Arc(Node tail, Node head, int cost, int lowerCapacity, int upperCapacity) {
 
     if (lowerCapacity > upperCapacity) {
       throw new IllegalArgumentException("lower capacity > upper capacity");
+    }
+    // the residual capacity is an int
+    if ((long) upperCapacity - lowerCapacity > Integer.MAX_VALUE) {
+      throw new IllegalArgumentException(
+          "capacity range "
+              + lowerCapacity
+              + ".."
+              + upperCapacity
+              + " wider than Integer.MAX_VALUE");
     }
 
     this.head = head;

@@ -167,7 +167,13 @@ public class Binpacking extends Constraint
   private boolean strongBinCountBound;
 
   private final int minBinNumber;
+
+  // the last bin an item can take: minBinNumber + load.length - 1, at most Integer.MAX_VALUE
+  private final int maxBinNumber;
   private long sizeAllItems;
+
+  /** True when the items of one bin variable weigh more than Integer.MAX_VALUE together. */
+  private boolean overweight;
 
   /** The sums alpha' and beta' of the last NoSum. */
   private final long[] noSumBounds = new long[2];
@@ -265,9 +271,13 @@ public class Binpacking extends Constraint
         zeroWeight.add(bin[i]);
       } else {
         if (itemPar.get(bin[i]) != null) {
-          // a weight above IntDomain.MAX_INT fits in no bin; capping it avoids int overflow
-          int s = itemPar.get(bin[i]);
-          itemPar.put(bin[i], (int) Math.min((long) s + w[i], IntDomain.MAX_INT + 1L));
+          // a summed weight above Integer.MAX_VALUE fits in no load: the constraint fails
+          long s = (long) itemPar.get(bin[i]) + w[i];
+          if (s > Integer.MAX_VALUE) {
+            overweight = true;
+            s = Integer.MAX_VALUE;
+          }
+          itemPar.put(bin[i], (int) s);
         } else {
           itemPar.put(bin[i], w[i]);
         }
@@ -282,6 +292,8 @@ public class Binpacking extends Constraint
     this.queueIndex = 2;
 
     minBinNumber = minBin;
+    // bins past Integer.MAX_VALUE take no item
+    maxBinNumber = (int) Math.min(Integer.MAX_VALUE, (long) minBin + load.length - 1);
     Set<Map.Entry<IntVar, Integer>> entries = itemPar.entrySet();
     int j = 0;
     for (Map.Entry<IntVar, Integer> e : entries) {
@@ -469,7 +481,7 @@ public class Binpacking extends Constraint
    */
   @Override
   public boolean encode(PbModel model) {
-    if (getClass() != Binpacking.class || !linearRulesOnly || card != null) {
+    if (getClass() != Binpacking.class || !linearRulesOnly || card != null || overweight) {
       return false;
     }
     int m = load.length;
@@ -491,7 +503,7 @@ public class Binpacking extends Constraint
     for (IntVar b : bins) {
       for (ValueEnumeration e = model.domain(b).valueEnumeration(); e.hasMoreElements(); ) {
         int v = e.nextElement();
-        if (v < minBinNumber || v >= minBinNumber + m) {
+        if (v < minBinNumber || v > maxBinNumber) {
           model.clause(PbModel.not(model.equalTo(b, v)));
         }
       }
@@ -509,9 +521,9 @@ public class Binpacking extends Constraint
     }
     Arrays.stream(item)
         .map(BinItem::bin)
-        .forEach(i -> i.domain.in(store.level, i, minBinNumber, load.length - 1 + minBinNumber));
+        .forEach(i -> i.domain.in(store.level, i, minBinNumber, maxBinNumber));
     for (IntVar b : zeroWeightBins) {
-      b.domain.in(store.level, b, minBinNumber, load.length - 1 + minBinNumber);
+      b.domain.in(store.level, b, minBinNumber, maxBinNumber);
     }
   }
 
@@ -593,9 +605,11 @@ public class Binpacking extends Constraint
     int[] count = new int[bins];
     for (BinItem it : item) {
       IntDomain d = it.bin().dom();
-      int from = Math.max(d.min() - minBin, 0);
-      int to = Math.min(d.max() - minBin, bins - 1);
-      for (int i = from; i <= to; i++) {
+      // in long: a domain wider than the bins passes the int range from minBin
+      long from = Math.max((long) d.min() - minBin, 0);
+      long to = Math.min((long) d.max() - minBin, (long) bins - 1);
+      for (long position = from; position <= to; position++) {
+        int i = (int) position;
         if (d.contains(i + minBin)) {
           count[i]++;
           if (++pairs > BIN_INDEX_LIMIT) {
@@ -611,9 +625,11 @@ public class Binpacking extends Constraint
     }
     for (int k = 0; k < item.length; k++) {
       IntDomain d = item[k].bin().dom();
-      int from = Math.max(d.min() - minBin, 0);
-      int to = Math.min(d.max() - minBin, bins - 1);
-      for (int i = from; i <= to; i++) {
+      // in long: a domain wider than the bins passes the int range from minBin
+      long from = Math.max((long) d.min() - minBin, 0);
+      long to = Math.min((long) d.max() - minBin, (long) bins - 1);
+      for (long position = from; position <= to; position++) {
+        int i = (int) position;
         if (d.contains(i + minBin)) {
           index[i][count[i]++] = k;
         }
@@ -643,7 +659,11 @@ public class Binpacking extends Constraint
   private void assignBin(Store store, IntVar b, int binIdx) {
     if (!b.singleton()) {
       int last = b.max();
-      for (int val = b.min(); val <= last; val = val < last ? b.domain.nextValue(val) : last + 1) {
+      // in long: last + 1 passes Integer.MAX_VALUE
+      for (long next = b.min();
+          next <= last;
+          next = next < last ? b.domain.nextValue((int) next) : last + 1L) {
+        int val = (int) next;
         int k = val - minBinNumber;
         if (k >= 0 && k < load.length) {
           todo.set(k);
@@ -751,7 +771,7 @@ public class Binpacking extends Constraint
         }
       }
     }
-    load[i].domain.in(store.level, load[i], clamp(localRequired), clamp(possible));
+    in(store, load[i], localRequired, possible);
     applyLoadMaintenanceToCandidates(
         store, i, binIdx, localRequired, possible, localCandidates, candidatesLength);
     if (!linearRulesOnly) {
@@ -789,11 +809,11 @@ public class Binpacking extends Constraint
     long sumCandidates = sum(candidateWeights, len);
     if (noSum(
         candidateWeights, len, sumCandidates, load[i].min() - required, load[i].min() - required)) {
-      load[i].domain.inMin(store.level, load[i], clamp(required + noSumBounds[1]));
+      in(store, load[i], required + noSumBounds[1], Integer.MAX_VALUE);
     }
     if (noSum(
         candidateWeights, len, sumCandidates, load[i].max() - required, load[i].max() - required)) {
-      load[i].domain.inMax(store.level, load[i], clamp(required + noSumBounds[0]));
+      in(store, load[i], Integer.MIN_VALUE, required + noSumBounds[0]);
     }
   }
 
@@ -882,7 +902,7 @@ public class Binpacking extends Constraint
       IntVar aLoad = load[i];
       int min = aLoad.min();
       int max = aLoad.max();
-      aLoad.domain.in(store.level, aLoad, clamp(s1 + max), clamp(s2 + min));
+      in(store, aLoad, s1 + max, s2 + min);
       if (aLoad.min() != min || aLoad.max() != max) {
         todo.set(i);
       }
@@ -891,11 +911,14 @@ public class Binpacking extends Constraint
 
   @Override
   public void consistency(Store store) {
+    if (overweight) {
+      throw Store.failException;
+    }
     applyPackAllRule(store);
     todo.clear();
     IntDomain d = collectChangedDomains(store.level);
     int low = minBinNumber;
-    int high = minBinNumber + load.length - 1;
+    int high = maxBinNumber;
     // an item narrowed from an unbounded domain to the bins changes about 10^9 values
     if (!d.isEmpty() && (d.min() < low || d.max() > high)) {
       d = d.intersect(low, high);
@@ -980,9 +1003,11 @@ public class Binpacking extends Constraint
         required[j] += item[k].weight();
       } else {
         int last = b.max();
-        for (int val = b.min();
-            val <= last;
-            val = val < last ? b.domain.nextValue(val) : last + 1) {
+        // in long: last + 1 passes Integer.MAX_VALUE
+        for (long next = b.min();
+            next <= last;
+            next = next < last ? b.domain.nextValue((int) next) : last + 1L) {
+          int val = (int) next;
           candidateCount[val - minBinNumber]++;
           entries++;
         }
@@ -995,9 +1020,11 @@ public class Binpacking extends Constraint
           packedCount[b.value() - minBinNumber] += zeroWeightCount[z];
         } else {
           int last = b.max();
-          for (int val = b.min();
-              val <= last;
-              val = val < last ? b.domain.nextValue(val) : last + 1) {
+          // in long: last + 1 passes Integer.MAX_VALUE
+          for (long next = b.min();
+              next <= last;
+              next = next < last ? b.domain.nextValue((int) next) : last + 1L) {
+            int val = (int) next;
             zeroCandidates[val - minBinNumber] += zeroWeightCount[z];
           }
         }
@@ -1016,9 +1043,11 @@ public class Binpacking extends Constraint
       IntVar b = item[k].bin();
       if (!b.singleton()) {
         int last = b.max();
-        for (int val = b.min();
-            val <= last;
-            val = val < last ? b.domain.nextValue(val) : last + 1) {
+        // in long: last + 1 passes Integer.MAX_VALUE
+        for (long next = b.min();
+            next <= last;
+            next = next < last ? b.domain.nextValue((int) next) : last + 1L) {
+          int val = (int) next;
           int j = val - minBinNumber;
           candidates[candidateStart[j] + candidateCount[j]++] = k;
         }
@@ -1086,7 +1115,7 @@ public class Binpacking extends Constraint
       long lo = Math.max(cardMin[j], total - (sumMax - cardMax[j]));
       long hi = Math.min(cardMax[j], total - (sumMin - cardMin[j]));
       if (counted) {
-        card[j].domain.in(store.level, card[j], clamp(lo), clamp(hi));
+        in(store, card[j], lo, hi);
         lo = Math.max(lo, card[j].min());
         hi = Math.min(hi, card[j].max());
       }
@@ -1157,7 +1186,7 @@ public class Binpacking extends Constraint
       long lightest = prefix[p + n] - prefix[p + n - (int) need];
       if (req + lightest > minLoad) {
         minLoad = req + lightest;
-        load[j].domain.inMin(store.level, load[j], clamp(minLoad));
+        in(store, load[j], minLoad, Integer.MAX_VALUE);
         todo.set(j);
       }
     }
@@ -1166,7 +1195,7 @@ public class Binpacking extends Constraint
       long heaviest = prefix[p + (int) most];
       if (req + heaviest < maxLoad) {
         maxLoad = req + heaviest;
-        load[j].domain.inMax(store.level, load[j], clamp(maxLoad));
+        in(store, load[j], Integer.MIN_VALUE, maxLoad);
         todo.set(j);
       }
     }
@@ -1301,8 +1330,12 @@ public class Binpacking extends Constraint
   /** The cardinality rules on the group of bins a..b, with its count and load bounds. */
   private void applyBinGroup(
       Store store, int a, int b, long countMin, long countMax, long loadMin, long loadMax) {
+    if ((long) a + minBinNumber > maxBinNumber) {
+      // the bins of the group pass Integer.MAX_VALUE and take no item
+      return;
+    }
     int first = a + minBinNumber;
-    int last = b + minBinNumber;
+    int last = (int) Math.min((long) b + minBinNumber, maxBinNumber);
     long packed = 0;
     long weight = 0;
     int c = 0;
@@ -1389,8 +1422,7 @@ public class Binpacking extends Constraint
       long othersMin = loadMin - l.min();
       int min = l.min();
       int max = l.max();
-      l.domain.in(
-          store.level, l, clamp(weight + light - othersMax), clamp(weight + heavy - othersMin));
+      in(store, l, weight + light - othersMax, weight + heavy - othersMin);
       if (l.min() != min || l.max() != max) {
         todo.set(j);
       }
@@ -1403,8 +1435,8 @@ public class Binpacking extends Constraint
     if (!v.domain.isIntersecting(first, last)) {
       return;
     }
-    for (int i = Math.max(first, v.min()); i <= Math.min(last, v.max()); i++) {
-      todo.set(i - minBinNumber);
+    for (long i = Math.max(first, v.min()); i <= Math.min(last, v.max()); i++) {
+      todo.set((int) (i - minBinNumber));
     }
     v.domain.inComplement(store.level, v, first, last);
     groupMin[k] = v.min();
@@ -1440,7 +1472,7 @@ public class Binpacking extends Constraint
     // Lower bound of number of bins pruning
     int[] unpacked = new int[item.length];
     int unpackedLength = 0;
-    int[] a = new int[load.length];
+    long[] a = new long[load.length];
 
     for (BinItem itemI : item) {
       if (itemI.bin().singleton()) {
@@ -1466,8 +1498,13 @@ public class Binpacking extends Constraint
     int[] packed = new int[nb];
     int[] capacity = new int[nb];
     for (int i = 0; i < nb; i++) {
-      packed[i] = a[first + i];
-      capacity[i] = load[first + i].max();
+      long c = load[first + i].max();
+      // the bounds compute in int over the range of IntDomain; beyond it they are left out
+      if (a[first + i] > IntDomain.MAX_INT || c > IntDomain.MAX_INT || c < IntDomain.MIN_INT) {
+        return;
+      }
+      packed[i] = (int) a[first + i];
+      capacity[i] = (int) c;
     }
     if (binCountFails(
         unpacked, unpackedLength, packed, capacity, strongBinCountBound, sizes, counts)) {
@@ -1727,9 +1764,16 @@ public class Binpacking extends Constraint
     return result.toString();
   }
 
-  /** Converts a long bound to an int; values outside the domain range still prune or fail. */
-  private static int clamp(long v) {
-    return (int) Math.max(IntDomain.MIN_INT - 1L, Math.min(IntDomain.MAX_INT + 1L, v));
+  /** Narrows v to lo..hi, bounds given as longs; fails when no int lies between them. */
+  private static void in(Store store, IntVar v, long lo, long hi) {
+    if (lo > hi || lo > Integer.MAX_VALUE || hi < Integer.MIN_VALUE) {
+      throw Store.failException;
+    }
+    v.domain.in(
+        store.level,
+        v,
+        (int) Math.max(lo, Integer.MIN_VALUE),
+        (int) Math.min(hi, Integer.MAX_VALUE));
   }
 
   /**

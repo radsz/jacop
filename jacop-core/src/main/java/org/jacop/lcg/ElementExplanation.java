@@ -64,8 +64,10 @@ public final class ElementExplanation {
    */
   public static void encode(PbModel model, IntVar index, int[] list, IntVar value, int offset) {
     Map<Integer, List<String>> positions = new HashMap<>();
-    String[] any = new String[list.length];
-    for (int j = 0; j < list.length; j++) {
+    // the positions whose index value passes Integer.MAX_VALUE cannot be taken
+    int addressable = (int) Math.min(list.length, Math.max(0L, (long) Integer.MAX_VALUE - offset));
+    String[] any = new String[addressable];
+    for (int j = 0; j < addressable; j++) {
       String at = model.equalTo(index, j + 1 + offset);
       any[j] = at;
       model.clause(PbModel.not(at), model.equalTo(value, list[j]));
@@ -108,6 +110,9 @@ public final class ElementExplanation {
     IntVar y = trail.variable(entry);
     int kind = trail.kind(entry);
     int a = trail.value(entry);
+    if (unaddressable(list.length, offset)) {
+      return false; // the generic reason covers the positions without an int index value
+    }
     if (y == index
         && (trail.rootDomain(index).min() < 1 + offset
             || trail.rootDomain(index).max() > list.length + offset)) {
@@ -139,6 +144,9 @@ public final class ElementExplanation {
    */
   public static boolean explainFailure(
       AtomicTrail trail, IntVar index, int[] list, IntVar value, int offset, EntryList out) {
+    if (unaddressable(list.length, offset)) {
+      return false;
+    }
     int now = trail.size();
     int mark = out.size();
     for (int j = 0; j < list.length; j++) {
@@ -168,6 +176,18 @@ public final class ElementExplanation {
       out.truncate(second);
     }
     return true;
+  }
+
+  /**
+   * Tells whether some position of a list has no int index value: position j is index value j + 1 +
+   * offset, which in int wraps past Integer.MAX_VALUE.
+   *
+   * @param length the length of the list
+   * @param offset the index offset
+   * @return true if the last position passes Integer.MAX_VALUE
+   */
+  static boolean unaddressable(int length, int offset) {
+    return (long) length + offset > Integer.MAX_VALUE;
   }
 
   // whether position j was excluded before a trail position, adding the atom that excluded it

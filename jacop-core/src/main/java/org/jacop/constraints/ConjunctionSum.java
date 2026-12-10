@@ -437,7 +437,8 @@ public class ConjunctionSum extends Constraint
         waited[waitedCount++] = pending;
       }
       int o = offset[pending] - base[pending];
-      for (int b = d.min(pending); b <= d.max(pending); b++) {
+      for (long bLong = d.min(pending); bLong <= d.max(pending); bLong++) {
+        int b = (int) bLong;
         if (d.contains(pending, b) && satisfiedBy(t, pending, b)) {
           ecost[o + b] += weights[t];
         }
@@ -447,7 +448,8 @@ public class ConjunctionSum extends Constraint
       int v = waited[i];
       long low = Long.MAX_VALUE;
       int o = offset[v] - base[v];
-      for (int b = d.min(v); b <= d.max(v); b++) {
+      for (long bLong = d.min(v); bLong <= d.max(v); bLong++) {
+        int b = (int) bLong;
         if (d.contains(v, b) && ecost[o + b] < low) {
           low = ecost[o + b];
         }
@@ -513,7 +515,9 @@ public class ConjunctionSum extends Constraint
   // adds w to costs at the values of u that satisfy t's literals on u
   private void addCost(long[] costs, int t, int u, long w) {
     int o = offset[u] - base[u];
-    int eq = Integer.MIN_VALUE;
+    // a flag, not a sentinel value: a literal u = Integer.MIN_VALUE is a literal like any other
+    boolean anyEq = false;
+    int eq = 0;
     boolean anyNe = false;
     for (int k = start[t]; k < start[t + 1]; k++) {
       if (litVar[k] != u) {
@@ -521,17 +525,18 @@ public class ConjunctionSum extends Constraint
       }
       if (!litEq[k]) {
         anyNe = true;
-      } else if (eq == Integer.MIN_VALUE) {
+      } else if (!anyEq) {
+        anyEq = true;
         eq = litValue[k];
       } else if (eq != litValue[k]) {
         // two different values: no value satisfies the term
         return;
       }
     }
-    if (eq != Integer.MIN_VALUE) {
+    if (anyEq) {
       // a literal u = a: only a can satisfy the term
       if (eq >= base[u]
-          && eq < base[u] + offset[u + 1] - offset[u]
+          && eq - (long) base[u] < offset[u + 1] - offset[u]
           && (!anyNe || satisfiedBy(t, u, eq))) {
         costs[o + eq] += w;
       }
@@ -544,7 +549,7 @@ public class ConjunctionSum extends Constraint
       int a = litValue[k];
       if (litVar[k] == u
           && a >= base[u]
-          && a < base[u] + offset[u + 1] - offset[u]
+          && a - (long) base[u] < offset[u + 1] - offset[u]
           && firstNe(t, k)) {
         costs[o + a] -= w;
       }
@@ -684,7 +689,8 @@ public class ConjunctionSum extends Constraint
           low = Long.MAX_VALUE;
           IntDomain d = vars[v].domain;
           int o = offset[v] - base[v];
-          for (int b = d.min(); b <= d.max(); b++) {
+          for (long bLong = d.min(); bLong <= d.max(); bLong++) {
+            int b = (int) bLong;
             if (cost[o + b] < low && d.contains(b)) {
               low = cost[o + b];
             }
@@ -707,7 +713,8 @@ public class ConjunctionSum extends Constraint
         long slack = max - (lb - eleast[v]);
         IntVar x = vars[v];
         int o = offset[v] - base[v];
-        for (int b = x.min(); b <= x.max(); b++) {
+        for (long bLong = x.min(); bLong <= x.max(); bLong++) {
+          int b = (int) bLong;
           if (cost[o + b] > slack && x.domain.contains(b)) {
             x.domain.inComplement(store.level, x, b);
             changed = true;
@@ -811,7 +818,8 @@ public class ConjunctionSum extends Constraint
     costsAt(v);
     long low = Long.MAX_VALUE;
     int o = offset[v] - base[v];
-    for (int b = d.min(v); b <= d.max(v); b++) {
+    for (long bLong = d.min(v); bLong <= d.max(v); bLong++) {
+      int b = (int) bLong;
       if (ecost[o + b] < low && d.contains(v, b)) {
         low = ecost[o + b];
       }
@@ -858,7 +866,8 @@ public class ConjunctionSum extends Constraint
     IntVar x = vars[v];
     IntDomain root = trail.rootDomain(x);
     int o = offset[v] - base[v];
-    for (int b = root.min(); b <= root.max(); b++) {
+    for (long bLong = root.min(); bLong <= root.max(); bLong++) {
+      int b = (int) bLong;
       if (ecost[o + b] < eleast[v] && root.contains(b) && !d.contains(v, b)) {
         // a removed value cheaper than the least; values outside the initial domain need none
         trail.excludedBefore(x, b, position, out);
@@ -921,7 +930,8 @@ public class ConjunctionSum extends Constraint
     long need = 0;
     boolean any = false;
     int o = offset[v] - base[v];
-    for (int b = lo; b <= hi; b++) {
+    for (long bLong = lo; bLong <= hi; bLong++) {
+      int b = (int) bLong;
       if (!d.contains(v, b)) {
         trail.excludedBefore(y, b, entry, out);
         continue;

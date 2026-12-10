@@ -99,7 +99,8 @@ public class Diffn extends Nooverlap {
   private final int[][] partLct = new int[2][];
   private Event[] sweepEvents;
   private static final Comparator<Event> EVENT_ORDER =
-      (o1, o2) -> o1.date() == o2.date() ? o1.type() - o2.type() : o1.date() - o2.date();
+      (o1, o2) ->
+          o1.date() == o2.date() ? o1.type() - o2.type() : Integer.compare(o1.date(), o2.date());
   private boolean[] inProfile;
   private final List<Interval> sweepLine = new ArrayList<>();
 
@@ -314,8 +315,9 @@ public class Diffn extends Nooverlap {
       dffWidth = new int[n + 1];
       dffHeight = new int[n + 1];
     }
-    int width = lst[X][k] + lMax[X][k] - est[X][k];
-    int height = lst[Y][k] + lMax[Y][k] - est[Y][k];
+    // in long: the origins of a rectangle can lie more than Integer.MAX_VALUE apart
+    long wideWidth = (long) lst[X][k] + lMax[X][k] - est[X][k];
+    long wideHeight = (long) lst[Y][k] + lMax[Y][k] - est[Y][k];
     int m = 0;
     window[m++] = k;
     long commonArea = (long) lMin[X][k] * lMin[Y][k];
@@ -328,9 +330,12 @@ public class Diffn extends Nooverlap {
       }
     }
     windowCount = m;
-    if (commonArea > (long) width * height) {
+    if (commonArea > area(wideWidth, wideHeight)) {
       return true;
     }
+    // a side past the int range is past what the dual feasible functions test
+    int width = long2int(wideWidth);
+    int height = long2int(wideHeight);
     if (DFF_MODE == DFF_OFF) {
       return false;
     }
@@ -625,29 +630,30 @@ public class Diffn extends Nooverlap {
   }
 
   // the part of rectangle s that must lie within the extent of rectangle r in dimension d
+  // (in long: the origins can lie more than Integer.MAX_VALUE apart; the part is at most an int)
   private int partialCommonArea(int r, int s, int d) {
-    int rMin = est[d][r];
-    int rMax = lst[d][r] + lMax[d][r];
-    int sEst = est[d][s];
-    int sLst = lst[d][s];
+    long rMin = est[d][r];
+    long rMax = (long) lst[d][r] + lMax[d][r];
+    long sEst = est[d][s];
+    long sLst = lst[d][s];
     int sLengthMin = lMin[d][s];
     if (sEst <= rMin) {
       if (sLst + sLengthMin <= rMax) {
-        return Math.max(sEst + sLengthMin - rMin, 0);
+        return (int) Math.max(sEst + sLengthMin - rMin, 0);
       }
-      int rmax = lst[d][r] + lMin[d][r];
-      int distance1 = Math.min(sEst + sLengthMin - rMin, rmax - rMin);
-      int distance2 = Math.min(-sLst + rmax, rmax - rMin);
+      long rmax = (long) lst[d][r] + lMin[d][r];
+      long distance1 = Math.min(sEst + sLengthMin - rMin, rmax - rMin);
+      long distance2 = Math.min(-sLst + rmax, rmax - rMin);
       if (distance1 < distance2) {
-        return Math.max(distance1, 0);
+        return (int) Math.max(distance1, 0);
       } else if (distance2 > 0) {
-        return distance2 < sLengthMin ? distance2 : sLengthMin;
+        return distance2 < sLengthMin ? (int) distance2 : sLengthMin;
       }
       return 0;
     } else if (sLst + sLengthMin > rMax) {
-      int distance2 = -sLst + lst[d][r] + lMin[d][r];
+      long distance2 = -sLst + lst[d][r] + lMin[d][r];
       if (distance2 > 0 && distance2 < sLengthMin) {
-        return distance2;
+        return (int) distance2;
       } else if (distance2 <= 0) {
         return 0;
       }
@@ -857,7 +863,7 @@ public class Diffn extends Nooverlap {
     if (!mandatoryExists) {
       return 0;
     }
-    limitOut[0] = maxLimit - minLimit;
+    limitOut[0] = long2int((long) maxLimit - minLimit);
     es[j++] = new Event(PRUNE_START, r, r.est(dim), 0, null);
     es[j++] = new Event(PRUNE_END, r, r.lct(dim), 0, null);
     Arrays.sort(es, 0, j, EVENT_ORDER);
@@ -940,7 +946,7 @@ public class Diffn extends Nooverlap {
     if (!endPlaced) {
       es[j++] = new Event(PRUNE_END, r, endDate, 0, null);
     }
-    limitOut[0] = maxLimit - minLimit;
+    limitOut[0] = long2int((long) maxLimit - minLimit);
     return j;
   }
 
@@ -1007,16 +1013,13 @@ public class Diffn extends Nooverlap {
                 r.getOrigin(dim),
                 new IntervalDomain(startExcluded[0], e.date() - 1));
           }
-          // the date of an end can lie one past IntDomain.MAX_INT, and a start of the excluded
-          // origins at IntDomain.MIN_INT leaves nothing below them
-          IntervalDomain update = new IntervalDomain();
-          if (startExcluded[0] > IntDomain.MIN_INT) {
-            update.unionAdapt(IntDomain.MIN_INT, startExcluded[0] - 1);
+          // removes the excluded origins themselves: a domain of the values outside them would
+          // end at MIN_INT..MAX_INT, and an origin may hold values beyond them
+          if (startExcluded[0] <= e.date() - 1L) {
+            r.getOrigin(dim)
+                .domain
+                .inComplement(store.level, r.getOrigin(dim), startExcluded[0], e.date() - 1);
           }
-          if (e.date() <= IntDomain.MAX_INT) {
-            update.unionAdapt(e.date(), IntDomain.MAX_INT);
-          }
-          r.getOrigin(dim).domain.in(store.level, r.getOrigin(dim), update);
           if (DEBUG_NARR) {
             log.debug(DEBUG_ARROW, r.getOrigin(dim));
           }
@@ -1135,7 +1138,7 @@ public class Diffn extends Nooverlap {
   }
 
   private void addBlockToSweepLine(List<Interval> sweepLine, Interval eventBlock) {
-    Interval previous = new Interval(IntDomain.MIN_INT, IntDomain.MIN_INT);
+    Interval previous = new Interval(Integer.MIN_VALUE, Integer.MIN_VALUE);
     for (int i = 0; i < sweepLine.size(); i++) {
       Interval sweepLineElement = sweepLine.get(i);
       if ((eventBlock.max() > sweepLineElement.min() && eventBlock.max() <= sweepLineElement.max())
@@ -1171,7 +1174,8 @@ public class Diffn extends Nooverlap {
       return false;
     }
 
-    int s = start;
+    // in long: the sweep line can be more than Integer.MAX_VALUE long
+    long s = start;
     for (Interval sweepLineElement : sweepLine) {
 
       if (sweepLineElement.min() <= s) {
@@ -1243,7 +1247,8 @@ public class Diffn extends Nooverlap {
 
     IntVar byMin = new IntVar(store, yMin, yMax);
     IntVar byMax = new IntVar(store, yMin, yMax);
-    IntVar by = new IntVar(store, 0, yMax - yMin);
+    // a span past Integer.MAX_VALUE cannot be a variable: subtractExact rejects it
+    IntVar by = new IntVar(store, 0, Math.subtractExact(yMax, yMin));
     auxVar.add(byMin);
     auxVar.add(byMax);
     auxVar.add(by);
@@ -1267,7 +1272,7 @@ public class Diffn extends Nooverlap {
 
     IntVar bxMin = new IntVar(store, store.freshVariableId("bxMin"), xMin, xMax);
     IntVar bxMax = new IntVar(store, store.freshVariableId("bxMax"), xMin, xMax);
-    IntVar bx = new IntVar(store, 0, xMax - xMin);
+    IntVar bx = new IntVar(store, 0, Math.subtractExact(xMax, xMin));
     auxVar.add(bxMin);
     auxVar.add(bxMax);
     auxVar.add(bx);

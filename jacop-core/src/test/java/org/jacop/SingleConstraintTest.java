@@ -52,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -135,6 +136,7 @@ import org.jacop.constraints.Increasing;
 import org.jacop.constraints.IncreasingNValue;
 import org.jacop.constraints.IncreasingSum;
 import org.jacop.constraints.InterDistance;
+import org.jacop.constraints.LateCount;
 import org.jacop.constraints.Lex;
 import org.jacop.constraints.LexChain;
 import org.jacop.constraints.LexOrder;
@@ -146,6 +148,7 @@ import org.jacop.constraints.MaxCliqueBound;
 import org.jacop.constraints.MaxSimple;
 import org.jacop.constraints.Member;
 import org.jacop.constraints.Min;
+import org.jacop.constraints.MinOfSums;
 import org.jacop.constraints.MinSimple;
 import org.jacop.constraints.MultiInterDistance;
 import org.jacop.constraints.NoGood;
@@ -162,6 +165,7 @@ import org.jacop.constraints.SeqPrecedeChain;
 import org.jacop.constraints.Sequence;
 import org.jacop.constraints.SoftAlldifferent;
 import org.jacop.constraints.SoftGCC;
+import org.jacop.constraints.Sort;
 import org.jacop.constraints.Spread;
 import org.jacop.constraints.StockingCost;
 import org.jacop.constraints.Stretch;
@@ -213,9 +217,12 @@ import org.jacop.constraints.cumulative.CumulativeBasic;
 import org.jacop.constraints.cumulative.CumulativeOptional;
 import org.jacop.constraints.cumulative.CumulativeUnary;
 import org.jacop.constraints.cumulative.CumulativeUnaryOptional;
+import org.jacop.constraints.cumulative.Cumulatives;
 import org.jacop.constraints.cumulative.EnergyPrecedence;
 import org.jacop.constraints.cumulative.MultiCumulative;
+import org.jacop.constraints.cumulative.UnaryTransition;
 import org.jacop.constraints.diffn.Diffn;
+import org.jacop.constraints.diffn.DiffnDecomposed;
 import org.jacop.constraints.diffn.DiffnK;
 import org.jacop.constraints.diffn.Nooverlap;
 import org.jacop.constraints.geost.Dbox;
@@ -236,6 +243,7 @@ import org.jacop.constraints.netflow.Arithmetic;
 import org.jacop.constraints.netflow.NetworkBuilder;
 import org.jacop.constraints.netflow.NetworkFlow;
 import org.jacop.constraints.netflow.simplex.Node;
+import org.jacop.constraints.regular.CostMdd;
 import org.jacop.constraints.regular.CostRegular;
 import org.jacop.constraints.regular.MultiCostRegular;
 import org.jacop.constraints.regular.Regular;
@@ -18469,5 +18477,2571 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new NetworkFlow(net));
     // x0 + x1 + x2 = x3, and x3 = 3 forces x0 = 2: (1, 1, 0, 2) and (2, 1, 0, 3)
     assertThat(countAllSolutions(store, new IntVar[] {x0, x1, x2, x3, cost})).isEqualTo(2);
+  }
+
+  @Test
+  void elementIntegerKeepsConstantsBeyondTheDomainRange() {
+    // a variable keeps values beyond MIN_INT..MAX_INT, but the positions holding such constants
+    // were removed from the index: no solution was left
+    int top = IntDomain.MAX_INT;
+    Store store = new Store();
+    IntVar i = new IntVar(store, "i", 1, 3);
+    IntVar v = new IntVar(store, "v", top + 1, top + 3);
+    store.impose(new ElementInteger(i, new int[] {top + 2, 5, top + 1}, v, 0));
+    assertThat(countAllSolutions(store, new IntVar[] {i, v})).isEqualTo(2);
+  }
+
+  @Test
+  void elementKeepsIndexValuesBeyondTheDomainRange() {
+    // the index lost its values beyond MIN_INT..MAX_INT when the unsupported positions were
+    // removed through the complement, which ends at MIN_INT..MAX_INT
+    int top = IntDomain.MAX_INT;
+    for (int kind = 0; kind < 3; kind++) {
+      Store store = new Store();
+      IntVar i = new IntVar(store, "i", top + 1, top + 3);
+      IntVar v = new IntVar(store, "v", 1, 2);
+      int[] list = {1, 2, 3};
+      IntVar[] vars = {new IntVar(store, 1, 1), new IntVar(store, 2, 2), new IntVar(store, 3, 3)};
+      store.impose(
+          switch (kind) {
+            case 0 -> new ElementInteger(i, list, v, top);
+            case 1 -> new ElementIntegerFast(i, list, v, top);
+            default -> new ElementVariableFast(i, vars, v, top);
+          });
+      assertThat(countAllSolutions(store, new IntVar[] {i, v})).as("kind %d", kind).isEqualTo(2);
+    }
+  }
+
+  @Test
+  void elementVariableFastKeepsTheValueMinValue() {
+    // Integer.MIN_VALUE marked a position without support, so a position whose only common value
+    // with the value variable is Integer.MIN_VALUE was removed from the index
+    int bottom = Integer.MIN_VALUE;
+    Store store = new Store();
+    IntVar i = new IntVar(store, "i", 1, 2);
+    IntVar v = new IntVar(store, "v", bottom, bottom + 3);
+    IntVar a = new IntVar(store, "a", bottom, bottom);
+    a.addDom(bottom + 5, bottom + 6);
+    IntVar b = new IntVar(store, "b", bottom + 2, bottom + 3);
+    store.impose(new ElementVariableFast(i, new IntVar[] {a, b}, v, 0));
+    assertThat(countAllSolutions(store, new IntVar[] {i, v, a, b})).isEqualTo(8);
+  }
+
+  @Test
+  void networkFlowStructureKeepsValuesBeyondMaxInt() {
+    // the structure removed the values of an arc's domain through its complement, which ends at
+    // MIN_INT..MAX_INT, so a structure variable beyond MAX_INT lost its other values as well
+    int top = IntDomain.MAX_INT;
+    int[] expected = {7, 5, 3};
+    for (org.jacop.constraints.netflow.DomainStructure.Behavior behavior :
+        org.jacop.constraints.netflow.DomainStructure.Behavior.values()) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 2);
+      IntVar s = new IntVar(store, "s", top, top + 2);
+      NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", -10, 10));
+      Node a = net.addNode("a", 0);
+      Node b = net.addNode("b", 0);
+      org.jacop.constraints.netflow.simplex.Arc arc = net.addArc(a, b, 1, x);
+      net.addArc(b, a, 1, y);
+      net.handlerList.add(
+          new org.jacop.constraints.netflow.DomainStructure(
+              s,
+              new IntDomain[] {new IntervalDomain(top + 1, top + 1)},
+              new org.jacop.constraints.netflow.simplex.Arc[] {arc},
+              behavior));
+      store.impose(new NetworkFlow(net));
+      assertThat(countAllSolutions(store, new IntVar[] {x, s, y}))
+          .as("%s", behavior)
+          .isEqualTo(expected[behavior.ordinal()]);
+    }
+  }
+
+  @Test
+  void seqPrecedeChainKeepsValuesOutsideTheChainBeyondMaxInt() {
+    // the values outside the chain, of rank 0, were MIN_INT..MAX_INT without the chain, so the
+    // values beyond MAX_INT were removed as if they broke the chain
+    int top = IntDomain.MAX_INT;
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 1, 2);
+      x[i].addDom(top + 1, top + 2);
+    }
+    store.impose(new SeqPrecedeChain(x, new int[] {1, 2}));
+    // 64 tuples over {1, 2, top + 1, top + 2}, less the 28 where a 2 comes before every 1
+    assertThat(countAllSolutions(store, x)).isEqualTo(36);
+  }
+
+  @Test
+  void exitChildListenersOfAPrioritySearchStoppedAtItsSolutionLimitCountFromTheRootAgain() {
+    // a priority search below a master search stops at its first solution with an exception; the
+    // node of y = 1 (a discrepancy) was left open in Lds and the credit search, so at the next x
+    // the solution y = 2, z = 1 was cut: 1 or 2 solutions instead of 3
+    for (int kind = 0; kind < 2; kind++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 1, 3);
+      IntVar y = new IntVar(store, "y", 1, 2);
+      IntVar z = new IntVar(store, "z", 1, 2);
+      BooleanVar b1 = new BooleanVar(store, "b1");
+      BooleanVar b2 = new BooleanVar(store, "b2");
+      store.impose(new XneqY(y, z));
+      store.impose(new Reified(new XeqC(y, 2), b1));
+      store.impose(new Reified(new XeqC(z, 1), b2));
+      store.impose(new XplusYgtC(b1, b2, 0));
+      DepthFirstSearch<IntVar> sub = new DepthFirstSearch<>();
+      sub.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {y, z}, null, new IndomainMin<>()));
+      sub.setPrintInfo(false);
+      if (kind == 0) {
+        sub.setExitChildListener(new Lds<>(1));
+      } else {
+        CreditCalculator<IntVar> credit = new CreditCalculator<>(2, 0);
+        sub.setExitChildListener(credit);
+        sub.setConsistencyListener(credit);
+        sub.setTimeOutListener(credit);
+        sub.setExitListener(credit);
+      }
+      @SuppressWarnings("unchecked")
+      DepthFirstSearch<IntVar>[] subs = new DepthFirstSearch[] {sub};
+      PrioritySearch<IntVar> priority =
+          new PrioritySearch<>(new IntVar[] {y}, new SmallestDomain<>(), subs);
+      priority.setPrintInfo(false);
+      DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+      master.setPrintInfo(false);
+      master.addChildSearch(priority);
+      master.getSolutionListener().searchAll(true);
+      master.getSolutionListener().recordSolutions(false);
+      master.labeling(store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()));
+      assertThat(master.getSolutionListener().solutionsNo()).as("kind " + kind).isEqualTo(3);
+    }
+  }
+
+  @Test
+  void networkFlowImposedAgainAfterItsLevelKeepsTheBoundsOfItsStructureArcs() {
+    // x0 + x2 = x1; the structure on s makes the x2 arc active (x2 = 1) for s in {1, 3} and the x1
+    // arc active (x1 = 2) for s in {0, 1, 3}. Imposed at level 2 under x2 = 0 (level 1), the
+    // network was restored from x2 = 0 when level 2 went, and imposed again at the root it took
+    // the structure arc of x2 for [0, 0] and lost x1 = 2
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", 0, 1);
+    IntVar x1 = new IntVar(store, "x1", 1, 2);
+    IntVar x2 = new IntVar(store, "x2", 0, 1);
+    IntVar s = new IntVar(store, "s", 0, 3);
+    IntVar cost = new IntVar(store, "cost", -20, 20);
+    NetworkBuilder net = new NetworkBuilder(cost);
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    net.addArc(a, b, -1, x0);
+    org.jacop.constraints.netflow.simplex.Arc a1 = net.addArc(b, a, 2, x1);
+    org.jacop.constraints.netflow.simplex.Arc a2 = net.addArc(a, b, -1, x2);
+    IntDomain d2 = new IntervalDomain(1, 1);
+    d2.unionAdapt(3, 3);
+    IntDomain d1 = new IntervalDomain(0, 1);
+    d1.unionAdapt(3, 3);
+    net.handlerList.add(
+        new org.jacop.constraints.netflow.DomainStructure(
+            s,
+            new IntDomain[] {d2, d1},
+            new org.jacop.constraints.netflow.simplex.Arc[] {a2, a1},
+            org.jacop.constraints.netflow.DomainStructure.Behavior.PRUNE_BOTH));
+    NetworkFlow flow = new NetworkFlow(net);
+    store.setLevel(1);
+    x2.domain.in(1, x2, 0, 0);
+    store.setLevel(2);
+    store.impose(flow);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(2);
+    store.setLevel(1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.impose(flow);
+    // (x0, x1, x2, s, cost): (1, 2, 1, 1, 2), (1, 2, 1, 3, 2), (1, 1, 0, 2, 1)
+    assertThat(countAllSolutions(store, new IntVar[] {x0, x1, x2, s, cost})).isEqualTo(3);
+  }
+
+  @Test
+  void networkFlowRejectsAConstantArcWiderThanAnInt() {
+    // -1..Integer.MAX_VALUE wrapped the residual capacity to a negative int, and the network of
+    // x = f (f the flow of that arc) had no solution instead of the four of x
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 3);
+    NetworkBuilder net = new NetworkBuilder();
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    net.addArc(a, b, 0, x);
+    assertThatThrownBy(() -> net.addArc(b, a, 0, -1, Integer.MAX_VALUE))
+        .isInstanceOf(IllegalArgumentException.class);
+    net.addArc(b, a, 0, 0, Integer.MAX_VALUE);
+    store.impose(new NetworkFlow(net));
+    assertThat(countAllSolutions(store, new IntVar[] {x})).isEqualTo(4);
+  }
+
+  /**
+   * Max and Min started their bounds of the list from MIN_INT and MAX_INT, so a list below MIN_INT
+   * (Max) or above MAX_INT (Min) gave the result variable the range MIN_INT..MAX_INT and failed.
+   */
+  @Test
+  void maxAndMinKeepListsBeyondTheDomainRange() {
+    int far = 600_000_000;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -far - 5, -far);
+    IntVar y = new IntVar(store, "y", -far - 5, -far);
+    IntVar max = new IntVar(store, "max", -far - 5, -far);
+    store.impose(new Max(new IntVar[] {x, y}, max));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, max})).isEqualTo(36);
+
+    store = new Store();
+    x = new IntVar(store, "x", far, far + 5);
+    y = new IntVar(store, "y", far, far + 5);
+    IntVar min = new IntVar(store, "min", far, far + 5);
+    store.impose(new Min(new IntVar[] {x, y}, min));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, min})).isEqualTo(36);
+  }
+
+  /**
+   * HybridTable bounded the classes between its constants, and the shifted domain of a column
+   * restriction, to MIN_INT..MAX_INT, so the values beyond that range belonged to no class: x != c
+   * on x in MAX_INT + 1.. failed, and y = x + 1 or x = c accepted non-solutions.
+   */
+  @Test
+  void hybridTableKeepsValuesBeyondTheDomainRange() {
+    int far = 600_000_000;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", far, far + 5);
+    IntVar y = new IntVar(store, "y", far, far + 5);
+    store.impose(
+        new HybridTable(
+            new IntVar[] {x, y},
+            new Restriction[][] {{Restriction.ne(far + 2), Restriction.any()}}));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(30);
+
+    store = new Store();
+    x = new IntVar(store, "x", far, far + 5);
+    y = new IntVar(store, "y", far, far + 5);
+    store.impose(
+        new HybridTable(
+            new IntVar[] {x, y},
+            new Restriction[][] {
+              {Restriction.any(), Restriction.column(Restriction.Relation.EQ, 0, 1)},
+              {Restriction.eq(far + 3), Restriction.any()}
+            }));
+    // y = x + 1 (5 pairs) or x = far + 3 (6 pairs), with one pair in both
+    assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(10);
+  }
+
+  /**
+   * LateCount failed when the last on-time start of a task that must be late lay at MAX_INT or
+   * beyond, although the start can still exceed it up to the int range.
+   */
+  @Test
+  void lateCountKeepsStartsBeyondTheDomainRange() {
+    int[] counts = new int[2];
+    int[] offsets = {0, 600_000_000};
+    for (int k = 0; k < 2; k++) {
+      int o = offsets[k];
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", o, o);
+      x0.addDom(o + 2, o + 3);
+      IntVar x1 = new IntVar(store, "x1", o, o + 3);
+      IntVar x2 = new IntVar(store, "x2", o, o);
+      x2.addDom(o + 2, o + 5);
+      IntVar late = new IntVar(store, "late", 0, 3);
+      IntVar[] starts = {x0, x1, x2};
+      store.impose(
+          new LateCount(starts, new int[] {1, 2, 1}, new int[] {o + 2, o + 4, o + 3}, late));
+      counts[k] = countAllSolutions(store, new IntVar[] {x0, x1, x2, late});
+    }
+    assertThat(counts[0]).isPositive();
+    assertThat(counts[1]).isEqualTo(counts[0]);
+  }
+
+  /**
+   * The edge finding of Cumulative (org.jacop.constraints) started the new earliest start of a task
+   * from MIN_INT and raised the start to it even when no task pushed it, so tasks starting at
+   * MIN_INT - 1 failed.
+   */
+  @Test
+  void cumulativeEdgeFindingKeepsStartsBelowMinInt() {
+    int start = IntDomain.MIN_INT - 1;
+    Store store = new Store();
+    IntVar[] starts = new IntVar[3];
+    IntVar[] durations = new IntVar[3];
+    IntVar[] resources = new IntVar[3];
+    int[] duration = {1, 1, 2};
+    for (int i = 0; i < 3; i++) {
+      starts[i] = new IntVar(store, "s" + i, start, start);
+      durations[i] = new IntVar(store, "d" + i, duration[i], duration[i]);
+      resources[i] = new IntVar(store, "r" + i, 1, 1);
+    }
+    store.impose(
+        new org.jacop.constraints.Cumulative(
+            starts, durations, resources, new IntVar(store, "limit", 3, 3), true, false));
+    assertThat(store.consistency()).isTrue();
+  }
+
+  /**
+   * Diffn, Disjoint and Diff2 removed the excluded origins of a rectangle through a domain of the
+   * values outside them, which ends at MIN_INT..MAX_INT, so origins beyond that range were all
+   * removed.
+   */
+  @Test
+  void diffnKeepsOriginsBeyondTheDomainRange() {
+    int far = 600_000_000;
+    for (int kind = 0; kind < 3; kind++) {
+      Store store = new Store();
+      IntVar ax = new IntVar(store, "ax", far, far);
+      IntVar ay = new IntVar(store, "ay", far, far);
+      IntVar bx = new IntVar(store, "bx", far, far + 5);
+      IntVar by = new IntVar(store, "by", far, far);
+      IntVar two = new IntVar(store, "two", 2, 2);
+      IntVar one = new IntVar(store, "one", 1, 1);
+      IntVar[][] rectangles = {{ax, ay, two, two}, {bx, by, one, one}};
+      store.impose(
+          kind == 0
+              ? new Diffn(rectangles)
+              : kind == 1 ? new Disjoint(rectangles) : new Diff2(rectangles));
+      assertThat(store.consistency()).as("kind %d", kind).isTrue();
+      assertThat(bx.min()).as("kind %d", kind).isEqualTo(far + 2);
+      assertThat(bx.max()).as("kind %d", kind).isEqualTo(far + 5);
+    }
+    int[] counts = new int[2];
+    int[] offsets = {0, 600_000_000};
+    for (int k = 0; k < 2; k++) {
+      int o = offsets[k];
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", o, o);
+      x0.addDom(o + 2, o + 3);
+      IntVar x1 = new IntVar(store, "x1", o, o + 3);
+      IntVar y0 = new IntVar(store, "y0", o, o);
+      y0.addDom(o + 2, o + 5);
+      IntVar y1 = new IntVar(store, "y1", o, o + 4);
+      IntVar[] l = new IntVar[4];
+      for (int i = 0; i < 4; i++) {
+        l[i] = new IntVar(store, "l" + i, 1, 3);
+      }
+      store.impose(new Diffn(new IntVar[][] {{x0, y0, l[0], l[2]}, {x1, y1, l[1], l[3]}}));
+      counts[k] = countAllSolutions(store, new IntVar[] {x0, x1, y0, y1, l[0], l[1], l[2], l[3]});
+    }
+    assertThat(counts[0]).isPositive();
+    assertThat(counts[1]).isEqualTo(counts[0]);
+  }
+
+  /**
+   * UnaryTransition clamped the new bounds of a start to MIN_INT..MAX_INT, so a start below MIN_INT
+   * or above MAX_INT was cut to that range and lost its values (the root propagation failed).
+   */
+  @Test
+  void unaryTransitionKeepsStartsBeyondTheDomainRange() {
+    int[][] startRange = {{1, 7}, {5, 12}, {3, 8}, {4, 7}};
+    int[][] durationRange = {{3, 3}, {1, 2}, {3, 4}, {3, 3}};
+    int[] family = {1, 0, 1, 1};
+    int[][] transitions = {{2, 2}, {2, 0}};
+    int[] offsets = {0, -600_000_000, 600_000_000};
+    int[] counts = new int[offsets.length];
+    for (int k = 0; k < offsets.length; k++) {
+      Store store = new Store();
+      IntVar[] starts = new IntVar[4];
+      IntVar[] durations = new IntVar[4];
+      for (int i = 0; i < 4; i++) {
+        starts[i] =
+            new IntVar(
+                store, "s" + i, offsets[k] + startRange[i][0], offsets[k] + startRange[i][1]);
+        durations[i] = new IntVar(store, "d" + i, durationRange[i][0], durationRange[i][1]);
+      }
+      store.impose(new UnaryTransition(starts, durations, family, transitions));
+      IntVar[] all = new IntVar[8];
+      System.arraycopy(starts, 0, all, 0, 4);
+      System.arraycopy(durations, 0, all, 4, 4);
+      counts[k] = countAllSolutions(store, all);
+    }
+    assertThat(counts[0]).isPositive();
+    assertThat(counts[1]).isEqualTo(counts[0]);
+    assertThat(counts[2]).isEqualTo(counts[0]);
+  }
+
+  /**
+   * CostRegular, MultiCostRegular, CostMdd and StockingCost bounded the cost by MIN_INT..MAX_INT,
+   * so a cost above MAX_INT failed although the cost variable holds it.
+   */
+  @Test
+  void costConstraintsKeepCostsBeyondMaxInt() {
+    int big = 300_000_000;
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+    IntVar cost = new IntVar(store, "cost", 0, Integer.MAX_VALUE - 1);
+    store.impose(
+        new CostRegular(
+            x, new int[][] {{0, 0}}, 0, 0, new int[] {0}, new int[][] {{big, big + 1}}, cost));
+    assertThat(countAllSolutions(store, new IntVar[] {x[0], x[1], cost})).isEqualTo(4);
+
+    store = new Store();
+    x = new IntVar[] {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+    cost = new IntVar(store, "cost", 0, Integer.MAX_VALUE - 1);
+    store.impose(
+        new MultiCostRegular(
+            x,
+            new int[][] {{0, 0}},
+            0,
+            0,
+            new int[] {0},
+            new int[][][] {{{big, big + 1}}},
+            new IntVar[] {cost}));
+    assertThat(countAllSolutions(store, new IntVar[] {x[0], x[1], cost})).isEqualTo(4);
+
+    // two edges of the root on value 0, of costs 2 big and 2 big + 1, and one on value 1
+    store = new Store();
+    IntVar y = new IntVar(store, "y", 0, 1);
+    cost = new IntVar(store, "cost", 0, 700_000_000);
+    store.impose(
+        new CostMdd(
+            new IntVar[] {y},
+            new int[] {1},
+            new int[] {1, 1},
+            new IntDomain[] {new IntervalDomain(0, 1), new IntervalDomain(0, 0)},
+            new int[] {2 * big, 2 * big + 1},
+            new int[] {0, 0},
+            cost));
+    assertThat(countAllSolutions(store, new IntVar[] {y, cost})).isEqualTo(3);
+
+    // one order due at 1000 produced at 0 costs 1000 * 600,001
+    store = new Store();
+    IntVar period = new IntVar(store, "period", 0, 0);
+    cost = new IntVar(store, "cost", 0, 700_000_000);
+    store.impose(
+        new StockingCost(new IntVar[] {period}, new int[] {1000}, new int[] {600_001}, cost, 1));
+    assertThat(store.consistency()).isTrue();
+    assertThat(cost.min()).isEqualTo(600_001_000);
+  }
+
+  /**
+   * MinOfSums bounded its terms and minimum by MIN_INT..MAX_INT, so a minimum of sums above MAX_INT
+   * (or below MIN_INT) failed.
+   */
+  @Test
+  void minOfSumsKeepsSumsBeyondTheDomainRange() {
+    for (int far : new int[] {300_000_000, -300_000_000}) {
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", far, far + 2);
+      IntVar y0 = new IntVar(store, "y0", far, far + 2);
+      IntVar x1 = new IntVar(store, "x1", far, far + 2);
+      IntVar y1 = new IntVar(store, "y1", far, far + 2);
+      IntVar min = new IntVar(store, "min", 2 * far, 2 * far + 4);
+      store.impose(new MinOfSums(new IntVar[] {x0, x1}, new IntVar[] {y0, y1}, min));
+      // every choice of the four terms has its minimum in range
+      assertThat(countAllSolutions(store, new IntVar[] {x0, y0, x1, y1, min}))
+          .as("terms from %d", far)
+          .isEqualTo(81);
+    }
+  }
+
+  // random networks of three variables over the values k..k+2: the solutions of x and an objective
+  // 0..12 at least the network's cost, against the cost of each assignment
+  private static void checkCostNetworkBoundShifted(long k, int runs) {
+    int n = 3;
+    int d = 3;
+    for (int run = 0; run < runs; run++) {
+      Random r = new Random(run);
+      int[][] values = new int[n][d];
+      for (int i = 0; i < n; i++) {
+        for (int a = 0; a < d; a++) {
+          values[i][a] = (int) (k + a);
+        }
+      }
+      CostNetwork network = new CostNetwork(values);
+      long[][] unary = new long[n][d];
+      for (int i = 0; i < n; i++) {
+        for (int a = 0; a < d; a++) {
+          unary[i][a] = r.nextInt(4);
+          network.addUnary(i, a, unary[i][a]);
+        }
+      }
+      long[][] binary = new long[n * n][];
+      for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+          long[] c = new long[d * d];
+          for (int t = 0; t < c.length; t++) {
+            c[t] = r.nextInt(5) == 0 ? CostNetwork.HARD : r.nextInt(4);
+          }
+          binary[i * n + j] = c;
+          network.addBinary(i, j, c);
+        }
+      }
+      Store store = new Store();
+      IntVar[] x = new IntVar[n];
+      for (int i = 0; i < n; i++) {
+        x[i] = new IntVar(store, "x" + i);
+        for (int a = 0; a < d; a++) {
+          if (r.nextInt(5) > 0 || a == 0) {
+            x[i].addDom(values[i][a], values[i][a]);
+          }
+        }
+      }
+      IntVar objective = new IntVar(store, "objective", 0, 12);
+      store.impose(new CostNetworkBound(objective, false, x, network));
+      int expected = 0;
+      for (int c = 0; c < 27; c++) {
+        int[] at = {c % 3, c / 3 % 3, c / 9};
+        boolean allowed = true;
+        long cost = 0;
+        for (int i = 0; i < n; i++) {
+          allowed &= x[i].domain.contains(values[i][at[i]]);
+          cost += unary[i][at[i]];
+        }
+        for (int i = 0; i < n; i++) {
+          for (int j = i + 1; j < n; j++) {
+            long b = binary[i * n + j][at[i] * d + at[j]];
+            allowed &= b != CostNetwork.HARD;
+            cost += b == CostNetwork.HARD ? 0 : b;
+          }
+        }
+        expected += allowed ? (int) Math.max(0, 13 - Math.max(0, cost)) : 0;
+      }
+      IntVar[] all = Arrays.copyOf(x, n + 1);
+      all[n] = objective;
+      // a lower bound keeps every solution; it may keep some non-solutions too
+      assertThat(countAllSolutions(store, all)).as("run %d", run).isGreaterThanOrEqualTo(expected);
+    }
+  }
+
+  @Test
+  void costNetworkBoundKeepsValuesBeyondTheIntegerRange() {
+    // the root domain test took every value beyond MIN_INT..MAX_INT for absent, so each became
+    // forbidden and no solution was left
+    checkCostNetworkBoundShifted(600_000_000L, 5);
+    checkCostNetworkBoundShifted(-700_000_000L, 5);
+  }
+
+  @Test
+  void costNetworkBoundTellsTheNeighboursOfAVariableFreedFromIntegerMinValue() {
+    // a variable fixed to Integer.MIN_VALUE looked not fixed, so freeing it on backtracking did not
+    // tell its neighbours, which kept the costs of the fixed value and pruned solutions
+    checkCostNetworkBoundShifted(Integer.MIN_VALUE, 20);
+  }
+
+  @Test
+  void binpackingKeepsLoadsAndWeightsBeyondTheIntDomainRange() {
+    // the bounds of the loads were clamped to IntDomain.MAX_INT + 1, which lost the solutions with
+    // a load above it, and the weight of a repeated bin was capped there, which accepted two items
+    // that together weigh more than any load can hold
+    Store store = new Store();
+    IntVar[] bins = {new IntVar(store, "a", 0, 1), new IntVar(store, "b", 0, 1)};
+    IntVar[] loads = {
+      new IntVar(store, "l0", 0, 2_000_000_000), new IntVar(store, "l1", 0, 1_999_999_999)
+    };
+    store.impose(new Binpacking(bins, loads, new int[] {1_000_000_000, 1_000_000_000}, 0));
+    // both items fit in bin 0 only, one item fits in each bin
+    assertThat(countAllSolutions(store, bins)).isEqualTo(3);
+
+    Store other = new Store();
+    IntVar c = new IntVar(other, "c", 0, 1);
+    IntVar[] wide = {
+      new IntVar(other, "m0", 0, Integer.MAX_VALUE), new IntVar(other, "m1", 0, Integer.MAX_VALUE)
+    };
+    other.impose(
+        new Binpacking(new IntVar[] {c, c}, wide, new int[] {1_500_000_000, 1_500_000_000}, 0));
+    assertThat(countAllSolutions(other, new IntVar[] {c})).isZero();
+  }
+
+  @Test
+  void argMinAndArgMaxKeepTheSolutionsAtTheIntExtremes() {
+    // the first position was compared with a sentinel equal to Integer.MIN_VALUE, -MIN_VALUE
+    // wrapped
+    // for the minimum, and a list at MAX_VALUE (MIN_VALUE for the maximum) found no position
+    int[][] ranges = {
+      {Integer.MIN_VALUE, Integer.MIN_VALUE + 1}, {Integer.MAX_VALUE - 1, Integer.MAX_VALUE}
+    };
+    for (int[] range : ranges) {
+      for (boolean max : new boolean[] {false, true}) {
+        Store store = new Store();
+        IntVar x0 = new IntVar(store, "x0", range[0], range[1]);
+        IntVar x1 = new IntVar(store, "x1", range[0], range[1]);
+        IntVar i = new IntVar(store, "i", 1, 2);
+        IntVar[] list = {x0, x1};
+        store.impose(max ? new ArgMax(list, i) : new ArgMin(list, i));
+        assertThat(countAllSolutions(store, new IntVar[] {x0, x1, i}))
+            .as(range[0] + " " + max)
+            .isEqualTo(4);
+      }
+    }
+    // the first maximum of [MIN_VALUE + 1, MIN_VALUE] is at 1, the first minimum of
+    // [MAX_VALUE - 1, MAX_VALUE] too: index 2 is no solution
+    Store store = new Store();
+    IntVar two = new IntVar(store, "two", 2, 2);
+    IntVar[] low = {
+      new IntVar(store, Integer.MIN_VALUE + 1, Integer.MIN_VALUE + 1),
+      new IntVar(store, Integer.MIN_VALUE, Integer.MIN_VALUE)
+    };
+    IntVar[] high = {
+      new IntVar(store, Integer.MAX_VALUE - 1, Integer.MAX_VALUE - 1),
+      new IntVar(store, Integer.MAX_VALUE, Integer.MAX_VALUE)
+    };
+    assertThat(new ArgMax(low, two).satisfied()).isFalse();
+    assertThat(new ArgMin(high, two).satisfied()).isFalse();
+  }
+
+  @Test
+  void sortWithPermutationKeepsTheSolutionsAtIntegerMinValue() {
+    // the keys that order the bounds downwards negated them, which overflowed at MIN_VALUE and put
+    // the smallest bound first: x1 was fixed to MIN_VALUE
+    int m = Integer.MIN_VALUE;
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", m, m), new IntVar(store, "x1", m, m + 3)};
+    IntVar[] y = {new IntVar(store, "y0", m, m + 2), new IntVar(store, "y1", m, m + 1)};
+    IntVar[] z = {new IntVar(store, "z0", 0, 2), new IntVar(store, "z1", 0, 3)};
+    store.impose(new Sort(x, y, z, 1));
+    // x1 = MIN_VALUE with z = (1, 2) or (2, 1), x1 = MIN_VALUE + 1 with z = (1, 2)
+    assertThat(countAllSolutions(store, new IntVar[] {x[0], x[1], y[0], y[1], z[0], z[1]}))
+        .isEqualTo(3);
+  }
+
+  @Test
+  void sortKeepsPermutationValuesFarFromTheOffset() {
+    // z - zOffset wrapped for z far below the offset, which put the position past the end
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+    IntVar[] y = {new IntVar(store, "y0", 0, 1), new IntVar(store, "y1", 0, 1)};
+    IntVar[] z = {
+      new IntVar(store, "z0", Integer.MIN_VALUE, Integer.MAX_VALUE),
+      new IntVar(store, "z1", Integer.MIN_VALUE, Integer.MAX_VALUE)
+    };
+    store.impose(new Sort(x, y, z, 1000));
+    // x = (0, 0) and (1, 1) with two permutations each, (0, 1) and (1, 0) with one
+    assertThat(countAllSolutions(store, new IntVar[] {x[0], x[1], y[0], y[1], z[0], z[1]}))
+        .isEqualTo(6);
+    // with offset MAX_VALUE, z = MIN_VALUE wrapped to position 1: (MIN_VALUE, MAX_VALUE) is no
+    // permutation
+    Store fixed = new Store();
+    IntVar[] zeros = {new IntVar(fixed, 0, 0), new IntVar(fixed, 0, 0)};
+    IntVar[] ends = {
+      new IntVar(fixed, Integer.MIN_VALUE, Integer.MIN_VALUE),
+      new IntVar(fixed, Integer.MAX_VALUE, Integer.MAX_VALUE)
+    };
+    assertThat(new Sort(zeros, zeros, ends, Integer.MAX_VALUE).satisfied()).isFalse();
+  }
+
+  @Test
+  void xexpYeqZKeepsThePowerIntegerMinValue() {
+    // "no power" was marked by MIN_VALUE, which is (-2)^31: that solution was lost, and satisfied()
+    // took a power outside z for z = MIN_VALUE
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -2, -2);
+    IntVar y = new IntVar(store, "y", 0, 0);
+    y.addDom(31, 31);
+    IntVar z = new IntVar(store, "z", Integer.MIN_VALUE, Integer.MIN_VALUE);
+    z.addDom(-2, -2);
+    z.addDom(1, 1);
+    store.impose(new XexpYeqZ(x, y, z));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, z})).isEqualTo(2);
+    Store fixed = new Store();
+    IntVar one = new IntVar(fixed, 1, 1);
+    IntVar minusOne = new IntVar(fixed, -1, -1);
+    IntVar min = new IntVar(fixed, Integer.MIN_VALUE, Integer.MIN_VALUE);
+    assertThat(new XexpYeqZ(one, minusOne, min).satisfied()).isFalse();
+  }
+
+  @Test
+  void amongVarEndsOnValuesUpToIntegerMaxValue() {
+    // the value loops over a segment counted v++ up to its end, which never ends at MAX_VALUE
+    int m = Integer.MIN_VALUE;
+    int big = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", m, m + 1);
+    x.addDom(0, 0);
+    x.addDom(big - 1, big - 1);
+    IntVar y0 = new IntVar(store, "y0", m + 1, m + 2);
+    y0.addDom(big - 1, big);
+    IntVar y1 = new IntVar(store, "y1", m, m);
+    y1.addDom(1, 1);
+    y1.addDom(big - 1, big - 1);
+    IntVar n = new IntVar(store, "n", 1, 1);
+    store.impose(new AmongVar(new IntVar[] {x}, new IntVar[] {y0, y1}, n));
+    // the pairs (y0, y1) with the number of values of x among them
+    int count =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(10), () -> countAllSolutions(store, new IntVar[] {x, y0, y1}));
+    assertThat(count).isEqualTo(13);
+  }
+
+  @Test
+  void xmulCeqZKeepsTheQuotientsOfAProductAtIntegerMinValue() {
+    // divRoundUp negated its dividend in int, which wraps for Integer.MIN_VALUE: x * 8 = z with z
+    // in MIN_VALUE..MIN_VALUE + 7 failed although x = MIN_VALUE / 8 is a solution
+    for (int c : new int[] {2, 3, 8, -1, -2, -8, Integer.MIN_VALUE}) {
+      for (int w = 0; w < 9; w++) {
+        int expected = 0;
+        for (long z = Integer.MIN_VALUE; z <= Integer.MIN_VALUE + w; z++) {
+          if (z % c == 0 && z / c <= Integer.MAX_VALUE) {
+            expected++;
+          }
+        }
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", new IntervalDomain(Integer.MIN_VALUE, Integer.MAX_VALUE));
+        IntVar z =
+            new IntVar(store, "z", new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE + w));
+        store.impose(new XmulCeqZ(x, c, z));
+        assertThat(countAllSolutions(store, new IntVar[] {z, x}))
+            .as("c %d, w %d", c, w)
+            .isEqualTo(expected);
+      }
+    }
+  }
+
+  @Test
+  void xplusYeqZKeepsTheSumsAtTheEndsOfTheIntRange() {
+    // the bounds were differences in int, which wrap near the ends of the int range, and a fixed x
+    // = Integer.MIN_VALUE shifted z by -x, which is Integer.MIN_VALUE again: solutions were lost
+    int bottom = Integer.MIN_VALUE;
+    int top = Integer.MAX_VALUE;
+    int[][] boxes = {
+      {bottom, bottom, 1, 3, bottom + 1, bottom + 3},
+      {0, 5, bottom + 2, bottom + 4, bottom + 3, bottom + 6},
+      {top - 5, top, -6, -1, top - 4, top},
+      {bottom, bottom + 1, top - 2, top, -3, 1},
+      {top - 3, top, bottom, bottom, -3, 0}
+    };
+    for (int[] b : boxes) {
+      int expected = 0;
+      for (long x = b[0]; x <= b[1]; x++) {
+        for (long y = b[2]; y <= b[3]; y++) {
+          expected += x + y >= b[4] && x + y <= b[5] ? 1 : 0;
+        }
+      }
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", new IntervalDomain(b[0], b[1]));
+      IntVar y = new IntVar(store, "y", new IntervalDomain(b[2], b[3]));
+      IntVar z = new IntVar(store, "z", new IntervalDomain(b[4], b[5]));
+      store.impose(new XplusYeqZ(x, y, z));
+      assertThat(countAllSolutions(store, new IntVar[] {x, y, z}))
+          .as(Arrays.toString(b))
+          .isEqualTo(expected);
+    }
+  }
+
+  @Test
+  void cumulativeKeepsTheSchedulesOfTasksThatStartAtIntegerMinValue() {
+    // the reversed time line negated the starts, and -Integer.MIN_VALUE wraps: a task that may
+    // start at Integer.MIN_VALUE got a latest end before its earliest start there, and the edge
+    // finding and unary rules removed solutions or failed
+    Random r = new Random(1);
+    for (int run = 0; run < 200; run++) {
+      int n = 2 + r.nextInt(3);
+      boolean unary = run % 2 == 1;
+      int[][] box = new int[n][];
+      for (int i = 0; i < n; i++) {
+        int lo = Integer.MIN_VALUE + r.nextInt(5);
+        int dur = r.nextInt(3);
+        int use = unary ? 1 : 1 + r.nextInt(2);
+        box[i] = new int[] {lo, lo + r.nextInt(4), dur, dur + r.nextInt(2), use};
+      }
+      int capacity = unary ? 1 : 1 + r.nextInt(3);
+      int expected = countCumulativeSchedules(box, capacity, new long[n], new long[n], 0);
+      Store store = new Store();
+      IntVar[] s = new IntVar[n];
+      IntVar[] d = new IntVar[n];
+      IntVar[] u = new IntVar[n];
+      for (int i = 0; i < n; i++) {
+        s[i] = new IntVar(store, "s" + i, new IntervalDomain(box[i][0], box[i][1]));
+        d[i] = new IntVar(store, "d" + i, box[i][2], box[i][3]);
+        u[i] = new IntVar(store, "u" + i, box[i][4], box[i][4]);
+      }
+      IntVar b = new IntVar(store, "b", capacity, capacity);
+      store.impose(unary ? new CumulativeUnary(s, d, u, b, false) : new Cumulative(s, d, u, b));
+      IntVar[] all = new IntVar[2 * n];
+      for (int i = 0; i < n; i++) {
+        all[2 * i] = s[i];
+        all[2 * i + 1] = d[i];
+      }
+      assertThat(countAllSolutions(store, all)).as("run %d", run).isEqualTo(expected);
+    }
+  }
+
+  private static int countCumulativeSchedules(
+      int[][] box, int capacity, long[] start, long[] dur, int i) {
+    int n = box.length;
+    if (i == n) {
+      for (int k = 0; k < n; k++) {
+        long load = 0;
+        for (int j = 0; j < n; j++) {
+          if (dur[k] > 0 && dur[j] > 0 && start[j] <= start[k] && start[k] < start[j] + dur[j]) {
+            load += box[j][4];
+          }
+        }
+        if (load > capacity) {
+          return 0;
+        }
+      }
+      return 1;
+    }
+    int count = 0;
+    for (long v = box[i][0]; v <= box[i][1]; v++) {
+      for (long w = box[i][2]; w <= box[i][3]; w++) {
+        start[i] = v;
+        dur[i] = w;
+        count += countCumulativeSchedules(box, capacity, start, dur, i + 1);
+      }
+    }
+    return count;
+  }
+
+  @Test
+  void xmulYeqCKeepsTheFactorIntegerMinValueOfAProductIntegerMinValue() {
+    // the divisors of |c| = 2^31 left out 2^31, which is no int, and with it the factor -2^31 = x,
+    // y = 1 of the product Integer.MIN_VALUE
+    int[][] boxes = {{Integer.MIN_VALUE, -1, 1, 4}, {Integer.MIN_VALUE, Integer.MAX_VALUE, -4, 4}};
+    int[] expected = {3, 5};
+    for (int k = 0; k < boxes.length; k++) {
+      int[] b = boxes[k];
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", new IntervalDomain(b[0], b[1]));
+      IntVar y = new IntVar(store, "y", new IntervalDomain(b[2], b[3]));
+      store.impose(new XmulYeqC(x, y, Integer.MIN_VALUE));
+      assertThat(countAllSolutions(store, new IntVar[] {y, x}))
+          .as("box %d", k)
+          .isEqualTo(expected[k]);
+    }
+  }
+
+  @Test
+  void xplusCeqZWithCIntegerMinValueKeepsItsSolutions() {
+    // x = z - c shifted z by -c, which is Integer.MIN_VALUE again for c = Integer.MIN_VALUE: x lost
+    // every value, and the negation removed z - c from x for a z >= 0
+    for (int k = 0; k < 3; k++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 2147483642, 2147483647);
+      IntVar z = new IntVar(store, "z", -3, 2);
+      IntVar b = new IntVar(store, "b", 0, 1);
+      PrimitiveConstraint c =
+          k == 2 ? new XplusCneqZ(x, Integer.MIN_VALUE, z) : new XplusCeqZ(x, Integer.MIN_VALUE, z);
+      store.impose(k == 0 ? c : new Reified(c, b));
+      // x - 2^31 lies in -6..-1, so z = -3..-1 each has one x
+      int expected = k == 0 ? 3 : 36;
+      assertThat(countAllSolutions(store, k == 0 ? new IntVar[] {z, x} : new IntVar[] {b, z, x}))
+          .as("case %d", k)
+          .isEqualTo(expected);
+    }
+  }
+
+  @Test
+  void xplusYlteqZComputesItsBoundsInLong() {
+    // the bounds z - y, z - x and x + y wrapped near the ends of the int range: the constraint
+    // accepted x + y > z and lost solutions, alone and reified
+    int[][] boxes = {
+      {2147483642, 2147483646, -2, 2, -1073741826, -1073741821},
+      {4, 5, -2147483647, -2147483642, 46338, 46338},
+      {-1073741826, -1073741823, -2147483643, -2147483640, -2147483648, -2147483648}
+    };
+    for (int k = 0; k < boxes.length; k++) {
+      int[] b = boxes[k];
+      int expected = 0;
+      for (long x = b[0]; x <= b[1]; x++) {
+        for (long y = b[2]; y <= b[3]; y++) {
+          for (long z = b[4]; z <= b[5]; z++) {
+            expected += x + y <= z ? 1 : 0;
+          }
+        }
+      }
+      for (int reified = 0; reified < 3; reified++) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", b[0], b[1]);
+        IntVar y = new IntVar(store, "y", b[2], b[3]);
+        IntVar z = new IntVar(store, "z", b[4], b[5]);
+        IntVar r = new IntVar(store, "r", reified == 2 ? 0 : 1, 1);
+        XplusYlteqZ c = new XplusYlteqZ(x, y, z);
+        store.impose(reified == 0 ? c : new Reified(c, r));
+        int all = (b[1] - b[0] + 1) * (b[3] - b[2] + 1) * (b[5] - b[4] + 1);
+        assertThat(countAllSolutions(store, new IntVar[] {r, x, y, z}))
+            .as("box %d reified %d", k, reified)
+            .isEqualTo(reified == 2 ? all : expected);
+      }
+    }
+  }
+
+  @Test
+  void xplusYeqCMirrorsDomainsAtTheEndsOfTheIntRange() {
+    // the mirror c - v wrapped for a v near the ends of the int range: values of x and y were lost,
+    // and the negation and notSatisfied() tested wrapped values
+    int[][] boxes = {
+      {-3, 2, -2147483645, -2147483640, -2147483647},
+      {2147483642, 2147483647, -2147483648, -2147483643, 1},
+      {2147483642, 2147483647, -2147483648, -2147483643, -2}
+    };
+    for (int k = 0; k < boxes.length; k++) {
+      int[] b = boxes[k];
+      int expected = 0;
+      for (long x = b[0]; x <= b[1]; x++) {
+        for (long y = b[2]; y <= b[3]; y++) {
+          expected += x + y == b[4] ? 1 : 0;
+        }
+      }
+      int all = (b[1] - b[0] + 1) * (b[3] - b[2] + 1);
+      for (int mode = 0; mode < 3; mode++) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", b[0], b[1]);
+        IntVar y = new IntVar(store, "y", b[2], b[3]);
+        IntVar r = new IntVar(store, "r", mode == 1 ? 0 : 1, 1);
+        XplusYeqC c = new XplusYeqC(x, y, b[4]);
+        store.impose(mode == 0 ? c : mode == 1 ? new Reified(c, r) : new Not(c));
+        assertThat(countAllSolutions(store, new IntVar[] {r, x, y}))
+            .as("box %d mode %d", k, mode)
+            .isEqualTo(mode == 0 ? expected : mode == 1 ? all : all - expected);
+      }
+    }
+  }
+
+  @Test
+  void absXeqYDropsIntegerMinValueWhoseNegationIsNoInt() {
+    // -x wraps for x = Integer.MIN_VALUE: the image of x lost values near Integer.MAX_VALUE (the
+    // solution x = -2147483647, y = 2147483647), and the negation accepted |x| = y
+    int[][] boxes = {
+      {-2147483648, -2147483643, 2147483642, 2147483647},
+      {-2147483648, -2147483643, -1073741825, 2147483647},
+      {-2147483648, 5, 2147483640, 2147483647}
+    };
+    for (int k = 0; k < boxes.length; k++) {
+      int[] b = boxes[k];
+      IntervalDomain yDom = new IntervalDomain(b[2], b[2] + 3);
+      yDom.unionAdapt(b[3] - 3, b[3]);
+      IntervalDomain xDom = new IntervalDomain(b[0], b[0] + 5);
+      xDom.unionAdapt(b[1] - 3, b[1]);
+      int expected = 0;
+      int all = 0;
+      for (ValueEnumeration ex = xDom.valueEnumeration(); ex.hasMoreElements(); ) {
+        long xv = ex.nextElement();
+        for (ValueEnumeration ey = yDom.valueEnumeration(); ey.hasMoreElements(); ) {
+          expected += Math.abs(xv) == ey.nextElement() ? 1 : 0;
+          all++;
+        }
+      }
+      for (int mode = 0; mode < 6; mode++) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", xDom.cloneLight());
+        IntVar y = new IntVar(store, "y", yDom.cloneLight());
+        IntVar r = new IntVar(store, "r", mode / 2 == 1 ? 0 : 1, 1);
+        AbsXeqY c = new AbsXeqY(x, y, mode % 2 == 1);
+        store.impose(mode / 2 == 0 ? c : mode / 2 == 1 ? new Reified(c, r) : new Not(c));
+        assertThat(countAllSolutions(store, new IntVar[] {r, x, y}))
+            .as("box %d mode %d", k, mode)
+            .isEqualTo(mode / 2 == 0 ? expected : mode / 2 == 1 ? all : all - expected);
+      }
+    }
+  }
+
+  @Test
+  void distanceComputesItsBoundsInLong() {
+    // |x - y|, x +- z and y +- z were int sums that wrap near the ends of the int range: solutions
+    // were lost, alone and reified
+    int[][] boxes = {
+      {-3, 2, 2147483642, 2147483647, 2147483642, 2147483647},
+      {-2147483647, -2147483642, -2, 2, 2147483642, 2147483647},
+      {-2147483648, -2147483643, 0, 0, 2147483642, 2147483647},
+      {-2147483648, -2147483643, -2147483647, -2147483642, 0, 5}
+    };
+    for (int k = 0; k < boxes.length; k++) {
+      int[] b = boxes[k];
+      int expected = 0;
+      for (long x = b[0]; x <= b[1]; x++) {
+        for (long y = b[2]; y <= b[3]; y++) {
+          for (long z = b[4]; z <= b[5]; z++) {
+            expected += Math.abs(x - y) == z ? 1 : 0;
+          }
+        }
+      }
+      int all = (b[1] - b[0] + 1) * (b[3] - b[2] + 1) * (b[5] - b[4] + 1);
+      for (int mode = 0; mode < 3; mode++) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", b[0], b[1]);
+        IntVar y = new IntVar(store, "y", b[2], b[3]);
+        IntVar z = new IntVar(store, "z", b[4], b[5]);
+        IntVar r = new IntVar(store, "r", mode == 1 ? 0 : 1, 1);
+        Distance c = new Distance(x, y, z);
+        store.impose(mode == 0 ? c : mode == 1 ? new Reified(c, r) : new Not(c));
+        assertThat(countAllSolutions(store, new IntVar[] {r, x, y, z}))
+            .as("box %d mode %d", k, mode)
+            .isEqualTo(mode == 0 ? expected : mode == 1 ? all : all - expected);
+      }
+    }
+  }
+
+  @Test
+  void xmulYeqZKeepsFactorsAtTheEndsOfTheIntRange() {
+    // the quotient bounds of a factor stopped at MIN_INT..MAX_INT when they are unbounded, took
+    // Math.abs(Integer.MIN_VALUE) < 0, and cast 2^31 = Integer.MIN_VALUE / -1 to an int: factors
+    // near the ends of the int range were lost
+    int[][] boxes = {
+      {2147483642, 2147483647, 0, 0, 0, 5},
+      {0, 5, -2147483648, -2147483643, -3, 1},
+      {2147483645, 2147483646, -2, 2, -2147483648, -2147483643},
+      {-3, 1, 2147483646, 2147483647, -2147483648, -2147483643}
+    };
+    for (int k = 0; k < boxes.length; k++) {
+      int[] b = boxes[k];
+      int expected = 0;
+      for (long x = b[0]; x <= b[1]; x++) {
+        for (long y = b[2]; y <= b[3]; y++) {
+          for (long z = b[4]; z <= b[5]; z++) {
+            expected += x * y == z ? 1 : 0;
+          }
+        }
+      }
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", b[0], b[1]);
+      IntVar y = new IntVar(store, "y", b[2], b[3]);
+      IntVar z = new IntVar(store, "z", b[4], b[5]);
+      store.impose(new XmulYeqZ(x, y, z));
+      assertThat(countAllSolutions(store, new IntVar[] {x, y, z}))
+          .as("box %d", k)
+          .isEqualTo(expected);
+    }
+  }
+
+  @Test
+  void linearIntAndSumIntKeepBoundsBeyondTheIntRange() {
+    // a bound or a value beyond the int range was clamped to its end: a minimum above
+    // Integer.MAX_VALUE kept x = Integer.MAX_VALUE, != removed Integer.MAX_VALUE, and SumInt's
+    // satisfied() tested sum.min() - 1 and sum.max() + 1 in int
+    int[][][] cases = {
+      {
+        {-2, -1, 0, 2},
+        {1073741821},
+        {1073741821, 1073741824, 1073741826},
+        {2147483643, 2147483645, 2147483647}
+      },
+      {{2147483642, 2147483643, 2147483644, 2147483646}, {-2147483648}},
+      {
+        {1073741821, 1073741823},
+        {1073741821, 1073741824, 1073741825},
+        {2},
+        {2147483646, 2147483647}
+      },
+      {
+        {-1073741826, -1073741824, -1073741823, -1073741822},
+        {2147483645, 2147483646, 2147483647},
+        {1073741823}
+      }
+    };
+    String[] rel = {"!=", "<", ">", "!="};
+    for (int k = 0; k < cases.length; k++) {
+      int[][] c = cases[k];
+      int n = c.length;
+      for (int mode = 0; mode < 2; mode++) {
+        Store store = new Store();
+        IntVar[] v = new IntVar[n + 1];
+        for (int i = 0; i < n; i++) {
+          IntervalDomain d = new IntervalDomain();
+          for (int value : c[i]) {
+            d.unionAdapt(value, value);
+          }
+          v[i] = new IntVar(store, "v" + i, d);
+        }
+        v[n] = new IntVar(store, "r", mode == 0 ? 1 : 0, 1);
+        IntVar[] terms = Arrays.copyOf(v, n - 1);
+        PrimitiveConstraint con =
+            k == 3
+                ? new LinearInt(new IntVar[] {v[0], v[1], v[2]}, new int[] {1, -1, 3}, rel[k], 0)
+                : new SumInt(terms, rel[k], v[n - 1]);
+        store.impose(mode == 0 ? con : new Reified(con, v[n]));
+        int expected = 0;
+        int all = 0;
+        int[] t = new int[n];
+        int size = 1;
+        for (int[] values : c) {
+          size *= values.length;
+        }
+        for (int index = 0; index < size; index++) {
+          long left = 0;
+          int rest = index;
+          for (int i = 0; i < n; i++) {
+            t[i] = c[i][rest % c[i].length];
+            rest /= c[i].length;
+          }
+          long right = k == 3 ? -3221225469L : t[n - 1];
+          if (k == 3) {
+            left = (long) t[0] - t[1];
+          } else {
+            for (int i = 0; i < n - 1; i++) {
+              left += t[i];
+            }
+          }
+          boolean holds =
+              switch (rel[k]) {
+                case "<" -> left < right;
+                case ">" -> left > right;
+                default -> left != right;
+              };
+          expected += holds ? 1 : 0;
+          all++;
+        }
+        assertThat(countAllSolutions(store, v))
+            .as("case %d mode %d", k, mode)
+            .isEqualTo(mode == 0 ? expected : all);
+      }
+    }
+  }
+
+  @Test
+  void linearIntDomEndsItsValueWalkAtIntegerMaxValue() {
+    // the support search walked each interval of a domain with an int, which never passes
+    // Integer.MAX_VALUE: consistency() hung
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntervalDomain d = new IntervalDomain(-2, 0);
+          d.unionAdapt(2147483645, 2147483647);
+          IntVar x = new IntVar(store, "x", d);
+          IntVar y = new IntVar(store, "y", 0, 3);
+          store.impose(new LinearIntDom(new IntVar[] {x, y}, new int[] {1, 2}, "==", 2147483647));
+          // x = 2147483647, y = 0 and x = 2147483645, y = 1
+          assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(2);
+        });
+  }
+
+  @Test
+  void strictOrderOfTwoVariablesFailsAtTheEndsOfTheIntRange() {
+    // y.min() + 1 and x.max() - 1 wrapped for y = Integer.MAX_VALUE and x = Integer.MIN_VALUE, so
+    // x > y (and x < y, and the negations of x <= y and x >= y) accepted Integer.MIN_VALUE >
+    // Integer.MAX_VALUE
+    for (int k = 0; k < 4; k++) {
+      Store store = new Store();
+      IntVar small = new IntVar(store, "small", Integer.MIN_VALUE, Integer.MIN_VALUE);
+      IntVar large = new IntVar(store, "large", Integer.MAX_VALUE, Integer.MAX_VALUE);
+      store.impose(
+          switch (k) {
+            case 0 -> new XgtY(small, large);
+            case 1 -> new XltY(large, small);
+            case 2 -> new Not(new XlteqY(small, large));
+            default -> new Not(new XgteqY(large, small));
+          });
+      assertThat(store.consistency()).as("case %d", k).isFalse();
+    }
+  }
+
+  @Test
+  void cumulativeKeepsTheSchedulesOfTasksMoreThanIntegerMaxValueApart() {
+    // the energy and edge finding rules computed the length of a time window as an int, which
+    // wraps for tasks near Integer.MIN_VALUE and near Integer.MAX_VALUE: they failed or removed
+    // schedules (jacop_cumulative with constant tasks at -2147483648 and 2147483646 lost its
+    // optimum once the reversed time line kept those tasks)
+    Random r = new Random(2);
+    for (int run = 0; run < 300; run++) {
+      int n = 2 + r.nextInt(3);
+      int[][] box = farApartTasks(r, n, false);
+      int capacity = 1 + r.nextInt(2);
+      int expected = countCumulativeSchedules(box, capacity, new long[n], new long[n], 0);
+      for (int rules = 0; rules < 3; rules++) {
+        Store store = new Store();
+        IntVar[] all = new IntVar[2 * n];
+        IntVar[] u = new IntVar[n];
+        for (int i = 0; i < n; i++) {
+          all[2 * i] = new IntVar(store, "s" + i, box[i][0], box[i][1]);
+          all[2 * i + 1] = new IntVar(store, "d" + i, box[i][2], box[i][3]);
+          u[i] = new IntVar(store, "u" + i, box[i][4], box[i][4]);
+        }
+        IntVar[] s = new IntVar[n];
+        IntVar[] d = new IntVar[n];
+        for (int i = 0; i < n; i++) {
+          s[i] = all[2 * i];
+          d[i] = all[2 * i + 1];
+        }
+        Cumulative c = new Cumulative(s, d, u, new IntVar(store, "b", capacity, capacity));
+        if (rules == 1) {
+          c.doQuadraticEdgeFind(true);
+        } else if (rules == 2) {
+          c.doEdgeFind(false);
+          c.doTimeTableDisjunctive(false);
+        }
+        store.impose(c);
+        assertThat(countAllSolutions(store, all))
+            .as("run %d rules %d", run, rules)
+            .isEqualTo(expected);
+      }
+    }
+  }
+
+  // tasks of a start interval, a duration interval and a use, near Integer.MIN_VALUE, 0 and the
+  // end of the int range, with at least one task near each end unless oneEnd
+  private static int[][] farApartTasks(Random r, int n, boolean oneEnd) {
+    int[][] box = new int[n][];
+    int side = r.nextInt(2) * 2;
+    for (int i = 0; i < n; i++) {
+      int where = oneEnd ? side : i < 2 ? 2 * i : r.nextInt(3);
+      int dMin = 1 + r.nextInt(2);
+      int dMax = dMin + r.nextInt(2);
+      int lo =
+          switch (where) {
+            case 0 -> Integer.MIN_VALUE + r.nextInt(3);
+            case 1 -> -2 + r.nextInt(3);
+            default -> Integer.MAX_VALUE - dMax - 2 - r.nextInt(2);
+          };
+      box[i] = new int[] {lo, lo + r.nextInt(3), dMin, dMax, 1 + r.nextInt(2)};
+    }
+    return box;
+  }
+
+  @Test
+  void unaryTransitionKeepsTheSchedulesOfTasksMoreThanIntegerMaxValueApart() {
+    // ordering two tasks computed the latest start and the largest duration in int, which wraps
+    // for a task near Integer.MIN_VALUE and one near Integer.MAX_VALUE: the duration got a
+    // negative maximum and the resource failed
+    Random r = new Random(3);
+    for (int run = 0; run < 300; run++) {
+      int n = 2 + r.nextInt(3);
+      int[][] box = farApartTasks(r, n, false);
+      for (int[] task : box) {
+        task[4] = 1;
+      }
+      int expected = countCumulativeSchedules(box, 1, new long[n], new long[n], 0);
+      Store store = new Store();
+      IntVar[] all = new IntVar[2 * n];
+      IntVar[] s = new IntVar[n];
+      IntVar[] d = new IntVar[n];
+      for (int i = 0; i < n; i++) {
+        s[i] = new IntVar(store, "s" + i, box[i][0], box[i][1]);
+        d[i] = new IntVar(store, "d" + i, box[i][2], box[i][3]);
+        all[2 * i] = s[i];
+        all[2 * i + 1] = d[i];
+      }
+      store.impose(new UnaryTransition(s, d, new int[n], new int[][] {{0}}));
+      assertThat(countAllSolutions(store, all)).as("run %d", run).isEqualTo(expected);
+    }
+  }
+
+  @Test
+  void horizontallyElasticEdgeFindingKeepsTheSchedulesOfTasksThatEndAtIntegerMaxValue() {
+    // the relaxed schedule of a task ended its ramp at Integer.MAX_VALUE - 1 at the latest, so a
+    // task that may end at Integer.MAX_VALUE (or, in the reversed time line, start at
+    // Integer.MIN_VALUE) processed one time unit too little and the rule failed
+    Random r = new Random(4);
+    for (int run = 0; run < 300; run++) {
+      int n = 1 + r.nextInt(3);
+      int[][] box = farApartTasks(r, n, true);
+      int capacity = 1 + r.nextInt(3);
+      int expected = countCumulativeSchedules(box, capacity, new long[n], new long[n], 0);
+      Store store = new Store();
+      IntVar[] all = new IntVar[2 * n];
+      IntVar[] s = new IntVar[n];
+      IntVar[] d = new IntVar[n];
+      IntVar[] u = new IntVar[n];
+      for (int i = 0; i < n; i++) {
+        s[i] = new IntVar(store, "s" + i, box[i][0], box[i][1]);
+        d[i] = new IntVar(store, "d" + i, box[i][2], box[i][3]);
+        u[i] = new IntVar(store, "u" + i, box[i][4], box[i][4]);
+        all[2 * i] = s[i];
+        all[2 * i + 1] = d[i];
+      }
+      Cumulative c = new Cumulative(s, d, u, new IntVar(store, "b", capacity, capacity));
+      c.doHorizontallyElasticEdgeFind(true);
+      store.impose(c);
+      assertThat(countAllSolutions(store, all)).as("run %d", run).isEqualTo(expected);
+    }
+  }
+
+  @Test
+  void linearIntRejectsSumsWhoseSlackPassesTheLongRange() {
+    // with weights of about 2^31 and values of about 2^31 the terms reach 2^62: the bounds of the
+    // sum fit in a long, but b folded with the fixed terms, the slack b - sumMin and b minus the
+    // other terms did not, and wrapped, so the propagation lost or accepted solutions; these sums
+    // now throw the ArithmeticException of a sum that passes the long range
+    int min = Integer.MIN_VALUE;
+    int max = Integer.MAX_VALUE;
+    int[][][] domains = {
+      {{min}, {min}, {max - 1, max}},
+      {{-2147483647, -1}, {min, max - 1}, {0, 1}},
+      {{max}, {min}, {min}}
+    };
+    int[][] weights = {{min, min, 1}, {min, min, min}, {max, -max, -max}};
+    String[] rel = {">=", ">=", "<="};
+    int[] c = {-1, min, 1};
+    for (int k = 0; k < domains.length; k++) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[3];
+      for (int i = 0; i < 3; i++) {
+        IntervalDomain d = new IntervalDomain();
+        for (int value : domains[k][i]) {
+          d.unionAdapt(value, value);
+        }
+        v[i] = new IntVar(store, "v" + i, d);
+      }
+      int kk = k;
+      assertThatThrownBy(() -> new LinearInt(v, weights[kk], rel[kk], c[kk]))
+          .as("case %d", k)
+          .isInstanceOf(ArithmeticException.class);
+    }
+    // a sum whose slacks stay within the long range keeps working: -2^31 x + y == -2^31 over the
+    // whole int range of x has the one solution x = 1, y = 0
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", min, max);
+    IntVar y = new IntVar(store, "y", -1, 0);
+    store.impose(new LinearInt(new IntVar[] {x, y}, new int[] {min, 1}, "==", min));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(1);
+  }
+
+  @Test
+  void linearIntDomFindsSupportsWhenEveryWeightIsNegative() {
+    // the support search started its walk as if the first term had a positive weight; with only
+    // negative weights its bounds read the wrong ends of the domain and passed the long range for
+    // terms near 2^62, so x = 1, y = -1 (-2^31 + 2^31 - 1 = -1) lost its support
+    Store store = new Store();
+    IntervalDomain dx = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE);
+    dx.unionAdapt(1, 1);
+    IntervalDomain dy = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE);
+    dy.unionAdapt(-1, -1);
+    IntVar x = new IntVar(store, "x", dx);
+    IntVar y = new IntVar(store, "y", dy);
+    store.impose(
+        new LinearIntDom(
+            new IntVar[] {x, y}, new int[] {Integer.MIN_VALUE, -Integer.MAX_VALUE}, "==", -1));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(1);
+  }
+
+  @Test
+  void elementConstraintsSelectNoPositionPastIntegerMaxValue() {
+    // list[index - offset] with an offset near Integer.MAX_VALUE: the index range 1 + offset ..
+    // length + offset wrapped past Integer.MAX_VALUE, so the first consistency check failed or let
+    // a value near Integer.MIN_VALUE select a position. Positions 1 and 2 have the index values
+    // MAX - 1 and MAX; position 3 has none.
+    int max = Integer.MAX_VALUE;
+    int offset = max - 2;
+    for (int k = 0; k < 5; k++) {
+      Store store = new Store();
+      IntervalDomain d = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE + 2);
+      d.unionAdapt(max - 1, max);
+      IntVar index = new IntVar(store, "index", d);
+      IntVar value = new IntVar(store, "value", 0, 9);
+      IntVar[] list = {
+        new IntVar(store, "a", 3, 4), new IntVar(store, "b", 5, 5), new IntVar(store, "c", 6, 7)
+      };
+      int[] constants = {3, 5, 6};
+      Constraint c =
+          switch (k) {
+            case 0 -> new ElementInteger(index, constants, value, offset);
+            case 1 -> new ElementIntegerFast(index, constants, value, offset);
+            case 2 -> new ElementVariable(index, list, value, offset);
+            case 3 -> new ElementVariableFast(index, list, value, offset);
+            default -> new ElementBool(index, new int[] {1, 0, 1}, value, offset);
+          };
+      store.impose(c);
+      IntVar[] vars = {index, value, list[0], list[2]};
+      // two index values, each with one value of value, times the two values of a and of c
+      assertThat(countAllSolutions(store, vars)).as("case %d", k).isEqualTo(8);
+    }
+    // with the offset Integer.MAX_VALUE no position has an index value; 1 + offset wrapped to
+    // Integer.MIN_VALUE, which selected the first position
+    for (int k = 0; k < 5; k++) {
+      Store store = new Store();
+      IntVar index = new IntVar(store, "index", Integer.MIN_VALUE, Integer.MIN_VALUE + 2);
+      IntVar value = new IntVar(store, "value", 0, 9);
+      IntVar[] list = {new IntVar(store, "a", 1, 1), new IntVar(store, "b", 0, 0)};
+      int[] constants = {1, 0};
+      store.impose(
+          switch (k) {
+            case 0 -> new ElementInteger(index, constants, value, max);
+            case 1 -> new ElementIntegerFast(index, constants, value, max);
+            case 2 -> new ElementVariable(index, list, value, max);
+            case 3 -> new ElementVariableFast(index, list, value, max);
+            default -> new ElementBool(index, constants, value, max);
+          });
+      assertThat(countAllSolutions(store, new IntVar[] {index, value})).as("case %d", k).isZero();
+    }
+  }
+
+  @Test
+  void argExtremumIndexesNoPositionPastIntegerMaxValue() {
+    // position k has the index value k + 1 + offset; with the offset MAX - 2 the third of three
+    // positions has none, and in int the index range 1 + offset .. 3 + offset wrapped. Over three
+    // 0/1 variables the first maximum (minimum) is at the third position only for 0, 0, 1 (1, 1,
+    // 0), so 7 of the 8 tuples are solutions; with the offset MAX no position has an index value.
+    int max = Integer.MAX_VALUE;
+    for (int offset : new int[] {max - 2, max}) {
+      for (int k = 0; k < 3; k++) {
+        Store store = new Store();
+        IntervalDomain d = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE + 2);
+        d.unionAdapt(max - 1, max);
+        IntVar index = new IntVar(store, "index", d);
+        IntVar[] list = new IntVar[3];
+        for (int i = 0; i < 3; i++) {
+          list[i] = new IntVar(store, "x" + i, 0, 1);
+        }
+        store.impose(
+            switch (k) {
+              case 0 -> new ArgMax(list, index, offset);
+              case 1 -> new ArgMin(list, index, offset);
+              default -> new ArgMaxMonotone(list, new int[3][], new int[3], index, offset);
+            });
+        IntVar[] vars = {index, list[0], list[1], list[2]};
+        assertThat(countAllSolutions(store, vars))
+            .as("offset %d case %d", offset, k)
+            .isEqualTo(offset == max ? 0 : 7);
+      }
+    }
+  }
+
+  @Test
+  void alldiffBoundsKeepTheEndsOfTheIntRange() {
+    // the Hall interval sweep of Alldiff works on half-open bounds max + 1 and on the capacities
+    // of intervals between bounds, in int: max + 1 of Integer.MAX_VALUE wrapped and a capacity
+    // beyond Integer.MAX_VALUE wrapped, so x = 0, y in {MAX - 4, MAX - 3, MAX - 1, MAX} kept one
+    // value of y
+    int max = Integer.MAX_VALUE;
+    int min = Integer.MIN_VALUE;
+    int[][][] domains = {
+      {{0}, {max - 4, max - 3, max - 1, max}},
+      {{max - 1, max}, {max - 1, max}, {max - 2, max - 1, max}},
+      {{min}, {max}, {min, 0, max}},
+      {{min, min + 1}, {min, min + 1}, {min, min + 1, min + 2}}
+    };
+    for (int k = 0; k < domains.length; k++) {
+      int kk = k;
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(10),
+          () -> {
+            Store store = new Store();
+            IntVar[] v = new IntVar[domains[kk].length];
+            for (int i = 0; i < v.length; i++) {
+              IntervalDomain d = new IntervalDomain();
+              for (int value : domains[kk][i]) {
+                d.unionAdapt(value, value);
+              }
+              v[i] = new IntVar(store, "v" + i, d);
+            }
+            store.impose(new Alldiff(v));
+            assertThat(countAllSolutions(store, v))
+                .as("case %d", kk)
+                .isEqualTo(new int[] {4, 2, 1, 2}[kk]);
+          });
+    }
+  }
+
+  @Test
+  void alldistinctWalksIntervalsEndingAtMaxValue() {
+    // with more values than its bit sets hold, Alldistinct lists the values of each interval with
+    // an int that never passed an interval ending at Integer.MAX_VALUE: the walk wrapped and threw
+    // ArrayIndexOutOfBoundsException at imposition
+    int max = Integer.MAX_VALUE;
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", max - 1000, max);
+          IntVar y = new IntVar(store, "y", max - 1000, max);
+          IntVar z = new IntVar(store, "z", max - 1, max);
+          IntVar u = new IntVar(store, "u", max - 1, max);
+          store.impose(new Alldistinct(new IntVar[] {x, y, z, u}));
+          assertThat(store.consistency()).isTrue();
+          assertThat(x.max()).isEqualTo(max - 2);
+          assertThat(y.max()).isEqualTo(max - 2);
+          store.setLevel(1);
+          x.domain.in(1, x, max - 2, max - 2);
+          assertThat(store.consistency()).isTrue();
+          assertThat(y.max()).isEqualTo(max - 3);
+        });
+  }
+
+  @Test
+  void valuesWalksRunsEndingAtMaxValue() {
+    // Values walked each run of a domain up to its end with an int: a run ending at
+    // Integer.MAX_VALUE wrapped and indexed its value arrays out of bounds
+    int max = Integer.MAX_VALUE;
+    int[][][] domains = {
+      {{max - 1, max}, {max - 1, max}, {1, 2}},
+      {{max - 1, max}, {max}, {1, 2}},
+      {{max - 2, max - 1, max}, {max - 1, max}, {max}, {1, 3}},
+      {{0, max}, {0, max}, {max}, {1, 2}}
+    };
+    int[] expected = {4, 2, 6, 4};
+    for (int k = 0; k < domains.length; k++) {
+      int kk = k;
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(10),
+          () -> {
+            Store store = new Store();
+            int[][] c = domains[kk];
+            IntVar[] all = new IntVar[c.length];
+            for (int i = 0; i < c.length - 1; i++) {
+              IntervalDomain d = new IntervalDomain();
+              for (int value : c[i]) {
+                d.unionAdapt(value, value);
+              }
+              all[i] = new IntVar(store, "v" + i, d);
+            }
+            all[c.length - 1] = new IntVar(store, "n", c[c.length - 1][0], c[c.length - 1][1]);
+            store.impose(new Values(Arrays.copyOf(all, c.length - 1), all[c.length - 1]));
+            assertThat(countAllSolutions(store, all)).as("case %d", kk).isEqualTo(expected[kk]);
+          });
+    }
+  }
+
+  @Test
+  void elementSimplificationListsPositionsUpToMaxValue() {
+    // simplifying an element over fixed variables walked the index values lo..hi with an int: for
+    // a list ending at index Integer.MAX_VALUE the walk wrapped and indexed the list out of bounds
+    int max = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntervalDomain d = new IntervalDomain(max - 2, max - 2);
+    d.unionAdapt(max, max);
+    IntVar index = new IntVar(store, "index", d);
+    IntVar[] list = {new IntVar(store, 5, 5), new IntVar(store, 0, 9), new IntVar(store, 7, 7)};
+    IntVar value = new IntVar(store, "value", 0, 9);
+    List<Constraint> simplified =
+        new ElementVariable(index, list, value, max - 3).simplify().orElseThrow();
+    for (Constraint c : simplified) {
+      store.impose(c);
+    }
+    IntVar[] vars = {index, value};
+    assertThat(countAllSolutions(store, vars)).isEqualTo(2);
+    assertThat(value.dom().toString()).isEqualTo("{5, 7}");
+  }
+
+  @Test
+  void cumulativesKeepsMachinesUpToMaxValue() {
+    // Cumulatives restricted the machines to firstMachine..firstMachine + m - 1 in int: with
+    // machines numbered past Integer.MAX_VALUE the upper end wrapped and every task failed,
+    // although the machines up to Integer.MAX_VALUE can run it
+    int max = Integer.MAX_VALUE;
+    for (int first : new int[] {max - 2, max - 1, max}) {
+      Store store = new Store();
+      IntVar start = new IntVar(store, "start", 0, 2);
+      IntVar machine = new IntVar(store, "machine", max - 1, max);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar[] bounds = {one, one, one};
+      store.impose(
+          new Cumulatives(
+              new IntVar[] {start},
+              new IntVar[] {one},
+              new IntVar[] {one},
+              new IntVar[] {machine},
+              bounds,
+              true,
+              first));
+      assertThat(countAllSolutions(store, new IntVar[] {start, machine}))
+          .as("first machine %d", first)
+          .isEqualTo(first == max ? 3 : 6);
+    }
+  }
+
+  @Test
+  void fsmTuplesReachMaxValue() {
+    // Fsm.transformIntoTuples walked the values of each arc with an int, which never passes
+    // Integer.MAX_VALUE: an arc holding Integer.MAX_VALUE never ended
+    int max = Integer.MAX_VALUE;
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          Fsm fsm = new Fsm();
+          FsmState q0 = new FsmState();
+          FsmState q1 = new FsmState();
+          fsm.initState = q0;
+          fsm.allStates.add(q0);
+          fsm.allStates.add(q1);
+          fsm.finalStates.add(q1);
+          q0.addTransition(new FsmTransition(new IntervalDomain(max - 1, max), q1));
+          IntVar x = new IntVar(store, "x", max - 2, max);
+          assertThat(fsm.transformIntoTuples(new IntVar[] {x}))
+              .isDeepEqualTo(new int[][] {{max - 1}, {max}});
+        });
+  }
+
+  @Test
+  void conjunctionSumWalksDomainsEndingAtMaxValue() {
+    // ConjunctionSum walked the values of a variable up to its maximum with an int, which never
+    // passes Integer.MAX_VALUE: the walk wrapped and indexed its cost arrays out of bounds; and a
+    // literal value was within the domain when below base + span, which wrapped, so x = MAX - 2
+    // cost nothing and sum = 1 or 2 was kept with it
+    int max = Integer.MAX_VALUE;
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", max - 3, max);
+          IntVar sum = new IntVar(store, "sum", 1, 4);
+          store.impose(
+              new ConjunctionSum(
+                  new IntVar[][] {{x}},
+                  new int[][] {{max - 2}},
+                  new boolean[][] {{true}},
+                  new int[] {3},
+                  sum));
+          assertThat(countAllSolutions(store, new IntVar[] {x, sum})).isEqualTo(14);
+        });
+  }
+
+  @Test
+  void conjunctionSumKeepsLiteralsOnMinValue() {
+    // ConjunctionSum marked "no literal x = a yet" with a = Integer.MIN_VALUE, so a term
+    // x = Integer.MIN_VALUE charged every value of x and removed the solutions with sum < 3
+    int min = Integer.MIN_VALUE;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", min, min + 3);
+    IntVar sum = new IntVar(store, "sum", 1, 4);
+    store.impose(
+        new ConjunctionSum(
+            new IntVar[][] {{x}},
+            new int[][] {{min}},
+            new boolean[][] {{true}},
+            new int[] {3},
+            sum));
+    assertThat(countAllSolutions(store, new IntVar[] {x, sum})).isEqualTo(14);
+  }
+
+  @Test
+  void knapsackDpIsNotSatisfiedBySumsPastMaxValue() {
+    // KnapsackDP.satisfied() clamped the weight and profit sums to the int range, so a weight of
+    // Integer.MAX_VALUE + 1 matched the capacity Integer.MAX_VALUE
+    int max = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntVar[] quantity = {new IntVar(store, "q0", 1, 1), new IntVar(store, "q1", 1, 1)};
+    IntVar capacity = new IntVar(store, "capacity", max, max);
+    IntVar profit = new IntVar(store, "profit", max, max);
+    KnapsackDP weightPast =
+        new KnapsackDP(new int[] {max - 1, 1}, new int[] {max, 1}, quantity, capacity, profit);
+    assertThat(weightPast.satisfied()).isFalse();
+    KnapsackDP profitPast =
+        new KnapsackDP(new int[] {max, 1}, new int[] {max - 1, 1}, quantity, capacity, profit);
+    assertThat(profitPast.satisfied()).isFalse();
+    KnapsackDP exact =
+        new KnapsackDP(new int[] {max - 1, 1}, new int[] {max - 1, 1}, quantity, capacity, profit);
+    assertThat(exact.satisfied()).isTrue();
+  }
+
+  @Test
+  void binpackingIndexesItemsWithDomainsWiderThanTheIntRange() {
+    // Binpacking listed the bins of an item from d.min() - minBin to d.max() - minBin in int: for
+    // the item {-2..0, MAX} and minBin = -1, MAX - (-1) wrapped and the item was in no bin, so the
+    // two packings were lost
+    int max = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntervalDomain d = new IntervalDomain(-2, 0);
+    d.unionAdapt(max, max);
+    IntVar item = new IntVar(store, "item", d);
+    IntVar[] load = {new IntVar(store, "l0", 0, 2), new IntVar(store, "l1", 0, 2)};
+    store.impose(new Binpacking(new IntVar[] {item}, load, new int[] {1}, -1));
+    assertThat(countAllSolutions(store, new IntVar[] {item, load[0], load[1]})).isEqualTo(2);
+  }
+
+  @Test
+  void binpackingKeepsBinsUpToMaxValue() {
+    // Binpacking restricted the items to minBin..minBin + m - 1 in int, which wrapped past
+    // Integer.MAX_VALUE so imposing failed, and walked the bins of an item to last + 1, which
+    // wrapped for last = Integer.MAX_VALUE so the walk never ended
+    int max = Integer.MAX_VALUE;
+    for (int minBin : new int[] {max - 2, max - 1}) {
+      for (boolean counted : new boolean[] {false, true}) {
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(10),
+            () -> {
+              Store store = new Store();
+              IntVar[] items = {
+                new IntVar(store, "a", max - 1, max), new IntVar(store, "b", max - 1, max)
+              };
+              IntVar[] load = new IntVar[3];
+              IntVar[] card = new IntVar[3];
+              for (int j = 0; j < 3; j++) {
+                load[j] = new IntVar(store, "l" + j, 0, 3);
+                card[j] = new IntVar(store, "c" + j, 0, 2);
+              }
+              store.impose(
+                  counted
+                      ? new Binpacking(items, load, new int[] {1, 2}, minBin, card)
+                      : new Binpacking(items, load, new int[] {1, 2}, minBin));
+              // both items in MAX - 1 and MAX: four packings
+              assertThat(countAllSolutions(store, items))
+                  .as("minBin %d counted %b", minBin, counted)
+                  .isEqualTo(4);
+            });
+      }
+    }
+  }
+
+  @Test
+  void strictIncreasingRejectsIntegerMaxValueBeforeIntegerMinValue() {
+    // x[i - 1].min() + 1 and x[i].max() - 1 wrapped for the constants MAX and MIN, so neither
+    // pass pruned and the chain MAX < MIN < x was accepted
+    int max = Integer.MAX_VALUE;
+    int min = Integer.MIN_VALUE;
+    for (boolean decreasing : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar a = new IntVar(store, "a", max, max);
+      IntVar b = new IntVar(store, "b", min, min);
+      IntVar x = new IntVar(store, "x", 0, 3);
+      store.impose(
+          decreasing
+              ? new Decreasing(new IntVar[] {x, b, a}, true)
+              : new Increasing(new IntVar[] {a, b, x}, true));
+      assertThat(countAllSolutions(store, new IntVar[] {x}))
+          .as("decreasing %b", decreasing)
+          .isZero();
+    }
+  }
+
+  @Test
+  void binaryBitTableExplanationCitesSupportsAtTheIntegerEnds() {
+    // belowMax == MIN and aboveMin == MAX meant "no support beyond the bounds", so a support at
+    // MIN or MAX was dropped from the reason of x >= 1, which was then empty although (0, MIN)
+    // is a solution; and the walk over the values of y never ended at MAX
+    int max = Integer.MAX_VALUE;
+    int min = Integer.MIN_VALUE;
+    for (boolean low : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 1);
+      IntVar y = low ? new IntVar(store, "y", min, min + 1) : new IntVar(store, "y", max - 1, max);
+      int[][] tuples =
+          low ? new int[][] {{0, min}, {1, min + 1}} : new int[][] {{0, max}, {1, max - 1}};
+      AtomicTrail trail = new AtomicTrail(store);
+      BinaryBitTable c = new BinaryBitTable(x, y, tuples);
+      store.impose(c);
+      assertThat(store.consistency()).isTrue();
+      store.setLevel(1);
+      if (low) {
+        y.domain.inMin(1, y, min + 1);
+      } else {
+        y.domain.inMax(1, y, max - 1);
+      }
+      assertThat(store.consistency()).isTrue();
+      int entry = -1;
+      for (int e = 0; e < trail.size(); e++) {
+        if (trail.reason(e) == c && trail.variable(e) == x) {
+          entry = e;
+        }
+      }
+      assertThat(entry).as("low %b", low).isNotNegative();
+      EntryList reason = new EntryList();
+      assertThat(c.explain(trail, entry, reason)).isTrue();
+      assertThat(reason.size()).as("low %b", low).isEqualTo(1);
+      assertThat(trail.variable(reason.get(0))).isSameAs(y);
+      trail.detach();
+    }
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", 0, 1);
+          IntVar y = new IntVar(store, "y", max - 1, max);
+          AtomicTrail trail = new AtomicTrail(store);
+          BinaryBitTable c = new BinaryBitTable(x, y, new int[][] {{0, max - 1}, {1, max}});
+          store.impose(c);
+          assertThat(store.consistency()).isTrue();
+          store.setLevel(1);
+          y.domain.inMax(1, y, max - 1);
+          x.domain.in(1, x, 1, 1);
+          boolean consistent;
+          try {
+            consistent = store.consistency();
+          } catch (FailException e) {
+            consistent = false;
+          }
+          assertThat(consistent).isFalse();
+          EntryList reason = new EntryList();
+          assertThat(c.explainFailure(trail, reason)).isTrue();
+          assertThat(reason.size()).isPositive();
+          trail.detach();
+        });
+  }
+
+  @Test
+  void tableCoverAndCostNetworkBoundExplainRemovalsUpToIntegerMaxValue() {
+    // the walks over the removed values ran on an int, and w <= Integer.MAX_VALUE always holds:
+    // TableCover walked the whole int range before it gave up (the generic reason) and
+    // CostNetworkBound never ended
+    int max = Integer.MAX_VALUE;
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", max - 3, max);
+          IntVar y = new IntVar(store, "y", max - 3, max);
+          AtomicTrail trail = new AtomicTrail(store);
+          store.setLevel(1);
+          // group 0 covers max, so the tuple of group 1 on max is removed
+          TableCover c =
+              new TableCover(
+                  new IntVar[][] {{x}, {y}}, new int[][][] {{{max}}, {{max - 1}, {max}}}, false);
+          store.impose(c);
+          assertThat(store.consistency()).isTrue();
+          assertThat(y.max()).isEqualTo(max - 1);
+          int explained = 0;
+          for (int e = 0; e < trail.size(); e++) {
+            if (trail.reason(e) == c) {
+              assertThat(c.explain(trail, e, new EntryList())).as(trail.atomString(e)).isTrue();
+              explained++;
+            }
+          }
+          assertThat(explained).isPositive();
+          trail.detach();
+        });
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", max - 1, max);
+          IntVar w = new IntVar(store, "w", 0, 1);
+          IntVar z = new IntVar(store, "z", 0, 20);
+          CostNetwork network = new CostNetwork(new int[][] {{max - 1, max}, {0, 1}});
+          network.addUnary(0, 1, 10);
+          network.addUnary(1, 1, 3);
+          AtomicTrail trail = new AtomicTrail(store);
+          CostNetworkBound c = new CostNetworkBound(z, false, new IntVar[] {x, w}, network);
+          store.impose(c);
+          assertThat(store.consistency()).isTrue();
+          store.setLevel(1);
+          z.domain.inMax(1, z, 5);
+          assertThat(store.consistency()).isTrue();
+          assertThat(x.max()).isEqualTo(max - 1);
+          int explained = 0;
+          for (int e = 0; e < trail.size(); e++) {
+            if (trail.reason(e) == c && trail.variable(e) == x) {
+              EntryList reason = new EntryList();
+              assertThat(c.explain(trail, e, reason)).isTrue();
+              assertThat(reason.size()).isPositive();
+              explained++;
+            }
+          }
+          assertThat(explained).isPositive();
+          trail.detach();
+        });
+  }
+
+  // CumulativeBasic posted alone, Cumulatives and MultiCumulative computed the end of a task as an
+  // int: two tasks fixed at Integer.MAX_VALUE with duration 1 ended at Integer.MIN_VALUE, had no
+  // compulsory part and were both accepted on a resource of capacity 1
+  @Test
+  void schedulingConstraintsRejectTasksEndingPastIntegerMaxValue() {
+    int max = Integer.MAX_VALUE;
+    for (int kind = 0; kind < 3; kind++) {
+      for (int last : new int[] {max - 1, max}) {
+        Store store = new Store();
+        IntVar[] s = {new IntVar(store, "a", max - 2, last), new IntVar(store, "b", max - 2, last)};
+        IntVar one = new IntVar(store, "one", 1, 1);
+        IntVar[] ones = {one, one};
+        Supplier<Constraint> c =
+            switch (kind) {
+              case 0 -> () -> new CumulativeBasic(s, ones, ones, one);
+              case 1 -> () -> new Cumulatives(s, ones, ones, ones, new IntVar[] {one}, true, 1);
+              default ->
+                  () ->
+                      new MultiCumulative(
+                          s, new int[] {1, 1}, new int[][] {{1, 1}}, new IntVar[] {one});
+            };
+        if (last == max) {
+          assertThatThrownBy(c::get).as("kind %d", kind).isInstanceOf(ArithmeticException.class);
+        } else {
+          // tasks that end at Integer.MAX_VALUE at the latest are kept: one at MAX - 2, one at MAX
+          // - 1
+          store.impose(c.get());
+          assertThat(countAllSolutions(store, s)).as("kind %d", kind).isEqualTo(2);
+        }
+      }
+    }
+  }
+
+  // the time table computed the room left for the duration of a task as date - lastStart in int;
+  // for a start window wider than Integer.MAX_VALUE it wrapped to a negative bound and the task
+  // lost every duration
+  @Test
+  void cumulativeTimetableKeepsDurationsOfStartWindowsWiderThanIntegerMaxValue() {
+    for (boolean basic : new boolean[] {true, false}) {
+      Store store = new Store();
+      IntVar sa = new IntVar(store, "sa", -2_000_000_000, -2_000_000_000);
+      sa.addDom(2_000_000_000, 2_000_000_000);
+      IntVar da = new IntVar(store, "da", 1, 3);
+      IntVar[] s = {sa, new IntVar(store, "sb", 2_000_000_000, 2_000_000_000)};
+      IntVar[] d = {da, new IntVar(store, "db", 2, 2)};
+      IntVar one = new IntVar(store, "one", 1, 1);
+      IntVar[] u = {one, one};
+      store.impose(basic ? new CumulativeBasic(s, d, u, one) : new Cumulative(s, d, u, one));
+      // a at -2000000000 with any duration, never at 2000000000 next to b
+      assertThat(countAllSolutions(store, new IntVar[] {sa, da}))
+          .as("basic %b", basic)
+          .isEqualTo(3);
+    }
+  }
+
+  // Cumulatives bounded the duration of a task with a fixed start by its first forbidden time in
+  // int: a start near Integer.MIN_VALUE more than Integer.MAX_VALUE before it gave a negative bound
+  @Test
+  void cumulativesKeepsDurationsOfTasksMoreThanIntegerMaxValueApart() {
+    Store store = new Store();
+    IntVar s1 = new IntVar(store, "s1", 4, 4);
+    IntVar d1 = new IntVar(store, "d1", 1, 3);
+    IntVar s2 = new IntVar(store, "s2", Integer.MIN_VALUE, Integer.MIN_VALUE);
+    s2.addDom(4, 4);
+    IntVar d2 = new IntVar(store, "d2", 1, 2);
+    IntVar two = new IntVar(store, "two", 2, 2);
+    IntVar one = new IntVar(store, "one", 1, 1);
+    store.impose(
+        new Cumulatives(
+            new IntVar[] {s1, s2},
+            new IntVar[] {d1, d2},
+            new IntVar[] {two, two},
+            new IntVar[] {one, one},
+            new IntVar[] {two},
+            true,
+            1));
+    // the second task runs at Integer.MIN_VALUE, any durations
+    assertThat(countAllSolutions(store, new IntVar[] {s1, d1, s2, d2})).isEqualTo(6);
+  }
+
+  // Nooverlap, Diffn, Diff2, Disjoint and DisjointConditional computed the end of a rectangle as
+  // an int: two unit squares at x = Integer.MAX_VALUE ended at Integer.MIN_VALUE and were accepted
+  // on top of each other
+  @Test
+  void rectanglesEndingPastIntegerMaxValueAreRejected() {
+    int max = Integer.MAX_VALUE;
+    for (int kind = 0; kind < 5; kind++) {
+      Store store = new Store();
+      IntVar[] x = {new IntVar(store, "x0", max, max), new IntVar(store, "x1", max, max)};
+      IntVar zero = new IntVar(store, "zero", 0, 0);
+      IntVar one = new IntVar(store, "one", 1, 1);
+      IntVar[][] rectangles = {{x[0], zero, one, one}, {x[1], zero, one, one}};
+      Supplier<Constraint> c =
+          switch (kind) {
+            case 0 -> () -> new Nooverlap(rectangles);
+            case 1 -> () -> new Diffn(rectangles);
+            case 2 -> () -> new Diff2(rectangles);
+            case 3 -> () -> new Disjoint(rectangles);
+            default ->
+                () -> new DisjointConditional(rectangles, new ArrayList<>(), new ArrayList<>());
+          };
+      assertThatThrownBy(() -> store.impose(c.get()))
+          .as("kind %d", kind)
+          .isInstanceOf(ArithmeticException.class);
+    }
+  }
+
+  // Diffn started its sweep line with a block at IntDomain.MIN_INT, so a compulsory part below
+  // MIN_INT was never inserted and the sweep line lost its order: placements were removed
+  @Test
+  void diffnSweepKeepsBlocksBelowMinInt() {
+    int min = Integer.MIN_VALUE;
+    int[][][] box = {
+      {{min + 1}, {1}, {min, min + 1, min + 2}, {2, 3}},
+      {{min, min + 1}, {1}, {min, min + 1, min + 2}, {1}},
+      {{min, min + 1, min + 2}, {1, 2}, {min, min + 1, min + 2}, {1}}
+    };
+    // a placement, fixed one variable after the other: x, lx, y, ly of each rectangle
+    int[] placement = {min + 1, 1, min, 2, min, 1, min + 1, 1, min, 2, min + 2, 1};
+    Store store = new Store();
+    IntVar[] all = new IntVar[12];
+    IntVar[][] rectangles = new IntVar[3][];
+    for (int i = 0; i < 3; i++) {
+      for (int k = 0; k < 4; k++) {
+        all[4 * i + k] = new IntVar(store, "r" + i + "_" + k);
+        for (int value : box[i][k]) {
+          all[4 * i + k].addDom(value, value);
+        }
+      }
+      rectangles[i] = new IntVar[] {all[4 * i], all[4 * i + 2], all[4 * i + 1], all[4 * i + 3]};
+    }
+    store.impose(new Diffn(rectangles));
+    assertThat(store.consistency()).isTrue();
+    for (int k = 0; k < 12; k++) {
+      store.setLevel(store.level + 1);
+      all[k].domain.in(store.level, all[k], placement[k], placement[k]);
+      assertThat(store.consistency()).as("variable %d", k).isTrue();
+    }
+  }
+
+  // Nooverlap and Diffn computed widths of windows, distances and areas of rectangles that lie
+  // more than Integer.MAX_VALUE apart in int (and the area of a window close to 2^32 square in
+  // long): they failed or removed placements
+  @Test
+  void nooverlapAndDiffnKeepRectanglesMoreThanIntegerMaxValueApart() {
+    Random r = new Random(7);
+    for (int run = 0; run < 150; run++) {
+      int[][][] box = farApartRectangles(r, 2 + r.nextInt(2));
+      long expected = countRectanglePlacements(box);
+      for (int kind = 0; kind < 4; kind++) {
+        assertThat(countRectangles(box, kind)).as("run %d kind %d", run, kind).isEqualTo(expected);
+      }
+    }
+  }
+
+  // the decompositions of Diffn and DiffnDecomposed made the span of the rectangles a variable
+  // 0..max - min computed in int, empty for a span past Integer.MAX_VALUE: such spans are rejected
+  @Test
+  void diffnDecompositionsRejectSpansPastIntegerMaxValue() {
+    for (boolean own : new boolean[] {true, false}) {
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", Integer.MIN_VALUE, Integer.MIN_VALUE);
+      IntVar x1 = new IntVar(store, "x1", 2_000_000_000, 2_000_000_000);
+      IntVar zero = new IntVar(store, "zero", 0, 0);
+      IntVar one = new IntVar(store, "one", 1, 1);
+      IntVar[][] rectangles = {{x0, zero, one, one}, {x1, zero, one, one}};
+      assertThatThrownBy(
+              () ->
+                  store.imposeDecomposition(
+                      own ? new DiffnDecomposed(rectangles) : new Diffn(rectangles)))
+          .as("own %b", own)
+          .isInstanceOf(ArithmeticException.class);
+    }
+  }
+
+  // Diff2 and Disjoint started the bounding box of their area check at 0 and IntDomain.MAX_INT and
+  // computed widths, distances and areas in int: rectangles near Integer.MIN_VALUE or more than
+  // Integer.MAX_VALUE apart failed
+  @Test
+  void diff2AndDisjointKeepRectanglesMoreThanIntegerMaxValueApart() {
+    Random r = new Random(8);
+    for (int run = 0; run < 150; run++) {
+      int[][][] box = farApartRectangles(r, 2 + r.nextInt(2));
+      long expected = countRectanglePlacements(box);
+      for (int kind = 4; kind < 6; kind++) {
+        assertThat(countRectangles(box, kind)).as("run %d kind %d", run, kind).isEqualTo(expected);
+      }
+    }
+  }
+
+  // DisjointConditional had the same int widths and bounding box as Diff2, and removed origins
+  // through a domain bounded by MIN_INT..MAX_INT, which also removed the origins beyond it
+  @Test
+  void disjointConditionalKeepsRectanglesMoreThanIntegerMaxValueApart() {
+    Random r = new Random(9);
+    for (int run = 0; run < 150; run++) {
+      int[][][] box = farApartRectangles(r, 2 + r.nextInt(2));
+      assertThat(countRectangles(box, 6))
+          .as("run %d", run)
+          .isEqualTo(countRectanglePlacements(box));
+    }
+  }
+
+  /**
+   * Random rectangles {x, lx, y, ly} (value lists) whose origins lie near Integer.MIN_VALUE, near
+   * Integer.MAX_VALUE, near 0 and at +-2000000000, often several of them in one domain, and that
+   * end by Integer.MAX_VALUE.
+   */
+  private static int[][][] farApartRectangles(Random r, int n) {
+    int[] bases = {
+      Integer.MIN_VALUE,
+      Integer.MIN_VALUE + 2,
+      -2_000_000_000,
+      0,
+      2_000_000_000,
+      Integer.MAX_VALUE - 6
+    };
+    int[][][] box = new int[n][][];
+    for (int i = 0; i < n; i++) {
+      box[i] = new int[4][];
+      for (int d = 0; d < 2; d++) {
+        TreeSet<Integer> origins = new TreeSet<>();
+        int values = d == 0 ? 1 + r.nextInt(3) : 1 + r.nextInt(2);
+        for (int k = 0; k < values; k++) {
+          origins.add(bases[r.nextInt(bases.length)] + r.nextInt(3));
+        }
+        box[i][2 * d] = origins.stream().mapToInt(Integer::intValue).toArray();
+        box[i][2 * d + 1] =
+            d == 0 && r.nextBoolean() ? new int[] {1, 2} : new int[] {1 + r.nextInt(2)};
+      }
+    }
+    return box;
+  }
+
+  // the placements of the rectangles box[i] = {x, lx, y, ly} that overlap pairwise in no dimension
+  private static long countRectanglePlacements(int[][][] box) {
+    int n = box.length;
+    long[] v = new long[4 * n];
+    return countRectanglePlacements(box, v, 0);
+  }
+
+  private static long countRectanglePlacements(int[][][] box, long[] v, int k) {
+    if (k == v.length) {
+      for (int i = 0; i < box.length; i++) {
+        for (int j = i + 1; j < box.length; j++) {
+          boolean x = v[4 * i] < v[4 * j] + v[4 * j + 1] && v[4 * j] < v[4 * i] + v[4 * i + 1];
+          boolean y =
+              v[4 * i + 2] < v[4 * j + 2] + v[4 * j + 3]
+                  && v[4 * j + 2] < v[4 * i + 2] + v[4 * i + 3];
+          if (x && y) {
+            return 0;
+          }
+        }
+      }
+      return 1;
+    }
+    long count = 0;
+    for (int value : box[k / 4][k % 4]) {
+      v[k] = value;
+      count += countRectanglePlacements(box, v, k + 1);
+    }
+    return count;
+  }
+
+  // the solutions of one of the non-overlap constraints over the rectangles box[i] = {x, lx, y, ly}
+  private static long countRectangles(int[][][] box, int kind) {
+    Store store = new Store();
+    int n = box.length;
+    IntVar[] all = new IntVar[4 * n];
+    IntVar[][] rectangles = new IntVar[n][];
+    for (int i = 0; i < n; i++) {
+      for (int k = 0; k < 4; k++) {
+        IntVar v = new IntVar(store, "r" + i + "_" + k);
+        for (int value : box[i][k]) {
+          v.addDom(value, value);
+        }
+        all[4 * i + k] = v;
+      }
+      rectangles[i] = new IntVar[] {all[4 * i], all[4 * i + 2], all[4 * i + 1], all[4 * i + 3]};
+    }
+    Diffn energetic = new Diffn(rectangles);
+    energetic.setEnergetic(1);
+    store.impose(
+        switch (kind) {
+          case 0 -> new Nooverlap(rectangles);
+          case 1 -> new Diffn(rectangles);
+          case 2 -> new Diffn(rectangles, false);
+          case 3 -> energetic;
+          case 4 -> new Diff2(rectangles);
+          case 5 -> new Disjoint(rectangles);
+          default -> new DisjointConditional(rectangles, new ArrayList<>(), new ArrayList<>());
+        });
+    return countAllSolutions(store, all);
+  }
+
+  @Test
+  void valuesCliquesSeeAValueOfAVariableBeyondTheIntegerRangeOfDomains() {
+    // x - y + t = 2e9 forces x != y unless t can be 2e9. ValuesCliques took a value beyond
+    // MIN_INT..MAX_INT for one no domain holds, linked x and y as different and so made Values
+    // drop the 4 solutions with x = y, t = 2e9, n = 1. x >= y leaves 10 pairs.
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 3);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    IntVar t = new IntVar(store, "t", 0, 2_000_000_000);
+    IntVar n = new IntVar(store, "n", 1, 2);
+    store.impose(new LinearInt(new IntVar[] {x, y, t}, new int[] {1, -1, 1}, "==", 2_000_000_000));
+    store.impose(new Values(new IntVar[] {x, y}, n));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, n, t})).isEqualTo(10);
+  }
+
+  @Test
+  void disjointConditionalKeepsRectanglesApartBeyondTheIntegerRangeOfDomains() {
+    // DisjointConditional started the end of the rectangles that block an origin at MAX_INT, so
+    // beyond it it found no forbidden origins and accepted two overlapping fixed squares; it
+    // removed them through a domain that ends at MIN_INT..MAX_INT, which fails an origin beyond
+    // (ArrayIndexOutOfBoundsException for a small dense one); and its area check subtracted the
+    // bounds in int, which wrapped near Integer.MIN_VALUE and failed squares side by side
+    for (int k : new int[] {600_000_000, Integer.MAX_VALUE - 10}) {
+      Store store = new Store();
+      List<List<? extends IntVar>> rects = new ArrayList<>();
+      rects.add(
+          List.of(fixed(store, k + 1), fixed(store, k + 1), fixed(store, 2), fixed(store, 2)));
+      rects.add(
+          List.of(fixed(store, k + 2), fixed(store, k + 2), fixed(store, 2), fixed(store, 2)));
+      store.impose(new DisjointConditional(rects, new ArrayList<>(), new ArrayList<IntVar>()));
+      assertThat(store.consistency()).as("k = " + k).isFalse();
+    }
+    for (int k : new int[] {600_000_000, Integer.MIN_VALUE}) {
+      Store store = new Store();
+      List<List<? extends IntVar>> rects = new ArrayList<>();
+      IntVar x = new IntVar(store, "x", k, k + 3);
+      rects.add(List.of(fixed(store, k + 1), fixed(store, k), fixed(store, 2), fixed(store, 1)));
+      rects.add(List.of(x, fixed(store, k), fixed(store, 1), fixed(store, 1)));
+      store.impose(new DisjointConditional(rects, new ArrayList<>(), new ArrayList<IntVar>()));
+      assertThat(countAllSolutions(store, new IntVar[] {x})).as("k = " + k).isEqualTo(2);
+    }
+  }
+
+  private static IntVar fixed(Store store, int v) {
+    return new IntVar(store, v, v);
+  }
+
+  @Test
+  void xdivYeqZAndXmulYeqZAreNotSatisfiedByAQuotientOrProductBeyondTheIntRange() {
+    // satisfied() divided in int, where Integer.MIN_VALUE / -1 is Integer.MIN_VALUE, so it
+    // claimed a solution that consistency() rejects: the quotient 2^31 is no int
+    Store store = new Store();
+    XdivYeqZ c =
+        new XdivYeqZ(
+            fixed(store, Integer.MIN_VALUE), fixed(store, -1), fixed(store, Integer.MIN_VALUE));
+    assertThat(c.satisfied()).isFalse();
+    store.impose(c);
+    assertThat(store.consistency()).isFalse();
+    assertThat(new XdivYeqZ(fixed(store, -7), fixed(store, 2), fixed(store, -3)).satisfied())
+        .isTrue();
+    // XmulYeqZ multiplied in int: 65536 * 65536 wrapped to 0
+    assertThat(new XmulYeqZ(fixed(store, 65536), fixed(store, 65536), fixed(store, 0)).satisfied())
+        .isFalse();
+    assertThat(new XmulYeqZ(fixed(store, -3), fixed(store, 5), fixed(store, -15)).satisfied())
+        .isTrue();
+  }
+
+  // A geost model: object i has the coordinate values coords[i][j] in dimension j, any shape of
+  // shapeBoxes (each box {offset0, length0, offset1, length1, ...}), a start in starts[i] (0 when
+  // starts is null) and duration 1, with NonOverlapping on dims (time is dimension k) and, when
+  // area is not null, InArea of the box {origin0, length0, ...}: the solutions found by search
+  // and, as the second element, by brute force in longs; {hole origin0, hole length0, ...} after
+  // the area adds a hole to it
+  private static long[] geostEndsCounts(
+      int[][][] coords, int[][][] shapeBoxes, int[][] starts, int[] dims, int[] area) {
+    return geostEndsCounts(coords, shapeBoxes, starts, dims, area, false);
+  }
+
+  // the same with the origins of the objects lexicographically ordered by LexChain when lex holds
+  private static long[] geostEndsCounts(
+      int[][][] coords, int[][][] shapeBoxes, int[][] starts, int[] dims, int[] area, boolean lex) {
+    Store store = new Store();
+    int n = coords.length;
+    int k = coords[0].length;
+    List<Shape> shapes = new ArrayList<>();
+    for (int s = 0; s < shapeBoxes.length; s++) {
+      List<Dbox> boxes = new ArrayList<>();
+      for (int[] b : shapeBoxes[s]) {
+        int[] origin = new int[k];
+        int[] length = new int[k];
+        for (int j = 0; j < k; j++) {
+          origin[j] = b[2 * j];
+          length[j] = b[2 * j + 1];
+        }
+        boxes.add(new Dbox(origin, length));
+      }
+      shapes.add(new Shape(s, boxes));
+    }
+    IntVar[] vars = new IntVar[n * (k + 2)];
+    List<GeostObject> objects = new ArrayList<>();
+    for (int i = 0; i < n; i++) {
+      IntVar[] origin = new IntVar[k];
+      for (int j = 0; j < k; j++) {
+        origin[j] = new IntVar(store);
+        for (int v : coords[i][j]) {
+          origin[j].addDom(v, v);
+        }
+        vars[i * (k + 2) + j] = origin[j];
+      }
+      IntVar shape = new IntVar(store, 0, shapeBoxes.length - 1);
+      IntVar start = new IntVar(store);
+      IntVar end = new IntVar(store);
+      for (int t : starts == null ? new int[] {0} : starts[i]) {
+        start.addDom(t, t);
+        end.addDom(t + 1, t + 1);
+      }
+      vars[i * (k + 2) + k] = shape;
+      vars[i * (k + 2) + k + 1] = start;
+      objects.add(new GeostObject(i, origin, shape, start, new IntVar(store, 1, 1), end));
+    }
+    boolean time = dims[dims.length - 1] == k;
+    long expected =
+        bruteForce(
+                vars,
+                t -> {
+                  for (int i = 0; lex && i + 1 < n; i++) {
+                    int order = 0;
+                    for (int j = 0; j < k && order == 0; j++) {
+                      order = Integer.compare(t[i * (k + 2) + j], t[(i + 1) * (k + 2) + j]);
+                    }
+                    if (order > 0) {
+                      return false;
+                    }
+                  }
+                  for (int i = 0; i < n; i++) {
+                    int oi = i * (k + 2);
+                    for (int[] b : shapeBoxes[t[oi + k]]) {
+                      boolean inHole = area != null && area.length > 2 * k;
+                      for (int j = 0; inHole && j < k; j++) {
+                        long from = (long) t[oi + j] + b[2 * j];
+                        long hole = area[2 * k + 2 * j];
+                        inHole =
+                            from < hole + area[2 * k + 2 * j + 1] && hole < from + b[2 * j + 1];
+                      }
+                      if (inHole) {
+                        return false;
+                      }
+                      for (int j = 0; area != null && j < k; j++) {
+                        long from = (long) t[oi + j] + b[2 * j];
+                        if (from < area[2 * j]
+                            || from + b[2 * j + 1] > (long) area[2 * j] + area[2 * j + 1]) {
+                          return false;
+                        }
+                      }
+                    }
+                    for (int i2 = i + 1; i2 < n; i2++) {
+                      int oj = i2 * (k + 2);
+                      if (time && t[oi + k + 1] != t[oj + k + 1]) {
+                        continue;
+                      }
+                      for (int[] b : shapeBoxes[t[oi + k]]) {
+                        for (int[] c : shapeBoxes[t[oj + k]]) {
+                          boolean overlap = true;
+                          for (int j : dims) {
+                            if (j < k) {
+                              long from = (long) t[oi + j] + b[2 * j];
+                              long other = (long) t[oj + j] + c[2 * j];
+                              overlap &= from < other + c[2 * j + 1] && other < from + b[2 * j + 1];
+                            }
+                          }
+                          if (overlap) {
+                            return false;
+                          }
+                        }
+                      }
+                    }
+                  }
+                  return true;
+                })
+            .size();
+    List<ExternalConstraint> constraints = new ArrayList<>();
+    constraints.add(new NonOverlapping(objects, dims));
+    if (area != null) {
+      int[] origin = new int[k];
+      int[] length = new int[k];
+      for (int j = 0; j < k; j++) {
+        origin[j] = area[2 * j];
+        length[j] = area[2 * j + 1];
+      }
+      List<Dbox> holes = new ArrayList<>();
+      if (area.length > 2 * k) {
+        int[] holeOrigin = new int[k];
+        int[] holeLength = new int[k];
+        for (int j = 0; j < k; j++) {
+          holeOrigin[j] = area[2 * k + 2 * j];
+          holeLength[j] = area[2 * k + 2 * j + 1];
+        }
+        holes.add(new Dbox(holeOrigin, holeLength));
+      }
+      constraints.add(new InArea(new Dbox(origin, length), holes));
+    }
+    if (lex) {
+      constraints.add(
+          new org.jacop.constraints.geost.LexChain(objects.toArray(new GeostObject[0])));
+    }
+    store.impose(new Geost(objects, constraints, shapes));
+    return new long[] {countAllSolutions(store, vars), expected};
+  }
+
+  @Test
+  void geostPlacesAnObjectAtIntegerMinValue() {
+    // pruneMin and pruneMax answered Integer.MAX_VALUE and MIN_VALUE for "no feasible position",
+    // so an object whose largest position was Integer.MIN_VALUE lost its shape, and the next
+    // candidate max + 1 wrapped at Integer.MAX_VALUE
+    int low = Integer.MIN_VALUE;
+    int far = -2_147_483_000;
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {
+              {{low + 4, low + 5}, {0, 1}}, {{low, low + 1, far, far + 1}, {0}},
+            },
+            new int[][][] {{{0, 2, 0, 1}}, {{0, 2, 0, 3}}},
+            null,
+            new int[] {0, 1},
+            null);
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(64);
+  }
+
+  @Test
+  void geostKeepsStartPlusDurationAtTheEndsOfTheIntegers() {
+    // the time constraint shifted the end by -start, which wrapped for a start at
+    // Integer.MIN_VALUE, and its bounds (end - duration, end - start) wrapped as ints
+    int low = Integer.MIN_VALUE;
+    int high = Integer.MAX_VALUE - 1;
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {{{0, 1}}, {{0, 1}}, {{1}}},
+            new int[][][] {{{0, 1}}},
+            new int[][] {{low, low + 1, high}, {low, high}, {low, 7}},
+            new int[] {0, 1},
+            null);
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(32);
+  }
+
+  @Test
+  void geostSweepsOverHolesFarFromZero() {
+    // the box of a hole in a domain covered the range [-2^30, 2^30) in the other dimensions, which
+    // misses a point beyond it, and had the length next - previous - 1 as an int, which wrapped for
+    // a hole wider than Integer.MAX_VALUE: the sweep went back and never ended
+    int a = -2_000_000_000;
+    int low = Integer.MIN_VALUE + 3;
+    int high = Integer.MAX_VALUE - 5;
+    int[][][][] coords = {
+      {{{a, a + 2}, {a, a + 2}}, {{a, a + 2}, {a, a + 2}}},
+      {{{low, high}, {-a, -a + 1}}, {{low, high}, {-a}}},
+    };
+    int[][][][] shapes = {{{{0, 1, 0, 1}}}, {{{0, 2, 0, 2}}}};
+    for (int t = 0; t < coords.length; t++) {
+      int[][][] instance = coords[t];
+      int[][][] shape = shapes[t];
+      long[] counts =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(20),
+              () -> geostEndsCounts(instance, shape, null, new int[] {0, 1}, null));
+      assertThat(counts[0]).as("instance %d", t).isEqualTo(counts[1]).isEqualTo(t == 0 ? 12 : 4);
+    }
+  }
+
+  @Test
+  void geostKeepsObjectsInAnAreaFarFromThem() {
+    // the outbox of an allowed area before or after an object reached 2^30 - 1 past the area, so
+    // it missed an object farther away and the sweep went back and ran forever; a forbidden area
+    // covered the times in [-2^30, 2^30) only, and its outbox wrapped next to the ends
+    int top = Integer.MAX_VALUE;
+    int a = -2_000_000_000;
+    long[] counts =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20),
+            () ->
+                geostEndsCounts(
+                    new int[][][] {
+                      {{top - 4, top - 3, top - 2}, {a + 2}}, {{-top + 1, -a}, {0, 1}}
+                    },
+                    new int[][][] {{{0, 1, -1, 3}}},
+                    null,
+                    new int[] {0, 1},
+                    new int[] {top - 4, 2, a + 1, 8}));
+    assertThat(counts[0]).isEqualTo(counts[1]).isZero();
+    int low = Integer.MIN_VALUE;
+    counts =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20),
+            () ->
+                geostEndsCounts(
+                    new int[][][] {{{low, low + 1, low + 2, low + 4}}, {{low + 1, low + 3}}},
+                    new int[][][] {{{0, 1}}, {{0, 2}}},
+                    new int[][] {{-a, 0}, {a, 1}},
+                    new int[] {0},
+                    new int[] {low, 9, low + 2, 2}));
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(12);
+  }
+
+  @Test
+  void geostKeepsObjectsOutOfAHoleOfAreaBeyondIntegerMaxValue() {
+    // the area of a forbidden area was a product of ints, 2^16 * 2^16 wrapped to 0, and an
+    // internal constraint of area 0 is filtered out: the hole was ignored
+    int side = 1 << 16;
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {{{5, side + 5}, {5}}},
+            new int[][][] {{{0, 1, 0, 1}}},
+            null,
+            new int[] {0, 1},
+            new int[] {0, 4 * side, 0, 4 * side, 0, side, 0, side});
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(1);
+  }
+
+  @Test
+  void geostKeepsObjectsOffAnObstacleOfAreaBeyondIntegerMaxValue() {
+    // the area of the frame of an obstacle was a product of ints, 50000 * 50000 wrapped below 0,
+    // and an internal constraint of area 0 or less is filtered out: the obstacle was ignored
+    int side = 50_000;
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {{{0}, {0}}, {{5, side + 5}, {5}}},
+            new int[][][] {{{0, side, 0, side}}, {{0, 1, 0, 1}}},
+            null,
+            new int[] {0, 1},
+            null);
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(6);
+  }
+
+  @Test
+  void geostOrdersObjectsLexicographicallyBelowIntDomainMinInt() {
+    // the region of origins lexicographically below the predecessor began at IntDomain.MIN_INT,
+    // and the later dimensions covered IntDomain.MIN_INT..MAX_INT only, so the box missed an origin
+    // beyond them: the sweep went back and ran forever
+    int low = Integer.MIN_VALUE;
+    long[] counts =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20),
+            () ->
+                geostEndsCounts(
+                    new int[][][] {
+                      {{low, low + 1, low + 2, IntDomain.MIN_INT - 3}}, {{low, 1}}, {{low + 1, 3}}
+                    },
+                    new int[][][] {{{0, 2}}, {{0, 1}}},
+                    null,
+                    new int[] {0},
+                    null,
+                    true));
+    assertThat(counts[0]).isEqualTo(counts[1]).isPositive();
+    counts =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20),
+            () ->
+                geostEndsCounts(
+                    new int[][][] {{{0, 1}, {low, low + 3}}, {{0, 1}, {low + 1, 5}}},
+                    new int[][][] {{{0, 1, 0, 1}}},
+                    null,
+                    new int[] {0, 1},
+                    null,
+                    true));
+    assertThat(counts[0]).isEqualTo(counts[1]).isPositive();
+  }
+
+  @Test
+  void geostKeepsObjectsApartAtTheEndsOfTheIntegers() {
+    // the outboxes of an obstacle covered only IntDomain.MIN_INT..MAX_INT in a dimension that is
+    // not selected and in time, and their bounds next to an obstacle near the ends wrapped as ints:
+    // overlaps were accepted
+    int low = Integer.MIN_VALUE;
+    int top = Integer.MAX_VALUE;
+    int a = 2_000_000_000;
+    int[][][][] coords = {
+      {{{top - 5, top - 3}, {a, a + 1}}, {{top - 5, top - 3}, {top - 5, top - 3}}},
+      {{{low, low + 1}, {0}}, {{low, top - 6, top - 5}, {0}}},
+      {
+        {{low, low + 1, low + 2, IntDomain.MAX_INT - 2}, {0}},
+        {{low, low + 1, a, a + 1}, {low}},
+        {{low, low + 1}, {low, low + 1, -a + 2}}
+      },
+    };
+    int[][][][] shapes = {
+      {{{0, 2, 0, 1}}},
+      {{{0, 3, 0, 1}, {0, 1, 1, 2}}},
+      {{{0, 2, 0, 1}}, {{1, 1, 0, 1}, {2, 1, 1, 3}}},
+    };
+    int[][][] starts = {null, {{2, 3}, {low + 1, low + 2, 2, 3}}, null};
+    int[][] dims = {{0}, {0, 1}, {0, 1}};
+    long[] expected = {8, 32, 640};
+    for (int t = 0; t < coords.length; t++) {
+      long[] counts = geostEndsCounts(coords[t], shapes[t], starts[t], dims[t], null);
+      assertThat(counts[0]).as("instance %d", t).isEqualTo(counts[1]).isEqualTo(expected[t]);
+    }
+  }
+
+  @Test
+  void geostKeepsTheFrameOfAShapeWithHolesOverAWideDimensionNotSelected() {
+    // the frame of an obstacle whose shape has holes spanned its whole domain, scaled by 4, in a
+    // dimension that is not selected: a domain wider than 2^29 wrapped, the frame covered places
+    // the obstacle may leave free, and solutions were lost
+    int top = Integer.MAX_VALUE;
+    int a = -2_000_000_000;
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {{{0, top - 5, top - 3}, {0, 1}}, {{a + 1, a + 2, a + 3, a + 4}, {1}}},
+            new int[][][] {{{0, 2, 0, 1}, {0, 2, 2, 1}}},
+            null,
+            new int[] {1},
+            null);
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(12);
+  }
+
+  @Test
+  void geostRejectsBoxesBeyondTheIntegers() {
+    // the sweep computes the boxes of an object in ints, so a box that can reach beyond them
+    // wrapped: overlaps were accepted and solutions lost. Such an object is rejected
+    int top = Integer.MAX_VALUE;
+    int low = Integer.MIN_VALUE;
+    assertThatThrownBy(
+            () ->
+                geostEndsCounts(
+                    new int[][][] {{{top}, {top}}, {{top}, {1, 2}}, {{top}, {0}}},
+                    new int[][][] {{{-1, 2, 0, 3}, {2, 2, 0, 1}}},
+                    null,
+                    new int[] {0, 1},
+                    null))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () ->
+                geostEndsCounts(
+                    new int[][][] {{{low, low + 1}}, {{0}}},
+                    new int[][][] {{{-2, 3}}},
+                    null,
+                    new int[] {0},
+                    null))
+        .isInstanceOf(IllegalArgumentException.class);
+    // the end of a box at Integer.MAX_VALUE and its start at Integer.MIN_VALUE are kept
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {{{low + 2, top - 3}}, {{low + 2, top - 3}}},
+            new int[][][] {{{-2, 3}}},
+            null,
+            new int[] {0},
+            null);
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(2);
   }
 }

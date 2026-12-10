@@ -339,7 +339,9 @@ public final class DominanceNogoods {
         }
         for (int j = i + 1; j < scope.length; j++) {
           int y = scope[j];
-          if (!candidate[y] || x == y || !(reaches[x] || reaches[y])) {
+          if (!candidate[y] || x == y || !(reaches[x] || reaches[y]) || sameBase(x, y)) {
+            // a view and its base (or two views of one base) are one variable: a table of their
+            // pairs would repeat it, and their values follow from each other anyway
             continue;
           }
           long key = Math.min(x, y) * (long) vars.size() + Math.max(x, y);
@@ -439,6 +441,14 @@ public final class DominanceNogoods {
     }
     result[d.length] = new int[] {number.size()};
     return result;
+  }
+
+  private boolean sameBase(int x, int y) {
+    return base(vars.get(x)) == base(vars.get(y));
+  }
+
+  private static IntVar base(IntVar v) {
+    return v instanceof AffineView view ? view.base() : v;
   }
 
   private static List<Constraint> constraints(IntVar x, IntVar y, List<int[]> nogoods) {

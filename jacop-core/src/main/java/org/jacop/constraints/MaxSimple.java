@@ -195,7 +195,8 @@ public class MaxSimple extends Constraint
         Math.min(model.domain(max).min(), Math.min(model.domain(x1).min(), model.domain(x2).min()));
     int hi =
         Math.max(model.domain(max).max(), Math.max(model.domain(x1).max(), model.domain(x2).max()));
-    for (int v = lo + 1; v <= hi; v++) {
+    for (long vLong = (long) lo + 1; vLong <= hi; vLong++) {
+      int v = (int) vLong;
       String t = model.atLeast(max, v);
       String a1 = model.atLeast(x1, v);
       String a2 = model.atLeast(x2, v);

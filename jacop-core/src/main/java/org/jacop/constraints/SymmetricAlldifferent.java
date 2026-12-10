@@ -235,13 +235,14 @@ public class SymmetricAlldifferent extends Constraint
       return false;
     }
     int lo = Math.max(trail.removedMin(entry), offset);
-    int hi = Math.min(trail.removedMax(entry), offset + n - 1);
+    int hi = (int) Math.min(trail.removedMax(entry), (long) offset + n - 1);
     if (hi - lo + 1 > REMOVED_LIMIT) {
       return false;
     }
     int mark = out.size();
     boolean built = false;
-    for (int v = lo; v <= hi; v++) {
+    for (long vLong = lo; vLong <= hi; vLong++) {
+      int v = (int) vLong;
       if (!trail.rootDomain(x).contains(v) || trail.excludedBefore(x, v, entry, out)) {
         continue;
       }
@@ -316,8 +317,9 @@ public class SymmetricAlldifferent extends Constraint
     for (int i = 0; i < n; i++) {
       IntDomain root = trail.rootDomain(list[i]);
       int min = Math.max(trail.minBefore(list[i], position), offset);
-      int max = Math.min(trail.maxBefore(list[i], position), offset + n - 1);
-      for (int v = min; v <= max; v++) {
+      int max = (int) Math.min(trail.maxBefore(list[i], position), (long) offset + n - 1);
+      for (long vLong = min; vLong <= max; vLong++) {
+        int v = (int) vLong;
         if (root.contains(v)) {
           scratch.clear();
           edge[i * n + v - offset] = !trail.excludedBefore(list[i], v, position, scratch);

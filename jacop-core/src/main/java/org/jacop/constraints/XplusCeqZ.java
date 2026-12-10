@@ -35,6 +35,7 @@ import org.jacop.api.Copyable;
 import org.jacop.api.VarMap;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.EntryList;
@@ -95,11 +96,39 @@ public class XplusCeqZ extends AbstractConstraintXandCandZ
     }
 
     // after the two shifts z equals x shifted by c, a fixpoint unless x only keeps its bounds
-    x.domain.inShiftFast(store.level, x, z.domain, -c);
-    z.domain.inShiftFast(store.level, z, x.domain, c);
-    if (x.domain.domainId() == IntDomain.BOUND_DOMAIN_ID) {
+    if (c == Integer.MIN_VALUE) {
+      inShiftedByTwoTo31(store.level, x, z);
+    } else {
       x.domain.inShiftFast(store.level, x, z.domain, -c);
     }
+    z.domain.inShiftFast(store.level, z, x.domain, c);
+    if (x.domain.domainId() == IntDomain.BOUND_DOMAIN_ID) {
+      if (c == Integer.MIN_VALUE) {
+        inShiftedByTwoTo31(store.level, x, z);
+      } else {
+        x.domain.inShiftFast(store.level, x, z.domain, -c);
+      }
+    }
+  }
+
+  /**
+   * Keeps in x the values of z shifted by 2^31, the shift -c for c = Integer.MIN_VALUE, which is no
+   * int: only the negative values of z shift to int values.
+   *
+   * @param level the store level
+   * @param x the variable pruned
+   * @param z the variable whose shifted domain x keeps
+   */
+  static void inShiftedByTwoTo31(int level, IntVar x, IntVar z) {
+    IntDomain zDom = z.dom();
+    IntervalDomain shifted = new IntervalDomain(zDom.noIntervals());
+    for (int i = 0, n = zDom.noIntervals(); i < n && zDom.leftElement(i) < 0; i++) {
+      // v - Integer.MIN_VALUE wraps to v + 2^31 for a negative v
+      shifted.unionAdapt(
+          zDom.leftElement(i) - Integer.MIN_VALUE,
+          Math.min(zDom.rightElement(i), -1) - Integer.MIN_VALUE);
+    }
+    x.domain.in(level, x, shifted);
   }
 
   @Override
@@ -120,7 +149,8 @@ public class XplusCeqZ extends AbstractConstraintXandCandZ
         z.domain.inComplement(store.level, z, x.min() + c);
       }
 
-      if (z.singleton()) {
+      // in long: z - c is no int for c = Integer.MIN_VALUE and z >= 0, and then no value of x
+      if (z.singleton() && (long) z.min() - c <= Integer.MAX_VALUE) {
         x.domain.inComplement(store.level, x, z.min() - c);
       }
 

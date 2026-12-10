@@ -695,15 +695,16 @@ public class MultiCostRegular extends Constraint
     for (int r = 0; r < rs; r++) {
       long shortest = bMin[r];
       long longest = bMax[r];
-      if (shortest > IntDomain.MAX_INT || longest < IntDomain.MIN_INT) {
+      // the cost may lie beyond MIN_INT..MAX_INT, up to the int range
+      if (shortest > Integer.MAX_VALUE || longest < Integer.MIN_VALUE) {
         throw Store.failException;
       }
       if (shortest > costMin[r] || longest < costMax[r]) {
         cost[r].domain.in(
             store.level,
             cost[r],
-            (int) Math.max(shortest, IntDomain.MIN_INT),
-            (int) Math.min(longest, IntDomain.MAX_INT));
+            (int) Math.max(shortest, Integer.MIN_VALUE),
+            (int) Math.min(longest, Integer.MAX_VALUE));
         // the bounds may only have moved to path costs, which remove no edge, unless the domain
         // had holes at the path costs
         if (cost[r].min() > shortest || cost[r].max() < longest) {

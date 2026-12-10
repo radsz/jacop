@@ -441,8 +441,8 @@ public class Fsm {
   /** Iterates over every value in the domain (all intervals) and invokes the consumer. */
   private void forEachValueInArc(IntervalDomain dom, IntConsumer withValue) {
     for (int h = 0; h < dom.size; h++) {
-      for (int v = dom.leftElement(h), max = dom.rightElement(h); v <= max; v++) {
-        withValue.accept(v);
+      for (long v = dom.leftElement(h), max = dom.rightElement(h); v <= max; v++) {
+        withValue.accept((int) v);
       }
     }
   }

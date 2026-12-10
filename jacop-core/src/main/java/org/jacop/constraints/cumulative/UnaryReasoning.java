@@ -416,9 +416,9 @@ class UnaryReasoning {
     // the tasks loaded by loadNormalActive are numbered up to the capacity of normal
     ensureCapacity(Math.max(n, normal.est.length));
     for (int i = 0; i < n; i++) {
-      // the reversed task runs from -(sMax + dMax) to -sMin
-      est[i] = -normal.lct[i];
-      lct[i] = -normal.est[i];
+      // the reversed task runs from ~(sMax + dMax) to ~sMin, as in TaskReversedView
+      est[i] = ~normal.lct[i];
+      lct[i] = ~normal.est[i];
       dur[i] = normal.dur[i];
       lst[i] = lct[i] - dur[i];
       ect[i] = est[i] + dur[i];

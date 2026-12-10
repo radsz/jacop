@@ -40,11 +40,11 @@ import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.search.DepthFirstSearch;
-import org.jacop.search.IndomainMin;
+import org.jacop.search.IndomainMiddle;
 import org.jacop.search.Search;
 import org.jacop.search.SelectChoicePoint;
-import org.jacop.search.SimpleSelect;
 import org.jacop.search.SimpleSolutionListener;
+import org.jacop.search.SplitSelect;
 
 /**
  * Checks explanations in a scratch store: the constraint is copied over fresh variables with the
@@ -266,8 +266,8 @@ public final class ExplanationChecker {
   }
 
   /**
-   * Searches the scratch store for a solution and returns it, or null when there is none or the
-   * search reaches its node limit, which counts as undecided.
+   * Searches the scratch store for a solution, splitting domains in halves, and returns it, or null
+   * when there is none or the search reaches its node limit, which counts as undecided.
    */
   private String solution(Store scratch, Map<Var, Var> copies) {
     IntVar[] scope =
@@ -290,7 +290,9 @@ public final class ExplanationChecker {
             return super.executeAfterSolution(s, select);
           }
         });
-    if (search.labeling(scratch, new SimpleSelect<>(scope, null, new IndomainMin<>()))) {
+    // halving the domains: one value at a time recursed once per refuted value and overflowed the
+    // stack on a wide objective
+    if (search.labeling(scratch, new SplitSelect<>(scope, null, new IndomainMiddle<>()))) {
       return solution.toString();
     }
     if (search.getNodes() > NODE_LIMIT) {

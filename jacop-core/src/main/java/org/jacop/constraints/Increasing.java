@@ -120,19 +120,26 @@ public class Increasing extends Constraint
 
     // lower bounds forward, then upper bounds backward; inMax never changes a minimum, so for
     // distinct variables the two passes reach the fixpoint. A repeated variable can be changed
-    // behind a pass, so then the passes are repeated.
+    // behind a pass, so then the passes are repeated. The bounds are in long: a strict step from
+    // Integer.MAX_VALUE or to Integer.MIN_VALUE (a constant) has no value in int.
     do {
       store.propagationHasOccurred = false;
       for (int i = 1; i < n; i++) {
-        int lb = x[i - 1].min() + strict;
+        long lb = (long) x[i - 1].min() + strict;
         if (x[i].min() < lb) {
-          x[i].domain.inMin(store.level, x[i], lb);
+          if (lb > Integer.MAX_VALUE) {
+            throw Store.failException;
+          }
+          x[i].domain.inMin(store.level, x[i], (int) lb);
         }
       }
       for (int i = n - 1; i > 0; i--) {
-        int ub = x[i].max() - strict;
+        long ub = (long) x[i].max() - strict;
         if (x[i - 1].max() > ub) {
-          x[i - 1].domain.inMax(store.level, x[i - 1], ub);
+          if (ub < Integer.MIN_VALUE) {
+            throw Store.failException;
+          }
+          x[i - 1].domain.inMax(store.level, x[i - 1], (int) ub);
         }
       }
     } while (hasDuplicates && store.propagationHasOccurred);
@@ -149,8 +156,11 @@ public class Increasing extends Constraint
     }
     for (int i = 1; i < n; i++) {
       IntDomain d = model.domain(x[i - 1]);
-      for (int v = d.min(); v <= d.max(); v++) {
-        model.clause(PbModel.not(model.atLeast(x[i - 1], v)), model.atLeast(x[i], v + strict));
+      for (long v = d.min(); v <= d.max(); v++) {
+        // [x[i] >= Integer.MAX_VALUE + 1] is false
+        String next =
+            v + strict > Integer.MAX_VALUE ? "0" : model.atLeast(x[i], (int) (v + strict));
+        model.clause(PbModel.not(model.atLeast(x[i - 1], (int) v)), next);
       }
     }
     return true;

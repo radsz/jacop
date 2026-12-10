@@ -229,12 +229,23 @@ class LinearConstraints implements ParserTreeConstants {
     }
     IntVar p4 = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
-    Boolean decided = decidedBeyondInt(operation, p1, p2, p3);
+    FoldedRow folded = foldConstantsBeyondRange(p1, p2, p3);
+    Boolean decided =
+        folded == null
+            ? decidedBeyondInt(operation, p1, p2, p3)
+            : decidedBeyondInt(operation, folded.weights(), folded.vars(), folded.c());
     if (decided != null) {
       if (isReified || !decided) {
         p4.domain.inValue(store.level, p4, decided ? 1 : 0);
       }
       return;
+    }
+    if (folded != null && folded.c() == (int) folded.c()) {
+      p1 = folded.weights();
+      p2 = folded.vars();
+      p3 = (int) folded.c();
+      p2Fixed = allConstants(p2);
+      s = 0;
     }
 
     if (p2.length == 0) {
@@ -256,6 +267,12 @@ class LinearConstraints implements ParserTreeConstants {
       } else if (!holds) {
         p4.domain.inValue(store.level, p4, 0);
       }
+      return;
+    }
+
+    String atMinValue = p2Fixed ? null : relationAtMinValue(operation, p3);
+    if (atMinValue != null) {
+      poseReifiedOrImplied(new LinearInt(p2, p1, atMinValue, p3), p4, isReified);
       return;
     }
 
@@ -567,16 +584,31 @@ class LinearConstraints implements ParserTreeConstants {
       }
     }
 
-    Boolean decided = decidedBeyondInt(operation, p1, p2, p3);
+    FoldedRow folded = foldConstantsBeyondRange(p1, p2, p3);
+    Boolean decided =
+        folded == null
+            ? decidedBeyondInt(operation, p1, p2, p3)
+            : decidedBeyondInt(operation, folded.weights(), folded.vars(), folded.c());
     if (decided != null) {
       if (!decided) {
         throw Store.failException;
       }
       return;
     }
+    if (folded != null && folded.c() == (int) folded.c()) {
+      p1 = folded.weights();
+      p2 = folded.vars();
+      p3 = (int) folded.c();
+    }
 
     Long s = evaluateConstantLinearTerm(p1, p2);
     boolean p2Fixed = s != null;
+
+    String atMinValue = p2Fixed ? null : relationAtMinValue(operation, p3);
+    if (atMinValue != null) {
+      support.pose(new LinearInt(p2, p1, atMinValue, p3));
+      return;
+    }
 
     if (!p2Fixed && (operation == Support.EQ || operation == Support.LE)) {
       recordUnitSum(p1, p2, p3, operation == Support.EQ);
@@ -1326,8 +1358,80 @@ class LinearConstraints implements ParserTreeConstants {
    * @param c the right-hand side
    * @return whether the row holds, or null when it is not decided or fits in int
    */
-  private static Boolean decidedBeyondInt(int operation, int[] weights, IntVar[] vars, int c) {
-    if (vars.length == 0 || vars.length > 3) {
+  /**
+   * The relation of a row with the right-hand side Integer.MIN_VALUE, which the sums of unit
+   * weights negate and -Integer.MIN_VALUE does not fit an int, so such a row is posted as a {@link
+   * LinearInt}; null for any other right-hand side, which takes the usual forms at the cost of one
+   * comparison.
+   */
+  private static String relationAtMinValue(int operation, int c) {
+    if (c != Integer.MIN_VALUE) {
+      return null;
+    }
+    return switch (operation) {
+      case Support.EQ -> "==";
+      case Support.NE -> "!=";
+      case Support.LE -> "<=";
+      default -> null;
+    };
+  }
+
+  /**
+   * A row with its constant terms moved to the right-hand side, computed in long.
+   *
+   * @param weights the weights of the variables left
+   * @param vars the variables left
+   * @param c the right-hand side less the constant terms
+   */
+  @SuppressWarnings("java:S6218") // never compared or printed
+  private record FoldedRow(int[] weights, IntVar[] vars, long c) {}
+
+  /**
+   * Moves the constant terms of a row that has a constant beyond JaCoP's integer range to the
+   * right-hand side in long. The forms of two or three variables add the bounds of such a constant
+   * to those of the other terms in int and reject the row as an overflow, although its constant
+   * terms fold into an ordinary right-hand side. A row without such a constant keeps its form and
+   * costs one pass over the bounds of its variables.
+   *
+   * @param weights the weights
+   * @param vars the variables
+   * @param c the right-hand side
+   * @return the folded row, or null when no variable is fixed beyond JaCoP's integer range
+   */
+  private static FoldedRow foldConstantsBeyondRange(int[] weights, IntVar[] vars, int c) {
+    boolean beyond = false;
+    for (IntVar v : vars) {
+      if (v.min() < IntDomain.MIN_INT || v.max() > IntDomain.MAX_INT) {
+        beyond = true;
+        break;
+      }
+    }
+    if (!beyond) {
+      return null;
+    }
+    long rhs = c;
+    int n = 0;
+    for (IntVar v : vars) {
+      if (!v.singleton()) {
+        n++;
+      }
+    }
+    int[] w = new int[n];
+    IntVar[] x = new IntVar[n];
+    n = 0;
+    for (int i = 0; i < vars.length; i++) {
+      if (vars[i].singleton()) {
+        rhs -= (long) weights[i] * vars[i].value();
+      } else {
+        w[n] = weights[i];
+        x[n++] = vars[i];
+      }
+    }
+    return new FoldedRow(w, x, rhs);
+  }
+
+  private static Boolean decidedBeyondInt(int operation, int[] weights, IntVar[] vars, long c) {
+    if (vars.length > 3) {
       return null;
     }
     long lo = 0;
@@ -1338,7 +1442,8 @@ class LinearConstraints implements ParserTreeConstants {
       lo += Math.min(a, b);
       hi += Math.max(a, b);
     }
-    if (lo >= Integer.MIN_VALUE
+    if (vars.length > 0
+        && lo >= Integer.MIN_VALUE
         && hi <= Integer.MAX_VALUE
         && c >= IntDomain.MIN_INT
         && c <= IntDomain.MAX_INT) {

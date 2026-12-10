@@ -486,13 +486,14 @@ public class Alldistinct extends Constraint
         int min = id.leftElement(k);
         int max = id.rightElement(k);
         if (valueIndexOffset != null) {
-          for (int v = min; v <= max; v++) {
+          for (long vLong = min; vLong <= max; vLong++) {
+            int v = (int) vLong;
             adj[d++] = valueIndexOffset[v - minValue];
           }
         } else {
           // consecutive values have consecutive indexes in the sorted union
           int a = Arrays.binarySearch(values, min);
-          for (int v = min; v <= max; v++) {
+          for (long v = min; v <= max; v++) {
             adj[d++] = a++;
           }
         }

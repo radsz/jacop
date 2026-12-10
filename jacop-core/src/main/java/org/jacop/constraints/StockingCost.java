@@ -205,7 +205,8 @@ public class StockingCost extends Constraint
         continue;
       }
       long optimum = fixedCost + greedy();
-      if (optimum > IntDomain.MAX_INT) {
+      // the cost may lie beyond MAX_INT, up to the int range
+      if (optimum > Integer.MAX_VALUE) {
         throw Store.failException;
       }
       if (optimum > cost.min()) {

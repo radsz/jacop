@@ -45,6 +45,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -14731,5 +14732,604 @@ class FlatzincFrontEndTest {
     assertTrue(Solve.unusedAlias(y, x, kept));
     kept.add(y);
     assertFalse(Solve.unusedAlias(y, x, kept));
+  }
+
+  @Test
+  void explanationCheckerSplitsAWideObjectiveInsteadOfOverflowingTheStack() throws IOException {
+    // the checker labelled the copies of int_lin_eq one value at a time, one recursion per refuted
+    // value of the 1.4e8 values of obj: StackOverflowError and UNKNOWN instead of the optimum -1
+    String model =
+        """
+        var 1..5: v0 :: output_var;
+        var 2..5: v1 :: output_var;
+        var 1..5: v2 :: output_var;
+        var 1..5: v3 :: output_var;
+        var 2..5: v4 :: output_var;
+        var {-2000000,3000000,7000000,23000000}: v5;
+        var {4000000,12000000,22000000,27000000}: v6;
+        var {-3000000,3000000,13000000,14000000,29000000}: v7;
+        var {-5000000,6000000,13000000,27000000}: v8;
+        var -34000005..102999999: obj :: output_var;
+        constraint jacop_alldiff([v0,v1,v2,v3,v4]);
+        constraint array_int_element(v0,[3000000,7000000,-2000000,7000000,23000000],v5);
+        constraint array_int_element(v1,[0,12000000,22000000,27000000,4000000],v6);
+        constraint array_int_element(v2,[29000000,14000000,13000000,-3000000,3000000],v7);
+        constraint array_int_element(v4,[-1000000,6000000,13000000,-5000000,27000000],v8);
+        constraint int_lin_le([1,1,2],[v3,v0,v1],12);
+        constraint int_lin_le([-1,3,7],[v2,v3,v4],27);
+        constraint int_lin_eq([2,1,-1,-1,1,-1],[v5,v6,v7,v3,v8,obj],0);
+        solve  minimize obj;
+        """;
+    String check = System.getProperty("jacop.lcg.check");
+    String symmetry = System.getProperty("jacop.symmetry");
+    String[] out = new String[1];
+    try {
+      System.setProperty("jacop.lcg.check", "true");
+      // the symmetry breaking of the build's test properties takes another path to the optimum
+      System.clearProperty("jacop.symmetry");
+      // the build runs tests with -Xss100m; java without -Xss gives a thread 1 MB
+      Thread solver =
+          new Thread(
+              null,
+              () -> {
+                try {
+                  out[0] = run(model, "--lcg", "on")[0];
+                } catch (IOException e) {
+                  throw new UncheckedIOException(e);
+                }
+              },
+              "small-stack",
+              1L << 20);
+      solver.start();
+      solver.join();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(e);
+    } finally {
+      restoreProperty("jacop.lcg.check", check);
+      restoreProperty("jacop.symmetry", symmetry);
+    }
+    assertTrue(
+        out[0] != null && out[0].contains("obj = -1;") && out[0].contains("=========="), out[0]);
+  }
+
+  /**
+   * x0 * x1 * x1 = -0.5 with x0 + x1 = 0.5 has the one root (-0.5, 1), where float_times shrank the
+   * width only as one over the square root of the passes: the first propagation never ended, and
+   * the run printed UNKNOWN at the time-out (ran forever without -t).
+   */
+  @Test
+  void aSlowlyConvergingFloatProductIsSolvedQuickly() throws IOException {
+    String model =
+        """
+        var -0.5219032488834527..-0.4511718587745797: x0 :: output_var;
+        var -0.6913413159003383..2.581447438593339: x1 :: output_var;
+        var float: t1;
+        var float: t;
+        var float: s;
+        constraint float_times(x0, x1, t1);
+        constraint float_times(t1, x1, t);
+        constraint float_eq(t, -0.5);
+        constraint float_plus(x0, x1, s);
+        constraint float_eq(s, 0.5);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-t", "10000");
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+  }
+
+  /**
+   * float_pow with a variable exponent is posted as exp(y * ln(x)) = z with y * ln(x) bounded by
+   * 1e150, so 1e-100 ^ y = 0 for y in 1e149..2e149 (y * ln(x) about -2.3e151) was reported UNSAT.
+   */
+  @Test
+  void floatPowerWithVariableExponentKeepsALogarithmProductBeyondTheFloatRange()
+      throws IOException {
+    String out =
+        run(
+            """
+            var 1.0e-100..1.0e-100: x :: output_var;
+            var 1.0e149..2.0e149: y :: output_var;
+            var 0.0..1.0: z :: output_var;
+            constraint float_pow(x, y, z);
+            solve satisfy;
+            """)[
+            0];
+    assertTrue(out.contains("----------"), out);
+    Matcher z = Pattern.compile("z = ([^;]*);").matcher(out);
+    assertTrue(z.find(), out);
+    assertEquals(0.0, Double.parseDouble(z.group(1)), 1e-9, out);
+  }
+
+  @Test
+  void prioritySearchStoppedAtItsSolutionGivesBackThePrecisionOfItsMaster() throws IOException {
+    // the priority search stops at its first solution with an exception that unwound its float
+    // search without the exit listener, so the precision 0.000001 stayed in force; the master
+    // search, which split x only down to 0.1, then found x no longer singleton when it recorded
+    // the solution: "Variable is not grounded in the solution"
+    String out =
+        run(
+            """
+            var 0.0..1.0: x :: output_var;
+            var 0.0..1.0: y :: output_var;
+            var 1..2: p1;
+            constraint float_lin_le([1.0,1.0],[x,y],1.5);
+            constraint float_lin_le([-1.0,-1.0],[x,y],-0.7);
+            solve :: seq_search([float_search([x],0.1,input_order,indomain_split,complete),\
+            priority_search([p1],[float_search([y],0.000001,input_order,indomain_split,complete)],\
+            input_order,complete)]) satisfy;
+            """,
+            "--lcg",
+            "off")[0];
+    assertTrue(out.contains("----------"), out);
+  }
+
+  @Test
+  void timeIndexedCumulativeKeepsATaskThatStartsAtIntegerMinValue() throws IOException {
+    // the time-indexed cumulative posts end = start + duration, and XplusYeqZ shifted by -start,
+    // which wraps for a start at Integer.MIN_VALUE: the constraint failed when it was posted
+    String out =
+        run(
+            """
+            var 1..3: b :: output_var;
+            var 1..3: d :: output_var;
+            constraint jacop_cumulative([-2147483648, -2147483647], [d, 1], [1, 1], b);
+            solve minimize b;
+            """,
+            "--lcg",
+            "on")[0];
+    assertTrue(out.contains("b = 1;"), out);
+  }
+
+  @Test
+  void timeIndexedCumulativeSkipsTheTimeBetweenFarApartTasks() {
+    // the time-indexed cumulative under --lcg on walked every time point from the earliest start
+    // to the latest end of all tasks, 2^32 of them here, although its tasks cover a few points
+    String out =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(5),
+            () ->
+                run(
+                    """
+                    array[1..2] of var 0..5: s :: output_array([1..2]);
+                    array[1..2] of var 1..2: d :: output_array([1..2]);
+                    var 1..3: b :: output_var;
+                    constraint jacop_cumulative([s[1], s[2], -2147483648, 2147483646],\
+                     [d[1], d[2], 1, 1], [1, 1, 1, 1], b);
+                    solve minimize b;
+                    """,
+                    "--lcg",
+                    "on"))[0];
+    assertTrue(out.contains("b = 1;"), out);
+  }
+
+  @Test
+  void intPlusWithTheConstantIntegerMinValueFindsItsSolution() throws IOException {
+    // XplusCeqZ shifted z by -c, which wraps for c = Integer.MIN_VALUE: x lost every value
+    String out =
+        run(
+            """
+            var 0..1000: x :: output_var;
+            constraint int_plus(x, -2147483648, -2147483000);
+            solve satisfy;
+            """)[
+            0];
+    assertTrue(out.contains("x = 648;"), out);
+  }
+
+  @Test
+  void linearRowOfUnitWeightsWithRightHandSideIntegerMinValueKeepsItsSign() throws IOException {
+    // rows of unit weights are posted as sums with the right-hand side negated, and
+    // -Integer.MIN_VALUE wraps to Integer.MIN_VALUE: -x0 - ... - x4 <= -2^31 became the sum
+    // x0 + ... + x4 >= -2^31, which every tuple satisfies, and the equalities lost their solutions
+    int m = 536870909;
+    String vars =
+        "var %d..%d: x0:: output_var;\nvar %d..%d: x1:: output_var;\nvar %d..%d: x2:: output_var;\n"
+                .formatted(m - 1, m, m - 1, m, m - 1, m)
+            + "var %d..%d: x3:: output_var;\nvar 10..17: x4:: output_var;\n".formatted(m - 1, m)
+            + "var bool: b:: output_var;\n";
+    int[] minusOnes = {-1, -1, -1, -1, -1};
+    int[] oneMinusOne = {1, 1, 1, 1, -1};
+    Object[][] rows = {
+      {"int_lin_le", minusOnes}, {"int_lin_eq", minusOnes}, {"int_lin_ne", minusOnes},
+      {"int_lin_eq", oneMinusOne}, {"int_lin_le_reif", minusOnes}, {"int_lin_eq_reif", minusOnes},
+      {"int_lin_ne_reif", minusOnes}, {"int_lin_le_imp", minusOnes}, {"int_lin_eq_imp", minusOnes},
+      {"int_lin_ne_imp", minusOnes}
+    };
+    long c = Integer.MIN_VALUE;
+    for (Object[] row : rows) {
+      String name = (String) row[0];
+      int[] w = (int[]) row[1];
+      String weights = Arrays.stream(w).mapToObj(String::valueOf).collect(Collectors.joining(","));
+      String bArg = name.endsWith("_reif") || name.endsWith("_imp") ? ",b" : "";
+      String model =
+          vars
+              + "constraint %s([%s],[x0,x1,x2,x3,x4],%d%s);\nsolve satisfy;\n"
+                  .formatted(name, weights, c, bArg);
+      Set<String> expected = new TreeSet<>();
+      for (int t = 0; t < 16 * 8; t++) {
+        int[] x = {
+          m - 1 + (t & 1),
+          m - 1 + (t >> 1 & 1),
+          m - 1 + (t >> 2 & 1),
+          m - 1 + (t >> 3 & 1),
+          10 + (t >> 4)
+        };
+        long sum = 0;
+        for (int i = 0; i < 5; i++) {
+          sum += (long) w[i] * x[i];
+        }
+        boolean holds =
+            name.startsWith("int_lin_le")
+                ? sum <= c
+                : name.startsWith("int_lin_eq") ? sum == c : sum != c;
+        for (boolean b : new boolean[] {false, true}) {
+          boolean ok =
+              name.endsWith("_reif") ? b == holds : name.endsWith("_imp") ? !b || holds : holds;
+          if (ok) {
+            expected.add(
+                "b = %s; x0 = %d; x1 = %d; x2 = %d; x3 = %d; x4 = %d;"
+                    .formatted(b, x[0], x[1], x[2], x[3], x[4]));
+          }
+        }
+      }
+      Set<String> found = new TreeSet<>(solveAll(model));
+      found.removeIf(s -> s.startsWith("====="));
+      assertEquals(expected, found, model);
+    }
+  }
+
+  @Test
+  void linearRowWithConstantBeyondIntegerRangeFoldsItIntoTheRightHandSide() throws IOException {
+    // the two-variable forms added the bounds of the literal 2147483646 to those of x in int and
+    // rejected the model as an overflow, although -x - 2147483646 = -2147483647 is x = 1
+    long lit = 2147483646L;
+    Object[][] rows = {
+      {"int_lin_eq_reif", -2147483647L},
+      {"int_lin_eq_imp", -2147483647L},
+      {"int_lin_eq_imp", -1L},
+      {"int_lin_le_reif", -2147483647L},
+      {"int_lin_ne_reif", -2147483647L},
+      {"int_lin_eq", -2147483647L},
+      {"int_lin_le", -2147483647L},
+      {"int_lin_ne", -2147483647L}
+    };
+    for (Object[] row : rows) {
+      String name = (String) row[0];
+      long c = (Long) row[1];
+      boolean reif = name.endsWith("_reif") || name.endsWith("_imp");
+      String model =
+          "var -1..2: x:: output_var;\n"
+              + (reif ? "var bool: b:: output_var;\n" : "")
+              + "constraint %s([-1,-1],[x,%d],%d%s);\nsolve satisfy;\n"
+                  .formatted(name, lit, c, reif ? ",b" : "");
+      Set<String> expected = new TreeSet<>();
+      for (int x = -1; x <= 2; x++) {
+        long sum = -x - lit;
+        boolean holds =
+            name.startsWith("int_lin_le")
+                ? sum <= c
+                : name.startsWith("int_lin_eq") ? sum == c : sum != c;
+        if (!reif) {
+          if (holds) {
+            expected.add("x = %d;".formatted(x));
+          }
+          continue;
+        }
+        for (boolean b : new boolean[] {false, true}) {
+          if (name.endsWith("_reif") ? b == holds : !b || holds) {
+            expected.add("b = %s; x = %d;".formatted(b, x));
+          }
+        }
+      }
+      assertEquals(expected, solveAll(model), model);
+    }
+  }
+
+  @Test
+  void ifThenElseWithoutElseBranchLeavesTheResultFreeWhenNoConditionHolds() throws IOException {
+    // MiniZinc writes true as the last condition; without it, MiniZinc's decomposition leaves y
+    // free when every condition is false. The two-branch forms enforced the second branch, the
+    // int and bool forms asked for some selected branch, and three float branches were rejected
+    String bs = "var bool: b1:: output_var;\nvar bool: b2:: output_var;\n";
+    Set<String> ints = new TreeSet<>();
+    for (int y = 5; y <= 6; y++) {
+      ints.add("b1 = false; b2 = false; y = %d;".formatted(y));
+    }
+    assertEquals(
+        ints,
+        solveAll(
+            bs
+                + "var 0..6: y:: output_var;\nconstraint int_le(5, y);\n"
+                + "constraint jacop_if_then_else_int([b1,b2],[1,2],y);\nsolve satisfy;\n"));
+    assertEquals(
+        Set.of("b1 = false; b2 = false; x1 = false; x2 = false;"),
+        solveAll(
+            bs
+                + "var bool: x1:: output_var;\nvar bool: x2:: output_var;\n"
+                + "constraint bool_clause([],[x1]);\nconstraint bool_clause([],[x2]);\n"
+                + "constraint jacop_if_then_else_bool([b1,b2],[x1,x2],true);\nsolve satisfy;\n"));
+    assertEquals(
+        Set.of("b1 = false; b2 = false; y = 3..3;", "b1 = false; b2 = false; y = 2..3;"),
+        solveAll(
+            bs
+                + "var set of 2..3: y:: output_var;\nconstraint set_in(3, y);\n"
+                + "constraint jacop_if_then_else_set([b1,b2],[{1},{2}],y);\nsolve satisfy;\n"));
+    for (String xs : new String[] {"[1.0,2.0]", "[1.0,2.0,3.0]"}) {
+      String model =
+          "var bool: b1;\nvar bool: b2;\nvar bool: b3;\nvar 0.0..9.0: y:: output_var;\n"
+              + "constraint bool_clause([],[b1]);\nconstraint bool_clause([],[b2]);\n"
+              + "constraint bool_clause([],[b3]);\nconstraint float_le(5.0, y);\n"
+              + "constraint jacop_if_then_else_float([b1,b2%s],%s,y);\nsolve satisfy;\n"
+                  .formatted(xs.length() > 9 ? ",b3" : "", xs);
+      String out = run(model)[0];
+      assertTrue(out.contains("y = 5.0"), model + out);
+    }
+  }
+
+  @Test
+  void coveringDominanceLeavesTheOutputsOfOnRestartBuiltInsFree() throws IOException {
+    // u, the output of uniform_on_restart(0, 1), is in no constraint when covering dominance runs
+    // at the root: dominated by y1, it was fixed to 0, and the run whose draw is 1 (seed 16)
+    // failed at its root, reported as unsatisfiable; with u = 1 the optimum is y1 = 1, obj = 3
+    String model =
+        """
+        var bool: y1:: output_var;
+        var bool: y2:: output_var;
+        var 0..1: u:: output_var;
+        var 0..10: obj:: output_var:: is_defined_var;
+        constraint jacop_on_restart_uniform_int(0,1,u);
+        constraint bool_clause([y1,u],[]);
+        constraint bool_clause([y1,y2],[]);
+        constraint int_lin_eq([1,2,3,-1],[y1,u,y2,obj],0):: defines_var(obj);
+        solve minimize obj;
+        """;
+    String min = System.setProperty("org.jacop.fz.coveringDominance.min", "1");
+    try {
+      for (String lcg : new String[] {"on", "off"}) {
+        String out = run(model, "-r", "16", "--lcg", lcg)[0];
+        assertTrue(out.contains("u = 1;\nobj = 3;"), out);
+        assertTrue(out.contains("=========="), out);
+      }
+    } finally {
+      restoreProperty("org.jacop.fz.coveringDominance.min", min);
+    }
+  }
+
+  @Test
+  void floatRestartSearchKeepsItsCostBoundWithAMinimalReduction() throws IOException {
+    // with org.jacop.floats.minReduction the cost bound of a restart search, a PlteqC run once
+    // when it is imposed, removed less than the ratio of the cost's width and was skipped: the
+    // runs printed solutions that were no better than the last (from the 4005th on)
+    String model =
+        """
+        var 0.0..1000.0: x:: output_var;
+        var 0.0..1000.0: y:: output_var;
+        constraint float_lin_le([-1.0,1.0],[x,y],-3.0);
+        constraint float_le(500.0, y);
+        solve :: restart_constant(50)
+            :: float_search([x,y], 0.001, input_order, indomain_reverse_split, complete)
+            minimize x;
+        """;
+    double ratio = FloatDomain.minReduction();
+    FloatDomain.setMinReduction(0.1);
+    try {
+      String out = run(model, "-a", "-n", "5000")[0];
+      Matcher m = Pattern.compile("x = ([0-9.]+);").matcher(out);
+      double last = Double.POSITIVE_INFINITY;
+      int solutions = 0;
+      while (m.find()) {
+        double x = Double.parseDouble(m.group(1));
+        assertTrue(x < last, "solution " + solutions + ": " + x + " after " + last);
+        last = x;
+        solutions++;
+      }
+      assertEquals(5000, solutions);
+    } finally {
+      FloatDomain.setMinReduction(ratio);
+    }
+  }
+
+  @Test
+  void printedAliasThatPresolveLeavesFreeIsFixedByLazyClauseGeneration() throws IOException {
+    // presolve merges the alias b of a with a and the dual reduction fixes c, so the merged
+    // variable is in no constraint: it was taken for an unprinted alias, which LCG never branches
+    // on, and the solution printed the domains a::{4..5} and b::{4..5}
+    String fzn =
+        """
+        var 4..7: a :: output_var;
+        var 4..7: b :: output_var;
+        var 1..5: c :: output_var;
+        constraint int_eq(a, b);
+        constraint int_le(b, c);
+        solve satisfy;
+        """;
+    String out = run(fzn, "--lcg", "on", "--presolve", "on")[0];
+    assertTrue(out.matches("(?s)a = ([45]);\nb = \\1;\nc = 5;\n----------\n.*"), out);
+  }
+
+  @Test
+  void dominanceNogoodsSkipAViewAndItsBase() throws IOException {
+    // presolve makes k1_x9 an affine view of k1_x7, and the dominance nogoods of the pair were
+    // posted as a table over a view and its base, which HybridTable rejects as a repeated variable
+    String fzn =
+        """
+        predicate jacop_count_values(array[int] of var int: x, array[int] of int: cover, \
+        array[int] of var int: counter);
+        var -1..3: k0_x0;
+        var -1..0: k0_x1 :: output_var;
+        var 0..2: k0_x2;
+        var 0..2: k0_x3;
+        var 0..4: k1_x4 :: output_var;
+        var 0..4: k1_x5 :: output_var;
+        var 0..4: k1_x6;
+        var {2,3,5,6,7}: k1_x7 :: output_var;
+        var 0..4: k1_x8 :: output_var;
+        var 0..5: k1_x9;
+        var bool: u_b14 :: output_var;
+        var -6..14: u_x15 :: output_var;
+        constraint jacop_count_values([k0_x1,k0_x0],[1,0],[k0_x2,k0_x3]);
+        constraint int_lin_eq([-1,1],[k1_x9,k1_x6],0);
+        constraint int_lin_eq([1,1,1],[k1_x7,k1_x8,k1_x9],5);
+        constraint int_eq_reif(k1_x7,5,u_b14);
+        constraint int_lin_eq([2,-1,1,1,-1,-1],[k1_x4,k1_x5,k1_x6,k0_x2,k0_x3,u_x15],0);
+        solve maximize u_x15;
+        """;
+    String out = run(fzn, "--presolve", "on", "--lcg", "off")[0];
+    assertTrue(out.contains("u_x15 = 12;\n----------\n==========\n"), out);
+  }
+
+  @Test
+  void valuePrecedeChainWithRepeatedValuesIsThePairwiseDecomposition() throws IOException {
+    // MiniZinc's decomposition is value_precede(c[i - 1], c[i], x) for each i and accepts repeated
+    // values; the front end rejected them as an error
+    for (int[] c : new int[][] {{1, 2, 1}, {0, 0}, {2, 1, 2}, {0, 1, 1}}) {
+      Set<String> expected = new TreeSet<>();
+      for (int t = 0; t < 27; t++) {
+        int[] x = {t / 9, t / 3 % 3, t % 3};
+        boolean ok = true;
+        for (int i = 1; i < c.length; i++) {
+          boolean seen = false;
+          for (int v : x) {
+            if (v == c[i] && !seen) {
+              ok = false;
+            }
+            seen |= v == c[i - 1];
+          }
+        }
+        if (ok) {
+          expected.add("x1 = %d; x2 = %d; x3 = %d;".formatted(x[0], x[1], x[2]));
+        }
+      }
+      String chain = Arrays.toString(c).replace(" ", "");
+      String model =
+          "var 0..2: x1:: output_var;\nvar 0..2: x2:: output_var;\nvar 0..2: x3:: output_var;\n"
+              + "constraint jacop_value_precede_chain_int(%s,[x1,x2,x3,x1]);\nsolve satisfy;\n"
+                  .formatted(chain);
+      assertEquals(expected, solveAll(model), chain);
+      assertEquals(expected, new TreeSet<>(solveAllInOrder(model, "--lcg", "on")), chain);
+    }
+  }
+
+  @Test
+  void occurrenceCountingDetectorsKeepAnObjectiveTheyWouldDrop() throws IOException {
+    // the counts of the absolute difference and min-of-sums detectors read the arguments of the
+    // solve item but not its objective, so a = |x - y| and z = x + y, used by no other constraint,
+    // were dropped with their definition and the first solution was reported optimal
+    String abs =
+        """
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        var -5..5: t :: var_is_introduced :: is_defined_var;
+        var 0..5: a :: var_is_introduced :: is_defined_var;
+        constraint int_lin_eq([1,-1,-1],[x,y,t],0) :: defines_var(t);
+        constraint int_abs(t,a) :: defines_var(a);
+        constraint int_lin_eq([1,1],[x,y],3);
+        solve minimize a;
+        """;
+    String out = run(abs)[0];
+    assertTrue(out.matches("(?s).*x = [12];\ny = [12];\n----------\n==========\n"), out);
+    String minOfSums =
+        """
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        var 0..9: w;
+        var 0..10: z :: var_is_introduced :: is_defined_var;
+        var 0..10: m;
+        constraint int_lin_eq([1,1,-1],[x,y,z],0) :: defines_var(z);
+        constraint int_min(z,w,m);
+        constraint int_lin_eq([1,-1],[x,y],1);
+        constraint int_le(m, 4);
+        solve maximize z;
+        """;
+    out = run(minOfSums)[0];
+    assertTrue(out.endsWith("x = 5;\ny = 4;\n----------\n==========\n"), out);
+  }
+
+  @Test
+  void presolveKeepsAnObjectiveThatIsAnElementOfAnIntegerArray() throws IOException {
+    // the frozen variables of presolve read the objective oa[2] as an element of a float array
+    // too, and the lookup of a float array named oa failed: the model ended in an error
+    String model =
+        """
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        array [1..2] of var int: oa = [x, y];
+        constraint int_lin_le([1,1],[x,y],7);
+        solve maximize oa[2];
+        """;
+    for (String[] options :
+        new String[][] {{}, {"--presolve", "on"}, {"--presolve", "on", "--lcg", "on"}}) {
+      String[] out = run(model, options);
+      assertTrue(out[0].endsWith("y = 5;\n----------\n==========\n"), out[0] + out[1]);
+    }
+  }
+
+  @Test
+  void cumulativesLibraryKeepsEveryTaskOnAMachineOfTheBounds() throws IOException {
+    // the upper bound branch of fzn_cumulatives posted one optional cumulative per machine of
+    // bound, so a task whose machine could lie outside index_set(bound) was free there; the
+    // standard decomposition reads bound[machine[i]] and Cumulatives restricts the machines
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file : List.of("fzn_cumulatives.mzn", "fzn_cumulatives_opt.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      assertTrue(
+          text.contains(
+              "lb_array(bound) >= 0 then\n"
+                  + "    forall (i in index_set(machine)) (machine[i] in index_set(bound)) /\\\n"),
+          file);
+    }
+    // the FlatZinc of cumulatives(s, [1, 1], [1, 1], m, upper_bound: [1, 1]) with m in 1..3: the
+    // library's (machines restricted to 1..2) and the native sweep have the same 12 solutions
+    String head = "var 0..1: s1 :: output_var;\nvar 0..1: s2 :: output_var;\n";
+    String perMachine =
+        head
+            + "var 1..2: m1 :: output_var;\nvar 1..2: m2 :: output_var;\n"
+            + "var bool: a1;\nvar bool: a2;\nvar bool: b1;\nvar bool: b2;\n"
+            + "constraint int_eq_reif(m1,1,a1);\nconstraint int_eq_reif(m2,1,a2);\n"
+            + "constraint int_eq_reif(m1,2,b1);\nconstraint int_eq_reif(m2,2,b2);\n"
+            + "constraint jacop_cumulative_optional([s1,s2],[1,1],[1,1],1,[a1,a2]);\n"
+            + "constraint jacop_cumulative_optional([s1,s2],[1,1],[1,1],1,[b1,b2]);\n"
+            + "solve satisfy;\n";
+    String sweep =
+        head
+            + "var 1..3: m1 :: output_var;\nvar 1..3: m2 :: output_var;\n"
+            + "constraint jacop_cumulatives([s1,s2],[1,1],[1,1],[m1,m2],[1,1],true,1);\n"
+            + "solve satisfy;\n";
+    String expected = run(perMachine, "-a")[0];
+    assertEquals(12, expected.split("----------", -1).length - 1, expected);
+    assertEquals(expected, run(sweep, "-a")[0]);
+  }
+
+  @Test
+  void searchAnnotationsWithoutExplorationExploreCompletely() throws IOException {
+    // MiniZinc's int_search(x, select, choice) and float_search(x, prec, select, choice) mean the
+    // complete exploration; the front end read the missing argument and stopped with an
+    // ArrayIndexOutOfBoundsException
+    String vars =
+        """
+        var 0..3: x :: output_var;
+        var bool: b :: output_var;
+        var 0.0..1.0: f :: output_var;
+        var set of 1..2: s :: output_var;
+        constraint float_lin_le([1.0],[f],0.5);
+        """;
+    String[][] searches = {
+      {"int_search([x], input_order, indomain_max", ")"},
+      {"bool_search([b], input_order, indomain_max", ")"},
+      {"float_search([f], 0.1, input_order, indomain_reverse_split", ")"},
+      {"set_search([s], input_order, indomain_max", ")"},
+      {
+        "priority_search([x], [int_search([x], input_order, indomain_max, complete)], input_order",
+        ")"
+      }
+    };
+    for (String[] search : searches) {
+      String shortForm = vars + "solve :: " + search[0] + search[1] + " satisfy;\n";
+      String longForm = vars + "solve :: " + search[0] + ", complete" + search[1] + " satisfy;\n";
+      String[] out = run(shortForm);
+      assertTrue(out[0].contains("----------"), search[0] + "\n" + out[0] + out[1]);
+      assertEquals(run(longForm)[0], out[0], search[0]);
+    }
   }
 }

@@ -203,7 +203,7 @@ public class DomainHoles extends InternalConstraint {
       if (d == o.dimension) {
         continue;
       }
-      if (fillForbiddenRegionIfInHole(o, c, d, forbiddenRegion)) {
+      if (fillForbiddenRegionIfInHole(o, c, d, forbiddenRegion, min)) {
         return forbiddenRegion;
       }
     }
@@ -211,7 +211,8 @@ public class DomainHoles extends InternalConstraint {
     return null;
   }
 
-  private boolean fillForbiddenRegionIfInHole(GeostObject o, int[] c, int d, Dbox forbiddenRegion) {
+  private boolean fillForbiddenRegionIfInHole(
+      GeostObject o, int[] c, int d, Dbox forbiddenRegion, Geost.SweepDirection dir) {
     IntDomain dom = o.coords[d].domain;
     if (dom.noIntervals() == 1) {
       return false; // there are no domain holes in this dimension
@@ -231,15 +232,14 @@ public class DomainHoles extends InternalConstraint {
       log.debug("{} is in a hole of {}", Arrays.toString(c), o.coords[d]);
     }
 
-    int[] forbiddenOrigin = forbiddenRegion.origin;
-    int[] forbiddenLength = forbiddenRegion.length;
+    // the hole and the other dimensions can be longer than an int length: setSpan keeps the part
+    // ahead of the sweep (the whole space was cut to [-2^30, 2^30), which missed points beyond it)
     for (int j = 0; j < o.dimension + 1; j++) {
       if (j == d) {
-        forbiddenOrigin[j] = dom.previousValue(c[d]) + 1; // min bound not feasible
-        forbiddenLength[j] = dom.nextValue(c[d]) - forbiddenOrigin[j]; // max bound feasible
+        // min bound not feasible, max bound feasible
+        forbiddenRegion.setSpan(j, dom.previousValue(c[d]) + 1L, dom.nextValue(c[d]), c[j], dir);
       } else {
-        forbiddenOrigin[j] = Integer.MIN_VALUE / 2;
-        forbiddenLength[j] = Integer.MAX_VALUE;
+        forbiddenRegion.setWhole(j, c[j], dir);
       }
     }
 

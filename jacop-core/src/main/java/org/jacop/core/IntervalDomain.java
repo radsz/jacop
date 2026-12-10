@@ -622,7 +622,9 @@ public class IntervalDomain extends IntDomain {
 
     IntDomain result = union(union);
 
-    if (result.getSize() == getSize()) {
+    // a size of 2^31 values or more is saturated, so equal sizes then do not tell a new value
+    int values = getSize();
+    if (result.getSize() == values && (values < Integer.MAX_VALUE || eq(result))) {
       return NONE;
     } else {
       setDomain(result);
@@ -3086,7 +3088,8 @@ public class IntervalDomain extends IntDomain {
    * <p>Example: {1..4} + 3 = 4..7
    */
   @Override
-  public void inShift(int storeLevel, Var v, IntDomain domain, int shift) {
+  public void inShift(int storeLevel, Var v, IntDomain shifted, int shift) {
+    IntDomain domain = shiftable(shifted, shift);
 
     if (domain.domainId() == LAZY_BIT_SET_DOMAIN_ID) {
       inRuns(storeLevel, v, domain, shift);
@@ -3744,13 +3747,19 @@ public class IntervalDomain extends IntDomain {
   public int getRandomValue() {
 
     int min = min();
-    int size = max() - min();
+    // in long: the span of a domain of 2^31 values or more passes Integer.MAX_VALUE
+    long size = (long) max() - min();
 
     if (size == 0) {
       return min;
     }
 
-    int value = min + Store.getRandom().nextInt(size);
+    int value =
+        (int)
+            (min
+                + (size <= Integer.MAX_VALUE
+                    ? Store.getRandom().nextInt((int) size)
+                    : Store.getRandom().nextLong(size)));
     int domainSize = noIntervals();
     if (domainSize == 1) {
       return value;
@@ -3765,7 +3774,7 @@ public class IntervalDomain extends IntDomain {
         if (value <= currentMax) {
           return value;
         }
-      } else if (currentMin - value < value - rightElement(i - 1)) {
+      } else if ((long) currentMin - value < (long) value - rightElement(i - 1)) {
         return currentMin;
       } else {
         return rightElement(i - 1);

@@ -158,7 +158,7 @@ class HorizontallyElasticEdgeFinder {
       long ramp = energy[i] / resMax[i];
       rest[i] = (int) (energy[i] % resMax[i]);
       addEvent(est[i], START, i);
-      addEvent((int) Math.min(Integer.MAX_VALUE - 1L, est[i] + ramp), RAMP_END, i);
+      addEvent((int) Math.min(Integer.MAX_VALUE, est[i] + ramp), RAMP_END, i);
       if (rest[i] > 0) {
         addEvent((int) Math.min(Integer.MAX_VALUE, est[i] + ramp + 1), RAMP_REST, i);
       }
@@ -346,9 +346,7 @@ class HorizontallyElasticEdgeFinder {
       long ramp = energy[extra] / resMax[extra];
       extraEvents[extraCount++] = ((long) est[extra] << 32) | ((long) START << 28) | extra;
       extraEvents[extraCount++] =
-          (Math.min(Integer.MAX_VALUE - 1L, est[extra] + ramp) << 32)
-              | ((long) RAMP_END << 28)
-              | extra;
+          (Math.min(Integer.MAX_VALUE, est[extra] + ramp) << 32) | ((long) RAMP_END << 28) | extra;
       if (rest[extra] > 0) {
         extraEvents[extraCount++] =
             (Math.min(Integer.MAX_VALUE, est[extra] + ramp + 1) << 32)

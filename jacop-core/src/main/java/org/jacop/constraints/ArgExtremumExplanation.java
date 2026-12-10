@@ -98,7 +98,9 @@ final class ArgExtremumExplanation {
     }
     // an upper bound in the oriented values
     boolean upper = (kind == AtomicTrail.LE) == max;
-    int bound = max ? a : -a;
+    // oriented values in long: -Integer.MIN_VALUE and the bound plus or minus one pass the int
+    // range
+    long bound = max ? a : -(long) a;
     for (int k = 0; k < list.length; k++) {
       if (list[k] != y) {
         continue;
@@ -151,8 +153,10 @@ final class ArgExtremumExplanation {
   // whether every index value in [lo, hi] was removed before, or names no position, or cannot be
   // the first extremum; the reasons go to out
   private boolean indexesImpossible(int lo, int hi, EntryList out) {
-    int from = Math.max(lo, 1 + offset);
-    int to = Math.min(hi, list.length + offset);
+    // in long: the index values of the positions may pass Integer.MAX_VALUE, which also ends the
+    // walk
+    long from = Math.max(lo, 1L + offset);
+    long to = Math.min(hi, Math.min((long) list.length + offset, Integer.MAX_VALUE));
     int min = trail.minBefore(index, position);
     if (from < min) {
       trail.addLowerBound(index, position, out);
@@ -163,8 +167,9 @@ final class ArgExtremumExplanation {
       trail.addUpperBound(index, position, out);
       to = maxIndex;
     }
-    for (int v = from; v <= to; v++) {
-      if (!trail.excludedBefore(index, v, position, out) && !notFirst(v - 1 - offset, out)) {
+    for (long v = from; v <= to; v++) {
+      if (!trail.excludedBefore(index, (int) v, position, out)
+          && !notFirst((int) (v - 1 - offset), out)) {
         return false;
       }
     }
@@ -173,7 +178,7 @@ final class ArgExtremumExplanation {
 
   // whether position j cannot be the first extremum by one other variable
   private boolean notFirst(int j, EntryList out) {
-    int best = high(list[j]);
+    long best = high(list[j]);
     for (int i = 0; i < list.length; i++) {
       if (i != j && (i < j ? low(list[i]) >= best : low(list[i]) > best)) {
         addLow(list[i], out);
@@ -185,12 +190,12 @@ final class ArgExtremumExplanation {
   }
 
   // whether x[k] cannot take any oriented value from v up
-  private boolean aboveImpossible(int k, int v, EntryList out) {
+  private boolean aboveImpossible(int k, long v, EntryList out) {
     v = firstKept(list[k], v, 1, out);
-    if (v == Integer.MAX_VALUE) {
+    if (v == Long.MAX_VALUE) {
       return true;
     }
-    if (v == Integer.MIN_VALUE) {
+    if (v == Long.MIN_VALUE) {
       return false;
     }
     for (int j = 0; j < list.length; j++) {
@@ -209,12 +214,12 @@ final class ArgExtremumExplanation {
   }
 
   // whether x[k] cannot take any oriented value from v down
-  private boolean belowImpossible(int k, int v, EntryList out) {
+  private boolean belowImpossible(int k, long v, EntryList out) {
     v = firstKept(list[k], v, -1, out);
-    if (v == Integer.MIN_VALUE) {
+    if (v == Long.MIN_VALUE) {
       return true;
     }
-    if (v == Integer.MAX_VALUE) {
+    if (v == Long.MAX_VALUE) {
       return false;
     }
     for (int j = 0; j < list.length; j++) {
@@ -236,26 +241,27 @@ final class ArgExtremumExplanation {
 
   /**
    * Walks from oriented value v in direction step over values already out of x's domain (adding
-   * their entries) and returns the first one in it; past the domain it returns MAX_VALUE going up
-   * and MIN_VALUE going down, and the opposite when too many values are in the way.
+   * their entries) and returns the first one in it; past the domain it returns Long.MAX_VALUE going
+   * up and Long.MIN_VALUE going down, and the opposite when too many values are in the way. In
+   * long, so that neither sentinel is a value and -Integer.MIN_VALUE is the value it orients.
    */
-  private int firstKept(IntVar x, int v, int step, EntryList out) {
-    int end = step > 0 ? high(x) : low(x);
+  private long firstKept(IntVar x, long v, int step, EntryList out) {
+    long end = step > 0 ? high(x) : low(x);
     IntDomain root = trail.rootDomain(x);
     // values outside the initial domain need no atom, so they are skipped without counting
     boolean up = (step > 0) == max;
     for (int count = 0; step > 0 ? v <= end : v >= end; v += step) {
-      int actual = max ? v : -v;
+      int actual = (int) (max ? v : -v);
       if (!root.contains(actual)) {
         int nextRoot = up ? root.nextValue(actual) : root.previousValue(actual);
         if (nextRoot == actual) {
           break;
         }
-        v = (max ? nextRoot : -nextRoot) - step;
+        v = (max ? nextRoot : -(long) nextRoot) - step;
         continue;
       }
       if (count++ == VALUE_LIMIT) {
-        return step > 0 ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+        return step > 0 ? Long.MIN_VALUE : Long.MAX_VALUE;
       }
       if (!trail.excludedBefore(x, actual, position, out)) {
         return v;
@@ -264,18 +270,18 @@ final class ArgExtremumExplanation {
     // beyond the bound the bound's entry removes the rest
     if (step > 0) {
       addHigh(x, out);
-      return Integer.MAX_VALUE;
+      return Long.MAX_VALUE;
     }
     addLow(x, out);
-    return Integer.MIN_VALUE;
+    return Long.MIN_VALUE;
   }
 
-  private int high(IntVar x) {
-    return max ? trail.maxBefore(x, position) : -trail.minBefore(x, position);
+  private long high(IntVar x) {
+    return max ? trail.maxBefore(x, position) : -(long) trail.minBefore(x, position);
   }
 
-  private int low(IntVar x) {
-    return max ? trail.minBefore(x, position) : -trail.maxBefore(x, position);
+  private long low(IntVar x) {
+    return max ? trail.minBefore(x, position) : -(long) trail.maxBefore(x, position);
   }
 
   private void addHigh(IntVar x, EntryList out) {

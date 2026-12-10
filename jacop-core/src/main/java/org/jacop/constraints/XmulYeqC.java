@@ -130,8 +130,12 @@ public class XmulYeqC extends AbstractConstraintXandY implements Copyable<XmulYe
    */
   private void propagateNonZeroProduct(Store store) {
     int[] d = divisors();
-    int[] xs = new int[2 * d.length];
+    int[] xs = new int[2 * d.length + 1];
     int count = 0;
+    // -2^31 divides c = Integer.MIN_VALUE, although 2^31 is no int and so no divisor in d
+    if (c == Integer.MIN_VALUE) {
+      count = keepFactor(Integer.MIN_VALUE, xs, count);
+    }
     // the negative divisors in increasing order, then the positive ones
     for (int k = d.length - 1; k >= 0; k--) {
       count = keepFactor(-d[k], xs, count);

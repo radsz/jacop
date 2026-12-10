@@ -69,8 +69,8 @@ public class PgtQ extends AbstractPcompQ {
     if (p == q) {
       throw Store.failException;
     }
-    strictInMin(store, p, FloatDomain.next(q.min()));
-    strictInMax(store, q, FloatDomain.previous(p.max()));
+    p.domain.inMin(store.level, p, FloatDomain.next(q.min()));
+    q.domain.inMax(store.level, q, FloatDomain.previous(p.max()));
   }
 
   @Override

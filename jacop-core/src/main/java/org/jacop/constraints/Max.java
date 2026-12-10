@@ -39,7 +39,6 @@ import org.jacop.api.Functional;
 import org.jacop.api.Simplifiable;
 import org.jacop.api.VarMap;
 import org.jacop.api.Violation;
-import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.lcg.AtomicTrail;
@@ -98,8 +97,8 @@ public class Max extends AbstractMinMax
       store.propagationHasOccurred = false;
       IntVar v;
 
-      int minValue = IntDomain.MIN_INT;
-      int maxValue = IntDomain.MIN_INT;
+      int minValue = Integer.MIN_VALUE;
+      int maxValue = Integer.MIN_VALUE;
 
       int maxMax = max.max();
       int minMax = max.min();
@@ -247,7 +246,8 @@ public class Max extends AbstractMinMax
       lo = Math.min(lo, model.domain(x).min());
       hi = Math.max(hi, model.domain(x).max());
     }
-    for (int v = lo + 1; v <= hi; v++) {
+    for (long vLong = (long) lo + 1; vLong <= hi; vLong++) {
+      int v = (int) vLong;
       String t = model.atLeast(target, v);
       String[] some = new String[list.length + 1];
       some[0] = PbModel.not(t);

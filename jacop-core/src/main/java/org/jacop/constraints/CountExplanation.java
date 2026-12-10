@@ -162,7 +162,8 @@ final class CountExplanation {
       return false;
     }
     int mark = out.size();
-    for (int v = lo; v <= hi; v++) {
+    for (long vLong = lo; vLong <= hi; vLong++) {
+      int v = (int) vLong;
       if (v != value && !trail.excludedBefore(y, v, entry, out)) {
         out.truncate(mark);
         return false;

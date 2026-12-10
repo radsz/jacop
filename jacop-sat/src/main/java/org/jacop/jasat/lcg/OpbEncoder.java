@@ -236,7 +236,8 @@ final class OpbEncoder implements PbModel {
           line("1 ~" + ge(i, v) + " 1 " + ge(i, v + 1) + " >= 1");
         }
       }
-      for (int v = m; v <= max; v++) {
+      for (long vLong = m; vLong <= max; vLong++) {
+        int v = (int) vLong;
         if (!d.contains(v)) {
           numVariables--;
           continue;
@@ -492,7 +493,8 @@ final class OpbEncoder implements PbModel {
     grow(2L * (dx.max() - dx.min() + 2));
     // from [x >= min x], which holds, to [x >= max x + 1], which does not: they bound y to the
     // range of x, so that a value of y outside it (its holes skipped) is refuted by propagation
-    for (int v = dx.min(); v <= dx.max() + 1; v++) {
+    // in long: dx.max() + 1 passes Integer.MAX_VALUE
+    for (long v = dx.min(); v <= dx.max() + 1L; v++) {
       long u = opposite ? c - v + 1 : v - c;
       // the literal of y that [x >= v] equals: a name, or "1" or "0" outside y's root domain
       String other;
@@ -508,7 +510,7 @@ final class OpbEncoder implements PbModel {
       } else if (v > dx.max()) {
         implication("1", negate(other));
       } else {
-        equivalent(ge(x, v), other);
+        equivalent(ge(x, (int) v), other);
       }
     }
   }
@@ -572,7 +574,8 @@ final class OpbEncoder implements PbModel {
         continue;
       }
       grow((long) d.max() - d.min());
-      for (int v = d.min() + 1; v <= d.max(); v++) {
+      for (long vLong = (long) d.min() + 1; vLong <= d.max(); vLong++) {
+        int v = (int) vLong;
         s.append(a).append(' ').append(ge(i, v)).append(' ');
       }
     }
@@ -1168,7 +1171,8 @@ final class OpbEncoder implements PbModel {
         continue;
       }
       grow((long) d.max() - d.min());
-      for (int v = d.min() + 1; v <= d.max(); v++) {
+      for (long vLong = (long) d.min() + 1; vLong <= d.max(); vLong++) {
+        int v = (int) vLong;
         terms.merge(ge(id.applyAsInt(x[j]), v), w[j], Math::addExact);
       }
     }
@@ -1228,8 +1232,8 @@ final class OpbEncoder implements PbModel {
     int i = id.applyAsInt(x);
     IntDomain d = root[i];
     StringBuilder s = new StringBuilder("min:");
-    for (int v = d.min() + 1; v <= d.max() && !d.singleton(); v++) {
-      s.append(" 1 ").append(ge(i, v));
+    for (long v = d.min() + 1L; v <= d.max() && !d.singleton(); v++) {
+      s.append(" 1 ").append(ge(i, (int) v));
     }
     return s.append(' ').append(d.min()).append(" ;\n").toString();
   }

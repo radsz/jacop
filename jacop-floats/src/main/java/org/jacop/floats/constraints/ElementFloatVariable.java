@@ -184,7 +184,7 @@ public class ElementFloatVariable extends AbstractElement
       }
     }
 
-    index.domain.in(store.level, index, indexDom.complement());
+    index.domain.inComplement(store.level, index, indexDom);
     value.domain.in(store.level, value, min, max);
 
     if (index.singleton()) {

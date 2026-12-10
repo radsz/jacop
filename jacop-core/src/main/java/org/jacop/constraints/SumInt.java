@@ -335,9 +335,9 @@ public class SumInt extends AbstractSum implements Copyable<SumInt>, LinearExpla
    */
   private void pruneDirection(boolean isLtEq, long b) {
     if (isLtEq) {
-      sum.domain.inMin(store.level, sum, long2int(sumXmin + b));
+      pruneMin(sum, sumXmin + b);
     } else {
-      sum.domain.inMax(store.level, sum, long2int(sumXmax - b));
+      pruneMax(sum, sumXmax - b);
     }
     if (aliased) {
       computeInit();
@@ -386,8 +386,8 @@ public class SumInt extends AbstractSum implements Copyable<SumInt>, LinearExpla
 
   private void pruneNeq() {
 
-    if (sumXmin == sumXmax) {
-      sum.domain.inComplement(store.level, sum, long2int(sumXmin));
+    if (sumXmin == sumXmax && sumXmin == (int) sumXmin) {
+      sum.domain.inComplement(store.level, sum, (int) sumXmin);
       if (aliased) {
         computeInit();
       }
@@ -417,7 +417,11 @@ public class SumInt extends AbstractSum implements Copyable<SumInt>, LinearExpla
 
   private boolean pruneMin(IntVar x, long min) {
     if (min > x.min()) {
-      x.domain.inMin(store.level, x, long2int(min));
+      // a minimum above every int leaves x no value; clamped it would keep Integer.MAX_VALUE
+      if (min > Integer.MAX_VALUE) {
+        throw Store.failException;
+      }
+      x.domain.inMin(store.level, x, (int) min);
       return true;
     } else {
       return false;
@@ -426,7 +430,10 @@ public class SumInt extends AbstractSum implements Copyable<SumInt>, LinearExpla
 
   private boolean pruneMax(IntVar x, long max) {
     if (max < x.max()) {
-      x.domain.inMax(store.level, x, long2int(max));
+      if (max < Integer.MIN_VALUE) {
+        throw Store.failException;
+      }
+      x.domain.inMax(store.level, x, (int) max);
       return true;
     } else {
       return false;
@@ -438,7 +445,10 @@ public class SumInt extends AbstractSum implements Copyable<SumInt>, LinearExpla
     if (min == max) {
       boolean boundsChanged = min == x.min() || max == x.max();
 
-      x.domain.inComplement(store.level, x, long2int(min));
+      // a value beyond the int range is no value of x; clamped it would remove an end of the range
+      if (min == (int) min) {
+        x.domain.inComplement(store.level, x, (int) min);
+      }
 
       return boundsChanged;
     }
@@ -517,7 +527,7 @@ public class SumInt extends AbstractSum implements Copyable<SumInt>, LinearExpla
 
     long sMax = computeSumBound(true);
 
-    return sMax <= sum.min() - b;
+    return sMax <= (long) sum.min() - b;
   }
 
   /**
@@ -530,7 +540,7 @@ public class SumInt extends AbstractSum implements Copyable<SumInt>, LinearExpla
 
     long sMin = computeSumBound(false);
 
-    return sMin >= sum.max() + b;
+    return sMin >= (long) sum.max() + b;
   }
 
   @Override

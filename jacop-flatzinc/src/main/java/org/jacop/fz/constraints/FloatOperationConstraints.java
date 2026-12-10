@@ -377,10 +377,13 @@ class FloatOperationConstraints implements ParserTreeConstants {
     return new PowPeqR(x, low, high, z);
   }
 
-  /** Poses x^y = z as exp(y * ln(x)) = z, which needs x > 0. */
+  /**
+   * Poses x^y = z as exp(y * ln(x)) = z, which needs x > 0. y * ln(x) exceeds the 1e150 of the
+   * model's variables when z is small (x = 1e-100, y = 1e149, z = 0).
+   */
   private void powByLogarithm(FloatVar x, FloatVar y, FloatVar z) {
-    FloatVar tmp1 = new FloatVar(store, -1e150, 1e150);
-    FloatVar tmp2 = new FloatVar(store, -1e150, 1e150);
+    FloatVar tmp1 = new FloatVar(store, -Double.MAX_VALUE, Double.MAX_VALUE);
+    FloatVar tmp2 = new FloatVar(store, -Double.MAX_VALUE, Double.MAX_VALUE);
     support.pose(new LnPeqR(x, tmp1));
     support.pose(new PmulQeqR(tmp1, y, tmp2));
     support.pose(new ExpPeqR(tmp2, z));

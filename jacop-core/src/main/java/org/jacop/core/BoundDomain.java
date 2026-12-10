@@ -235,16 +235,17 @@ class BoundDomain extends IntDomain {
   @Override
   public IntDomain complement() {
 
-    if (minBound == MIN_INT) {
+    // a domain can reach beyond MIN_INT..MAX_INT, where minBound - 1 or maxBound + 1 would wrap
+    if (minBound <= MIN_INT) {
 
-      if (maxBound == MAX_INT) {
+      if (maxBound >= MAX_INT) {
         return new BoundDomain();
       }
 
       return new BoundDomain(maxBound + 1, MAX_INT);
     }
 
-    if (maxBound == MAX_INT) {
+    if (maxBound >= MAX_INT) {
       return new BoundDomain(MIN_INT, minBound - 1);
     }
 
@@ -292,9 +293,13 @@ class BoundDomain extends IntDomain {
       return true;
     }
 
-    return minBound == domain.min()
-        && maxBound == domain.max()
-        && (maxBound - minBound + 1) == domain.getSize();
+    if (minBound != domain.min() || maxBound != domain.max()) {
+      return false;
+    }
+
+    // a size beyond Integer.MAX_VALUE is saturated, so it cannot tell a hole
+    long span = (long) maxBound - minBound + 1;
+    return span < Integer.MAX_VALUE ? domain.getSize() == span : domain.noIntervals() == 1;
   }
 
   @Override
@@ -309,7 +314,8 @@ class BoundDomain extends IntDomain {
 
   @Override
   public int getSize() {
-    return maxBound - minBound + 1;
+    // a domain beyond JaCoP's range may hold more values than an int, as in IntervalDomain
+    return (int) Math.min((long) maxBound - minBound + 1, Integer.MAX_VALUE);
   }
 
   @Override
@@ -556,7 +562,8 @@ class BoundDomain extends IntDomain {
   }
 
   @Override
-  public void inShift(int storeLevel, Var v, IntDomain domain, int shift) {
+  public void inShift(int storeLevel, Var v, IntDomain shifted, int shift) {
+    IntDomain domain = shiftable(shifted, shift);
 
     if (domain.isEmpty()) {
       throw failException;
@@ -1214,7 +1221,7 @@ class BoundDomain extends IntDomain {
   @Override
   public int getElementAt(int index) {
 
-    if (index < 0 || index > this.maxBound - this.minBound) {
+    if (index < 0 || index > (long) this.maxBound - this.minBound) {
       throw new RuntimeException(
           "The domain does not have as many elements as indicated by index " + index);
     }
@@ -1227,7 +1234,7 @@ class BoundDomain extends IntDomain {
 
     IntervalEnumeration enumer = domain.intervalEnumeration();
 
-    int result = 0;
+    long result = 0;
 
     while (enumer.hasMoreElements()) {
 
@@ -1240,13 +1247,13 @@ class BoundDomain extends IntDomain {
       int min = Math.max(next.min(), this.minBound);
       int max = Math.min(next.max(), this.maxBound);
 
-      result += max - min + 1;
+      result += (long) max - min + 1;
     }
 
-    if (ASSERTS_ENABLED && result > this.getSize()) {
+    if (ASSERTS_ENABLED && result > (long) maxBound - minBound + 1) {
       throw new IllegalStateException(String.valueOf("Invariant violated. Check the code."));
     }
-    return result;
+    return (int) Math.min(result, Integer.MAX_VALUE);
   }
 
   @Override

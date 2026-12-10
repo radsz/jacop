@@ -611,49 +611,61 @@ class GlobalConstraints implements ParserTreeConstants {
   private void poseTimeIndexedCumulative(IntVar[] s, IntVar[] d, IntVar[] r, IntVar b) {
     int n = s.length;
     IntVar[] end = new IntVar[n];
-    int first = Integer.MAX_VALUE;
-    int last = Integer.MIN_VALUE;
+    // the time points of the tasks' windows s.min..s.max + d.max - 1 only, in long: the gaps
+    // between far-apart tasks are not walked, and a window may end at Integer.MAX_VALUE
+    List<long[]> windows = new ArrayList<>();
     for (int i = 0; i < n; i++) {
       if (d[i].max() > 0 && r[i].value() > 0) {
-        first = Math.min(first, s[i].min());
-        last = Math.max(last, s[i].max() + d[i].max() - 1);
+        windows.add(
+            new long[] {
+              s[i].min(), Math.min(Integer.MAX_VALUE, (long) s[i].max() + d[i].max() - 1)
+            });
       }
     }
+    windows.sort((w1, w2) -> Long.compare(w1[0], w2[0]));
     int points = 0;
-    for (int t = first; t <= last; t++) {
-      List<Integer> tasks = new ArrayList<>();
-      long most = 0;
-      for (int i = 0; i < n; i++) {
-        if (d[i].max() > 0 && r[i].value() > 0 && s[i].min() <= t && t < s[i].max() + d[i].max()) {
-          tasks.add(i);
-          most += r[i].value();
+    long next = Long.MIN_VALUE;
+    for (long[] window : windows) {
+      for (long time = Math.max(next, window[0]); time <= window[1]; time++) {
+        int t = (int) time;
+        List<Integer> tasks = new ArrayList<>();
+        long most = 0;
+        for (int i = 0; i < n; i++) {
+          if (d[i].max() > 0
+              && r[i].value() > 0
+              && s[i].min() <= t
+              && t < (long) s[i].max() + d[i].max()) {
+            tasks.add(i);
+            most += r[i].value();
+          }
         }
-      }
-      if (most <= b.min()) {
-        continue;
-      }
-      points++;
-      IntVar[] running = new IntVar[tasks.size() + 1];
-      int[] uses = new int[tasks.size() + 1];
-      for (int k = 0; k < tasks.size(); k++) {
-        int i = tasks.get(k);
-        if (end[i] == null) {
-          end[i] =
-              new IntVar(
-                  support.store, s[i].min() + Math.max(0, d[i].min()), s[i].max() + d[i].max());
-          support.pose(new XplusYeqZ(s[i], d[i], end[i]));
+        if (most <= b.min()) {
+          continue;
         }
-        IntVar started = new IntVar(support.store, 0, 1);
-        support.pose(new Reified(new XlteqC(s[i], t), started));
-        IntVar notEnded = new IntVar(support.store, 0, 1);
-        support.pose(new Reified(new XgtC(end[i], t), notEnded));
-        running[k] = new IntVar(support.store, 0, 1);
-        support.poseDc(new AndBool(new IntVar[] {started, notEnded}, running[k]));
-        uses[k] = r[i].value();
+        points++;
+        IntVar[] running = new IntVar[tasks.size() + 1];
+        int[] uses = new int[tasks.size() + 1];
+        for (int k = 0; k < tasks.size(); k++) {
+          int i = tasks.get(k);
+          if (end[i] == null) {
+            end[i] =
+                new IntVar(
+                    support.store, s[i].min() + Math.max(0, d[i].min()), s[i].max() + d[i].max());
+            support.pose(new XplusYeqZ(s[i], d[i], end[i]));
+          }
+          IntVar started = new IntVar(support.store, 0, 1);
+          support.pose(new Reified(new XlteqC(s[i], t), started));
+          IntVar notEnded = new IntVar(support.store, 0, 1);
+          support.pose(new Reified(new XgtC(end[i], t), notEnded));
+          running[k] = new IntVar(support.store, 0, 1);
+          support.poseDc(new AndBool(new IntVar[] {started, notEnded}, running[k]));
+          uses[k] = r[i].value();
+        }
+        running[tasks.size()] = b;
+        uses[tasks.size()] = -1;
+        support.pose(new LinearInt(running, uses, "<=", 0));
       }
-      running[tasks.size()] = b;
-      uses[tasks.size()] = -1;
-      support.pose(new LinearInt(running, uses, "<=", 0));
+      next = Math.max(next, window[1] + 1);
     }
     if (support.options.debug()) {
       FzConsole.println(
@@ -4223,16 +4235,19 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(1));
 
     if (c.length > 1) {
-      HashSet<Integer> values = new HashSet<>();
-      for (int v : c) {
-        if (!values.add(v)) {
-          throw new IllegalArgumentException(
-              "%% Values in int_value_precede_chain must be distinct");
-        }
-      }
       // a later occurrence of a variable equals its first one and adds nothing to the
       // precedences, so only first occurrences are kept
       IntVar[] xs = Arrays.stream(x).distinct().toArray(IntVar[]::new);
+
+      if (Arrays.stream(c).distinct().count() < c.length) {
+        // MiniZinc's decomposition is value_precede(c[i - 1], c[i], x) for each i, whatever the
+        // values: with a repeated value the chain is that conjunction (c[i - 1] = c[i] keeps the
+        // value out of x)
+        for (int i = 1; i < c.length; i++) {
+          support.pose(new ValuePrecede(c[i - 1], c[i], xs));
+        }
+        return;
+      }
 
       // c[i] takes the role of i and other values the role of 0 (Gange and Stuckey): one domain
       // consistent propagator for the whole chain instead of pairwise ValuePrecede
@@ -4659,6 +4674,10 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[][] filtered = filterFalseEntries(b, x);
     b = filtered[0];
     x = filtered[1];
+    if (!hasElseBranch(b)) {
+      b = withBranch(b, support.dictionary.getConstantBoolean(1));
+      x = withBranch(x, y);
+    }
 
     if (x.length == 2 && tryPoseIfThenElseBoolTwoBranches(b, x, y)) {
       return;
@@ -4707,6 +4726,10 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[][] filtered = filterFalseEntries(b, x);
     b = filtered[0];
     x = filtered[1];
+    if (!hasElseBranch(b)) {
+      b = withBranch(b, support.dictionary.getConstantBoolean(1));
+      x = withBranch(x, y);
+    }
 
     int n = x.length;
     if (n == 2 && tryEarlyReturnForIfThenElseIntTwoBranches(b, x, y)) {
@@ -4784,6 +4807,10 @@ class GlobalConstraints implements ParserTreeConstants {
     FloatVar[] x =
         support.decimalConstants(support.getFloatVarArray((SimpleNode) node.jjtGetChild(1)));
     FloatVar y = support.getFloatVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+    if (!hasElseBranch(b)) {
+      b = withBranch(b, support.dictionary.getConstantBoolean(1));
+      x = withBranch(x, y);
+    }
 
     PrimitiveConstraint[] cs = createFloatEqualityConstraints(x, y);
     poseConditionalConstraints(b, cs);
@@ -4793,9 +4820,29 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] b = support.getVarArray((SimpleNode) node.jjtGetChild(0));
     SetVar[] x = support.getSetVarArray((SimpleNode) node.jjtGetChild(1));
     SetVar y = support.getSetVariable(node, 2);
+    if (!hasElseBranch(b)) {
+      b = withBranch(b, support.dictionary.getConstantBoolean(1));
+      x = withBranch(x, y);
+    }
 
     PrimitiveConstraint[] cs = createSetEqualityConstraints(x, y);
     poseConditionalConstraints(b, cs);
+  }
+
+  /**
+   * Whether the last condition of an if_then_else is the constant true, its else branch, as
+   * MiniZinc writes it. Without it no branch is selected when every condition is false, and y is
+   * then free, as in MiniZinc's decomposition (each condition that holds with none before it gives
+   * y its branch): a last branch with the condition true and the value y itself says so.
+   */
+  private static boolean hasElseBranch(IntVar[] b) {
+    return b.length > 0 && b[b.length - 1].singleton(1);
+  }
+
+  private static <T> T[] withBranch(T[] a, T last) {
+    T[] r = Arrays.copyOf(a, a.length + 1);
+    r[a.length] = last;
+    return r;
   }
 
   private PrimitiveConstraint[] createFloatEqualityConstraints(FloatVar[] x, FloatVar y) {

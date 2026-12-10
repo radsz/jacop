@@ -67,6 +67,7 @@ public class Rectangle {
     origin[1] = o2;
     length[0] = l1;
     length[1] = l2;
+    checkEnds();
   }
 
   /**
@@ -81,6 +82,14 @@ public class Rectangle {
     for (int i = 0; i < dim; i++) {
       origin[i] = list[i];
       length[i] = list[i + dim];
+    }
+    checkEnds();
+  }
+
+  // the rules of Nooverlap and Diffn compute the ends of a rectangle as ints
+  private void checkEnds() {
+    for (int i = 0; i < origin.length; i++) {
+      Math.addExact(origin[i].max(), length[i].max());
     }
   }
 

@@ -696,7 +696,7 @@ public class Cumulative extends Constraint implements SatisfiedPresent {
       }
       j++;
     }
-    int newStartl = IntDomain.MIN_INT;
+    int newStartl = Integer.MIN_VALUE;
     int startl = lestValue;
     if (slack < 0 && tasksLength != 0) {
       Arrays.sort(tasks, 0, tasksLength, taskAscEctComparator);

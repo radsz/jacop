@@ -102,9 +102,9 @@ public class BinaryBitTable extends Constraint
 
   private int boundHigh;
 
-  private int belowMax;
+  private long belowMax;
 
-  private int aboveMin;
+  private long aboveMin;
 
   private boolean xChanged;
 
@@ -447,9 +447,12 @@ public class BinaryBitTable extends Constraint
     // values, the weakest that still excludes them
     boundLow = trail.minBefore(other, position);
     boundHigh = trail.maxBefore(other, position);
-    belowMax = Integer.MIN_VALUE;
-    aboveMin = Integer.MAX_VALUE;
-    for (int w = from; w <= to; w++) {
+    // long: a support at Integer.MIN_VALUE or MAX_VALUE is a value, not the mark of none, and the
+    // walk ends at to = Integer.MAX_VALUE
+    belowMax = Long.MIN_VALUE;
+    aboveMin = Long.MAX_VALUE;
+    for (long value = from; value <= to; value++) {
+      int w = (int) value;
       if (!vRoot.contains(w)) {
         continue;
       }
@@ -464,11 +467,11 @@ public class BinaryBitTable extends Constraint
         return false;
       }
     }
-    if (belowMax != Integer.MIN_VALUE) {
-      trail.addBoundReaching(other, position, true, (long) belowMax + 1, out);
+    if (belowMax != Long.MIN_VALUE) {
+      trail.addBoundReaching(other, position, true, belowMax + 1, out);
     }
-    if (aboveMin != Integer.MAX_VALUE) {
-      trail.addBoundReaching(other, position, false, (long) aboveMin - 1, out);
+    if (aboveMin != Long.MAX_VALUE) {
+      trail.addBoundReaching(other, position, false, aboveMin - 1, out);
     }
     return true;
   }
@@ -484,8 +487,8 @@ public class BinaryBitTable extends Constraint
       int position,
       EntryList out) {
     int mark = out.size();
-    int below = belowMax;
-    int above = aboveMin;
+    long below = belowMax;
+    long above = aboveMin;
     for (int k = 0; k < s.length; k++) {
       long word = s[k];
       while (word != 0) {

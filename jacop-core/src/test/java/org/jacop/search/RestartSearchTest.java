@@ -32,8 +32,10 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -660,5 +662,30 @@ class RestartSearchTest {
       }
     }
     assertTrue(improvedAfterARestart > 30, "too few instances needed a restart");
+  }
+
+  @Test
+  void interruptedSearchWithHookOrRelaxAndReconstructStops() {
+    // Store.interrupt() (how a portfolio stops a thread) makes every run fail at its root; with a
+    // hook or relax and reconstruct no exit condition held and the restarts went on for ever.
+    for (boolean hook : new boolean[] {false, true}) {
+      Instance instance = Instance.random(new Random(67));
+      Model model = new Model(instance);
+      RestartSearch<IntVar> search = model.restartSearch(new LubyCalculator(1), true);
+      if (hook) {
+        search.setRestartHook(new ScriptedHook(Integer.MAX_VALUE, List.of(Store::interrupt)));
+      } else {
+        search.setRelaxAndReconstruct(model.x, 50);
+        search.addReporter(
+            new CustomReport(model.x) {
+              @Override
+              public void report() {
+                model.store.interrupt();
+              }
+            });
+      }
+      assertTimeoutPreemptively(Duration.ofSeconds(10), () -> search.labeling(), "hook " + hook);
+      assertFalse(search.complete(), "hook " + hook);
+    }
   }
 }

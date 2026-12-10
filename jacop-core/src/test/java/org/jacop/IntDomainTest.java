@@ -45,8 +45,11 @@ import java.util.NoSuchElementException;
 import java.util.Random;
 import java.util.TreeSet;
 import org.jacop.constraints.XeqC;
+import org.jacop.constraints.XeqY;
 import org.jacop.constraints.XneqC;
+import org.jacop.constraints.XplusCeqZ;
 import org.jacop.core.AffineView;
+import org.jacop.core.BooleanVar;
 import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
@@ -1352,5 +1355,190 @@ class IntDomainTest {
     SmallDenseDomain far = new SmallDenseDomain(2_000_000_000, 2_000_000_010);
     assertThatThrownBy(() -> z.domain.inShift(store.level, z, far, 0))
         .isInstanceOf(FailException.class);
+  }
+
+  @Test
+  void smallDenseDomainAgainstFarDomainsDoesNotWrap() {
+    // distances between this window and the values of the other domain were int differences,
+    // which wrapped for values more than Integer.MAX_VALUE apart
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -536_870_853, -536_870_808);
+    IntVar y = new IntVar(store, "y", 2_147_483_584, 2_147_483_627);
+    assertThat(x.dom().isIntersecting(y.dom())).isFalse();
+    assertThat(x.dom().intersect(y.dom()).isEmpty()).isTrue();
+    assertThat(x.dom().subtract(y.dom()).getSize()).isEqualTo(x.getSize());
+    // XeqY looped forever, each in() bringing back the values the other removed
+    store.impose(new XeqY(x, y));
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10), () -> assertThat(store.consistency()).isFalse());
+
+    SmallDenseDomain small = new SmallDenseDomain(-20, -5);
+    assertThat(
+            small
+                .intersect(new IntervalDomain(-10, Integer.MAX_VALUE))
+                .eq(new IntervalDomain(-10, -5)))
+        .isTrue();
+    assertThat(small.sizeOfIntersection(new IntervalDomain(-10, Integer.MAX_VALUE))).isEqualTo(6);
+
+    // inShift with an interval domain reaching Integer.MAX_VALUE kept nothing
+    Store store2 = new Store();
+    IntVar z = new IntVar(store2, "z", new SmallDenseDomain(-536_870_910, -536_870_847));
+    z.domain.inShift(store2.level, z, new IntervalDomain(-536_870_985, Integer.MAX_VALUE), 42);
+    assertThat(z.getSize()).isEqualTo(64);
+    // in() of a window at Integer.MIN_VALUE threw ArrayIndexOutOfBoundsException
+    IntVar w =
+        new IntVar(store2, "w", new SmallDenseDomain(Integer.MIN_VALUE, Integer.MIN_VALUE + 63));
+    IntervalDomain mid = new IntervalDomain(71, 115);
+    mid.unionAdapt(119, 167);
+    assertThatThrownBy(() -> w.domain.in(store2.level, w, mid)).isInstanceOf(FailException.class);
+  }
+
+  @Test
+  void smallDenseDomainIntersectAdaptReportsNoEventWhenNothingIsRemoved() {
+    // with an interval domain or bounds that kept every value it reported ANY, or GROUND for a
+    // singleton, as if values had been removed
+    long bits = 0b1011L << 60;
+    SmallDenseDomain d = new SmallDenseDomain(0, bits);
+    assertThat(d.intersectAdapt(new IntervalDomain(-5, 20))).isEqualTo(IntDomain.NONE);
+    assertThat(d.intersectAdapt(new BooleanVar(new Store()).dom())).isEqualTo(IntDomain.GROUND);
+    assertThat(d.getSize()).isEqualTo(1);
+    assertThat(d.intersectAdapt(new BooleanVar(new Store()).dom())).isEqualTo(IntDomain.NONE);
+    assertThat(d.intersectAdapt(new IntervalDomain(0, 3))).isEqualTo(IntDomain.NONE);
+    SmallDenseDomain e = new SmallDenseDomain(0, bits);
+    IntervalDomain holes = new IntervalDomain(0, 0);
+    holes.unionAdapt(3, 3);
+    assertThat(e.intersectAdapt(holes)).isEqualTo(IntDomain.ANY);
+    assertThat(e.getSize()).isEqualTo(2);
+  }
+
+  /**
+   * Setting the domain of a view set the domain of its base without its bounds, so the base kept
+   * its old bounds (a search then failed out of labeling), and without widening a base too small
+   * for the new values (an IllegalArgumentException of SmallDenseDomain).
+   */
+  @Test
+  void setDomainOfAViewSetsTheBaseAsItsOwnSetDomain() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 10);
+    IntVar view = new AffineView(store, "v", x, 2, 1);
+    view.setDomain(5, 9);
+    assertThat(x.dom()).hasToString("{2..4}");
+    assertThat(x.min()).isEqualTo(2);
+    assertThat(x.max()).isEqualTo(4);
+    assertThat(view.min()).isEqualTo(5);
+    assertThat(view.getSize()).isEqualTo(3);
+    view.setDomain(new IntervalDomain(7, 7));
+    assertThat(x.singleton(3)).isTrue();
+    IntVar y = new IntVar(store, "y", 0, 10);
+    IntVar shifted = new AffineView(store, "w", y, 1, 0);
+    shifted.setDomain(0, 100);
+    assertThat(y.max()).isEqualTo(100);
+    assertThat(shifted.max()).isEqualTo(100);
+  }
+
+  /**
+   * Values added to the base of an affine view after the view was made were not checked against it:
+   * 50000000 * 50 wrapped in int to a negative value of the view.
+   */
+  @Test
+  void valuesAddedToTheBaseOfAViewMustFitTheView() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 10);
+    IntVar view = new AffineView(store, "v", x, 50_000_000, 0);
+    assertThatThrownBy(() -> x.addDom(50, 50)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> x.addDom(new IntervalDomain(50, 50)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> x.setDomain(0, 50)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> x.setDomain(new IntervalDomain(-50, 0)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(view.max()).isEqualTo(500_000_000);
+    x.addDom(10, 10);
+    x.setDomain(2, 6);
+    assertThat(view.min()).isEqualTo(100_000_000);
+  }
+
+  @Test
+  void unionOfDomainsBeyondTwoToTheThirtyOneValuesAddsTheValues() {
+    // both sizes were saturated at Integer.MAX_VALUE, so the union was taken for no change
+    IntervalDomain d = new IntervalDomain(Integer.MIN_VALUE, 0);
+    assertThat(d.unionAdapt(new IntervalDomain(5, 10))).isEqualTo(IntDomain.ANY);
+    assertThat(d.contains(7)).isTrue();
+    assertThat(d.unionAdapt(new IntervalDomain(-5, 0))).isEqualTo(IntDomain.NONE);
+  }
+
+  @Test
+  void refreshingTheBoundsOfAnAffineViewRefreshesItsBase() {
+    // the domain of a view is its base's: a change in place followed by refreshBounds of the view,
+    // as IntVar.domain asks, left the cached bounds of the base as they were
+    Store store = new Store();
+    IntVar base = new IntVar(store, "base", 0, 9);
+    AffineView view = new AffineView(store, "view", base, 2, 1);
+    view.dom().subtractAdapt(1);
+    view.refreshBounds();
+    assertThat(base.min()).isEqualTo(1);
+    assertThat(view.min()).isEqualTo(3);
+    view.dom().intersectAdapt(5, 9);
+    view.refreshBounds();
+    assertThat(base.min()).isEqualTo(2);
+    assertThat(base.max()).isEqualTo(4);
+    assertThat(view.max()).isEqualTo(9);
+  }
+
+  @Test
+  void shiftedDomainsKeepTheValuesWhoseShiftIsAnInt() {
+    // a value whose shift lies beyond Integer.MIN_VALUE..Integer.MAX_VALUE wrapped to the other end
+    // of the range, so values with support at the extremes were removed
+    int bottom = Integer.MIN_VALUE;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", new IntervalDomain(bottom, bottom + 5));
+    IntervalDomain z = new IntervalDomain(bottom + 2, bottom + 3);
+    z.unionAdapt(bottom + 7, bottom + 9);
+    x.domain.inShift(store.level, x, z, -4);
+    assertThat(x.min()).isEqualTo(bottom + 3);
+    assertThat(x.max()).isEqualTo(bottom + 5);
+    IntVar w = new IntVar(store, "w", new IntervalDomain(bottom, bottom + 5));
+    w.domain.inShiftFast(store.level, w, new IntervalDomain(bottom + 2, bottom + 5), -4);
+    assertThat(w.min()).isEqualTo(bottom);
+    assertThat(w.max()).isEqualTo(bottom + 1);
+
+    int top = Integer.MAX_VALUE;
+    IntVar y = new IntVar(store, "y", new IntervalDomain(top - 30, top));
+    IntervalDomain e = new IntervalDomain(top - 4, top - 3);
+    e.unionAdapt(top - 1, top);
+    y.domain.inShift(store.level, y, e, 3);
+    assertThat(y.min()).isEqualTo(top - 1);
+    assertThat(y.max()).isEqualTo(top);
+
+    Store s = new Store();
+    IntervalDomain da = new IntervalDomain(bottom, bottom + 1);
+    da.unionAdapt(bottom + 3, bottom + 3);
+    da.unionAdapt(bottom + 5, bottom + 5);
+    IntVar a = new IntVar(s, "a", da);
+    IntervalDomain db = new IntervalDomain(bottom, bottom);
+    db.unionAdapt(bottom + 2, bottom + 5);
+    IntVar b = new IntVar(s, "b", db);
+    s.impose(new XplusCeqZ(a, 2, b));
+    assertThat(s.consistency()).isTrue();
+    assertThat(a.getSize()).isEqualTo(3);
+  }
+
+  @Test
+  void affineViewStepsToTheImageOfABaseValueAtIntegerMinValue() {
+    // nextValue and previousValue of an affine view marked "no base value" with
+    // Integer.MIN_VALUE, which a base can hold: the view of {MIN_VALUE, -2e9} answered that no
+    // value lies below the image of -2e9, nor above it for a negative factor
+    Store store = new Store();
+    IntervalDomain d = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE);
+    d.unionAdapt(-2_000_000_000, -2_000_000_000);
+    IntVar x = new IntVar(store, "x", d);
+    int b = IntDomain.MIN_INT - Integer.MIN_VALUE;
+    IntVar v = new AffineView(store, "v", x, 1, b);
+    assertThat(v.dom().previousValue(-2_000_000_000 + b)).isEqualTo(IntDomain.MIN_INT);
+    assertThat(v.dom().nextValue(IntDomain.MIN_INT)).isEqualTo(-2_000_000_000 + b);
+    int c = IntDomain.MAX_INT + Integer.MIN_VALUE;
+    IntVar w = new AffineView(store, "w", x, -1, c);
+    assertThat(w.max()).isEqualTo(IntDomain.MAX_INT);
+    assertThat(w.dom().nextValue(2_000_000_000 + c)).isEqualTo(IntDomain.MAX_INT);
+    assertThat(w.dom().previousValue(IntDomain.MAX_INT)).isEqualTo(2_000_000_000 + c);
   }
 }

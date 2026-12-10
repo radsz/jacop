@@ -168,10 +168,12 @@ public class Cumulatives extends Constraint
     if (bounds.length == 0) {
       throw new IllegalArgumentException("Cumulatives needs at least one machine.");
     }
-    for (IntVar d : durations) {
-      if (d.min() < 0) {
+    for (int i = 0; i < n; i++) {
+      if (durations[i].min() < 0) {
         throw new IllegalArgumentException("Cumulatives needs non-negative durations.");
       }
+      // the sweep computes the end of a task as an int
+      Math.addExact(starts[i].max(), durations[i].max());
     }
     if (present != null) {
       for (IntVar p : present) {
@@ -216,7 +218,12 @@ public class Cumulatives extends Constraint
   public void impose(Store store) {
     super.impose(store);
     for (IntVar v : machines) {
-      v.domain.in(store.level, v, firstMachine, firstMachine + m - 1);
+      // the machines past Integer.MAX_VALUE are no values: the last machine is at most that
+      v.domain.in(
+          store.level,
+          v,
+          firstMachine,
+          (int) Math.min((long) firstMachine + m - 1, Integer.MAX_VALUE));
     }
   }
 
@@ -478,7 +485,7 @@ public class Cumulatives extends Constraint
   // a start s is excluded when [s, s + dmin) meets a forbidden time
   private void pruneStart(Store store, int i, int dmin) {
     for (int f = 0; f < forbidden; f++) {
-      int lo = forbiddenLo[f] - dmin + 1;
+      int lo = (int) Math.max((long) forbiddenLo[f] - dmin + 1, Integer.MIN_VALUE);
       int hi = forbiddenHi[f] - 1;
       if (lo <= starts[i].max() && hi >= starts[i].min()) {
         starts[i].domain.inComplement(store.level, starts[i], lo, hi);
@@ -494,9 +501,10 @@ public class Cumulatives extends Constraint
     int s = starts[i].value();
     for (int f = 0; f < forbidden; f++) {
       if (forbiddenHi[f] > s) {
-        int limit = Math.max(forbiddenLo[f], s) - s;
+        // in long: a start near Integer.MIN_VALUE can be more than Integer.MAX_VALUE before it
+        long limit = (long) Math.max(forbiddenLo[f], s) - s;
         if (limit < durations[i].max()) {
-          durations[i].domain.inMax(store.level, durations[i], limit);
+          durations[i].domain.inMax(store.level, durations[i], (int) limit);
         }
         return;
       }

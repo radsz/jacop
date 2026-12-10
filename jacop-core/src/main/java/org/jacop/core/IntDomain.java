@@ -237,15 +237,18 @@ public abstract class IntDomain extends Domain {
     Interval result;
 
     if (a <= 0 && b >= 0 && c <= 0 && d >= 0) { // case 1
-      min = MIN_INT;
-      max = MAX_INT;
+      // every int, also those beyond MIN_INT..MAX_INT that a variable may hold
+      min = Integer.MIN_VALUE;
+      max = Integer.MAX_VALUE;
       result = new Interval(min, max);
     } else if (c == 0 && d == 0) { // case 2
       throw Store.failException; // can happen if a..b or c..d are not proper intervals
 
     } else if (c < 0 && d > 0) { // case 3
-      max = Math.max(Math.abs(a), Math.abs(b));
-      min = -max;
+      // in long: |Integer.MIN_VALUE| is no int, and a / 1 = Integer.MIN_VALUE is a quotient
+      long m = Math.max(Math.abs((long) a), Math.abs((long) b));
+      min = (int) Math.max(-m, Integer.MIN_VALUE);
+      max = (int) Math.min(m, Integer.MAX_VALUE);
       result = new Interval(min, max);
     } else if (c == 0 && (a > 0 || b < 0)) { // case 4 a
       result = divBounds(a, b, 1, d); // can happen if a..b or c..d are not proper intervals
@@ -254,12 +257,13 @@ public abstract class IntDomain extends Domain {
       result = divBounds(a, b, c, -1); // can happen if a..b or c..d are not proper intervals
 
     } else if (c <= d) { // case 5
-      int ac = a / c;
-      int ad = a / d;
-      int bc = b / c;
-      int bd = b / d;
-      min = Math.min(Math.min(ac, ad), Math.min(bc, bd));
-      max = Math.max(Math.max(ac, ad), Math.max(bc, bd));
+      // in long: Integer.MIN_VALUE / -1 is no int
+      long ac = (long) a / c;
+      long ad = (long) a / d;
+      long bc = (long) b / c;
+      long bd = (long) b / d;
+      min = (int) Math.max(Math.min(Math.min(ac, ad), Math.min(bc, bd)), Integer.MIN_VALUE);
+      max = (int) Math.min(Math.max(Math.max(ac, ad), Math.max(bc, bd)), Integer.MAX_VALUE);
       result = new Interval(min, max);
     } else {
       throw Store.failException; // can happen if a..b or c..d are not proper intervals
@@ -283,15 +287,18 @@ public abstract class IntDomain extends Domain {
     Interval result;
 
     if (a <= 0 && b >= 0 && c <= 0 && d >= 0) { // case 1
-      min = MIN_INT;
-      max = MAX_INT;
+      // every int, also those beyond MIN_INT..MAX_INT that a variable may hold
+      min = Integer.MIN_VALUE;
+      max = Integer.MAX_VALUE;
       result = new Interval(min, max);
     } else if (c == 0 && d == 0) { // case 2
       throw Store.failException; // can happen if a..b or c..d are not proper intervals
 
     } else if (c < 0 && d > 0) { // case 3
-      max = Math.max(Math.abs(a), Math.abs(b));
-      min = -max;
+      // in long: |Integer.MIN_VALUE| is no int, and a / 1 = Integer.MIN_VALUE is a quotient
+      long m = Math.max(Math.abs((long) a), Math.abs((long) b));
+      min = (int) Math.max(-m, Integer.MIN_VALUE);
+      max = (int) Math.min(m, Integer.MAX_VALUE);
       result = new Interval(min, max);
     } else if (c == 0 && (a > 0 || b < 0)) { // case 4 a
       result = divIntBounds(a, b, 1, d); // can happen if a..b or c..d are not proper intervals
@@ -349,12 +356,13 @@ public abstract class IntDomain extends Domain {
     double bd = (double) b / d;
     double low = Math.min(Math.min(ac, ad), Math.min(bc, bd));
     double high = Math.max(Math.max(ac, ad), Math.max(bc, bd));
-    int min = (int) Math.round(Math.ceil(low));
-    int max = (int) Math.round(Math.floor(high));
+    // clamped before the cast: Integer.MIN_VALUE / -1 = 2^31 is no int
+    long min = Math.max(Math.round(Math.ceil(low)), Integer.MIN_VALUE);
+    long max = Math.min(Math.round(Math.floor(high)), Integer.MAX_VALUE);
     if (min > max) {
       throw Store.failException;
     }
-    return new Interval(min, max);
+    return new Interval((int) min, (int) max);
   }
 
   /**
@@ -387,7 +395,8 @@ public abstract class IntDomain extends Domain {
    * @return the ceiling of the division a / b.
    */
   public static long divRoundUp(long a, long b) {
-    return -Math.floorDiv(-a, b);
+    // Math.ceilDiv, not -floorDiv(-a, b): -a wraps for a = Long.MIN_VALUE
+    return Math.ceilDiv(a, b);
   }
 
   /**
@@ -398,7 +407,8 @@ public abstract class IntDomain extends Domain {
    * @return the ceiling of the division a / b.
    */
   public static int divRoundUp(int a, int b) {
-    return -Math.floorDiv(-a, b);
+    // Math.ceilDiv, not -floorDiv(-a, b): -a wraps for a = Integer.MIN_VALUE
+    return Math.ceilDiv(a, b);
   }
 
   /**
@@ -498,7 +508,9 @@ public abstract class IntDomain extends Domain {
 
     IntDomain result = union(union);
 
-    if (result.getSize() == getSize()) {
+    // a size of 2^31 values or more is saturated, so equal sizes then do not tell a new value
+    int values = getSize();
+    if (result.getSize() == values && (values < Integer.MAX_VALUE || eq(result))) {
       return NONE;
     } else {
       setDomain(result);
@@ -1262,6 +1274,28 @@ public abstract class IntDomain extends Domain {
   public abstract void inShift(int storeLevel, Var v, IntDomain domain, int shift);
 
   /**
+   * Returns the values of a domain whose shift is an int: the domain itself when every value is,
+   * else its values that the shift keeps within Integer.MIN_VALUE..Integer.MAX_VALUE, since the
+   * others shift to no int value.
+   *
+   * @param domain the domain to shift
+   * @param shift the shift
+   * @return the domain, or its values that shift to int values
+   */
+  static IntDomain shiftable(IntDomain domain, int shift) {
+    if (domain.isEmpty()) {
+      return domain;
+    }
+    if (shift > 0 && domain.max() > Integer.MAX_VALUE - shift) {
+      return domain.intersect(Integer.MIN_VALUE, Integer.MAX_VALUE - shift);
+    }
+    if (shift < 0 && domain.min() < Integer.MIN_VALUE - shift) {
+      return domain.intersect(Integer.MIN_VALUE - shift, Integer.MAX_VALUE);
+    }
+    return domain;
+  }
+
+  /**
    * It does {@link #inShift(int, Var, IntDomain, int)}. A domain without holes shifts to one
    * interval, which needs neither a walk over the domain nor a new domain when nothing changes (x +
    * y = z with a fixed x shifts such domains on every call).
@@ -1271,7 +1305,8 @@ public abstract class IntDomain extends Domain {
    * @param domain the domain according to which the domain is updated.
    * @param shift the shift which is used to shift the domain supplied as argument.
    */
-  public final void inShiftFast(int storeLevel, Var v, IntDomain domain, int shift) {
+  public final void inShiftFast(int storeLevel, Var v, IntDomain shifted, int shift) {
+    IntDomain domain = shiftable(shifted, shift);
     if (domain.domainId() == INTERVAL_DOMAIN_ID
         ? ((IntervalDomain) domain).size == 1
         : !domain.isEmpty() && domain.getSize() == (long) domain.max() - domain.min() + 1) {

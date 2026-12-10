@@ -155,7 +155,9 @@ final class ValuesExplanation {
       if ((long) hi - lo >= HOLES) {
         return null;
       }
-      for (int v = lo; v <= hi; v++) {
+      // in long: an int v never passes hi = Integer.MAX_VALUE
+      for (long w = lo; w <= hi; w++) {
+        int v = (int) w;
         if (!union.contains(v) && !trail.excludedBefore(x, v, position, new EntryList())) {
           union.unionAdapt(v, v);
         }
@@ -352,7 +354,9 @@ final class ValuesExplanation {
     if (from <= to && (long) to - from >= HOLES) {
       return false;
     }
-    for (int v = from; v <= to; v++) {
+    // in long: an int v never passes to = Integer.MAX_VALUE
+    for (long w = from; w <= to; w++) {
+      int v = (int) w;
       if (indexOf(fixedValues, numberFixed, v) < 0 && !trail.excludedBefore(x, v, position, out)) {
         return false;
       }

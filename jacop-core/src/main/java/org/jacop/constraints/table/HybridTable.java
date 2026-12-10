@@ -804,10 +804,9 @@ public class HybridTable extends Constraint
           classMin[i][c] = cs[p];
           classMax[i][c] = cs[p];
         } else {
-          long lo = p == 0 ? IntDomain.MIN_INT : (long) cs[p - 1] + 1;
-          long hi = p == cs.length ? IntDomain.MAX_INT : (long) cs[p] - 1;
-          lo = Math.max(lo, IntDomain.MIN_INT);
-          hi = Math.min(hi, IntDomain.MAX_INT);
+          // the classes reach the int extremes: a variable may hold values beyond MIN_INT..MAX_INT
+          long lo = p == 0 ? Integer.MIN_VALUE : (long) cs[p - 1] + 1;
+          long hi = p == cs.length ? Integer.MAX_VALUE : (long) cs[p] - 1;
           if (lo > hi) {
             classMin[i][c] = 1;
             classMax[i][c] = 0;
@@ -1882,8 +1881,8 @@ public class HybridTable extends Constraint
     IntervalDomain result = new IntervalDomain(d.noIntervals() + 1);
     for (IntervalEnumeration e = d.intervalEnumeration(); e.hasMoreElements(); ) {
       Interval in = e.nextElement();
-      long lo = Math.max(in.min() + offset, IntDomain.MIN_INT);
-      long hi = Math.min(in.max() + offset, IntDomain.MAX_INT);
+      long lo = Math.max(in.min() + offset, Integer.MIN_VALUE);
+      long hi = Math.min(in.max() + offset, Integer.MAX_VALUE);
       if (lo <= hi) {
         result.unionAdapt((int) lo, (int) hi);
       }

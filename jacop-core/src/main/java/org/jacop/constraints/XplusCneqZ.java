@@ -93,7 +93,8 @@ public class XplusCneqZ extends AbstractConstraintXandCandZ
       return;
     }
 
-    if (z.singleton()) {
+    // in long: z - c is no int for c = Integer.MIN_VALUE and z >= 0, and then no value of x
+    if (z.singleton() && (long) z.min() - c <= Integer.MAX_VALUE) {
       x.domain.inComplement(store.level, x, z.min() - c);
     }
 
@@ -134,10 +135,18 @@ public class XplusCneqZ extends AbstractConstraintXandCandZ
     }
 
     // after the two shifts z equals x shifted by c, a fixpoint unless x only keeps its bounds
-    x.domain.inShift(store.level, x, z.domain, -c);
+    if (c == Integer.MIN_VALUE) {
+      XplusCeqZ.inShiftedByTwoTo31(store.level, x, z);
+    } else {
+      x.domain.inShift(store.level, x, z.domain, -c);
+    }
     z.domain.inShift(store.level, z, x.domain, c);
     if (x.domain.domainId() == IntDomain.BOUND_DOMAIN_ID) {
-      x.domain.inShift(store.level, x, z.domain, -c);
+      if (c == Integer.MIN_VALUE) {
+        XplusCeqZ.inShiftedByTwoTo31(store.level, x, z);
+      } else {
+        x.domain.inShift(store.level, x, z.domain, -c);
+      }
     }
   }
 

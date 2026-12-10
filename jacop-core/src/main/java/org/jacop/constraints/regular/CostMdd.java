@@ -268,7 +268,8 @@ public class CostMdd extends CostRegular {
     if (nondeterministic && ground()) {
       IntervalDomain costs = new IntervalDomain();
       pathCosts().stream()
-          .filter(c -> c >= IntDomain.MIN_INT && c <= IntDomain.MAX_INT)
+          // the int range, not MIN_INT..MAX_INT: the cost may lie beyond them
+          .filter(c -> c >= Integer.MIN_VALUE && c <= Integer.MAX_VALUE)
           .mapToInt(Long::intValue)
           .sorted()
           .forEach(c -> costs.unionAdapt(c, c));

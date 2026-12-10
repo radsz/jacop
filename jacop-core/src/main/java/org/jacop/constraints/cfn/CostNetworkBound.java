@@ -280,7 +280,7 @@ public final class CostNetworkBound extends Constraint
     while (d.stamp > 0 && d.previousDomain != null) {
       d = d.previousDomain;
     }
-    return v >= IntDomain.MIN_INT && v <= IntDomain.MAX_INT && d.contains((int) v);
+    return v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE && d.contains((int) v);
   }
 
   private synchronized void reparametrise() {
@@ -605,7 +605,7 @@ public final class CostNetworkBound extends Constraint
   private long[] cacheLeast;
   private long[] cacheMost;
 
-  private static final int NOT_FIXED = Integer.MIN_VALUE;
+  private static final long NOT_FIXED = Long.MIN_VALUE;
 
   // the least and the most finite cost of the values of j in its domain
   private void evaluate(int j) {
@@ -641,7 +641,7 @@ public final class CostNetworkBound extends Constraint
   private int[] dirtyList;
   private int dirtyCount;
   // the value of each variable when its neighbours were last told, or NOT_FIXED
-  private int[] fixedSig;
+  private long[] fixedSig;
   // the variables changed at each level, to tell them again when the level is removed
   private int[] changedVar = new int[64];
   private int[] changedLevel = new int[64];
@@ -713,7 +713,7 @@ public final class CostNetworkBound extends Constraint
     }
     dirty = new boolean[x.length];
     dirtyList = new int[x.length];
-    fixedSig = new int[x.length];
+    fixedSig = new long[x.length];
     pushedLevel = new int[x.length];
     Arrays.fill(pushedLevel, -1);
   }
@@ -736,7 +736,7 @@ public final class CostNetworkBound extends Constraint
     int told = dirtyCount;
     for (int q = 0; q < told; q++) {
       int j = dirtyList[q];
-      int sig = x[j].singleton() ? x[j].value() : NOT_FIXED;
+      long sig = x[j].singleton() ? x[j].value() : NOT_FIXED;
       if (sig != fixedSig[j]) {
         fixedSig[j] = sig;
         for (int e : r.adj[j]) {
@@ -1056,7 +1056,9 @@ public final class CostNetworkBound extends Constraint
     int start = out.size();
     long cheapPlain = HARD;
     long cheapFull = HARD;
-    for (int w = lo; w <= hi; w++) {
+    // long: w <= hi never ends for hi = Integer.MAX_VALUE
+    for (long value = lo; value <= hi; value++) {
+      int w = (int) value;
       if (!root.contains(w)) {
         continue;
       }

@@ -41,7 +41,8 @@ import static org.jacop.core.Store.ASSERTS_ENABLED;
 public class BoundDomainValueEnumeration extends ValueEnumeration {
 
   final BoundDomain domain;
-  int current;
+  // long, so that min - 1 does not wrap at Integer.MIN_VALUE
+  long current;
   int min;
   int max;
 
@@ -52,7 +53,7 @@ public class BoundDomainValueEnumeration extends ValueEnumeration {
    */
   public BoundDomainValueEnumeration(BoundDomain dom) {
     min = dom.min();
-    current = min - 1;
+    current = min - 1L;
     max = dom.max();
     domain = dom;
   }
@@ -67,15 +68,15 @@ public class BoundDomainValueEnumeration extends ValueEnumeration {
     if (ASSERTS_ENABLED && current >= max) {
       throw new IllegalStateException("Assertion failed");
     }
-    return ++current;
+    return (int) ++current;
   }
 
   @Override
   public void domainHasChanged() {
     min = domain.min();
     max = domain.max();
-    if (current < min - 1) {
-      current = min - 1;
+    if (current < min - 1L) {
+      current = min - 1L;
     }
   }
 }

@@ -616,7 +616,10 @@ public class LinearIntDom extends LinearInt {
 
   void findSupport(int index, long sum) {
 
-    findSupportPositive(index, sum);
+    // the terms of positive weights come first; with none, the walk starts with a negative weight,
+    // whose bounds read the other bound of its domain (read as positive they also pass the long
+    // range for terms near 2^62)
+    findSupport(index < pos, index, sum);
   }
 
   /**
@@ -664,10 +667,6 @@ public class LinearIntDom extends LinearInt {
     }
   }
 
-  void findSupportPositive(int index, long partialSum) {
-    findSupport(true, index, partialSum);
-  }
-
   private void storeAssignmentsToSupport() {
     for (int i = 0; i < l; i++) {
       int a = assignments[i];
@@ -709,8 +708,9 @@ public class LinearIntDom extends LinearInt {
       int eMin = ((IntervalDomain) currentDom).leftElement(k);
       int eMax = ((IntervalDomain) currentDom).rightElement(k);
 
-      for (int element = eMin; element <= eMax; element++) {
-        if (processElement(element, w, lb, ub, partialSum, positive, index, newIndex)) {
+      // in long: an int element never passes eMax = Integer.MAX_VALUE
+      for (long element = eMin; element <= eMax; element++) {
+        if (processElement((int) element, w, lb, ub, partialSum, positive, index, newIndex)) {
           break outerloop;
         }
       }

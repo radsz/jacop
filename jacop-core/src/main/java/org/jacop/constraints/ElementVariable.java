@@ -117,7 +117,12 @@ public class ElementVariable extends AbstractElement
     this.numberId = idNumber.incrementAndGet();
     this.value = value;
     this.list = Arrays.copyOf(list, list.length);
-    this.indexRange = new IntervalDomain(1 + this.indexOffset, list.length + this.indexOffset);
+    // the positions whose index value passes Integer.MAX_VALUE cannot be taken
+    int addressable = addressablePositions();
+    this.indexRange =
+        addressable == 0
+            ? new IntervalDomain()
+            : new IntervalDomain(1 + this.indexOffset, addressable + this.indexOffset);
 
     setScope(Stream.concat(Stream.of(index), Stream.concat(Arrays.stream(list), Stream.of(value))));
   }

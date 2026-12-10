@@ -196,8 +196,11 @@ final class MulExplanation {
       candidate.clear();
       addBounds(v, candidate);
       boolean all = true;
-      for (int w = lo; w <= hi && all; w++) {
-        all = trail.excludedBefore(v, w, position, candidate) || unsupported(roles, w, candidate);
+      // in long: an int w never passes hi = Integer.MAX_VALUE
+      for (long w = lo; w <= hi && all; w++) {
+        all =
+            trail.excludedBefore(v, (int) w, position, candidate)
+                || unsupported(roles, (int) w, candidate);
       }
       if (all) {
         candidate.sortUnique(0);
@@ -432,7 +435,8 @@ final class MulExplanation {
       return false;
     }
     addBounds(f, out);
-    for (int a = fl; a <= fh; a++) {
+    for (long value = fl; value <= fh; value++) {
+      int a = (int) value;
       if (a == 0 ? w == 0 : w % a == 0) {
         if (trail.excludedBefore(f, a, position, out)) {
           continue;
@@ -457,7 +461,8 @@ final class MulExplanation {
       return false;
     }
     addBounds(other, out);
-    for (int b = ol; b <= oh; b++) {
+    for (long value = ol; value <= oh; value++) {
+      int b = (int) value;
       long c = (long) w * b;
       if (c < Integer.MIN_VALUE || c > Integer.MAX_VALUE) {
         continue;
@@ -480,7 +485,8 @@ final class MulExplanation {
       return false;
     }
     addBounds(z, out);
-    for (int c = zl; c <= zh; c++) {
+    for (long value = zl; value <= zh; value++) {
+      int c = (int) value;
       if (c % w != 0 || trail.excludedBefore(z, c, position, out)) {
         continue;
       }

@@ -39,6 +39,7 @@ import java.util.Set;
 import org.jacop.core.IntVar;
 import org.jacop.fz.ASTConstElem;
 import org.jacop.fz.ASTScalarFlatExpr;
+import org.jacop.fz.ASTSolveExpr;
 import org.jacop.fz.FzConsole;
 import org.jacop.fz.ParserTreeConstants;
 import org.jacop.fz.SimpleNode;
@@ -229,13 +230,28 @@ public class PartialCopyDetector implements ParserTreeConstants {
   }
 
   /**
-   * It counts the variables of a constraint argument, array elements included.
+   * It counts the variables of a constraint argument, array elements included, or of the objective
+   * of the solve item.
    *
    * @param support the support of the FlatZinc front end.
    * @param arg the argument.
    * @param occurrences the counts, by variable.
    */
   static void countVariables(Support support, SimpleNode arg, Map<IntVar, Integer> occurrences) {
+    if (arg instanceof ASTSolveExpr e && e.getIdent() != null) {
+      // the objective: a variable, or an element of an array of variables (all of it is counted)
+      IntVar v = support.dictionary.getVariable(e.getIdent());
+      IntVar[] array = support.dictionary.getVariableArray(e.getIdent());
+      if (v != null) {
+        occurrences.merge(v, 1, Integer::sum);
+      }
+      if (array != null) {
+        for (IntVar a : array) {
+          occurrences.merge(a, 1, Integer::sum);
+        }
+      }
+      return;
+    }
     if (arg.getId() == JJTARRAYLITERAL) {
       for (int i = 0; i < arg.jjtGetNumChildren(); i++) {
         countVariables(support, (SimpleNode) arg.jjtGetChild(i), occurrences);

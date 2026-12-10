@@ -133,7 +133,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   /** It represents store within which a search is performed. */
   @Setter public Store store;
 
-  /** It specifies that the time-out has occured. */
+  /** It specifies that the last labeling stopped at the time-out or another exit limit. */
   public boolean timeOutOccured;
 
   /**
@@ -335,6 +335,9 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
    */
   private boolean setupLabeling(Store store, SelectChoicePoint<T> select) {
     this.store = store;
+    // the flags tell about this labeling: a search reused with a new time-out or node limit after
+    // one that stopped would otherwise report the old stop
+    timeOutOccured = false;
     childSearchTimedOut = false;
     branchesCut = false;
 
@@ -533,12 +536,24 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   }
 
   /** Sets up the labeling and runs it, with the store stopping propagation at the time-out. */
-  private boolean labelWithinTimeOut(Store store, SelectChoicePoint<T> select) {
+  private boolean labelWithinTimeOut(
+      Store store, SelectChoicePoint<T> select, int solutionNoBeforeSearch) {
     long previousDeadline = enterConsistencyDeadline(store);
     try {
       boolean result = setupLabeling(store, select);
       if (result) {
-        result = label(0);
+        try {
+          result = label(0);
+        } catch (RuntimeException e) {
+          // as in labeling(): the exit listener gives back what the initialize listener set; the
+          // catcher removes the levels
+          depth--;
+          if (exitListener != null) {
+            exitListener.executedAtExit(
+                store, solutionListener.solutionsNo() - solutionNoBeforeSearch);
+          }
+          throw e;
+        }
         if (printInfo) {
           log.info("Labeling has finished with return value of {}", result);
         }
@@ -913,7 +928,16 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     }
     store.setLevel(store.level);
     store.impose(new Not(choice));
-    boolean consistent = label(firstVariable);
+    boolean consistent;
+    try {
+      consistent = label(firstVariable);
+    } catch (RuntimeException e) {
+      // closes the node as a stop after a solution does, as for the left child
+      if (exitChildListener != null) {
+        exitChildListener.rightChild(choice, true);
+      }
+      throw e;
+    }
     if (exitChildListener != null) {
       exitChildListener.rightChild(choice, consistent);
     }
@@ -937,7 +961,16 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     } else if (fdv instanceof IntVar v) {
       ((IntDomain) fdv.dom()).inComplement(store.level, v, val);
     }
-    boolean consistent = label(firstVariable);
+    boolean consistent;
+    try {
+      consistent = label(firstVariable);
+    } catch (RuntimeException e) {
+      // closes the node as a stop after a solution does, as for the left child
+      if (exitChildListener != null) {
+        exitChildListener.rightChild(fdv, val, true);
+      }
+      throw e;
+    }
     if (exitChildListener != null) {
       exitChildListener.rightChild(fdv, val, consistent);
     }
@@ -1010,6 +1043,12 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     openRightBranches++;
     try {
       consistent = label(heuristic.getIndex());
+    } catch (RuntimeException e) {
+      // an exception that stops the search, such as the solution limit of a priority search,
+      // closes the node for the exit child listeners as a stop after a solution does, so that
+      // their counts (discrepancies, credits) hold for the next labeling
+      shouldExitAfterLeftChild(fdv, val, choice, true);
+      throw e;
     } finally {
       openRightBranches--;
     }
@@ -1111,6 +1150,9 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   public boolean labeling() {
 
     boolean raisedLevel = false;
+    // a child search that timed out under an earlier labeling of its master, which got a new
+    // time-out since, would otherwise return at once at every node
+    timeOutOccured = false;
     childSearchTimedOut = false;
     branchesCut = false;
 
@@ -1154,11 +1196,26 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
         store.removeLevel(store.level);
         store.setLevel(store.level - 1);
       }
+      // the initialize listener has run (it set the precision of a float search)
+      if (exitListener != null) {
+        exitListener.executedAtExit(store, solutionListener.solutionsNo());
+      }
       return false;
     }
 
     if (result) {
-      result = label(0);
+      try {
+        result = label(0);
+      } catch (RuntimeException e) {
+        // an exception that stops the search, such as the solution limit of a priority search,
+        // ends this labeling too: the exit listener gives back what the initialize listener set
+        // (the precision of a float search); the catcher removes the levels
+        depth--;
+        if (exitListener != null) {
+          exitListener.executedAtExit(store, solutionListener.solutionsNo());
+        }
+        throw e;
+      }
     }
 
     store.removeLevel(store.level);
@@ -1190,7 +1247,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     // after initialize listener.
     final int solutionNoBeforeSearch = solutionListener.solutionsNo();
 
-    labelWithinTimeOut(store, select);
+    labelWithinTimeOut(store, select, solutionNoBeforeSearch);
     teardownLabeling(store, solutionNoBeforeSearch);
 
     if (timeOutOccured && printInfo) {
@@ -1247,7 +1304,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     // after initialize listener.
     final int solutionNoBeforeSearch = solutionListener.solutionsNo();
 
-    labelWithinTimeOut(store, select);
+    labelWithinTimeOut(store, select, solutionNoBeforeSearch);
     teardownLabeling(store, solutionNoBeforeSearch);
 
     if (timeOutOccured && printInfo) {

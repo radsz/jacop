@@ -419,6 +419,11 @@ public class RestartSearch<T extends Var> {
     if (solutionLimitReached()) {
       return Optional.of(Boolean.FALSE);
     }
+    if (store.isInterrupted()) {
+      // every run now fails at its root: neither the hook nor relax and reconstruct would end the
+      // restarts, and a run that fails at once proves nothing
+      return Optional.of(Boolean.FALSE);
+    }
     if (timeOutCheck && System.currentTimeMillis() > timeOut) {
       search.timeOutOccured = true;
       log.info("%% =====TIME-OUT=====");
@@ -473,6 +478,7 @@ public class RestartSearch<T extends Var> {
   boolean boundCost() {
 
     Constraint bound = null;
+    CostVariableHandler costHandler = null;
     // a restart that found no better solution must not impose the same bound again
     if (cost instanceof IntVar v) {
       if (intCostValue < boundedIntCost) {
@@ -480,7 +486,7 @@ public class RestartSearch<T extends Var> {
         boundedIntCost = intCostValue;
       }
     } else if (floatCostValue < boundedFloatCost) {
-      CostVariableHandler costHandler = SearchHandlerRegistry.getInstance().findCostHandler(cost);
+      costHandler = SearchHandlerRegistry.getInstance().findCostHandler(cost);
       if (costHandler != null) {
         bound = costHandler.createCostConstraint(cost, floatCostValue);
         boundedFloatCost = floatCostValue;
@@ -490,6 +496,15 @@ public class RestartSearch<T extends Var> {
       return true;
     }
     store.impose(bound);
+    if (costHandler != null) {
+      // a float domain skips a narrowing too small for propagation (minReduction, the stall rule),
+      // so the bound is also applied to the domain outside propagation, where nothing is skipped
+      try {
+        costHandler.updateCostDomain(store, cost, floatCostValue);
+      } catch (FailException e) {
+        return false;
+      }
+    }
     // The bound prunes once, when it is imposed (it is not woken by later changes of the cost), so
     // it must prune at this level, below the runs. Relax and reconstruct starts its runs one level
     // higher, and the pruning would be undone with the level of the first run after the bound.

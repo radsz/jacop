@@ -365,7 +365,8 @@ final class CardinalityExplanation {
       if ((long) to - from >= RANGE_LIMIT) {
         return false;
       }
-      for (int v = from; v <= to; v++) {
+      for (long vLong = from; vLong <= to; vLong++) {
+        int v = (int) vLong;
         if (!trail.excludedBefore(y, v, position, out)
             && !(Arrays.binarySearch(values, v) < 0
                 ? !open

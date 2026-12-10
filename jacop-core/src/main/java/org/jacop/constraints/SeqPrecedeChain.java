@@ -182,9 +182,9 @@ public class SeqPrecedeChain extends Constraint
     }
     rankAtMost = new IntDomain[k + 1];
     rankAtLeast = new IntDomain[k + 2];
-    // values outside the chain have rank 0
+    // values outside the chain have rank 0, also those beyond MIN_INT..MAX_INT
     IntDomain atMost =
-        new IntervalDomain(IntDomain.MIN_INT, IntDomain.MAX_INT).subtract(chainValues);
+        new IntervalDomain(Integer.MIN_VALUE, Integer.MAX_VALUE).subtract(chainValues);
     rankAtMost[0] = atMost;
     for (int r = 1; r <= k; r++) {
       atMost = atMost.union(chain[r - 1]);

@@ -915,7 +915,8 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   }
 
   @Override
-  public void inShift(int storeLevel, Var v, IntDomain domain, int shift) {
+  public void inShift(int storeLevel, Var v, IntDomain shifted, int shift) {
+    IntDomain domain = shiftable(shifted, shift);
     if (domain.isEmpty()) {
       throw failException;
     }

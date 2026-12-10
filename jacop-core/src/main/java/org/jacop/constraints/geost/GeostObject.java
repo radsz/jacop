@@ -209,6 +209,25 @@ public class GeostObject {
   @NoArgsConstructor
   public class TimeBoundConstraint {
 
+    // whether v shifted by shift, and the shift negated, stay ints
+    private static boolean shiftFits(IntVar v, long shift) {
+      return shift > Integer.MIN_VALUE
+          && shift <= Integer.MAX_VALUE
+          && v.min() + shift >= Integer.MIN_VALUE
+          && v.max() + shift <= Integer.MAX_VALUE;
+    }
+
+    private static void in(Store store, IntVar v, long min, long max) {
+      if (min > Integer.MAX_VALUE || max < Integer.MIN_VALUE) {
+        throw Store.failException;
+      }
+      v.domain.in(
+          store.level,
+          v,
+          (int) Math.max(min, Integer.MIN_VALUE),
+          (int) Math.min(max, Integer.MAX_VALUE));
+    }
+
     /**
      * It evaluates part of the constraint that ensures that start + duration = end.
      *
@@ -223,26 +242,28 @@ public class GeostObject {
 
         store.propagationHasOccurred = false;
 
-        if (start.singleton()) {
+        // a shift is exact only while the shifted values stay ints; else the bounds, in longs
+        if (start.singleton()
+            && shiftFits(end, -(long) start.value())
+            && shiftFits(duration, start.value())) {
 
           duration.domain.inShift(store.level, duration, end.domain, -start.value());
           end.domain.inShift(store.level, end, duration.domain, start.value());
 
-        } else if (duration.singleton()) {
+        } else if (duration.singleton()
+            && shiftFits(end, -(long) duration.value())
+            && shiftFits(start, duration.value())) {
 
           start.domain.inShift(store.level, start, end.domain, -duration.value());
           end.domain.inShift(store.level, end, start.dom(), duration.value());
 
         } else {
 
-          start.domain.in(
-              store.level, start, end.min() - duration.max(), end.max() - duration.min());
+          in(store, start, (long) end.min() - duration.max(), (long) end.max() - duration.min());
 
-          duration.domain.in(
-              store.level, duration, end.min() - start.max(), end.max() - start.min());
+          in(store, duration, (long) end.min() - start.max(), (long) end.max() - start.min());
 
-          end.domain.in(
-              store.level, end, start.min() + duration.min(), start.max() + duration.max());
+          in(store, end, (long) start.min() + duration.min(), (long) start.max() + duration.max());
         }
 
         if (store.propagationHasOccurred) {

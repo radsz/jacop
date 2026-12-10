@@ -364,7 +364,7 @@ public class CumulativeUnary extends Cumulative {
         k++;
       }
     }
-    if (!anyOptional) {
+    if (!anyOptional || !windowFitsInt()) {
       return;
     }
     optionalNormal.load(optionalLoaded, k, true);

@@ -40,6 +40,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
@@ -52,6 +53,7 @@ import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.constraints.Reified;
 import org.jacop.constraints.XeqC;
 import org.jacop.core.FailException;
+import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
@@ -61,6 +63,7 @@ import org.jacop.floats.constraints.AsinPeqR;
 import org.jacop.floats.constraints.AtanPeqR;
 import org.jacop.floats.constraints.CosPeqR;
 import org.jacop.floats.constraints.CosPeqRdecomposed;
+import org.jacop.floats.constraints.Derivative;
 import org.jacop.floats.constraints.ElementFloat;
 import org.jacop.floats.constraints.ElementFloatVariable;
 import org.jacop.floats.constraints.EquationSystem;
@@ -78,6 +81,7 @@ import org.jacop.floats.constraints.PgteqC;
 import org.jacop.floats.constraints.PgteqQ;
 import org.jacop.floats.constraints.PltC;
 import org.jacop.floats.constraints.PltQ;
+import org.jacop.floats.constraints.PlteqC;
 import org.jacop.floats.constraints.PlteqQ;
 import org.jacop.floats.constraints.PmulCeqR;
 import org.jacop.floats.constraints.PmulQeqR;
@@ -1963,5 +1967,294 @@ class SingleConstraintTest {
     assertThat(cos.toString()).contains("PplusCeqR").contains("SinPeqR");
     assertThat(q.min()).isLessThanOrEqualTo(Math.cos(1));
     assertThat(q.max()).isGreaterThanOrEqualTo(1.0);
+  }
+
+  /**
+   * f0 = 1e160 x0 - 1e159 and f1 = x1 - 0.5 vanish at (0.1, 0.5). The derivative of f0 is 1e160,
+   * and the variables of the derivatives were bounded by 1e150, so the equation system failed.
+   */
+  @Test
+  void equationSystemKeepsTheRootOfAFunctionWhoseDerivativeExceeds1e150() {
+    Store store = new Store();
+    FloatVar x0 = new FloatVar(store, "x0", 0, 1);
+    FloatVar x1 = new FloatVar(store, "x1", 0, 1);
+    FloatVar f0 = new FloatVar(store, "f0", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {x0, f0}, new double[] {1e160, -1}, "==", 1e159));
+    FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {x1, f1}, new double[] {1, -1}, "==", 0.5));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f0, f1}, new FloatVar[] {x0, x1}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x0.min()).isLessThanOrEqualTo(0.1);
+    assertThat(x0.max()).isGreaterThanOrEqualTo(0.1);
+    assertThat(x1.min()).isLessThanOrEqualTo(0.5);
+    assertThat(x1.max()).isGreaterThanOrEqualTo(0.5);
+  }
+
+  /**
+   * Nonlinear primitives meeting a line at a tangent point (x * y = 1 with x + y = 2, exp(x) = x +
+   * 1, ln(x) = x - 1, 1 / x = 2 - x, x * x = 2 x - 1 by PmulCeqR, sin, atan and tanh of x = x) or
+   * at a root where the curve is flat (x0 * x1 * x1 = -0.5 with x0 + x1 = 0.5) shrink the width
+   * only by a small ratio per pass, and Store.consistency() never returned: only the linear rows
+   * and the strict orders stopped such steps. Every narrowing of a float domain now does.
+   */
+  @Test
+  void nonlinearFloatPrimitivesReachAFixpointAtATangentRoot() {
+    List<Function<Store, FloatVar[]>> models = new ArrayList<>();
+    models.add(
+        s -> {
+          FloatVar x0 = new FloatVar(s, "x0", -0.5219032488834527, -0.4511718587745797);
+          FloatVar x1 = new FloatVar(s, "x1", -0.6913413159003383, 2.581447438593339);
+          FloatVar t1 = new FloatVar(s, "t1", -1e150, 1e150);
+          FloatVar t = new FloatVar(s, "t", -1e150, 1e150);
+          s.impose(new PmulQeqR(x0, x1, t1));
+          s.impose(new PmulQeqR(t1, x1, t));
+          s.impose(new PeqC(t, -0.5));
+          s.impose(new PplusQeqR(x0, x1, new FloatVar(s, 0.5, 0.5)));
+          return new FloatVar[] {x0, x1};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.7, 2.3);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new PmulQeqR(x, y, new FloatVar(s, 1, 1)));
+          s.impose(new PplusQeqR(x, y, new FloatVar(s, 2, 2)));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.7, 2.3);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new ExpPeqR(x, y));
+          s.impose(new PplusCeqR(x, 1, y));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.7, 2.3);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new LnPeqR(x, y));
+          s.impose(new PplusCeqR(y, 1, x));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.7, 2.3);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new PdivQeqR(new FloatVar(s, 1, 1), x, y));
+          s.impose(new PplusQeqR(x, y, new FloatVar(s, 2, 2)));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.7, 2.3);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          FloatVar sq = new FloatVar(s, "sq", -1e6, 1e6);
+          s.impose(new PmulCeqR(x, 2, y));
+          s.impose(new PmulQeqR(x, x, sq));
+          s.impose(new PplusCeqR(sq, 1, y));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.6, 0.9);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new SinPeqR(x, y));
+          s.impose(new PeqQ(x, y));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.6, 0.9);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new AtanPeqR(x, y));
+          s.impose(new PeqQ(x, y));
+          return new FloatVar[] {x, y};
+        });
+    models.add(
+        s -> {
+          FloatVar x = new FloatVar(s, "x", -0.6, 0.9);
+          FloatVar y = new FloatVar(s, "y", -0.6, 2.9);
+          s.impose(new HyperbolicPeqR(x, HyperbolicPeqR.Function.TANH, y));
+          s.impose(new PeqQ(x, y));
+          return new FloatVar[] {x, y};
+        });
+    double[][] roots = {{-0.5, 1}, {1, 1}, {0, 1}, {1, 0}, {1, 1}, {1, 2}, {0, 0}, {0, 0}, {0, 0}};
+    for (int i = 0; i < models.size(); i++) {
+      Function<Store, FloatVar[]> model = models.get(i);
+      double[] root = roots[i];
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(20),
+          () -> {
+            Store store = new Store();
+            FloatVar[] vars = model.apply(store);
+            assertThat(store.consistency()).isTrue();
+            for (int j = 0; j < vars.length; j++) {
+              assertThat(vars[j].min()).as(vars[j].toString()).isLessThanOrEqualTo(root[j]);
+              assertThat(vars[j].max()).as(vars[j].toString()).isGreaterThanOrEqualTo(root[j]);
+            }
+          },
+          "model " + i);
+    }
+  }
+
+  /**
+   * P / Q = R removes the float 0.0 from a bound of Q and repeats until it is gone. After a
+   * thousand narrowings of Q in one Store.consistency() (a tangent root of x * y = 1 with x + y =
+   * 2, Q = x - 1.001), the stall limit skipped that one-ulp step, so the loop never ended once P
+   * {@literal <=} 0 had moved the upper bound of Q to 0.0. Q = -0.001 is a solution.
+   */
+  @Test
+  void divisionRemovesZeroFromTheDivisorAfterManyNarrowings() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          Store store = new Store();
+          FloatVar x = new FloatVar(store, "x", -10, 10);
+          FloatVar y = new FloatVar(store, "y", -10, 10);
+          FloatVar q = new FloatVar(store, "q", -1, 1);
+          FloatVar p = new FloatVar(store, "p", -1, 1);
+          FloatVar r = new FloatVar(store, "r", 1, 2);
+          store.impose(new PdivQeqR(p, q, r));
+          store.impose(new PmulQeqR(x, y, new FloatVar(store, 1, 1)));
+          store.impose(new PplusQeqR(x, y, new FloatVar(store, 2, 2)));
+          store.impose(new PplusCeqR(q, 1.001, x));
+          store.impose(
+              new LinearFloat(
+                  new FloatVar[] {p, new FloatVar(store, 0, 0)}, new double[] {1, 1}, "<=", 0));
+          assertThat(store.consistency()).isTrue();
+          assertThat(q.max()).isLessThan(0.0);
+          assertThat(q.min()).isLessThanOrEqualTo(-0.001);
+        });
+  }
+
+  /**
+   * Derivative posted d ln(q) as d(q) - 1/q, the derivative of sqrt(p) as d(p) / sqrt(p) (and that
+   * of p = r^2 as 1 / sqrt(p)), and the slope n p^(n-1) of a power with 0 < n < 1 as a PowPeqR with
+   * a negative exponent, which its constructor rejects.
+   */
+  @Test
+  void derivativesOfLogarithmSquareRootAndFractionalPowerHoldTheirValue() {
+    List<BiFunction<Store, FloatVar, FloatVar>> functions = new ArrayList<>();
+    List<double[]> pointAndDerivative = new ArrayList<>();
+    functions.add(
+        (s, x) -> {
+          FloatVar f = new FloatVar(s, -1e150, 1e150);
+          s.impose(new LnPeqR(x, f));
+          return f;
+        });
+    pointAndDerivative.add(new double[] {4, 0.25});
+    functions.add(
+        (s, x) -> {
+          FloatVar f = new FloatVar(s, -1e150, 1e150);
+          s.impose(new SqrtPeqR(x, f));
+          return f;
+        });
+    pointAndDerivative.add(new double[] {4, 0.25});
+    functions.add(
+        (s, x) -> {
+          FloatVar f = new FloatVar(s, -1e150, 1e150);
+          s.impose(new SqrtPeqR(f, x));
+          return f;
+        });
+    pointAndDerivative.add(new double[] {2, 4});
+    functions.add(
+        (s, x) -> {
+          FloatVar f = new FloatVar(s, -1e150, 1e150);
+          s.impose(new PowPeqR(x, 0.5, f));
+          return f;
+        });
+    pointAndDerivative.add(new double[] {4, 0.25});
+    for (int i = 0; i < functions.size(); i++) {
+      double at = pointAndDerivative.get(i)[0];
+      double expected = pointAndDerivative.get(i)[1];
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", at, Math.nextUp(at));
+      FloatVar f = functions.get(i).apply(store, x);
+      Derivative.init(store);
+      FloatVar d = Derivative.getDerivative(store, f, Set.of(x), x);
+      assertThat(store.consistency()).as("function " + i).isTrue();
+      assertThat(d.min()).as("function " + i).isCloseTo(expected, offset(1e-9));
+      assertThat(d.max()).as("function " + i).isCloseTo(expected, offset(1e-9));
+    }
+  }
+
+  /**
+   * With an index offset of 600,000,000 the positions lie beyond MAX_INT. The index pruning removed
+   * the unsupported positions with in(complement), and the complement ends at MAX_INT, so both
+   * elements removed every position and failed although positions 2 and 3 hold v in 2..3.
+   */
+  @Test
+  void floatElementsKeepIndexValuesBeyondMaxInt() {
+    int offset = 600_000_000;
+    double[] values = {1.0, 2.0, 3.0};
+    for (boolean variable : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar index = new IntVar(store, "index", offset + 1, offset + 3);
+      FloatVar value = new FloatVar(store, "value", 2.0, 3.0);
+      if (variable) {
+        FloatVar[] list = new FloatVar[values.length];
+        for (int i = 0; i < values.length; i++) {
+          list[i] = new FloatVar(store, "f" + i, values[i], values[i]);
+        }
+        store.impose(new ElementFloatVariable(index, list, value, offset));
+      } else {
+        store.impose(new ElementFloat(index, values, value, offset));
+      }
+
+      assertThat(store.consistency()).as("variable list %s", variable).isTrue();
+      assertThat(index.min()).isEqualTo(offset + 2);
+      assertThat(index.max()).isEqualTo(offset + 3);
+    }
+  }
+
+  /**
+   * XeqP bounded x by MIN_INT..MAX_INT whenever a bound of p lay beyond that range, so x in
+   * 600,000,000..600,000,005 = p in 600,000,001.5..600,000,003.5 failed, and x = p near MAX_INT
+   * lost its values above MAX_INT.
+   */
+  @Test
+  void xeqPKeepsIntegersBeyondMaxInt() {
+    for (int far : new int[] {600_000_000, -600_000_005, IntDomain.MAX_INT - 2}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", far, far + 5);
+      FloatVar p = new FloatVar(store, "p", far + 1.5, far + 3.5);
+      store.impose(new XeqP(x, p));
+
+      assertThat(store.consistency()).as("x from %d", far).isTrue();
+      assertThat(x.min()).as("x from %d", far).isEqualTo(far + 2);
+      assertThat(x.max()).as("x from %d", far).isEqualTo(far + 3);
+    }
+  }
+
+  /**
+   * A bound constraint such as PlteqC prunes once, when it is imposed, and is never woken again, so
+   * a narrowing of it that the stall rule (after 1000 narrowings of the variable in one
+   * propagation) or org.jacop.floats.minReduction skipped was lost for good: x = 999.7 was accepted
+   * with x {@literal <=} 999.5, and y {@literal >=} 0 left y in -0.5..1000.
+   */
+  @Test
+  void oneShotBoundIsNeverSkipped() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 1000);
+    for (int i = 0; i < 1100; i++) {
+      store.impose(new PlteqC(x, 1000 - i * 1e-4));
+    }
+    store.impose(new PlteqC(x, 999.5));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.max()).isLessThanOrEqualTo(999.5);
+
+    double ratio = FloatDomain.minReduction();
+    FloatDomain.setMinReduction(0.01);
+    try {
+      Store other = new Store();
+      FloatVar y = new FloatVar(other, "y", -0.5, 1000);
+      other.impose(new PgteqC(y, 0.0));
+      assertThat(other.consistency()).isTrue();
+      assertThat(y.min()).isGreaterThanOrEqualTo(0.0);
+    } finally {
+      FloatDomain.setMinReduction(ratio);
+    }
   }
 }

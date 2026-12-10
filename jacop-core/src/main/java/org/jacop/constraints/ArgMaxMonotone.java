@@ -201,8 +201,13 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
 
   @Override
   public void consistency(Store store) {
+    // the positions whose index value passes Integer.MAX_VALUE have none (in int the range wrapped)
+    long last = Math.min((long) list.length + indexOffset, Integer.MAX_VALUE);
+    if (last < 1L + indexOffset) {
+      throw Store.failException;
+    }
     if (init.begin(store)) {
-      index.domain.in(store.level, index, 1 + indexOffset, list.length + indexOffset);
+      index.domain.in(store.level, index, 1 + indexOffset, (int) last);
     }
     // every time: the arguments outside the tables (the first restriction may be undone)
     for (int k = 0; k < list.length; k++) {
@@ -211,8 +216,8 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
         x.domain.in(store.level, x, first[k], first[k] + f[k].length - 1);
       }
     }
-    if (index.min() < 1 + indexOffset || index.max() > list.length + indexOffset) {
-      index.domain.in(store.level, index, 1 + indexOffset, list.length + indexOffset);
+    if (index.min() < 1 + indexOffset || index.max() > last) {
+      index.domain.in(store.level, index, 1 + indexOffset, (int) last);
     }
     do {
       store.propagationHasOccurred = false;
@@ -385,10 +390,11 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
     if (!index.singleton()) {
       return false;
     }
-    int i = index.value() - 1 - indexOffset;
-    if (i < 0 || i >= list.length) {
+    long position = (long) index.value() - 1 - indexOffset;
+    if (position < 0 || position >= list.length) {
       return false;
     }
+    int i = (int) position;
     long w = worst(i);
     for (int k = 0; k < list.length; k++) {
       if (k != i && (k < i ? best(k) >= w : best(k) > w)) {
@@ -480,7 +486,8 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
         if (list[k] != y) {
           continue;
         }
-        boolean done = upper ? aboveImpossible(k, a + 1, out) : belowImpossible(k, a - 1, out);
+        // in long: a + 1 and a - 1 pass the int range at its ends
+        boolean done = upper ? aboveImpossible(k, a + 1L, out) : belowImpossible(k, a - 1L, out);
         if (done) {
           return true;
         }
@@ -542,8 +549,10 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
     }
 
     private boolean indexesImpossible(int lo, int hi, EntryList out) {
-      int from = Math.max(lo, 1 + indexOffset);
-      int to = Math.min(hi, list.length + indexOffset);
+      // in long: the index values of the positions may pass Integer.MAX_VALUE, which also ends
+      // the walk
+      long from = Math.max(lo, 1L + indexOffset);
+      long to = Math.min(hi, Math.min((long) list.length + indexOffset, Integer.MAX_VALUE));
       int min = trail.minBefore(index, position);
       if (from < min) {
         trail.addLowerBound(index, position, out);
@@ -554,8 +563,9 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
         trail.addUpperBound(index, position, out);
         to = maxIndex;
       }
-      for (int v = from; v <= to; v++) {
-        if (!trail.excludedBefore(index, v, position, out) && !notFirst(v - 1 - indexOffset, out)) {
+      for (long v = from; v <= to; v++) {
+        if (!trail.excludedBefore(index, (int) v, position, out)
+            && !notFirst((int) (v - 1 - indexOffset), out)) {
           return false;
         }
       }
@@ -581,15 +591,15 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
     }
 
     // x[k] cannot take any argument from u up
-    private boolean aboveImpossible(int k, int u, EntryList out) {
-      u = firstKept(k, u, 1, out);
-      if (u == Integer.MAX_VALUE) {
+    private boolean aboveImpossible(int k, long from, EntryList out) {
+      long u = firstKept(k, from, 1, out);
+      if (u == Long.MAX_VALUE) {
         return true;
       }
-      if (u == Integer.MIN_VALUE) {
+      if (u == Long.MIN_VALUE) {
         return false;
       }
-      long v = value(k, u);
+      long v = value(k, (int) u);
       for (int j = 0; j < list.length; j++) {
         int idx = j + 1 + indexOffset;
         if (j == k) {
@@ -606,12 +616,12 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
     }
 
     // x[k] cannot take any argument from u down
-    private boolean belowImpossible(int k, int u, EntryList out) {
-      u = firstKept(k, u, -1, out);
-      if (u == Integer.MIN_VALUE) {
+    private boolean belowImpossible(int k, long from, EntryList out) {
+      long u = firstKept(k, from, -1, out);
+      if (u == Long.MIN_VALUE) {
         return true;
       }
-      if (u == Integer.MAX_VALUE) {
+      if (u == Long.MAX_VALUE) {
         return false;
       }
       for (int j = 0; j < list.length; j++) {
@@ -622,7 +632,7 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
       if (trail.excludedBefore(index, k + 1 + indexOffset, position, out)) {
         return true;
       }
-      long v = value(k, u);
+      long v = value(k, (int) u);
       for (int i = 0; i < list.length; i++) {
         if (i != k && (i < k ? low(i) >= v : low(i) > v)) {
           addLow(i, i < k ? v : v + 1, out);
@@ -637,33 +647,37 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
      * their entries) and returns the first one in it; past the domain it returns MAX_VALUE going up
      * and MIN_VALUE going down, and the opposite when too many arguments are in the way.
      */
-    private int firstKept(int k, int u, int step, EntryList out) {
+    // in long, so that the walk ends at the ends of the int range and neither sentinel
+    // (Long.MAX_VALUE: no argument left going up, Long.MIN_VALUE: going down, the opposite when
+    // too many values are in the way) is an argument
+    private long firstKept(int k, long u, int step, EntryList out) {
       IntVar x = list[k];
-      int end = step > 0 ? trail.maxBefore(x, position) : trail.minBefore(x, position);
+      long end = step > 0 ? trail.maxBefore(x, position) : trail.minBefore(x, position);
       IntDomain r = trail.rootDomain(x);
       int count = 0;
-      int at = u;
+      long at = u;
       while (step > 0 ? at <= end : at >= end) {
-        if (r.contains(at)) {
+        int value = (int) at;
+        if (r.contains(value)) {
           if (count++ == VALUE_LIMIT) {
-            return step > 0 ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+            return step > 0 ? Long.MIN_VALUE : Long.MAX_VALUE;
           }
-          if (!trail.excludedBefore(x, at, position, out)) {
+          if (!trail.excludedBefore(x, value, position, out)) {
             return at;
           }
           at += step;
         } else {
           // values outside the initial domain need no atom, so they are skipped without counting
-          int next = step > 0 ? r.nextValue(at) : r.previousValue(at);
-          at = next == at ? (step > 0 ? end + 1 : end - 1) : next;
+          int next = step > 0 ? r.nextValue(value) : r.previousValue(value);
+          at = next == value ? (step > 0 ? end + 1 : end - 1) : next;
         }
       }
       if (step > 0) {
         trail.addUpperBound(x, position, out);
-        return Integer.MAX_VALUE;
+        return Long.MAX_VALUE;
       }
       trail.addLowerBound(x, position, out);
-      return Integer.MIN_VALUE;
+      return Long.MIN_VALUE;
     }
   }
 }

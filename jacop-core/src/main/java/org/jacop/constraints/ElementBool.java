@@ -177,7 +177,12 @@ public class ElementBool extends Constraint
   public void consistency(Store store) {
 
     if (init.begin(store)) {
-      index.domain.in(store.level, index, 1 + indexOffset, list.length + indexOffset);
+      // the positions whose index value passes Integer.MAX_VALUE cannot be taken
+      long last = Math.min((long) list.length + indexOffset, Integer.MAX_VALUE);
+      if (last < 1L + indexOffset) {
+        throw Store.failException;
+      }
+      index.domain.in(store.level, index, 1 + indexOffset, (int) last);
       // the list holds only 0s and 1s, so any other value of the value variable has no support
       value.domain.in(store.level, value, 0, 1);
     }

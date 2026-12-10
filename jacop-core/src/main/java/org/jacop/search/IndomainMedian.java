@@ -62,8 +62,22 @@ public class IndomainMedian<T extends IntVar> implements Indomain<T> {
           String.valueOf("indomain does not work with singleton variables."));
     }
 
-    int position = medianPosition(v.getSize());
+    int size = v.getSize();
+    if (size == Integer.MAX_VALUE) {
+      // the size saturates: the median of a domain of 2^31 values or more is counted in long
+      return medianFromIntervalEnumeration(v.dom(), medianPosition(sizeOf(v.dom())));
+    }
+    int position = (int) medianPosition(size);
     return medianForDomain(v, position);
+  }
+
+  private static long sizeOf(IntDomain dom) {
+    long n = 0;
+    for (IntervalEnumeration e = dom.intervalEnumeration(); e.hasMoreElements(); ) {
+      Interval next = e.nextElement();
+      n += (long) next.max() - next.min() + 1;
+    }
+    return n;
   }
 
   private int medianForDomain(IntVar v, int position) {
@@ -77,7 +91,7 @@ public class IndomainMedian<T extends IntVar> implements Indomain<T> {
     return medianFromIntervalEnumeration(dom, position);
   }
 
-  private static int medianPosition(int size) {
+  private static long medianPosition(long size) {
     if (size % 2 == 0) {
       return (size >> 1) - 1;
     }
@@ -108,15 +122,15 @@ public class IndomainMedian<T extends IntVar> implements Indomain<T> {
     return enumer.nextElement();
   }
 
-  private static int medianFromIntervalEnumeration(IntDomain dom, int position) {
+  private static int medianFromIntervalEnumeration(IntDomain dom, long position) {
     IntervalEnumeration enumer = dom.intervalEnumeration();
     while (enumer.hasMoreElements()) {
       Interval next = enumer.nextElement();
-      int intervalSize = next.max() - next.min() + 1;
+      long intervalSize = (long) next.max() - next.min() + 1;
       if (intervalSize <= position) {
         position -= intervalSize;
       } else {
-        return next.min() + position;
+        return (int) (next.min() + position);
       }
     }
     if (ASSERTS_ENABLED) {

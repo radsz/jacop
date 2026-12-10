@@ -2848,4 +2848,127 @@ class VeriPbProofTest {
     assertThat(lcg.value(obj)).isEqualTo(-6);
     assertThat(new RupChecker().check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
   }
+
+  // three different values among the top four ints, z above x
+  private static IntVar[] topOfTheIntRange(Store store) {
+    int max = Integer.MAX_VALUE;
+    IntVar x = new IntVar(store, "x", max - 3, max);
+    IntVar y = new IntVar(store, "y", max - 3, max);
+    IntVar z = new IntVar(store, "z", max - 3, max);
+    store.impose(new XneqY(x, y));
+    store.impose(new XneqY(y, z));
+    store.impose(new XneqY(x, z));
+    store.impose(new LinearInt(new IntVar[] {z, x}, new int[] {1, -1}, ">=", 1));
+    return new IntVar[] {x, y, z};
+  }
+
+  @Test
+  void modelOverTheTopOfTheIntRangeIsSolvedWithAProof() {
+    // the order and value literals of a variable, the logged solution and the objective were
+    // written for v up to the maximum with an int, which never passes Integer.MAX_VALUE: writing
+    // the model never ended
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          Store store = new Store();
+          topOfTheIntRange(store);
+          assertThat(withProof(store).solve()).isEqualTo(CdclSolver.SAT);
+          RupChecker checker = new RupChecker();
+          assertThat(
+                  checker.check(
+                      opb("topOfTheIntRangeSolved"), proof.toString(StandardCharsets.US_ASCII)))
+              .isNull();
+          assertThat(checker.conclusion).isEqualTo("SAT");
+        });
+  }
+
+  @Test
+  void optimumAtTheTopOfTheIntRangeIsProved() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          Store store = new Store();
+          IntVar z = topOfTheIntRange(store)[2];
+          LcgSolver lcg = withProof(store);
+          assertThat(lcg.minimize(z)).isEqualTo(CdclSolver.SAT);
+          assertThat(lcg.value(z)).isEqualTo(Integer.MAX_VALUE - 2);
+          RupChecker checker = new RupChecker();
+          assertThat(
+                  checker.check(
+                      opb("topOfTheIntRangeOptimum"), proof.toString(StandardCharsets.US_ASCII)))
+              .isNull();
+          assertThat(checker.conclusion)
+              .isEqualTo("BOUNDS " + (Integer.MAX_VALUE - 2) + " " + (Integer.MAX_VALUE - 2));
+        });
+  }
+
+  @Test
+  void constraintsOverTheTopOfTheIntRangeAreWrittenWithAProof() {
+    // the encodings of these constraints walked v up to a maximum with an int, which never passes
+    // Integer.MAX_VALUE (AbsXeqY from 1 up to it): writing the model never ended
+    int max = Integer.MAX_VALUE;
+    String[] cases = {
+      "Max",
+      "Min",
+      "MaxSimple",
+      "MinSimple",
+      "Increasing",
+      "IncreasingSum",
+      "LexOrder",
+      "AbsXeqY",
+      "CumulativeBasic"
+    };
+    for (String c : cases) {
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(20),
+          () -> {
+            Store store = new Store();
+            IntVar[] v = new IntVar[4];
+            for (int i = 0; i < v.length; i++) {
+              v[i] = new IntVar(store, "v" + i, max - 3, max);
+            }
+            store.impose(new XneqY(v[0], v[1]));
+            switch (c) {
+              case "Max" -> store.impose(new Max(new IntVar[] {v[0], v[1]}, v[2]));
+              case "Min" -> store.impose(new Min(new IntVar[] {v[0], v[1]}, v[2]));
+              case "MaxSimple" -> store.impose(new MaxSimple(v[0], v[1], v[2]));
+              case "MinSimple" -> store.impose(new MinSimple(v[0], v[1], v[2]));
+              case "Increasing" -> store.impose(new Increasing(v, false));
+              case "IncreasingSum" -> {
+                // MIN + MAX + MAX = MAX - 1
+                IntVar first = new IntVar(store, "first", Integer.MIN_VALUE, Integer.MIN_VALUE + 1);
+                IntVar[] x = {first, v[2], v[3]};
+                store.impose(new IncreasingSum(x, new IntVar(store, "s", max - 4, max), false));
+              }
+              case "LexOrder" ->
+                  store.impose(
+                      new LexOrder(new IntVar[] {v[0], v[1]}, new IntVar[] {v[2], v[3]}, true));
+              case "AbsXeqY" -> store.impose(new AbsXeqY(v[0], v[2]));
+              default -> {
+                IntVar one = new IntVar(store, 1, 1);
+                store.impose(
+                    new CumulativeBasic(
+                        new IntVar[] {new IntVar(store, "s0", 0, 1), new IntVar(store, "s1", 0, 1)},
+                        new IntVar[] {one, one},
+                        new IntVar[] {v[0], v[1]},
+                        new IntVar(store, "cap", max, max)));
+              }
+            }
+            ByteArrayOutputStream opb = new ByteArrayOutputStream();
+            ByteArrayOutputStream steps = new ByteArrayOutputStream();
+            LcgSolver lcg = new LcgSolver(store);
+            lcg.setProof(opb, steps);
+            boolean sat = lcg.solve() == CdclSolver.SAT;
+            RupChecker checker = new RupChecker();
+            assertThat(
+                    checker.check(
+                        opb.toString(StandardCharsets.US_ASCII),
+                        steps.toString(StandardCharsets.US_ASCII)))
+                .as(c)
+                .isNull();
+            assertThat(checker.conclusion).as(c).isEqualTo(sat ? "SAT" : "UNSAT");
+            assertThat(sat).as(c).isTrue();
+          });
+    }
+  }
 }

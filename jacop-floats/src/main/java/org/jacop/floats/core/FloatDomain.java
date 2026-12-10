@@ -162,9 +162,9 @@ public abstract class FloatDomain extends Domain {
 
   /**
    * The narrowings of one variable within one call of {@link org.jacop.core.Store#consistency()}
-   * after which the linear rows and the strict orders of floats skip those that remove less than a
-   * thousandth of its width ({@link FloatVar#stalledNarrowing(double, double)}). Set by system
-   * property {@code org.jacop.floats.stallLimit}.
+   * after which the domain skips those that remove less than a thousandth of its width ({@link
+   * FloatVar#stalledNarrowing(double, double)}). Set by system property {@code
+   * org.jacop.floats.stallLimit}.
    */
   static int stallLimit = Integer.getInteger("org.jacop.floats.stallLimit", 1000);
 

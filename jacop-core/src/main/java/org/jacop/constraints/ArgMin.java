@@ -98,7 +98,7 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
   public void consistency(Store store) {
 
     if (init.begin(store)) {
-      extremeIndex.domain.in(store.level, extremeIndex, 1 + indexOffset, list.length + indexOffset);
+      restrictIndexToPositions(store);
     }
 
     do {
@@ -113,7 +113,8 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
     int ub = lbUbPos[1];
     int pos = lbUbPos[2];
 
-    if (lb == ub) {
+    // pos is any position: one past Integer.MAX_VALUE bounds no index value
+    if (lb == ub && (long) pos + 1 + indexOffset <= Integer.MAX_VALUE) {
       extremeIndex.domain.inMax(store.level, extremeIndex, pos + 1 + indexOffset);
     }
 
@@ -145,7 +146,7 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
         lb = vDomMin;
       }
       int vDomMax = list[i].dom().max();
-      if (ub > vDomMax) {
+      if (pos < 0 || ub > vDomMax) {
         ub = vDomMax;
         pos = i;
       }
@@ -159,7 +160,7 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
     for (ValueEnumeration e = extremeIndex.dom().valueEnumeration(); e.hasMoreElements(); ) {
       int i = e.nextElement() - 1 - indexOffset;
       int vDomMin = list[i].dom().min();
-      if (lb > vDomMin) {
+      if (pos < 0 || lb > vDomMin) {
         lb = vDomMin;
         pos = i;
       }
@@ -173,6 +174,9 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
     for (int i = 0; i < list.length; i++) {
       IntVar x = list[i];
       if (i < idx) {
+        if (y.min() == Integer.MAX_VALUE || x.max() == Integer.MIN_VALUE) {
+          throw Store.failException;
+        }
         x.domain.inMin(store.level, x, y.min() + 1);
         y.domain.inMax(store.level, y, x.max() - 1);
       } else {
@@ -203,8 +207,9 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
     long before = Long.MAX_VALUE;
     for (int i = 0; i < n; i++) {
       IntVar v = list[i];
-      int cp = i + 1 + indexOffset;
-      if (extremeIndex.domain.contains(cp)) {
+      // in long: a position past Integer.MAX_VALUE is not in the index and comes after im
+      long cp = (long) i + 1 + indexOffset;
+      if (cp <= Integer.MAX_VALUE && extremeIndex.domain.contains((int) cp)) {
         if (cp > im) {
           v.domain.inMin(store.level, v, lb);
         }
@@ -215,7 +220,11 @@ public class ArgMin extends AbstractArgMinMax implements Copyable<ArgMin> {
         if (bound > v.max()) {
           throw Store.failException;
         }
-        v.domain.inMin(store.level, v, (int) Math.max(bound, cp < im ? lb + 1L : lb));
+        long min = Math.max(bound, cp < im ? lb + 1L : lb);
+        if (min > v.max()) {
+          throw Store.failException;
+        }
+        v.domain.inMin(store.level, v, (int) min);
       }
     }
   }

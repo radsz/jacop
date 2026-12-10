@@ -380,6 +380,48 @@ public class Dbox {
   }
 
   /**
+   * It sets dimension i of this box to a part of [from, to) that contains point and has an int
+   * length. The interval is given in longs and may reach beyond the integers, or be longer than
+   * Integer.MAX_VALUE; the part keeps the end that the sweep in direction dir moves towards, so the
+   * sweep jumps as far as an int length allows. The end of the box can then be Integer.MAX_VALUE +
+   * 1, so it is read as a long.
+   *
+   * @param i the dimension.
+   * @param from the first value of the interval.
+   * @param to the value after the last value of the interval.
+   * @param point the coordinate of the sweep point in dimension i, within [from, to).
+   * @param dir the direction of the sweep.
+   */
+  void setSpan(int i, long from, long to, int point, Geost.SweepDirection dir) {
+    if (ASSERTS_ENABLED && (point < from || point >= to)) {
+      throw new IllegalStateException("point " + point + " is not in [" + from + ", " + to + ")");
+    }
+    long lo = Math.max(from, Integer.MIN_VALUE);
+    long hi = Math.min(to, Integer.MAX_VALUE + 1L);
+    if (dir == Geost.SweepDirection.PRUNEMIN) {
+      lo = Math.max(lo, Math.min(point, hi - Integer.MAX_VALUE));
+      hi = Math.min(hi, lo + Integer.MAX_VALUE);
+    } else {
+      hi = Math.min(hi, Math.max(point + 1L, lo + Integer.MAX_VALUE));
+      lo = Math.max(lo, hi - Integer.MAX_VALUE);
+    }
+    origin[i] = (int) lo;
+    length[i] = (int) (hi - lo);
+  }
+
+  /**
+   * It sets dimension i of this box to the whole space as far as an int length allows, see {@link
+   * #setSpan(int, long, long, int, Geost.SweepDirection)}.
+   *
+   * @param i the dimension.
+   * @param point the coordinate of the sweep point in dimension i.
+   * @param dir the direction of the sweep.
+   */
+  void setWhole(int i, int point, Geost.SweepDirection dir) {
+    setSpan(i, Long.MIN_VALUE, Long.MAX_VALUE, point, dir);
+  }
+
+  /**
    * It checks if this Dbox contains the point as specified by an array of coordinates.
    *
    * @param pointCoordinates it specifies the point coordinates.
@@ -393,19 +435,20 @@ public class Dbox {
 
     int pointDim = pointCoordinates.length;
 
-    // unrolling for 2 dimensions
+    // unrolling for 2 dimensions; the end of a box can be Integer.MAX_VALUE + 1
     if (pointDim == 2) {
       return pointCoordinates[0] >= origin[0]
-          && pointCoordinates[0] < origin[0] + length[0]
+          && pointCoordinates[0] < (long) origin[0] + length[0]
           && pointCoordinates[1] >= origin[1]
-          && pointCoordinates[1] < origin[1] + length[1];
+          && pointCoordinates[1] < (long) origin[1] + length[1];
     } else {
 
       int limit = Math.min(origin.length, pointDim);
 
       for (int i = limit - 1; i >= 0; i--) {
         // looping backwards (comparison with 0 may be faster)
-        if (pointCoordinates[i] < origin[i] || pointCoordinates[i] >= origin[i] + length[i]) {
+        if (pointCoordinates[i] < origin[i]
+            || pointCoordinates[i] >= (long) origin[i] + length[i]) {
           return false;
         }
       }
@@ -648,18 +691,24 @@ public class Dbox {
   /**
    * It computes the area in 2D case or volume in 3D case.
    *
-   * @return the area/volume of the Dbox.
+   * @return the area/volume of the Dbox, Integer.MAX_VALUE if it is larger.
    */
   public int area() {
+    return (int) Math.min(Integer.MAX_VALUE, volume());
+  }
 
-    int area = length[0];
-
-    // i is not >= 0 since area initial value is length[0]
-    for (int i = origin.length - 1; i > 0; i--) {
-      area *= length[i];
+  /**
+   * It computes the area in 2D case or volume in 3D case as a long.
+   *
+   * @return the area/volume of the Dbox, Long.MAX_VALUE if it is larger.
+   */
+  public long volume() {
+    long volume = 1;
+    for (int l : length) {
+      // a product of ints wrapped, also below 0
+      volume = l != 0 && volume > Long.MAX_VALUE / l ? Long.MAX_VALUE : volume * l;
     }
-
-    return area;
+    return volume;
   }
 
   /**

@@ -156,6 +156,22 @@ public final class AffineView extends IntVar {
     return a * base.value() + b;
   }
 
+  /**
+   * Sets the values of the view: the base gets the values u with a*u + b in min..max, as its own
+   * setDomain sets them (with its bounds, and in a representation that holds them).
+   */
+  @Override
+  public void setDomain(int min, int max) {
+    setDomain(min <= max ? new IntervalDomain(min, max) : new IntervalDomain());
+  }
+
+  /** Sets the values of the view: the base gets the values u with a*u + b in dom. */
+  @Override
+  public void setDomain(IntDomain dom) {
+    base.setDomain(AffineDomain.preimage(dom, 0, a, b));
+    refreshBounds();
+  }
+
   /** Returns the size of the base, which a*base + b keeps. */
   @Override
   public int getSize() {

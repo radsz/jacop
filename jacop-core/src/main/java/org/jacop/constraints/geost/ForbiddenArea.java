@@ -66,11 +66,8 @@ public class ForbiddenArea extends InternalConstraint {
 
     this.geost = geost;
 
-    int total = 1;
-    for (int i = 0; i < origin.length; i++) {
-      total *= length[i];
-    }
-    area = total;
+    // saturated: an area that wrapped to zero or below would filter the constraint out
+    area = new Dbox(origin, length).area();
 
     if (ASSERTS_ENABLED && checkInvariants() != null) {
       throw new IllegalStateException(String.valueOf(checkInvariants()));
@@ -109,8 +106,6 @@ public class ForbiddenArea extends InternalConstraint {
     // avoid allocating new object if possible
     final int dimension = origin.length;
     Dbox outBox = Dbox.getAllocatedInstance(dimension + 1);
-    int[] outOrigin = outBox.origin;
-    int[] outLength = outBox.length;
 
     /*
      * In the simplistic case where only d-boxes are considered, the only action needed
@@ -121,27 +116,33 @@ public class ForbiddenArea extends InternalConstraint {
      * the sweep direction has none either
      */
 
+    // in longs: the origins of the piece next to the area can lie beyond the integers
+    pieces:
     for (Dbox constrainedPiece : geost.getShape(currentShape).boxes) {
 
       for (int i = 0; i < dimension; i++) {
-        // shift origin
-        outLength[i] = length[i] + constrainedPiece.length[i] - 1;
-        // adjust size
-        outOrigin[i] = origin[i] - (constrainedPiece.length[i] - 1) - constrainedPiece.origin[i];
+        long from = (long) origin[i] - constrainedPiece.length[i] + 1 - constrainedPiece.origin[i];
+        long to = (long) origin[i] + length[i] - constrainedPiece.origin[i];
+        if (c[i] < from || c[i] >= to) {
+          continue pieces;
+        }
+      }
+
+      for (int i = 0; i < dimension; i++) {
+        long from = (long) origin[i] - constrainedPiece.length[i] + 1 - constrainedPiece.origin[i];
+        outBox.setSpan(
+            i, from, (long) origin[i] + length[i] - constrainedPiece.origin[i], c[i], min);
       }
 
       // the forbidden area is the same at any time, thus the box covers the whole space in that
       // dimension
-      outOrigin[dimension] = -Integer.MAX_VALUE / 2;
-      outLength[dimension] = Integer.MAX_VALUE;
+      outBox.setWhole(dimension, c[dimension], min);
 
       if (ASSERTS_ENABLED && outBox.checkInvariants() != null) {
         throw new IllegalStateException(String.valueOf(outBox.checkInvariants()));
       }
 
-      if (outBox.containsPoint(c)) {
-        return outBox;
-      }
+      return outBox;
     }
 
     return null;
@@ -163,7 +164,7 @@ public class ForbiddenArea extends InternalConstraint {
     } else { // SweepDirection.PRUNEMAX
 
       for (int i = 0; i < dimension; i++) {
-        outOrigin[i] = origin[i] + length[i];
+        outOrigin[i] = (int) Math.min(Integer.MAX_VALUE, (long) origin[i] + length[i]);
       }
 
       outOrigin[dimension] = Integer.MAX_VALUE;
