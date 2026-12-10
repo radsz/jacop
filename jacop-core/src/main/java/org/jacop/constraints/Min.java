@@ -128,7 +128,9 @@ public class Min extends AbstractMinMax
       if (start
           == list.length
               - 1) { // one variable on the list is minimal; its is max < min of all other variables
-        list[start].domain.in(store.level, list[start], min.dom());
+        // under lazy clause generation a large variable takes only the bounds of a sparse min:
+        // every value removed between them would be an atom
+        AtomicTrail.in(store, list[start], min.dom());
 
         if (min.singleton()) {
           removeConstraint();
