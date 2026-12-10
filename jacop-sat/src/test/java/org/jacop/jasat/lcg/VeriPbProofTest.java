@@ -2848,4 +2848,57 @@ class VeriPbProofTest {
     assertThat(lcg.value(obj)).isEqualTo(-6);
     assertThat(new RupChecker().check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
   }
+
+  // three different values among the top four ints, z above x
+  private static IntVar[] topOfTheIntRange(Store store) {
+    int max = Integer.MAX_VALUE;
+    IntVar x = new IntVar(store, "x", max - 3, max);
+    IntVar y = new IntVar(store, "y", max - 3, max);
+    IntVar z = new IntVar(store, "z", max - 3, max);
+    store.impose(new XneqY(x, y));
+    store.impose(new XneqY(y, z));
+    store.impose(new XneqY(x, z));
+    store.impose(new LinearInt(new IntVar[] {z, x}, new int[] {1, -1}, ">=", 1));
+    return new IntVar[] {x, y, z};
+  }
+
+  @Test
+  void modelOverTheTopOfTheIntRangeIsSolvedWithAProof() {
+    // the order and value literals of a variable, the logged solution and the objective were
+    // written for v up to the maximum with an int, which never passes Integer.MAX_VALUE: writing
+    // the model never ended
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          Store store = new Store();
+          topOfTheIntRange(store);
+          assertThat(withProof(store).solve()).isEqualTo(CdclSolver.SAT);
+          RupChecker checker = new RupChecker();
+          assertThat(
+                  checker.check(
+                      opb("topOfTheIntRangeSolved"), proof.toString(StandardCharsets.US_ASCII)))
+              .isNull();
+          assertThat(checker.conclusion).isEqualTo("SAT");
+        });
+  }
+
+  @Test
+  void optimumAtTheTopOfTheIntRangeIsProved() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          Store store = new Store();
+          IntVar z = topOfTheIntRange(store)[2];
+          LcgSolver lcg = withProof(store);
+          assertThat(lcg.minimize(z)).isEqualTo(CdclSolver.SAT);
+          assertThat(lcg.value(z)).isEqualTo(Integer.MAX_VALUE - 2);
+          RupChecker checker = new RupChecker();
+          assertThat(
+                  checker.check(
+                      opb("topOfTheIntRangeOptimum"), proof.toString(StandardCharsets.US_ASCII)))
+              .isNull();
+          assertThat(checker.conclusion)
+              .isEqualTo("BOUNDS " + (Integer.MAX_VALUE - 2) + " " + (Integer.MAX_VALUE - 2));
+        });
+  }
 }

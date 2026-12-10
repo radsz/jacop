@@ -2889,7 +2889,8 @@ public final class LcgSolver implements ExternalPropagator {
         continue;
       }
       int value = solution[i];
-      for (int v = rootMin[i] + 1; v <= rootMax[i]; v++) {
+      for (long vLong = rootMin[i] + 1; vLong <= rootMax[i]; vLong++) {
+        int v = (int) vLong;
         lits.add(v <= value ? OpbEncoder.ge(i, v) : "~" + OpbEncoder.ge(i, v));
       }
     }
@@ -2955,7 +2956,8 @@ public final class LcgSolver implements ExternalPropagator {
       return;
     }
     StringBuilder s = new StringBuilder("rup");
-    for (int v = d.min() + 1; v <= d.max(); v++) {
+    for (long vLong = d.min() + 1; vLong <= d.max(); vLong++) {
+      int v = (int) vLong;
       s.append(" 1 ").append(OpbEncoder.ge(objective, v));
     }
     long id = proof.lemma(s.append(" >= ").append(lower - d.min()).append(" ;\n"));
