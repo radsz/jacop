@@ -269,7 +269,8 @@ final class ValuesCliques {
       long u = v - view.offset();
       return u % view.factor() == 0 && holds(view.base(), u / view.factor());
     }
-    return v >= IntDomain.MIN_INT && v <= IntDomain.MAX_INT && root(t).contains((int) v);
+    // a domain may hold any int, also beyond MIN_INT..MAX_INT
+    return v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE && root(t).contains((int) v);
   }
 
   private static void clique(

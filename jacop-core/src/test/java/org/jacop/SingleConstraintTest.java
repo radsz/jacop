@@ -20595,4 +20595,19 @@ class SingleConstraintTest extends TestHelper {
         });
     return countAllSolutions(store, all);
   }
+
+  @Test
+  void valuesCliquesSeeAValueOfAVariableBeyondTheIntegerRangeOfDomains() {
+    // x - y + t = 2e9 forces x != y unless t can be 2e9. ValuesCliques took a value beyond
+    // MIN_INT..MAX_INT for one no domain holds, linked x and y as different and so made Values
+    // drop the 4 solutions with x = y, t = 2e9, n = 1. x >= y leaves 10 pairs.
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 3);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    IntVar t = new IntVar(store, "t", 0, 2_000_000_000);
+    IntVar n = new IntVar(store, "n", 1, 2);
+    store.impose(new LinearInt(new IntVar[] {x, y, t}, new int[] {1, -1, 1}, "==", 2_000_000_000));
+    store.impose(new Values(new IntVar[] {x, y}, n));
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, n, t})).isEqualTo(10);
+  }
 }
