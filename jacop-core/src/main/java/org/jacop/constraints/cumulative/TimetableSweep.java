@@ -321,7 +321,7 @@ class TimetableSweep {
     }
 
     if (lastStart[ti] >= lastFree[ti] && limitMax - profileValue >= t.res.min()) {
-      maxDuration[ti] = Math.max(maxDuration[ti], date - lastStart[ti]);
+      maxDuration[ti] = Math.max(maxDuration[ti], gap(lastStart[ti], date));
     }
 
     if (lastStart[ti] == Integer.MAX_VALUE) {
@@ -375,7 +375,7 @@ class TimetableSweep {
       }
 
       if (noSpace) {
-        maxDuration[ti] = Math.max(maxDuration[ti], date - lastFree[ti]);
+        maxDuration[ti] = Math.max(maxDuration[ti], gap(lastFree[ti], date));
         barier[ti] = true;
       } else if (barier[ti]) {
         barier[ti] = false;
@@ -389,6 +389,14 @@ class TimetableSweep {
         t.res.domain.inMax(store.level, t.res, limitMax - profileValue);
       }
     }
+  }
+
+  /**
+   * The length {@code to - from} of a free stretch of the time line, clamped to the int range: a
+   * start window can be wider than Integer.MAX_VALUE, and a length beyond it bounds no duration.
+   */
+  private static int gap(int from, int to) {
+    return (int) Math.clamp((long) to - from, Integer.MIN_VALUE, Integer.MAX_VALUE);
   }
 
   /**

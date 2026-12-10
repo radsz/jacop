@@ -20331,4 +20331,26 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  // the time table computed the room left for the duration of a task as date - lastStart in int;
+  // for a start window wider than Integer.MAX_VALUE it wrapped to a negative bound and the task
+  // lost every duration
+  @Test
+  void cumulativeTimetableKeepsDurationsOfStartWindowsWiderThanIntegerMaxValue() {
+    for (boolean basic : new boolean[] {true, false}) {
+      Store store = new Store();
+      IntVar sa = new IntVar(store, "sa", -2_000_000_000, -2_000_000_000);
+      sa.addDom(2_000_000_000, 2_000_000_000);
+      IntVar da = new IntVar(store, "da", 1, 3);
+      IntVar[] s = {sa, new IntVar(store, "sb", 2_000_000_000, 2_000_000_000)};
+      IntVar[] d = {da, new IntVar(store, "db", 2, 2)};
+      IntVar one = new IntVar(store, "one", 1, 1);
+      IntVar[] u = {one, one};
+      store.impose(basic ? new CumulativeBasic(s, d, u, one) : new Cumulative(s, d, u, one));
+      // a at -2000000000 with any duration, never at 2000000000 next to b
+      assertThat(countAllSolutions(store, new IntVar[] {sa, da}))
+          .as("basic %b", basic)
+          .isEqualTo(3);
+    }
+  }
 }
