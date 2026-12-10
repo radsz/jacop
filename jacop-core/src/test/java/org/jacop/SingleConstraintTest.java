@@ -20171,4 +20171,68 @@ class SingleConstraintTest extends TestHelper {
           .isZero();
     }
   }
+
+  @Test
+  void binaryBitTableExplanationCitesSupportsAtTheIntegerEnds() {
+    // belowMax == MIN and aboveMin == MAX meant "no support beyond the bounds", so a support at
+    // MIN or MAX was dropped from the reason of x >= 1, which was then empty although (0, MIN)
+    // is a solution; and the walk over the values of y never ended at MAX
+    int max = Integer.MAX_VALUE;
+    int min = Integer.MIN_VALUE;
+    for (boolean low : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 1);
+      IntVar y = low ? new IntVar(store, "y", min, min + 1) : new IntVar(store, "y", max - 1, max);
+      int[][] tuples =
+          low ? new int[][] {{0, min}, {1, min + 1}} : new int[][] {{0, max}, {1, max - 1}};
+      AtomicTrail trail = new AtomicTrail(store);
+      BinaryBitTable c = new BinaryBitTable(x, y, tuples);
+      store.impose(c);
+      assertThat(store.consistency()).isTrue();
+      store.setLevel(1);
+      if (low) {
+        y.domain.inMin(1, y, min + 1);
+      } else {
+        y.domain.inMax(1, y, max - 1);
+      }
+      assertThat(store.consistency()).isTrue();
+      int entry = -1;
+      for (int e = 0; e < trail.size(); e++) {
+        if (trail.reason(e) == c && trail.variable(e) == x) {
+          entry = e;
+        }
+      }
+      assertThat(entry).as("low %b", low).isNotNegative();
+      EntryList reason = new EntryList();
+      assertThat(c.explain(trail, entry, reason)).isTrue();
+      assertThat(reason.size()).as("low %b", low).isEqualTo(1);
+      assertThat(trail.variable(reason.get(0))).isSameAs(y);
+      trail.detach();
+    }
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", 0, 1);
+          IntVar y = new IntVar(store, "y", max - 1, max);
+          AtomicTrail trail = new AtomicTrail(store);
+          BinaryBitTable c = new BinaryBitTable(x, y, new int[][] {{0, max - 1}, {1, max}});
+          store.impose(c);
+          assertThat(store.consistency()).isTrue();
+          store.setLevel(1);
+          y.domain.inMax(1, y, max - 1);
+          x.domain.in(1, x, 1, 1);
+          boolean consistent;
+          try {
+            consistent = store.consistency();
+          } catch (FailException e) {
+            consistent = false;
+          }
+          assertThat(consistent).isFalse();
+          EntryList reason = new EntryList();
+          assertThat(c.explainFailure(trail, reason)).isTrue();
+          assertThat(reason.size()).isPositive();
+          trail.detach();
+        });
+  }
 }
