@@ -1396,4 +1396,19 @@ class XcspReaderTest {
                 + "<supports> 1 2 </supports></extension></constraints></instance>");
     assertTrue(out.contains("s UNSUPPORTED"), out);
   }
+
+  /**
+   * A matrix written as tuples of different lengths is unsupported: the columns were taken from the
+   * first row, so a longer later row lost its tail silently.
+   */
+  @Test
+  void matrixRowsOfDifferentLengthsAreUnsupported() throws IOException {
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + vars(5, 0, 2)
+                + "</variables><constraints><allDifferent><matrix> (x[3],x[4])(x[0],x[1],x[2]) "
+                + "</matrix></allDifferent></constraints></instance>");
+    assertTrue(out.contains("s UNSUPPORTED"), out);
+  }
 }

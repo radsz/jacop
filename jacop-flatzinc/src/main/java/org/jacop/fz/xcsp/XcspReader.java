@@ -1334,6 +1334,9 @@ public final class XcspReader {
         }
         int close = t.indexOf(')', open);
         rows.add(items(t.substring(open + 1, close).replace(',', ' '), args, rest));
+        if (rows.get(rows.size() - 1).size() != rows.get(0).size()) {
+          throw new XcspException("matrix rows of different lengths");
+        }
         i = close + 1;
       }
       return rows;
