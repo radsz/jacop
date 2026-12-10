@@ -20491,6 +20491,19 @@ class SingleConstraintTest extends TestHelper {
     }
   }
 
+  // DisjointConditional had the same int widths and bounding box as Diff2, and removed origins
+  // through a domain bounded by MIN_INT..MAX_INT, which also removed the origins beyond it
+  @Test
+  void disjointConditionalKeepsRectanglesMoreThanIntegerMaxValueApart() {
+    Random r = new Random(9);
+    for (int run = 0; run < 150; run++) {
+      int[][][] box = farApartRectangles(r, 2 + r.nextInt(2));
+      assertThat(countRectangles(box, 6))
+          .as("run %d", run)
+          .isEqualTo(countRectanglePlacements(box));
+    }
+  }
+
   /**
    * Random rectangles {x, lx, y, ly} (value lists) whose origins lie near Integer.MIN_VALUE, near
    * Integer.MAX_VALUE, near 0 and at +-2000000000, often several of them in one domain, and that

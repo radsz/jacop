@@ -42,7 +42,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Interval;
-import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 
 /**
@@ -384,7 +383,7 @@ public class DisjointConditional extends AbstractDiff {
     int dur = r.length[i].min();
 
     for (int m = 0; m < origin.noIntervals(); m++) {
-      int intervalLength = origin.rightElement(m) - origin.leftElement(m) + dur;
+      int intervalLength = long2int((long) origin.rightElement(m) - origin.leftElement(m) + dur);
       if (maxLength < intervalLength) {
         maxLength = intervalLength;
       }
@@ -413,8 +412,8 @@ public class DisjointConditional extends AbstractDiff {
     int[] rMax = new int[dim];
     for (int i = 0; i < startMin.length; i++) {
       IntDomain rLengthDom = r.length[i].dom();
-      startMin[i] = IntDomain.MAX_INT;
-      stopMax[i] = 0;
+      startMin[i] = Integer.MAX_VALUE;
+      stopMax[i] = Integer.MIN_VALUE;
       minLength[i] = rLengthDom.min();
 
       IntDomain rOriginDom = r.origin[i].dom();
@@ -551,11 +550,13 @@ public class DisjointConditional extends AbstractDiff {
     }
     boolean minEqZero = false;
     for (int i = 0; i < startMin.length; i++) {
-      availArea = availArea * (stopMax[i] - startMin[i]);
+      // in long: the rectangles can lie more than Integer.MAX_VALUE apart
+      long side = (long) stopMax[i] - startMin[i];
+      availArea = area(availArea, side);
       if (minLength[i] == 0) {
         minEqZero = true;
       } else {
-        rectNumber = rectNumber * ((stopMax[i] - startMin[i]) / minLength[i]);
+        rectNumber = area(rectNumber, side / minLength[i]);
       }
     }
     if (minEqZero) {
@@ -714,7 +715,7 @@ public class DisjointConditional extends AbstractDiff {
       List<IntRectangle> usedRect,
       List<RectangleWithCondition> profileCandidates) {
     int j = i == 0 ? 1 : 0;
-    int rSize = r.origin[j].max() - r.origin[j].min();
+    int rSize = long2int((long) r.origin[j].max() - r.origin[j].min());
     int rLengthjMin = r.length[j].min();
 
     if (!profileCandidates.isEmpty() && doProfile) {
@@ -764,7 +765,7 @@ public class DisjointConditional extends AbstractDiff {
       int rsizeValue,
       int rlengthjMin) {
     consideredRect.clear();
-    int minI = IntDomain.MAX_INT;
+    int minI = Integer.MAX_VALUE;
     long rectSize = 0;
     for (IntRectangle t : usedRectArray) {
       int tempMin = t.origins[i] + t.lengths[i];
@@ -791,23 +792,23 @@ public class DisjointConditional extends AbstractDiff {
       if (exclude.max() == -1) {
         continue;
       }
-      int min = exclude.min() - r.length[i].min();
+      // removes the origins strictly between min and exclude.max(), which may lie beyond
+      // MIN_INT..MAX_INT or wrap in int
+      long min = (long) exclude.min() - r.length[i].min();
       if (min + 1 >= exclude.max()) {
         continue;
       }
-      IntervalDomain update = new IntervalDomain(IntDomain.MIN_INT, min);
-      update.unionAdapt(exclude.max(), IntDomain.MAX_INT);
       if (traceNarrOn) {
         log.debug(
-            "7. Obligatory rectangles Narrow {}\n{}\n{} in {}length={}\n --> {}",
+            "7. Obligatory rectangles Narrow {}\n{}\n{} out of ({}, {}) length={}",
             consideredRect,
             r,
             r.origin[i],
-            update,
-            r.length[i].min(),
-            r.origin[i]);
+            min,
+            exclude.max(),
+            r.length[i].min());
       }
-      r.origin[i].domain.in(currentStore.level, r.origin[i], update);
+      removeBetween(currentStore, r.origin[i], min, exclude.max());
     }
   }
 
@@ -820,7 +821,7 @@ public class DisjointConditional extends AbstractDiff {
       int rsizeValue,
       int rlengthjMin) {
     List<IntRectangle> consideredRectDur = new ArrayList<>();
-    int barierSize = 0;
+    long barierSize = 0;
     for (IntRectangle t : usedRectArray) {
       if (t.overlap(maxRect)) {
         consideredRectDur.add(t);
@@ -840,7 +841,7 @@ public class DisjointConditional extends AbstractDiff {
       barrier.addToProfile(hinder.origins[j], hinder.origins[j] + hinder.lengths[j], 1);
       if (doesNotFit(j, r, barrier)) {
         lengthOk = false;
-        newMaxLength = hinder.origins[i] - r.origin[i].min();
+        newMaxLength = long2int((long) hinder.origins[i] - r.origin[i].min());
         break;
       }
     }
@@ -976,20 +977,18 @@ public class DisjointConditional extends AbstractDiff {
       IntVar resources) {
     IntDomain startDom = start.dom();
     if (needsStartNarrowing(p, limit, resources, dur, startDom)) {
-      IntervalDomain update = new IntervalDomain(IntDomain.MIN_INT, p.min - dur);
-      update.unionAdapt(p.max, IntDomain.MAX_INT);
       if (traceNarrOn) {
         log.debug(
-            "6. Profile Narrowed {} \\ {}; duration={}; resources={}, limit={}\n{}\n => {}",
+            "6. Profile Narrowed {} \\ ({}, {}); duration={}; resources={}, limit={}\n{}",
             start,
-            update,
+            (long) p.min - dur,
+            p.max,
             duration,
             resources,
             limit,
-            profile,
-            start);
+            profile);
       }
-      start.domain.in(store.level, start, update);
+      removeBetween(store, start, (long) p.min - dur, p.max);
     } else if (needsResourcesNarrowing(p, limit, resources, dur, startDom)) {
       narrowResourcesDomain(store, resources, p, limit, "8. Profile Narrowed {} in {} => {}");
     }
@@ -1001,7 +1000,7 @@ public class DisjointConditional extends AbstractDiff {
     IntVar dur = r.length[i];
     IntVar resUse = r.length[j];
     IntDomain rOriginJdom = r.origin[j].dom();
-    int limit = rOriginJdom.max() + resUse.max() - rOriginJdom.min();
+    int limit = long2int((long) rOriginJdom.max() + resUse.max() - rOriginJdom.min());
 
     if (traceOn) {
       log.debug("Start time = {}, resource use = {}", s, resUse);

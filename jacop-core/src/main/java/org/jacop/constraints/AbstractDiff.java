@@ -319,7 +319,7 @@ abstract class AbstractDiff extends Constraint
   // the values up to below and from above on; a forbidden interval or a profile item can end one
   // past IntDomain.MAX_INT, and the values below it can end below IntDomain.MIN_INT: such parts
   // are left out
-  private static void removeBetween(Store store, IntVar v, long below, long above) {
+  static void removeBetween(Store store, IntVar v, long below, long above) {
     // removes the values strictly between below and above: a domain made of the values outside
     // would end at MIN_INT..MAX_INT, and v may hold values beyond them
     long lo = Math.max(below + 1, Integer.MIN_VALUE);
@@ -998,7 +998,7 @@ abstract class AbstractDiff extends Constraint
   }
 
   // the product of two non-negative sides, Long.MAX_VALUE when it passes the long range
-  private static long area(long width, long height) {
+  static long area(long width, long height) {
     long a = width * height;
     return Math.multiplyHigh(width, height) == 0 && a >= 0 ? a : Long.MAX_VALUE;
   }
