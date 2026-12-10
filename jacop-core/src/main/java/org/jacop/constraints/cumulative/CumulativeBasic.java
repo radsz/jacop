@@ -136,6 +136,8 @@ public class CumulativeBasic extends Constraint
     for (int i = 0; i < starts.length; i++) {
       taskNormal[i] = new TaskNormalView(starts[i], durations[i], resources[i]);
       taskNormal[i].index = i;
+      // the time table and its views compute the end of a task as an int
+      Math.addExact(starts[i].max(), durations[i].max());
       if (durations[i].min() == 0 || resources[i].min() == 0) {
         possibleZeroTasks = true;
       }

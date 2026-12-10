@@ -168,10 +168,12 @@ public class Cumulatives extends Constraint
     if (bounds.length == 0) {
       throw new IllegalArgumentException("Cumulatives needs at least one machine.");
     }
-    for (IntVar d : durations) {
-      if (d.min() < 0) {
+    for (int i = 0; i < n; i++) {
+      if (durations[i].min() < 0) {
         throw new IllegalArgumentException("Cumulatives needs non-negative durations.");
       }
+      // the sweep computes the end of a task as an int
+      Math.addExact(starts[i].max(), durations[i].max());
     }
     if (present != null) {
       for (IntVar p : present) {

@@ -119,7 +119,6 @@ public class Cumulative extends CumulativeBasic {
       taskReversed[i].index = i;
     }
 
-    checkLimitOverflow(limit);
     doEdgeFind = starts.length <= getEdgeFindSizeLimit();
   }
 
@@ -142,14 +141,6 @@ public class Cumulative extends CumulativeBasic {
         durations.toArray(IntVar[]::new),
         resources.toArray(IntVar[]::new),
         limit);
-  }
-
-  private void checkLimitOverflow(IntVar limit) {
-    if (limit != null) {
-      for (Task t : taskNormal) {
-        Math.addExact(t.start.max(), t.dur.max());
-      }
-    }
   }
 
   private static int getEdgeFindSizeLimit() {

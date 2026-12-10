@@ -20298,4 +20298,37 @@ class SingleConstraintTest extends TestHelper {
           trail.detach();
         });
   }
+
+  // CumulativeBasic posted alone, Cumulatives and MultiCumulative computed the end of a task as an
+  // int: two tasks fixed at Integer.MAX_VALUE with duration 1 ended at Integer.MIN_VALUE, had no
+  // compulsory part and were both accepted on a resource of capacity 1
+  @Test
+  void schedulingConstraintsRejectTasksEndingPastIntegerMaxValue() {
+    int max = Integer.MAX_VALUE;
+    for (int kind = 0; kind < 3; kind++) {
+      for (int last : new int[] {max - 1, max}) {
+        Store store = new Store();
+        IntVar[] s = {new IntVar(store, "a", max - 2, last), new IntVar(store, "b", max - 2, last)};
+        IntVar one = new IntVar(store, "one", 1, 1);
+        IntVar[] ones = {one, one};
+        Supplier<Constraint> c =
+            switch (kind) {
+              case 0 -> () -> new CumulativeBasic(s, ones, ones, one);
+              case 1 -> () -> new Cumulatives(s, ones, ones, ones, new IntVar[] {one}, true, 1);
+              default ->
+                  () ->
+                      new MultiCumulative(
+                          s, new int[] {1, 1}, new int[][] {{1, 1}}, new IntVar[] {one});
+            };
+        if (last == max) {
+          assertThatThrownBy(c::get).as("kind %d", kind).isInstanceOf(ArithmeticException.class);
+        } else {
+          // tasks that end at Integer.MAX_VALUE at the latest are kept: one at MAX - 2, one at MAX
+          // - 1
+          store.impose(c.get());
+          assertThat(countAllSolutions(store, s)).as("kind %d", kind).isEqualTo(2);
+        }
+      }
+    }
+  }
 }

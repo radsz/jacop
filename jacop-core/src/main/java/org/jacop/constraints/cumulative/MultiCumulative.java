@@ -131,6 +131,10 @@ public class MultiCumulative extends Constraint implements Copyable<MultiCumulat
           "MultiCumulative needs one row of heights for each resource limit.");
     }
     checkInput(durations, i -> i >= 0, "durations must not be negative");
+    for (int i = 0; i < n; i++) {
+      // the sweep computes the end of a task as an int
+      Math.addExact(starts[i].max(), durations[i]);
+    }
     for (int[] h : heights) {
       if (h.length != n) {
         throw new IllegalArgumentException(
