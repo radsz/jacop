@@ -15431,4 +15431,17 @@ class FlatzincFrontEndTest {
       assertTrue(guard >= 0 && guard < text.indexOf("min(index_set("), file + "\n" + text);
     }
   }
+
+  @Test
+  void circuitLibraryHoldsForAnEmptyArray() throws IOException {
+    // fzn_circuit and fzn_subcircuit tested min(index_set(x)) = 1, which MiniZinc leaves undefined
+    // for an empty x, so circuit([]) and subcircuit([]) made the model unsatisfiable, while the
+    // standard library returns true for length(x) = 0
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file : List.of("fzn_circuit.mzn", "fzn_subcircuit.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("if length(x) = 0 then\n    true\n  elseif");
+      assertTrue(guard >= 0 && guard < text.indexOf("min(index_set("), file + "\n" + text);
+    }
+  }
 }
