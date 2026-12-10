@@ -15055,4 +15055,33 @@ class FlatzincFrontEndTest {
       assertTrue(out.contains("y = 5.0"), model + out);
     }
   }
+
+  @Test
+  void coveringDominanceLeavesTheOutputsOfOnRestartBuiltInsFree() throws IOException {
+    // u, the output of uniform_on_restart(0, 1), is in no constraint when covering dominance runs
+    // at the root: dominated by y1, it was fixed to 0, and the run whose draw is 1 (seed 16)
+    // failed at its root, reported as unsatisfiable; with u = 1 the optimum is y1 = 1, obj = 3
+    String model =
+        """
+        var bool: y1:: output_var;
+        var bool: y2:: output_var;
+        var 0..1: u:: output_var;
+        var 0..10: obj:: output_var:: is_defined_var;
+        constraint jacop_on_restart_uniform_int(0,1,u);
+        constraint bool_clause([y1,u],[]);
+        constraint bool_clause([y1,y2],[]);
+        constraint int_lin_eq([1,2,3,-1],[y1,u,y2,obj],0):: defines_var(obj);
+        solve minimize obj;
+        """;
+    String min = System.setProperty("org.jacop.fz.coveringDominance.min", "1");
+    try {
+      for (String lcg : new String[] {"on", "off"}) {
+        String out = run(model, "-r", "16", "--lcg", lcg)[0];
+        assertTrue(out.contains("u = 1;\nobj = 3;"), out);
+        assertTrue(out.contains("=========="), out);
+      }
+    } finally {
+      restoreProperty("org.jacop.fz.coveringDominance.min", min);
+    }
+  }
 }

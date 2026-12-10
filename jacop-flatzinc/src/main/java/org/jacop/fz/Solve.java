@@ -811,7 +811,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * @param node the solve item.
    */
   private void coveringDominance(ASTSolveItem node) {
-    if (!(node.jjtGetChild(node.jjtGetNumChildren() - 1) instanceof ASTSolveKind kind)) {
+    // the on_restart built-ins fix their outputs at the root of each run, after this rule: an
+    // output in no constraint yet looks dominated, and the run that sets it to 1 fails
+    if (dictionary.onRestart != null
+        || !(node.jjtGetChild(node.jjtGetNumChildren() - 1) instanceof ASTSolveKind kind)) {
       return;
     }
     int k = getKind(kind.getKind());
