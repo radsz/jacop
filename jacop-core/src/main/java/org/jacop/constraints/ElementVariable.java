@@ -208,8 +208,9 @@ public class ElementVariable extends AbstractElement
 
   private void enforceSingletonIndex(Store store) {
     int position = index.value() - 1 - indexOffset;
-    value.domain.in(store.level, value, list[position].domain);
-    list[position].domain.in(store.level, list[position], value.domain);
+    // under lazy clause generation a large value or list variable takes only the bounds of a
+    // sparse other (AtomicTrail): every value removed between them would be an atom
+    AtomicTrail.equate(store, value, list[position]);
   }
 
   private void doFirstConsistencyCheck(Store store) {
