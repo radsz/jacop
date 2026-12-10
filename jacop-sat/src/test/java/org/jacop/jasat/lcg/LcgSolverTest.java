@@ -61,6 +61,7 @@ import org.jacop.constraints.Alldistinct;
 import org.jacop.constraints.Among;
 import org.jacop.constraints.And;
 import org.jacop.constraints.AndBool;
+import org.jacop.constraints.ArgMax;
 import org.jacop.constraints.AtLeast;
 import org.jacop.constraints.Circuit;
 import org.jacop.constraints.Constraint;
@@ -8434,5 +8435,43 @@ class LcgSolverTest {
       }
       assertThat(sat[1]).as("model %d", k).isEqualTo(sat[0]);
     }
+  }
+
+  @Test
+  void argMaxExplanationKeepsTheEndsOfTheIntRange() {
+    // the explanation of a bound of an ArgMax argument walked oriented values with
+    // Integer.MAX_VALUE and Integer.MIN_VALUE as the sentinels "no value left", which are values
+    // too: an argument kept at Integer.MAX_VALUE read as none left, and the bound x <= MAX - 1 got
+    // an empty reason (wrong explanation); the ArgMin orientation -x also wrapped -MIN_VALUE
+    int m = Integer.MAX_VALUE - 4;
+    int[][] domains = {{0, 3, 4}, {3, 4}, {0, 2, 4}, {0, 1}};
+    boolean[] sat = new boolean[2];
+    for (int lcg = 0; lcg < 2; lcg++) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[domains.length];
+      for (int i = 0; i < v.length; i++) {
+        IntervalDomain d = new IntervalDomain();
+        for (int u : domains[i]) {
+          d.unionAdapt(m + u, m + u);
+        }
+        v[i] = new IntVar(store, "v" + i, d);
+      }
+      store.impose(new ArgMax(new IntVar[] {v[1], v[1], v[2], v[2]}, v[3], m - 1));
+      IntVar[] counters = new IntVar[5];
+      for (int i = 0; i < 5; i++) {
+        counters[i] = new IntVar(store, 0, 1 + i % 2);
+      }
+      store.impose(new GCC(new IntVar[] {v[3], v[0]}, counters, m));
+      if (lcg == 0) {
+        DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+        search.setPrintInfo(false);
+        sat[0] = search.labeling(store, new SimpleSelect<>(v, null, new IndomainMin<>()));
+      } else {
+        LcgSolver solver = new LcgSolver(store);
+        solver.setChecking(true);
+        sat[1] = solver.solve() == CdclSolver.SAT;
+      }
+    }
+    assertThat(sat[1]).isEqualTo(sat[0]);
   }
 }
