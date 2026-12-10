@@ -31,6 +31,7 @@
 
 package org.jacop.search;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import org.jacop.core.IntVar;
@@ -92,5 +93,25 @@ class SimpleSelectTieBreakTest {
     // without the tie-breaker the first of the smallest domains is chosen
     SimpleSelect<IntVar> plain = new SimpleSelect<>(x, new SmallestDomain<>(), new IndomainMin<>());
     assertSame(x[0], plain.getChoiceVariable(0));
+  }
+
+  @Test
+  void splitSearchFixesAVariableToItsMaximumBeyondTheIntegerRangeOfDomains() {
+    // SplitSelect with the right branch first fixes a variable whose chosen value is its maximum
+    // by x = value; XeqC rejected a constant beyond MIN_INT..MAX_INT, which a domain can hold, so
+    // the search threw IllegalArgumentException
+    for (int top : new int[] {600_000_001, Integer.MAX_VALUE}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", top - 1, top);
+      SplitSelect<IntVar> select =
+          new SplitSelect<>(new IntVar[] {x}, null, new IndomainMax<IntVar>());
+      select.leftFirst = false;
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      search.getSolutionListener().searchAll(true);
+      search.setAssignSolution(false);
+      search.labeling(store, select);
+      assertEquals(2, search.getSolutionListener().solutionsNo());
+    }
   }
 }

@@ -59,12 +59,9 @@ public class XeqC extends AbstractXcompC implements Copyable<XeqC>, LinearExplai
    */
   public XeqC(IntVar x, int c) {
 
+    // any int: a domain may hold values beyond MIN_INT..MAX_INT, and searches and constraints
+    // fix variables to their own values with XeqC (SplitSelect, SimpleSolutionListener, In)
     super(idNumber, x, c);
-
-    if (c < IntDomain.MIN_INT || c > IntDomain.MAX_INT) {
-      throw new IllegalArgumentException(
-          "Constraint XeqC has a  constant c " + c + " that is not in the allowed range.");
-    }
   }
 
   @Override
