@@ -713,7 +713,8 @@ final class TableExplanation {
     }
     int from = Math.max(a, l);
     int to = Math.min(b, h);
-    for (int v = from; v <= to; v++) {
+    for (long vLong = from; vLong <= to; vLong++) {
+      int v = (int) vLong;
       if (!root.contains(v)) {
         int next = root.nextValue(v);
         if (next <= v) {

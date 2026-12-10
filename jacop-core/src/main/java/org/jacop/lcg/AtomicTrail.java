@@ -810,7 +810,8 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
     int lo = shadowMin[i];
     int hi = shadowMax[i];
     boolean ok = lo == d.min() && hi == d.max() && shadowSize[i] == d.getSize();
-    for (int v = lo; ok && v <= hi; v++) {
+    for (long w = lo; ok && w <= hi; w++) {
+      int v = (int) w;
       ok = d.contains(v) == (countRuns(i, v, v) == 1);
     }
     if (!ok) {

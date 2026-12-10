@@ -104,7 +104,8 @@ public final class ElementVariableExplanation {
     if ((long) hi - lo >= MAX_POSITIONS) {
       return false;
     }
-    for (int v = lo; v <= hi; v++) {
+    for (long vLong = lo; vLong <= hi; vLong++) {
+      int v = (int) vLong;
       int j = v - 1 - offset;
       if (trail.excludedBefore(index, v, entry, out)) {
         continue;
@@ -156,7 +157,8 @@ public final class ElementVariableExplanation {
     if (index == value || (long) hi - lo >= MAX_POSITIONS) {
       return false;
     }
-    for (int v = lo; v <= hi; v++) {
+    for (long vLong = lo; vLong <= hi; vLong++) {
+      int v = (int) vLong;
       if (trail.excludedBefore(index, v, entry, out)) {
         continue;
       }
@@ -195,7 +197,8 @@ public final class ElementVariableExplanation {
         || ElementExplanation.unaddressable(list.length, offset)) {
       return false;
     }
-    for (int v = lo; v <= hi; v++) {
+    for (long vLong = lo; vLong <= hi; vLong++) {
+      int v = (int) vLong;
       if (!trail.excludedBefore(index, v, now, out)
           && !disjoint(trail, now, v, list, value, offset, out)) {
         return false;
@@ -224,7 +227,8 @@ public final class ElementVariableExplanation {
         if ((long) a - lo > MAX_POSITIONS) {
           yield false;
         }
-        for (int v = a - 1; v >= lo; v--) {
+        for (long vLong = a - 1L; vLong >= lo; vLong--) {
+          int v = (int) vLong;
           if (!trail.excludedBefore(index, v, entry, out)
               && !disjoint(trail, entry, v, list, value, offset, out)) {
             yield false;
@@ -238,7 +242,8 @@ public final class ElementVariableExplanation {
         if ((long) hi - a > MAX_POSITIONS) {
           yield false;
         }
-        for (int v = a + 1; v <= hi; v++) {
+        for (long vLong = a + 1L; vLong <= hi; vLong++) {
+          int v = (int) vLong;
           if (!trail.excludedBefore(index, v, entry, out)
               && !disjoint(trail, entry, v, list, value, offset, out)) {
             yield false;

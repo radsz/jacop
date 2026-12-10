@@ -8377,4 +8377,62 @@ class LcgSolverTest {
           assertThat(solver.solve()).isEqualTo(CdclSolver.UNSAT);
         });
   }
+
+  @Test
+  void elementAndCardinalityExplanationsEndTheirValueWalksAtIntegerMaxValue() {
+    // ElementVariableExplanation walked the index values up to the index maximum, and
+    // CardinalityExplanation the values up to a variable's maximum, with an int, which never
+    // passes Integer.MAX_VALUE: the solver hung on these models over the top five ints
+    int m = Integer.MAX_VALUE - 4;
+    int[][][] domains = {
+      {{0, 1}, {0, 1, 2, 3}, {0, 2, 3, 4}, {0, 1, 2, 3}, {1, 4}},
+      {{0, 2, 3, 4}, {0, 1, 2, 3}, {1, 3, 4}, {1, 2, 4}}
+    };
+    for (int k = 0; k < 2; k++) {
+      boolean[] sat = new boolean[2];
+      for (int lcg = 0; lcg < 2; lcg++) {
+        Store store = new Store();
+        IntVar[] v = new IntVar[domains[k].length];
+        for (int i = 0; i < v.length; i++) {
+          IntervalDomain d = new IntervalDomain();
+          for (int u : domains[k][i]) {
+            d.unionAdapt(m + u, m + u);
+          }
+          v[i] = new IntVar(store, "v" + i, d);
+        }
+        if (k == 0) {
+          store.impose(new ElementVariable(v[2], new IntVar[] {v[2], v[3], v[0]}, v[1], m + 1));
+          store.impose(
+              new ElementVariable(v[1], new IntVar[] {v[1], v[3], v[4], v[3], v[1]}, v[4], m - 2));
+        } else {
+          int[][] lists = {{3, 1}, {0, 2, 1}, {2, 3, 1}};
+          for (int[] list : lists) {
+            IntVar[] x = new IntVar[list.length];
+            for (int i = 0; i < list.length; i++) {
+              x[i] = v[list[i]];
+            }
+            IntVar[] counters = new IntVar[5];
+            for (int i = 0; i < 5; i++) {
+              counters[i] = new IntVar(store, 0, 1 + i % 2);
+            }
+            store.impose(new GCC(x, counters, m));
+          }
+        }
+        if (lcg == 0) {
+          DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+          search.setPrintInfo(false);
+          sat[0] = search.labeling(store, new SimpleSelect<>(v, null, new IndomainMin<>()));
+        } else {
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(20),
+              () -> {
+                LcgSolver solver = new LcgSolver(store);
+                solver.setChecking(true);
+                sat[1] = solver.solve() == CdclSolver.SAT;
+              });
+        }
+      }
+      assertThat(sat[1]).as("model %d", k).isEqualTo(sat[0]);
+    }
+  }
 }

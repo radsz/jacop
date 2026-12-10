@@ -152,7 +152,8 @@ final class AlldiffExplanation {
       out.sortUnique(mark);
       return true;
     }
-    for (int w = lo; w <= hi; w++) {
+    for (long wLong = lo; wLong <= hi; wLong++) {
+      int w = (int) wLong;
       if (!root.contains(w) || trail.excludedBefore(y, w, entry, out)) {
         continue;
       }
@@ -181,7 +182,8 @@ final class AlldiffExplanation {
       IntDomain root,
       IntDomain except,
       EntryList out) {
-    for (int w = lo; w <= hi; w++) {
+    for (long wLong = lo; wLong <= hi; wLong++) {
+      int w = (int) wLong;
       if (!root.contains(w) || trail.excludedBefore(y, w, entry, out)) {
         continue;
       }
@@ -309,7 +311,8 @@ final class AlldiffExplanation {
           en.hasMoreElements(); ) {
         Interval i = en.nextElement();
         int to = Math.min(i.max(), max[k]);
-        for (int v = Math.max(i.min(), min[k]); v <= to; v++) {
+        for (long vLong = Math.max(i.min(), min[k]); vLong <= to; vLong++) {
+          int v = (int) vLong;
           if (!isHole[v - base]) {
             if (e == edges.length) {
               if (e >= EDGE_LIMIT) {
@@ -507,7 +510,8 @@ final class AlldiffExplanation {
     if (root.max() >= base + inValues.length) {
       return true;
     }
-    for (int v = bound + 1; v <= root.max(); v++) {
+    for (long vLong = bound + 1L; vLong <= root.max(); vLong++) {
+      int v = (int) vLong;
       if (root.contains(v) && !inValues[v - base]) {
         return true;
       }
