@@ -15586,4 +15586,31 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("a = array1d(1..2, [1, 0]);"), out);
     assertEquals(1, out.split("----------", -1).length - 1, out);
   }
+
+  @Test
+  void floatEqAndNeReifAcceptAConstantBeyondTheIntRange() throws IOException {
+    // PneqC and PeqC rejected a constant outside MIN_INT..MAX_INT, an int range applied to a
+    // float, so float_ne_reif and float_eq_reif with an open b and c = 1e9 threw
+    String[] posts = {
+      "float_ne_reif(x, 1000000000.0, b)", "float_ne_reif(1000000000.0, x, b)",
+      "float_eq_reif(x, 1000000000.0, b)", "float_eq_reif(1000000000.0, x, b)"
+    };
+    for (String post : posts) {
+      for (String fixed : new String[] {"true", "false"}) {
+        String model =
+            "var 0.0..2000000000.0: x :: output_var;\n"
+                + "var bool: b :: output_var;\n"
+                + "constraint "
+                + post
+                + ";\n"
+                + "constraint bool_eq(b, "
+                + fixed
+                + ");\n"
+                + "solve satisfy;\n";
+        String out = run(model)[0];
+        assertFalse(out.contains("problem detected"), model + out);
+        assertTrue(out.contains("b = " + fixed + ";"), model + out);
+      }
+    }
+  }
 }
