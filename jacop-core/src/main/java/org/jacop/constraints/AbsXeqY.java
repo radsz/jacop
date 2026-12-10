@@ -436,13 +436,19 @@ public class AbsXeqY extends AbstractConstraintXandY
     IntDomain dy = model.domain(y);
     model.clause(model.atLeast(y, 0));
     long hi = Math.max(dy.max(), Math.max((long) dx.max(), -(long) dx.min()));
-    for (int v = 1; v <= hi; v++) {
-      String t = model.atLeast(y, v);
-      String above = model.atLeast(x, v);
-      String notBelow = model.atLeast(x, -v + 1);
+    // hi is 2^31 for x = Integer.MIN_VALUE: [y >= 2^31] and [x >= 2^31] are false
+    for (long v = 1; v <= hi; v++) {
+      String t = v > Integer.MAX_VALUE ? "0" : model.atLeast(y, (int) v);
+      String above = v > Integer.MAX_VALUE ? "0" : model.atLeast(x, (int) v);
+      String notBelow = model.atLeast(x, (int) (-v + 1));
       model.clause(PbModel.not(above), t);
       model.clause(notBelow, t);
       model.clause(PbModel.not(t), above, PbModel.not(notBelow));
+      if (constant(t) && constant(above) && constant(notBelow)) {
+        // the literals stay these constants up to the next bound of x, -x or y: skip to it, so
+        // that a domain near the ends of the int range is not walked from 1
+        v = nextThreshold(v, dx, dy) - 1;
+      }
     }
     for (ValueEnumeration e = dx.valueEnumeration(); e.hasMoreElements(); ) {
       int u = e.nextElement();
@@ -455,5 +461,23 @@ public class AbsXeqY extends AbstractConstraintXandY
       }
     }
     return true;
+  }
+
+  private static boolean constant(String literal) {
+    return "0".equals(literal) || "1".equals(literal);
+  }
+
+  // the least v' > v at which [y >= v'], [x >= v'] or [x >= -v' + 1] stops being a constant
+  private static long nextThreshold(long v, IntDomain dx, IntDomain dy) {
+    long next = Long.MAX_VALUE;
+    for (long t :
+        new long[] {
+          dy.min() + 1L, dy.max() + 1L, dx.min() + 1L, dx.max() + 1L, 1L - dx.max(), 1L - dx.min()
+        }) {
+      if (t > v) {
+        next = Math.min(next, t);
+      }
+    }
+    return next;
   }
 }

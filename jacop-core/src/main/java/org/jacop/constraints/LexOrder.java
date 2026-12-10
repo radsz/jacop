@@ -650,7 +650,8 @@ public class LexOrder extends Constraint
       model.guarded(next, new LinearForm(pair, new long[] {1, -1}, 0, LinearForm.GE));
       int lo = Math.max(model.domain(x[i]).min(), model.domain(y[i]).min());
       int hi = Math.min(model.domain(x[i]).max(), model.domain(y[i]).max());
-      for (int m = lo; m <= hi; m++) {
+      for (long mLong = lo; mLong <= hi; mLong++) {
+        int m = (int) mLong;
         String above = m >= model.domain(y[i]).max() ? "0" : model.atLeast(y[i], m + 1);
         model.clause(PbModel.not(prefix), PbModel.not(model.atLeast(x[i], m)), above, next);
       }

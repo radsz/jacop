@@ -458,7 +458,8 @@ public class CumulativeBasic extends Constraint
           l.add(c);
           a.add((long) base);
         }
-        for (int v = base + 1; v <= rd.max(); v++) {
+        for (long vLong = base + 1L; vLong <= rd.max(); vLong++) {
+          int v = (int) vLong;
           String u = model.auxiliary();
           String atLeast = model.atLeast(task.res, v);
           model.clause(u, PbModel.not(c), PbModel.not(atLeast));
@@ -512,8 +513,8 @@ public class CumulativeBasic extends Constraint
     }
     terms.add(c);
     weights.add((long) rd.max());
-    for (int v = base + 1; v <= rd.max(); v++) {
-      terms.add(model.atLeast(task.res, v));
+    for (long v = base + 1L; v <= rd.max(); v++) {
+      terms.add(model.atLeast(task.res, (int) v));
       weights.add(1L);
     }
     model.sum(

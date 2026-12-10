@@ -426,8 +426,10 @@ public class IncreasingSum extends Constraint
     }
     for (int i = 1; i < n; i++) {
       IntDomain d = model.domain(x[i - 1]);
-      for (int v = d.min(); v <= d.max(); v++) {
-        model.clause(PbModel.not(model.atLeast(x[i - 1], v)), model.atLeast(x[i], v + step));
+      for (long v = d.min(); v <= d.max(); v++) {
+        // [x[i] >= Integer.MAX_VALUE + 1] is false
+        String next = v + step > Integer.MAX_VALUE ? "0" : model.atLeast(x[i], (int) (v + step));
+        model.clause(PbModel.not(model.atLeast(x[i - 1], (int) v)), next);
       }
     }
     model.linear(sumRow());
