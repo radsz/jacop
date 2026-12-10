@@ -20610,4 +20610,36 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new Values(new IntVar[] {x, y}, n));
     assertThat(countAllSolutions(store, new IntVar[] {x, y, n, t})).isEqualTo(10);
   }
+
+  @Test
+  void disjointConditionalKeepsRectanglesApartBeyondTheIntegerRangeOfDomains() {
+    // DisjointConditional started the end of the rectangles that block an origin at MAX_INT, so
+    // beyond it it found no forbidden origins and accepted two overlapping fixed squares; it
+    // removed them through a domain that ends at MIN_INT..MAX_INT, which fails an origin beyond
+    // (ArrayIndexOutOfBoundsException for a small dense one); and its area check subtracted the
+    // bounds in int, which wrapped near Integer.MIN_VALUE and failed squares side by side
+    for (int k : new int[] {600_000_000, Integer.MAX_VALUE - 10}) {
+      Store store = new Store();
+      List<List<? extends IntVar>> rects = new ArrayList<>();
+      rects.add(
+          List.of(fixed(store, k + 1), fixed(store, k + 1), fixed(store, 2), fixed(store, 2)));
+      rects.add(
+          List.of(fixed(store, k + 2), fixed(store, k + 2), fixed(store, 2), fixed(store, 2)));
+      store.impose(new DisjointConditional(rects, new ArrayList<>(), new ArrayList<IntVar>()));
+      assertThat(store.consistency()).as("k = " + k).isFalse();
+    }
+    for (int k : new int[] {600_000_000, Integer.MIN_VALUE}) {
+      Store store = new Store();
+      List<List<? extends IntVar>> rects = new ArrayList<>();
+      IntVar x = new IntVar(store, "x", k, k + 3);
+      rects.add(List.of(fixed(store, k + 1), fixed(store, k), fixed(store, 2), fixed(store, 1)));
+      rects.add(List.of(x, fixed(store, k), fixed(store, 1), fixed(store, 1)));
+      store.impose(new DisjointConditional(rects, new ArrayList<>(), new ArrayList<IntVar>()));
+      assertThat(countAllSolutions(store, new IntVar[] {x})).as("k = " + k).isEqualTo(2);
+    }
+  }
+
+  private static IntVar fixed(Store store, int v) {
+    return new IntVar(store, v, v);
+  }
 }
