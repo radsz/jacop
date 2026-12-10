@@ -20039,4 +20039,28 @@ class SingleConstraintTest extends TestHelper {
               .isDeepEqualTo(new int[][] {{max - 1}, {max}});
         });
   }
+
+  @Test
+  void conjunctionSumWalksDomainsEndingAtMaxValue() {
+    // ConjunctionSum walked the values of a variable up to its maximum with an int, which never
+    // passes Integer.MAX_VALUE: the walk wrapped and indexed its cost arrays out of bounds; and a
+    // literal value was within the domain when below base + span, which wrapped, so x = MAX - 2
+    // cost nothing and sum = 1 or 2 was kept with it
+    int max = Integer.MAX_VALUE;
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", max - 3, max);
+          IntVar sum = new IntVar(store, "sum", 1, 4);
+          store.impose(
+              new ConjunctionSum(
+                  new IntVar[][] {{x}},
+                  new int[][] {{max - 2}},
+                  new boolean[][] {{true}},
+                  new int[] {3},
+                  sum));
+          assertThat(countAllSolutions(store, new IntVar[] {x, sum})).isEqualTo(14);
+        });
+  }
 }
