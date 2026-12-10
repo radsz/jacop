@@ -15563,4 +15563,19 @@ class FlatzincFrontEndTest {
       assertEquals(c[1], xs.toString(), model + out);
     }
   }
+
+  @Test
+  void anIntParameterAsAnArrayIndexNamesThatElement() throws IOException {
+    // an index given by a parameter was taken 0-based while a literal index is 1-based: a[k] with
+    // k = 1 was a[2]
+    String model =
+        "int: k = 1;\n"
+            + "array [1..2] of var 0..1: a :: output_array([1..2]);\n"
+            + "constraint int_eq(a[k], 1);\n"
+            + "constraint int_eq(a[2], 0);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertTrue(out.contains("a = array1d(1..2, [1, 0]);"), out);
+    assertEquals(1, out.split("----------", -1).length - 1, out);
+  }
 }
