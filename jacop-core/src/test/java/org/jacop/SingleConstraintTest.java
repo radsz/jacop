@@ -19967,4 +19967,25 @@ class SingleConstraintTest extends TestHelper {
           });
     }
   }
+
+  @Test
+  void elementSimplificationListsPositionsUpToMaxValue() {
+    // simplifying an element over fixed variables walked the index values lo..hi with an int: for
+    // a list ending at index Integer.MAX_VALUE the walk wrapped and indexed the list out of bounds
+    int max = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntervalDomain d = new IntervalDomain(max - 2, max - 2);
+    d.unionAdapt(max, max);
+    IntVar index = new IntVar(store, "index", d);
+    IntVar[] list = {new IntVar(store, 5, 5), new IntVar(store, 0, 9), new IntVar(store, 7, 7)};
+    IntVar value = new IntVar(store, "value", 0, 9);
+    List<Constraint> simplified =
+        new ElementVariable(index, list, value, max - 3).simplify().orElseThrow();
+    for (Constraint c : simplified) {
+      store.impose(c);
+    }
+    IntVar[] vars = {index, value};
+    assertThat(countAllSolutions(store, vars)).isEqualTo(2);
+    assertThat(value.dom().toString()).isEqualTo("{5, 7}");
+  }
 }

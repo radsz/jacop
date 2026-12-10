@@ -129,9 +129,12 @@ final class ElementSimplification {
     if (reachableFixed(index, list, value, indexOffset)) {
       // positions the index cannot take get any value, the one of the nearest smaller position
       int[] values = new int[hi - lo + 1];
-      for (int i = lo; i <= hi; i++) {
+      // over the positions k = i - lo: the index i reaches Integer.MAX_VALUE when the list ends
+      // there
+      for (int k = 0; k < values.length; k++) {
+        int i = lo + k;
         IntVar x = list[i - indexOffset - 1];
-        values[i - lo] = index.domain.contains(i) ? x.value() : values[i - lo - 1];
+        values[k] = index.domain.contains(i) ? x.value() : values[k - 1];
       }
       return Optional.of(List.of(integers.element(index, values, lo - 1)));
     }
