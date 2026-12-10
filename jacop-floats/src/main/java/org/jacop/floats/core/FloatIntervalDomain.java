@@ -2266,7 +2266,16 @@ public class FloatIntervalDomain extends FloatDomain {
         || intervals[size - 1].max() == 0.0 && newMax < 0.0) {
       return false;
     }
-    return negligible(newMin, newMax) || stalled(v, newMin, newMax);
+    return negligible(newMin, newMax) && inPropagation(v) || stalled(v, newMin, newMax);
+  }
+
+  /**
+   * Tells whether v is narrowed by the propagation of a constraint. Narrowings made outside it
+   * (search decisions, the cost bound of branch and bound) are applied whatever they remove: the
+   * search relies on them, and nothing runs them again.
+   */
+  private static boolean inPropagation(Var v) {
+    return v.store != null && v.store.currentConstraint != null;
   }
 
   /**
@@ -2541,7 +2550,9 @@ public class FloatIntervalDomain extends FloatDomain {
 
     FloatIntervalDomain result = computeIntersection(input.intervals, input.size, 0.0);
 
-    if (result == null || negligible(result) || stalled(v, result.min(), result.max())) {
+    if (result == null
+        || negligible(result) && inPropagation(v)
+        || stalled(v, result.min(), result.max())) {
       return;
     }
 

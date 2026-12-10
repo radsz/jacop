@@ -15084,4 +15084,38 @@ class FlatzincFrontEndTest {
       restoreProperty("org.jacop.fz.coveringDominance.min", min);
     }
   }
+
+  @Test
+  void floatRestartSearchKeepsItsCostBoundWithAMinimalReduction() throws IOException {
+    // with org.jacop.floats.minReduction the cost bound of a restart search, a PlteqC run once
+    // when it is imposed, removed less than the ratio of the cost's width and was skipped: the
+    // runs printed solutions that were no better than the last (from the 4005th on)
+    String model =
+        """
+        var 0.0..1000.0: x:: output_var;
+        var 0.0..1000.0: y:: output_var;
+        constraint float_lin_le([-1.0,1.0],[x,y],-3.0);
+        constraint float_le(500.0, y);
+        solve :: restart_constant(50)
+            :: float_search([x,y], 0.001, input_order, indomain_reverse_split, complete)
+            minimize x;
+        """;
+    double ratio = FloatDomain.minReduction();
+    FloatDomain.setMinReduction(0.1);
+    try {
+      String out = run(model, "-a", "-n", "5000")[0];
+      Matcher m = Pattern.compile("x = ([0-9.]+);").matcher(out);
+      double last = Double.POSITIVE_INFINITY;
+      int solutions = 0;
+      while (m.find()) {
+        double x = Double.parseDouble(m.group(1));
+        assertTrue(x < last, "solution " + solutions + ": " + x + " after " + last);
+        last = x;
+        solutions++;
+      }
+      assertEquals(5000, solutions);
+    } finally {
+      FloatDomain.setMinReduction(ratio);
+    }
+  }
 }
