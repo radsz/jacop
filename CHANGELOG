@@ -9984,6 +9984,24 @@ Version 5.0 (unreleased)
    org.jacop.search.lpGuidedScanAlways=true scans at every decision as
    before.
 
+553. Free search (-f) gives the route neighbourhoods of large neighbourhood
+   search (ROUTES and RELATED: route segment and related removal, P. Shaw,
+   CP 1998; S. Ropke and D. Pisinger, Transportation Science 40, 2006) to
+   successor lists that no circuit constraint holds: an all_different
+   over x[1..n] with values in 1..n where nearly every node may point to
+   itself (leaving it out of the routes), and at least half of the
+   successors index an element over a list of variables, as the visit
+   times in visit[next[i]] = visit[i] + d[i] that rule out subtours. A
+   permutation that indexes no such list stays out. Over 1,881 MiniZinc
+   Challenge FlatZinc files it fires on 30 (multi-agent-graph-coverage,
+   kidney-exchange, travelling-thief, p1f, open_stacks). At 600 s, three
+   seeds, multi-agent-graph-coverage rnd_n40 ends at 1,989-2,161 instead
+   of 2,489-3,354, rnd_n75 at 29,733-30,526 instead of 28,018-32,710 and
+   rnd_n20 at 232-238 instead of 237-257; p1f 12 proves in 559 s in total
+   instead of 711 s (at 240 s 3 of 3 instead of 0 of 3). The 12 solved
+   instances that it fires on keep their times.
+   --free-config lns-successors=0 switches it off.
+
 Version 4.11
 =============
 
