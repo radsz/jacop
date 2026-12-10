@@ -14700,4 +14700,25 @@ class FlatzincFrontEndTest {
     assertFalse(out.contains("UNSATISFIABLE"), out);
     assertTrue(out.contains("=========="), out);
   }
+
+  /**
+   * The integer of a bool2int, an alias of its Boolean in no constraint, stays a variable of LCG's
+   * branching, while an alias of an equality of integers is left out: taking the integers of
+   * bool2int out changed LCG's activity branching on every model with bool2int (mqueens n11 with -f
+   * made 1.6 times the conflicts and gave way to search without learning, 10 to 50 s instead of 5
+   * to 10 s).
+   */
+  @Test
+  void lcgKeepsTheIntegersOfBool2intAmongItsVariables() {
+    Store store = new Store();
+    BooleanVar b = new BooleanVar(store, "b");
+    IntVar i = new IntVar(store, "i", 0, 1);
+    IntVar x = new IntVar(store, "x", 0, 10);
+    IntVar y = new IntVar(store, "y", 0, 10);
+    Set<Var> kept = Collections.newSetFromMap(new IdentityHashMap<>());
+    assertFalse(Solve.unusedAlias(i, b, kept));
+    assertTrue(Solve.unusedAlias(y, x, kept));
+    kept.add(y);
+    assertFalse(Solve.unusedAlias(y, x, kept));
+  }
 }
