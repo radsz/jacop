@@ -15418,4 +15418,17 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("obj = 2;"), out);
     assertFalse(out.contains("=========="), out);
   }
+
+  @Test
+  void inverseLibraryHoldsForEmptyArrays() throws IOException {
+    // fzn_inverse and fzn_symmetric_all_different passed min(index_set(f)), which MiniZinc leaves
+    // undefined for an empty array, so inverse([], []) and symmetric_all_different([]) made the
+    // model unsatisfiable, while the standard decompositions (forall over the index sets) hold
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file : List.of("fzn_inverse.mzn", "fzn_symmetric_all_different.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("if length(");
+      assertTrue(guard >= 0 && guard < text.indexOf("min(index_set("), file + "\n" + text);
+    }
+  }
 }
