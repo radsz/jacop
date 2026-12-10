@@ -20783,4 +20783,20 @@ class SingleConstraintTest extends TestHelper {
             null);
     assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(64);
   }
+
+  @Test
+  void geostKeepsStartPlusDurationAtTheEndsOfTheIntegers() {
+    // the time constraint shifted the end by -start, which wrapped for a start at
+    // Integer.MIN_VALUE, and its bounds (end - duration, end - start) wrapped as ints
+    int low = Integer.MIN_VALUE;
+    int high = Integer.MAX_VALUE - 1;
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {{{0, 1}}, {{0, 1}}, {{1}}},
+            new int[][][] {{{0, 1}}},
+            new int[][] {{low, low + 1, high}, {low, high}, {low, 7}},
+            new int[] {0, 1},
+            null);
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(32);
+  }
 }
