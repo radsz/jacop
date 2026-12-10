@@ -250,7 +250,12 @@ public class VariablesParameters implements ParserTreeConstants {
       int high = intList.stream().mapToInt(Integer::intValue).max().getAsInt();
       clampedList =
           new Tables.ClampedDomain(
-              null, low + ".." + high, low < IntDomain.MIN_INT, high > IntDomain.MAX_INT, false);
+              null,
+              low + ".." + high,
+              low < IntDomain.MIN_INT,
+              high > IntDomain.MAX_INT,
+              false,
+              true);
       intList = within;
     }
   }
@@ -267,7 +272,7 @@ public class VariablesParameters implements ParserTreeConstants {
     if (clampedList != null) {
       dictionary.noteClampedDomain(
           new Tables.ClampedDomain(
-              ident, clampedList.declared(), clampedList.low(), clampedList.high(), false));
+              ident, clampedList.declared(), clampedList.low(), clampedList.high(), false, true));
     }
     if (clampedInterval != null) {
       dictionary.noteClampedDomain(
@@ -276,6 +281,7 @@ public class VariablesParameters implements ParserTreeConstants {
               clampedInterval.getClamped(),
               clampedInterval.lowClamped(),
               clampedInterval.highClamped(),
+              false,
               false));
     }
   }

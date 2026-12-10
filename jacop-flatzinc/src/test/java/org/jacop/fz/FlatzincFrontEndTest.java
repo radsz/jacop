@@ -15830,4 +15830,19 @@ class FlatzincFrontEndTest {
                 + "constraint int_le(z, 100);\nsolve maximize x;\n")[0];
     assertTrue(out.contains("x = 1;\ny = 1;\n----------\n=========="), out);
   }
+
+  @Test
+  void objectiveDeclaredAsAListIsNotScaledOverItsDeclaredBounds() throws IOException {
+    // z = 4 * x makes the objective a multiple of 4; declared {-2000000000, 0, ..., 4} it keeps
+    // 0..4 when narrowed. Scaled over its declared bounds -2000000000..4 it took -500000000..1,
+    // so x = -1000 (z = -4000, not in the list) was printed as the optimum
+    String model =
+        "var {-2000000000, 0, 1, 2, 3, 4}: z;\nvar -1000..1000: x :: output_var;\n"
+            + "constraint int_lin_eq([1, -4], [z, x], 0);\nsolve minimize z;\n";
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(model, "--lcg", lcg)[0];
+      assertTrue(out.contains("x = 0;\n----------\n=========="), out);
+      assertFalse(out.contains("x = -"), out);
+    }
+  }
 }
