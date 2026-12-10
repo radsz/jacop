@@ -20799,4 +20799,28 @@ class SingleConstraintTest extends TestHelper {
             null);
     assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(32);
   }
+
+  @Test
+  void geostSweepsOverHolesFarFromZero() {
+    // the box of a hole in a domain covered the range [-2^30, 2^30) in the other dimensions, which
+    // misses a point beyond it, and had the length next - previous - 1 as an int, which wrapped for
+    // a hole wider than Integer.MAX_VALUE: the sweep went back and never ended
+    int a = -2_000_000_000;
+    int low = Integer.MIN_VALUE + 3;
+    int high = Integer.MAX_VALUE - 5;
+    int[][][][] coords = {
+      {{{a, a + 2}, {a, a + 2}}, {{a, a + 2}, {a, a + 2}}},
+      {{{low, high}, {-a, -a + 1}}, {{low, high}, {-a}}},
+    };
+    int[][][][] shapes = {{{{0, 1, 0, 1}}}, {{{0, 2, 0, 2}}}};
+    for (int t = 0; t < coords.length; t++) {
+      int[][][] instance = coords[t];
+      int[][][] shape = shapes[t];
+      long[] counts =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(20),
+              () -> geostEndsCounts(instance, shape, null, new int[] {0, 1}, null));
+      assertThat(counts[0]).as("instance %d", t).isEqualTo(counts[1]).isEqualTo(t == 0 ? 12 : 4);
+    }
+  }
 }
