@@ -114,6 +114,8 @@ abstract class AbstractDiff extends Constraint
                   + r.length[d]
                   + " that can be negative");
         }
+        // the rules compute the end of a rectangle as an int
+        Math.addExact(r.origin[d].max(), r.length[d].max());
       }
     }
     super.impose(store);

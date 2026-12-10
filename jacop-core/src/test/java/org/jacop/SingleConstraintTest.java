@@ -20378,4 +20378,31 @@ class SingleConstraintTest extends TestHelper {
     // the second task runs at Integer.MIN_VALUE, any durations
     assertThat(countAllSolutions(store, new IntVar[] {s1, d1, s2, d2})).isEqualTo(6);
   }
+
+  // Nooverlap, Diffn, Diff2, Disjoint and DisjointConditional computed the end of a rectangle as
+  // an int: two unit squares at x = Integer.MAX_VALUE ended at Integer.MIN_VALUE and were accepted
+  // on top of each other
+  @Test
+  void rectanglesEndingPastIntegerMaxValueAreRejected() {
+    int max = Integer.MAX_VALUE;
+    for (int kind = 0; kind < 5; kind++) {
+      Store store = new Store();
+      IntVar[] x = {new IntVar(store, "x0", max, max), new IntVar(store, "x1", max, max)};
+      IntVar zero = new IntVar(store, "zero", 0, 0);
+      IntVar one = new IntVar(store, "one", 1, 1);
+      IntVar[][] rectangles = {{x[0], zero, one, one}, {x[1], zero, one, one}};
+      Supplier<Constraint> c =
+          switch (kind) {
+            case 0 -> () -> new Nooverlap(rectangles);
+            case 1 -> () -> new Diffn(rectangles);
+            case 2 -> () -> new Diff2(rectangles);
+            case 3 -> () -> new Disjoint(rectangles);
+            default ->
+                () -> new DisjointConditional(rectangles, new ArrayList<>(), new ArrayList<>());
+          };
+      assertThatThrownBy(() -> store.impose(c.get()))
+          .as("kind %d", kind)
+          .isInstanceOf(ArithmeticException.class);
+    }
+  }
 }
