@@ -337,6 +337,10 @@ public final class AdaptiveLns {
   private final List<RouteStructure> routings = new ArrayList<>();
   private final List<Routes> imposedRoutes = new ArrayList<>();
   private final List<Constraint> imposedCircuits = new ArrayList<>();
+
+  /** The number of routings built from successor lists that no circuit holds. */
+  private int inferredRoutes;
+
   // the groups of variables of the BLOCKS kind, as indices of decision variables, and their weights
   private int[][] groups = new int[0][];
   private double[] groupWeight = new double[0];
@@ -427,7 +431,9 @@ public final class AdaptiveLns {
       }
     }
     if (2 * indexing >= successors.length) {
+      int before = routings.size();
       addCircuit(successors, offset);
+      inferredRoutes += routings.size() - before;
     }
     return this;
   }
@@ -812,6 +818,16 @@ public final class AdaptiveLns {
    */
   public boolean hasRoutes() {
     return !routings.isEmpty();
+  }
+
+  /**
+   * Returns whether some routes come from a circuit, a subcircuit or vehicle routes of the model,
+   * and not only from successor lists given to {@link #addSuccessors(IntVar[], int)}.
+   *
+   * @return true when routes other than inferred successor lists are known.
+   */
+  public boolean hasModelRoutes() {
+    return routings.size() > inferredRoutes;
   }
 
   /** The routing structures, for tests. */

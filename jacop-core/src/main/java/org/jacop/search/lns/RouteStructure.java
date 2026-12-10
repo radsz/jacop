@@ -214,8 +214,26 @@ abstract class RouteStructure {
       }
       r = nextRoute(removed, chosen, random);
     }
+    if (UNVISITED) {
+      // a customer on no route keeps pointing to itself unless it is removed too: as many of
+      // them, in proportion, as of the customers on routes
+      int visited = 0;
+      for (int v : customers) {
+        if (routeOf[v] >= 0) {
+          visited++;
+        }
+      }
+      double p = visited == 0 ? 0 : (double) count / visited;
+      for (int v : customers) {
+        if (routeOf[v] < 0 && !removed[v] && random.nextDouble() < p) {
+          removed[v] = true;
+        }
+      }
+    }
     return removed;
   }
+
+  static final boolean UNVISITED = Boolean.getBoolean("jacop.lns.unvisited");
 
   /** The route to remove next: a route near the removed customers, or a random one. */
   private int nextRoute(boolean[] removed, boolean[] chosen, Random random) {

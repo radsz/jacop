@@ -9626,8 +9626,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         // removal do. CVRPLIB X-n110-k13 and X-n120-k6 (giant tour of the 2015 Challenge model) at
         // 240 s: 45,337 to 37,706 and 58,171 to 50,976 with share 3; at 120 s on X-n110-k13 share
         // 10 with the kinds below gave 24,000-28,000 against 30,000-31,000 with share 3
-        String share = freeLns.hasRoutes() ? options.freeConfig("lns-share-routes", "10") : "0.8";
-        if (freeLns.hasRoutes() && options.freeConfig("lns-kinds", "").isEmpty()) {
+        boolean routed =
+            "routes".equals(options.freeConfig("lns-successors-mode", "routes"))
+                ? freeLns.hasRoutes()
+                : freeLns.hasModelRoutes();
+        String share = routed ? options.freeConfig("lns-share-routes", "10") : "0.8";
+        if (routed && options.freeConfig("lns-kinds", "").isEmpty()) {
           // nor do the generic neighbourhoods: on X-n110-k13 at 120 s they took 44 % of the runs
           // for 6 of 101 improvements, and the floor of the adaptive scores kept them there; with
           // route and related removal only (and random, which stays) and share 10 the cost went
