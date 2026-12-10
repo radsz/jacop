@@ -15628,4 +15628,33 @@ class FlatzincFrontEndTest {
       assertTrue(out.contains("----------"), model + out);
     }
   }
+
+  @Test
+  void floatDisequalityToAConstantFailsOnADomainWithinThePrecisionWhateverItsSpelling()
+      throws IOException {
+    // float_ne and a float_ne_reif or float_eq_reif with b already fixed removed the point c once,
+    // which split a domain within the precision of c in two, while PneqC (b fixed later) fails
+    // there, as floats within the precision of each other are equal: the spellings disagreed
+    String[] posts = {
+      "constraint float_ne(x, 0.5);\n",
+      "constraint float_ne(0.5, x);\n",
+      "var bool: b;\nconstraint float_ne_reif(x, 0.5, b);\nconstraint bool_eq(b, true);\n",
+      "var bool: b;\nconstraint bool_eq(b, true);\nconstraint float_ne_reif(x, 0.5, b);\n",
+      "var bool: b;\nconstraint bool_eq(b, true);\nconstraint float_ne_reif(0.5, x, b);\n",
+      "var bool: b;\nconstraint bool_eq(b, false);\nconstraint float_eq_reif(x, 0.5, b);\n",
+      "var bool: b;\nconstraint float_eq_reif(x, 0.5, b);\nconstraint bool_eq(b, false);\n"
+    };
+    for (String post : posts) {
+      for (String domain :
+          new String[] {"0.4999999999999..0.5000000000001", "0.5..0.5000000000001"}) {
+        String model = "var " + domain + ": x :: output_var;\n" + post + "solve satisfy;\n";
+        String out = run(model)[0];
+        assertTrue(out.contains("=====UNSATISFIABLE====="), model + out);
+      }
+      // a domain wider than the precision keeps the other values
+      String model = "var 0.4999..0.5001: x :: output_var;\n" + post + "solve satisfy;\n";
+      String out = run(model)[0];
+      assertTrue(out.contains("----------"), model + out);
+    }
+  }
 }
