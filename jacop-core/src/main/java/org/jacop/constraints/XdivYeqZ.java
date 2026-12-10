@@ -92,8 +92,9 @@ public class XdivYeqZ extends AbstractXopYeqZ implements Copyable<XdivYeqZ>, Exp
 
   @Override
   public boolean satisfied() {
-    // integer division rounds towards zero, as in consistency()
-    return grounded() && y.min() != 0 && z.min() == x.min() / y.min();
+    // integer division rounds towards zero, as in consistency(); in long, as Integer.MIN_VALUE / -1
+    // is no int
+    return grounded() && y.min() != 0 && z.min() == (long) x.min() / y.min();
   }
 
   @Override

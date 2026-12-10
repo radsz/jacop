@@ -218,7 +218,8 @@ public class XmulYeqZ extends AbstractXopYeqZ
 
   @Override
   public boolean satisfied() {
-    return grounded() && x.min() * y.min() == z.min();
+    // in long: the int product wraps, 65536 * 65536 to 0
+    return grounded() && (long) x.min() * y.min() == z.min();
   }
 
   @Override

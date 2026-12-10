@@ -20642,4 +20642,24 @@ class SingleConstraintTest extends TestHelper {
   private static IntVar fixed(Store store, int v) {
     return new IntVar(store, v, v);
   }
+
+  @Test
+  void xdivYeqZAndXmulYeqZAreNotSatisfiedByAQuotientOrProductBeyondTheIntRange() {
+    // satisfied() divided in int, where Integer.MIN_VALUE / -1 is Integer.MIN_VALUE, so it
+    // claimed a solution that consistency() rejects: the quotient 2^31 is no int
+    Store store = new Store();
+    XdivYeqZ c =
+        new XdivYeqZ(
+            fixed(store, Integer.MIN_VALUE), fixed(store, -1), fixed(store, Integer.MIN_VALUE));
+    assertThat(c.satisfied()).isFalse();
+    store.impose(c);
+    assertThat(store.consistency()).isFalse();
+    assertThat(new XdivYeqZ(fixed(store, -7), fixed(store, 2), fixed(store, -3)).satisfied())
+        .isTrue();
+    // XmulYeqZ multiplied in int: 65536 * 65536 wrapped to 0
+    assertThat(new XmulYeqZ(fixed(store, 65536), fixed(store, 65536), fixed(store, 0)).satisfied())
+        .isFalse();
+    assertThat(new XmulYeqZ(fixed(store, -3), fixed(store, 5), fixed(store, -15)).satisfied())
+        .isTrue();
+  }
 }
