@@ -1657,6 +1657,14 @@ public final class XcspReader {
       return;
     }
     // values that are variables: one count per value
+    if (occurs.stream().allMatch(o -> o.kind == Expr.Kind.VAR)) {
+      // all variables (distribute): the values are pairwise different (XCSP3 semantics)
+      for (int i = 0; i < values.size(); i++) {
+        for (int j = i + 1; j < values.size(); j++) {
+          ec.post(Expr.op("ne", values.get(i), values.get(j)));
+        }
+      }
+    }
     for (int i = 0; i < values.size(); i++) {
       Lin n = countOf(xs, List.of(values.get(i)));
       Expr o = occurs.get(i);

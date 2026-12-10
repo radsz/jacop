@@ -1286,4 +1286,31 @@ class XcspReaderTest {
                 && t[1] != t[2]
                 && (t[1] != t[2] && t[1] != t[3] && t[2] != t[3] || t[0] == 0));
   }
+
+  /**
+   * A cardinality whose values and occurrences are all variables (distribute) takes pairwise
+   * different values, as the XCSP3 semantics requires: two equal values could share the
+   * occurrences.
+   */
+  @Test
+  void cardinalityOfVariablesHasDifferentValues() throws IOException {
+    check(
+        vars(3, 0, 2)
+            + "<var id=\"v\"> 0..2 </var><var id=\"w\"> 0..2 </var>"
+            + "<var id=\"n\"> 0..3 </var><var id=\"o\"> 0..3 </var>",
+        "<cardinality><list> x[] </list><values> v w </values><occurs> n o </occurs></cardinality>",
+        // the single variables v w n o come before the array in the output
+        new int[][] {
+          {0, 1, 2}, {0, 1, 2}, {0, 1, 2, 3}, {0, 1, 2, 3}, {0, 1, 2}, {0, 1, 2}, {0, 1, 2}
+        },
+        t -> {
+          int n = 0;
+          int o = 0;
+          for (int i = 4; i < 7; i++) {
+            n += t[i] == t[0] ? 1 : 0;
+            o += t[i] == t[1] ? 1 : 0;
+          }
+          return t[0] != t[1] && n == t[2] && o == t[3];
+        });
+  }
 }
