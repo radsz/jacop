@@ -536,12 +536,24 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   }
 
   /** Sets up the labeling and runs it, with the store stopping propagation at the time-out. */
-  private boolean labelWithinTimeOut(Store store, SelectChoicePoint<T> select) {
+  private boolean labelWithinTimeOut(
+      Store store, SelectChoicePoint<T> select, int solutionNoBeforeSearch) {
     long previousDeadline = enterConsistencyDeadline(store);
     try {
       boolean result = setupLabeling(store, select);
       if (result) {
-        result = label(0);
+        try {
+          result = label(0);
+        } catch (RuntimeException e) {
+          // as in labeling(): the exit listener gives back what the initialize listener set; the
+          // catcher removes the levels
+          depth--;
+          if (exitListener != null) {
+            exitListener.executedAtExit(
+                store, solutionListener.solutionsNo() - solutionNoBeforeSearch);
+          }
+          throw e;
+        }
         if (printInfo) {
           log.info("Labeling has finished with return value of {}", result);
         }
@@ -1184,6 +1196,10 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
         store.removeLevel(store.level);
         store.setLevel(store.level - 1);
       }
+      // the initialize listener has run (it set the precision of a float search)
+      if (exitListener != null) {
+        exitListener.executedAtExit(store, solutionListener.solutionsNo());
+      }
       return false;
     }
 
@@ -1231,7 +1247,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     // after initialize listener.
     final int solutionNoBeforeSearch = solutionListener.solutionsNo();
 
-    labelWithinTimeOut(store, select);
+    labelWithinTimeOut(store, select, solutionNoBeforeSearch);
     teardownLabeling(store, solutionNoBeforeSearch);
 
     if (timeOutOccured && printInfo) {
@@ -1288,7 +1304,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     // after initialize listener.
     final int solutionNoBeforeSearch = solutionListener.solutionsNo();
 
-    labelWithinTimeOut(store, select);
+    labelWithinTimeOut(store, select, solutionNoBeforeSearch);
     teardownLabeling(store, solutionNoBeforeSearch);
 
     if (timeOutOccured && printInfo) {

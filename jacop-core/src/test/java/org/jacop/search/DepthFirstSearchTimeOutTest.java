@@ -284,4 +284,74 @@ class DepthFirstSearchTimeOutTest {
     single.labeling(store, new SimpleSelect<>(y, null, new IndomainMin<>()));
     assertThat(single.exploredCompletely()).isTrue();
   }
+
+  @Test
+  void exitListenerRunsWhenAChildTimesOutAtEntryOrATopLevelSearchIsStopped() {
+    // the exit listener gives back what the initialize listener set (the precision of a float
+    // search); it was skipped when a child search timed out at its entry, and when an exception
+    // stopped a top-level labeling
+    int[] calls = new int[2];
+    InitializeListener init =
+        new InitializeListener() {
+          @Override
+          public void executedAtInitialize(Store store) {
+            calls[0]++;
+          }
+
+          @Override
+          public void setChildrenListeners(InitializeListener[] children) {}
+
+          @Override
+          public void setChildrenListeners(InitializeListener child) {}
+        };
+    ExitListener exit =
+        new ExitListener() {
+          @Override
+          public void executedAtExit(Store store, int solutionsNo) {
+            calls[1]++;
+          }
+
+          @Override
+          public void setChildrenListeners(ExitListener[] children) {}
+
+          @Override
+          public void setChildrenListeners(ExitListener child) {}
+        };
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x", 1, 2)};
+    IntVar[] y = {new IntVar(store, "y", 1, 2)};
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+    master.setPrintInfo(false);
+    child.setPrintInfo(false);
+    master.setAssignSolution(false);
+    child.setSelectChoicePoint(new SimpleSelect<>(y, null, new IndomainMin<>()));
+    child.setTimeOutMilliseconds(-1);
+    child.setInitializeListener(init);
+    child.setExitListener(exit);
+    master.addChildSearch(child);
+    assertThat(master.labeling(store, new SimpleSelect<>(x, null, new IndomainMin<>()))).isFalse();
+    assertThat(calls).containsExactly(1, 1);
+
+    Store other = new Store();
+    IntVar[] z = {new IntVar(other, "z", 1, 3)};
+    DepthFirstSearch<IntVar> top = new DepthFirstSearch<>();
+    top.setPrintInfo(false);
+    top.setInitializeListener(init);
+    top.setExitListener(exit);
+    top.setSolutionListener(
+        new SimpleSolutionListener<>() {
+          @Override
+          public boolean executeAfterSolution(
+              Search<IntVar> search, SelectChoicePoint<IntVar> select) {
+            throw new IllegalStateException("stop");
+          }
+        });
+    try {
+      top.labeling(other, new SimpleSelect<>(z, null, new IndomainMin<>()));
+    } catch (IllegalStateException e) {
+      // the solution listener stops the search
+    }
+    assertThat(calls).containsExactly(2, 2);
+  }
 }
