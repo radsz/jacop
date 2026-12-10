@@ -622,16 +622,16 @@ public class Nooverlap extends Constraint
 
         if (strict || (ri.exists() && rj.exists())) {
           rjOrigin.domain.inMin(store.level, rjOrigin, ectI);
-          riOrigin.domain.inMax(store.level, riOrigin, lstJ - riLength.min());
-          riLength.domain.inMax(store.level, riLength, lstJ - ri.est(dim));
+          riOrigin.domain.inMax(store.level, riOrigin, long2int((long) lstJ - riLength.min()));
+          riLength.domain.inMax(store.level, riLength, long2int((long) lstJ - ri.est(dim)));
         }
       } else if (lstJ < ectI) { // j before i
         IntVar rjLength = rj.getLength(dim);
 
         if (strict || (ri.exists() && rj.exists())) {
           riOrigin.domain.inMin(store.level, riOrigin, ectJ);
-          rjOrigin.domain.inMax(store.level, rjOrigin, lstI - rjLength.min());
-          rjLength.domain.inMax(store.level, rjLength, lstI - rj.est(dim));
+          rjOrigin.domain.inMax(store.level, rjOrigin, long2int((long) lstI - rjLength.min()));
+          rjLength.domain.inMax(store.level, rjLength, long2int((long) lstI - rj.est(dim)));
         }
       }
     }
@@ -650,7 +650,7 @@ public class Nooverlap extends Constraint
     int xMax = lst[X][k] + lMax[X][k];
     int yMin = est[Y][k];
     int yMax = lst[Y][k] + lMax[Y][k];
-    long rSpace = (long) (xMax - xMin) * (yMax - yMin);
+    long rSpace = area((long) xMax - xMin, (long) yMax - yMin);
     int xLengthMin = lMin[X][k];
     int yLengthMin = lMin[Y][k];
     long minArea = (long) xLengthMin * yLengthMin;
@@ -666,12 +666,13 @@ public class Nooverlap extends Constraint
       xLengthMin = Math.min(xLengthMin, rjxLength);
       yLengthMin = Math.min(yLengthMin, rjyLength);
       minArea += (long) rjxLength * rjyLength;
-      if (minArea > (long) (xMax - xMin) * (yMax - yMin)) {
+      if (minArea > area((long) xMax - xMin, (long) yMax - yMin)) {
         throw Store.failException;
       }
     }
     if (xLengthMin > 0 && yLengthMin > 0) {
-      long maxNumberRectangles = (long) ((xMax - xMin) / xLengthMin) * ((yMax - yMin) / yLengthMin);
+      long maxNumberRectangles =
+          area(((long) xMax - xMin) / xLengthMin, ((long) yMax - yMin) / yLengthMin);
       if (maxNumberRectangles < count) {
         throw Store.failException;
       }
@@ -680,9 +681,16 @@ public class Nooverlap extends Constraint
     doAreaCheck = rSpace < areaCheckFactor * minArea;
   }
 
+  // the product of two non-negative sides, Long.MAX_VALUE when it passes the long range: a window
+  // can be close to 2^32 wide in both dimensions
+  static long area(long width, long height) {
+    long a = width * height;
+    return Math.multiplyHigh(width, height) == 0 && a >= 0 ? a : Long.MAX_VALUE;
+  }
+
   // the flag energyCheck(r, rects) sets, for a rectangle that it would not fail
   private boolean areaExceedsSpace(Rectangle r, BitSet rects) {
-    long rSpace = (long) (r.lct(X) - r.est(X)) * (r.lct(Y) - r.est(Y));
+    long rSpace = area((long) r.lct(X) - r.est(X), (long) r.lct(Y) - r.est(Y));
     long minArea = (long) r.getLength(X).min() * r.getLength(Y).min();
     for (int j = rects.nextSetBit(0); j >= 0; j = rects.nextSetBit(j + 1)) {
       minArea += (long) rectangle[j].getLength(X).min() * rectangle[j].getLength(Y).min();

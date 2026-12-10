@@ -99,7 +99,8 @@ public class Diffn extends Nooverlap {
   private final int[][] partLct = new int[2][];
   private Event[] sweepEvents;
   private static final Comparator<Event> EVENT_ORDER =
-      (o1, o2) -> o1.date() == o2.date() ? o1.type() - o2.type() : o1.date() - o2.date();
+      (o1, o2) ->
+          o1.date() == o2.date() ? o1.type() - o2.type() : Integer.compare(o1.date(), o2.date());
   private boolean[] inProfile;
   private final List<Interval> sweepLine = new ArrayList<>();
 
@@ -314,8 +315,9 @@ public class Diffn extends Nooverlap {
       dffWidth = new int[n + 1];
       dffHeight = new int[n + 1];
     }
-    int width = lst[X][k] + lMax[X][k] - est[X][k];
-    int height = lst[Y][k] + lMax[Y][k] - est[Y][k];
+    // in long: the origins of a rectangle can lie more than Integer.MAX_VALUE apart
+    long wideWidth = (long) lst[X][k] + lMax[X][k] - est[X][k];
+    long wideHeight = (long) lst[Y][k] + lMax[Y][k] - est[Y][k];
     int m = 0;
     window[m++] = k;
     long commonArea = (long) lMin[X][k] * lMin[Y][k];
@@ -328,9 +330,12 @@ public class Diffn extends Nooverlap {
       }
     }
     windowCount = m;
-    if (commonArea > (long) width * height) {
+    if (commonArea > area(wideWidth, wideHeight)) {
       return true;
     }
+    // a side past the int range is past what the dual feasible functions test
+    int width = long2int(wideWidth);
+    int height = long2int(wideHeight);
     if (DFF_MODE == DFF_OFF) {
       return false;
     }
@@ -625,29 +630,30 @@ public class Diffn extends Nooverlap {
   }
 
   // the part of rectangle s that must lie within the extent of rectangle r in dimension d
+  // (in long: the origins can lie more than Integer.MAX_VALUE apart; the part is at most an int)
   private int partialCommonArea(int r, int s, int d) {
-    int rMin = est[d][r];
-    int rMax = lst[d][r] + lMax[d][r];
-    int sEst = est[d][s];
-    int sLst = lst[d][s];
+    long rMin = est[d][r];
+    long rMax = (long) lst[d][r] + lMax[d][r];
+    long sEst = est[d][s];
+    long sLst = lst[d][s];
     int sLengthMin = lMin[d][s];
     if (sEst <= rMin) {
       if (sLst + sLengthMin <= rMax) {
-        return Math.max(sEst + sLengthMin - rMin, 0);
+        return (int) Math.max(sEst + sLengthMin - rMin, 0);
       }
-      int rmax = lst[d][r] + lMin[d][r];
-      int distance1 = Math.min(sEst + sLengthMin - rMin, rmax - rMin);
-      int distance2 = Math.min(-sLst + rmax, rmax - rMin);
+      long rmax = (long) lst[d][r] + lMin[d][r];
+      long distance1 = Math.min(sEst + sLengthMin - rMin, rmax - rMin);
+      long distance2 = Math.min(-sLst + rmax, rmax - rMin);
       if (distance1 < distance2) {
-        return Math.max(distance1, 0);
+        return (int) Math.max(distance1, 0);
       } else if (distance2 > 0) {
-        return distance2 < sLengthMin ? distance2 : sLengthMin;
+        return distance2 < sLengthMin ? (int) distance2 : sLengthMin;
       }
       return 0;
     } else if (sLst + sLengthMin > rMax) {
-      int distance2 = -sLst + lst[d][r] + lMin[d][r];
+      long distance2 = -sLst + lst[d][r] + lMin[d][r];
       if (distance2 > 0 && distance2 < sLengthMin) {
-        return distance2;
+        return (int) distance2;
       } else if (distance2 <= 0) {
         return 0;
       }
@@ -857,7 +863,7 @@ public class Diffn extends Nooverlap {
     if (!mandatoryExists) {
       return 0;
     }
-    limitOut[0] = maxLimit - minLimit;
+    limitOut[0] = long2int((long) maxLimit - minLimit);
     es[j++] = new Event(PRUNE_START, r, r.est(dim), 0, null);
     es[j++] = new Event(PRUNE_END, r, r.lct(dim), 0, null);
     Arrays.sort(es, 0, j, EVENT_ORDER);
@@ -940,7 +946,7 @@ public class Diffn extends Nooverlap {
     if (!endPlaced) {
       es[j++] = new Event(PRUNE_END, r, endDate, 0, null);
     }
-    limitOut[0] = maxLimit - minLimit;
+    limitOut[0] = long2int((long) maxLimit - minLimit);
     return j;
   }
 
@@ -1168,7 +1174,8 @@ public class Diffn extends Nooverlap {
       return false;
     }
 
-    int s = start;
+    // in long: the sweep line can be more than Integer.MAX_VALUE long
+    long s = start;
     for (Interval sweepLineElement : sweepLine) {
 
       if (sweepLineElement.min() <= s) {

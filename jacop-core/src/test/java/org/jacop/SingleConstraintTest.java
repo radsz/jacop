@@ -52,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -20437,5 +20438,112 @@ class SingleConstraintTest extends TestHelper {
       all[k].domain.in(store.level, all[k], placement[k], placement[k]);
       assertThat(store.consistency()).as("variable %d", k).isTrue();
     }
+  }
+
+  // Nooverlap and Diffn computed widths of windows, distances and areas of rectangles that lie
+  // more than Integer.MAX_VALUE apart in int (and the area of a window close to 2^32 square in
+  // long): they failed or removed placements
+  @Test
+  void nooverlapAndDiffnKeepRectanglesMoreThanIntegerMaxValueApart() {
+    Random r = new Random(7);
+    for (int run = 0; run < 150; run++) {
+      int[][][] box = farApartRectangles(r, 2 + r.nextInt(2));
+      long expected = countRectanglePlacements(box);
+      for (int kind = 0; kind < 4; kind++) {
+        assertThat(countRectangles(box, kind)).as("run %d kind %d", run, kind).isEqualTo(expected);
+      }
+    }
+  }
+
+  /**
+   * Random rectangles {x, lx, y, ly} (value lists) whose origins lie near Integer.MIN_VALUE, near
+   * Integer.MAX_VALUE, near 0 and at +-2000000000, often several of them in one domain, and that
+   * end by Integer.MAX_VALUE.
+   */
+  private static int[][][] farApartRectangles(Random r, int n) {
+    int[] bases = {
+      Integer.MIN_VALUE,
+      Integer.MIN_VALUE + 2,
+      -2_000_000_000,
+      0,
+      2_000_000_000,
+      Integer.MAX_VALUE - 6
+    };
+    int[][][] box = new int[n][][];
+    for (int i = 0; i < n; i++) {
+      box[i] = new int[4][];
+      for (int d = 0; d < 2; d++) {
+        TreeSet<Integer> origins = new TreeSet<>();
+        int values = d == 0 ? 1 + r.nextInt(3) : 1 + r.nextInt(2);
+        for (int k = 0; k < values; k++) {
+          origins.add(bases[r.nextInt(bases.length)] + r.nextInt(3));
+        }
+        box[i][2 * d] = origins.stream().mapToInt(Integer::intValue).toArray();
+        box[i][2 * d + 1] =
+            d == 0 && r.nextBoolean() ? new int[] {1, 2} : new int[] {1 + r.nextInt(2)};
+      }
+    }
+    return box;
+  }
+
+  // the placements of the rectangles box[i] = {x, lx, y, ly} that overlap pairwise in no dimension
+  private static long countRectanglePlacements(int[][][] box) {
+    int n = box.length;
+    long[] v = new long[4 * n];
+    return countRectanglePlacements(box, v, 0);
+  }
+
+  private static long countRectanglePlacements(int[][][] box, long[] v, int k) {
+    if (k == v.length) {
+      for (int i = 0; i < box.length; i++) {
+        for (int j = i + 1; j < box.length; j++) {
+          boolean x = v[4 * i] < v[4 * j] + v[4 * j + 1] && v[4 * j] < v[4 * i] + v[4 * i + 1];
+          boolean y =
+              v[4 * i + 2] < v[4 * j + 2] + v[4 * j + 3]
+                  && v[4 * j + 2] < v[4 * i + 2] + v[4 * i + 3];
+          if (x && y) {
+            return 0;
+          }
+        }
+      }
+      return 1;
+    }
+    long count = 0;
+    for (int value : box[k / 4][k % 4]) {
+      v[k] = value;
+      count += countRectanglePlacements(box, v, k + 1);
+    }
+    return count;
+  }
+
+  // the solutions of one of the non-overlap constraints over the rectangles box[i] = {x, lx, y, ly}
+  private static long countRectangles(int[][][] box, int kind) {
+    Store store = new Store();
+    int n = box.length;
+    IntVar[] all = new IntVar[4 * n];
+    IntVar[][] rectangles = new IntVar[n][];
+    for (int i = 0; i < n; i++) {
+      for (int k = 0; k < 4; k++) {
+        IntVar v = new IntVar(store, "r" + i + "_" + k);
+        for (int value : box[i][k]) {
+          v.addDom(value, value);
+        }
+        all[4 * i + k] = v;
+      }
+      rectangles[i] = new IntVar[] {all[4 * i], all[4 * i + 2], all[4 * i + 1], all[4 * i + 3]};
+    }
+    Diffn energetic = new Diffn(rectangles);
+    energetic.setEnergetic(1);
+    store.impose(
+        switch (kind) {
+          case 0 -> new Nooverlap(rectangles);
+          case 1 -> new Diffn(rectangles);
+          case 2 -> new Diffn(rectangles, false);
+          case 3 -> energetic;
+          case 4 -> new Diff2(rectangles);
+          case 5 -> new Disjoint(rectangles);
+          default -> new DisjointConditional(rectangles, new ArrayList<>(), new ArrayList<>());
+        });
+    return countAllSolutions(store, all);
   }
 }
