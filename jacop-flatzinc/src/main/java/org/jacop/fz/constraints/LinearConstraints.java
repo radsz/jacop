@@ -1383,8 +1383,8 @@ class LinearConstraints implements ParserTreeConstants {
    * @param vars the variables left
    * @param c the right-hand side less the constant terms
    */
-  private record FoldedRow(
-      int[] weights, IntVar[] vars, long c) {} // NOSONAR never compared or printed
+  @SuppressWarnings("java:S6218") // never compared or printed
+  private record FoldedRow(int[] weights, IntVar[] vars, long c) {}
 
   /**
    * Moves the constant terms of a row that has a constant beyond JaCoP's integer range to the
