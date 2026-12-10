@@ -1672,4 +1672,25 @@ class SingleConstraintTest {
     }
     assertThat(sets).hasSize(4).doesNotHaveDuplicates();
   }
+
+  @Test
+  void elementSetKeepsAnIndexBesideIntegerMinValue() {
+    // ElementSet computed index - 1 - indexOffset in int: for an index value Integer.MIN_VALUE it
+    // wrapped to a position past the list, and the walk over the index values stopped there,
+    // before the valid index, so the store failed
+    for (int offset : new int[] {0, 5, Integer.MAX_VALUE - 2}) {
+      Store store = new Store();
+      IntervalDomain d = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE);
+      d.unionAdapt(1 + offset, 1 + offset);
+      IntVar index = new IntVar(store, "i", d);
+      SetVar value =
+          new SetVar(
+              store, "v", new BoundSetDomain(new IntervalDomain(), new IntervalDomain(0, 5)));
+      IntDomain[] list = {new IntervalDomain(1, 2), new IntervalDomain(3, 3)};
+      store.impose(new ElementSet(index, list, value, offset));
+      assertThat(store.consistency()).as("offset %s", offset).isTrue();
+      assertThat(index.value()).isEqualTo(1 + offset);
+      assertThat(value.domain.glb().eq(new IntervalDomain(1, 2))).isTrue();
+    }
+  }
 }

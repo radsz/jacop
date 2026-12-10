@@ -332,8 +332,9 @@ public class ElementSetVariable extends AbstractElement
   // disagrees with value; the bounds of the index cited narrow the range
   private boolean indexesImpossible(
       AtomicTrail trail, int lo, int hi, int position, EntryList out) {
-    int from = Math.max(lo, 1 + indexOffset);
-    int to = Math.min(hi, list.length + indexOffset);
+    // in long: index values and positions at the ends of the int range
+    int from = (int) Math.max(lo, 1L + indexOffset);
+    int to = (int) Math.min(hi, (long) list.length + indexOffset);
     if (from < trail.minBefore(index, position)) {
       trail.addLowerBound(index, position, out);
       from = trail.minBefore(index, position);
@@ -342,7 +343,8 @@ public class ElementSetVariable extends AbstractElement
       trail.addUpperBound(index, position, out);
       to = trail.maxBefore(index, position);
     }
-    for (int v = from; v <= to; v++) {
+    for (long w = from; w <= to; w++) {
+      int v = (int) w;
       if (!trail.excludedBefore(index, v, position, out)
           && !incompatible(trail, v, position, out)) {
         return false;
@@ -353,12 +355,12 @@ public class ElementSetVariable extends AbstractElement
 
   // whether the set of index value v and value disagree on an element just before the position
   private boolean incompatible(AtomicTrail trail, int v, int position, EntryList out) {
-    int i = v - 1 - indexOffset;
+    long i = (long) v - 1 - indexOffset;
     if (i < 0 || i >= list.length) {
       return true;
     }
-    return disagree(trail, list[i], value, position, out)
-        || disagree(trail, value, list[i], position, out);
+    SetVar set = list[(int) i];
+    return disagree(trail, set, value, position, out) || disagree(trail, value, set, position, out);
   }
 
   // whether an element is in a and out of b just before the position
@@ -387,14 +389,14 @@ public class ElementSetVariable extends AbstractElement
     }
     int kind = trail.kind(entry);
     boolean in = kind == AtomicTrail.GE || (kind == AtomicTrail.NE && trail.value(entry) == 0);
-    int from = Math.max(1 + indexOffset, trail.minBefore(index, entry));
-    int to = Math.min(list.length + indexOffset, trail.maxBefore(index, entry));
+    long from = Math.max(1L + indexOffset, trail.minBefore(index, entry));
+    long to = Math.min((long) list.length + indexOffset, trail.maxBefore(index, entry));
     trail.addLowerBound(index, entry, out);
     trail.addUpperBound(index, entry, out);
-    for (int w = from; w <= to; w++) {
-      if (!trail.excludedBefore(index, w, entry, out)
+    for (long w = from; w <= to; w++) {
+      if (!trail.excludedBefore(index, (int) w, entry, out)
           && !SetExplanation.membership(
-              trail, list[w - 1 - indexOffset], element, entry, in, out)) {
+              trail, list[(int) (w - 1 - indexOffset)], element, entry, in, out)) {
         return false;
       }
     }
@@ -405,13 +407,14 @@ public class ElementSetVariable extends AbstractElement
   // value, or an atom of value from that set
   private boolean fromOther(AtomicTrail trail, int[] o, int entry, EntryList out) {
     int w = trail.minBefore(index, entry);
+    long position = (long) w - 1 - indexOffset;
     if (trail.maxBefore(index, entry) != w
-        || o[0] >= 0 && w != o[0] + 1 + indexOffset
-        || w - 1 - indexOffset < 0
-        || w - 1 - indexOffset >= list.length) {
+        || o[0] >= 0 && position != o[0]
+        || position < 0
+        || position >= list.length) {
       return false;
     }
-    SetVar other = o[0] < 0 ? list[w - 1 - indexOffset] : value;
+    SetVar other = o[0] < 0 ? list[(int) position] : value;
     trail.addLowerBound(index, entry, out);
     trail.addUpperBound(index, entry, out);
     int kind = trail.kind(entry);
