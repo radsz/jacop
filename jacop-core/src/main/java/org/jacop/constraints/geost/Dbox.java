@@ -691,18 +691,24 @@ public class Dbox {
   /**
    * It computes the area in 2D case or volume in 3D case.
    *
-   * @return the area/volume of the Dbox.
+   * @return the area/volume of the Dbox, Integer.MAX_VALUE if it is larger.
    */
   public int area() {
+    return (int) Math.min(Integer.MAX_VALUE, volume());
+  }
 
-    int area = length[0];
-
-    // i is not >= 0 since area initial value is length[0]
-    for (int i = origin.length - 1; i > 0; i--) {
-      area *= length[i];
+  /**
+   * It computes the area in 2D case or volume in 3D case as a long.
+   *
+   * @return the area/volume of the Dbox, Long.MAX_VALUE if it is larger.
+   */
+  public long volume() {
+    long volume = 1;
+    for (int l : length) {
+      // a product of ints wrapped, also below 0
+      volume = l != 0 && volume > Long.MAX_VALUE / l ? Long.MAX_VALUE : volume * l;
     }
-
-    return area;
+    return volume;
   }
 
   /**

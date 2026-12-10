@@ -66,11 +66,8 @@ public class ForbiddenArea extends InternalConstraint {
 
     this.geost = geost;
 
-    int total = 1;
-    for (int i = 0; i < origin.length; i++) {
-      total *= length[i];
-    }
-    area = total;
+    // saturated: an area that wrapped to zero or below would filter the constraint out
+    area = new Dbox(origin, length).area();
 
     if (ASSERTS_ENABLED && checkInvariants() != null) {
       throw new IllegalStateException(String.valueOf(checkInvariants()));

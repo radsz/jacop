@@ -20878,4 +20878,34 @@ class SingleConstraintTest extends TestHelper {
                     new int[] {low, 9, low + 2, 2}));
     assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(12);
   }
+
+  @Test
+  void geostKeepsObjectsOutOfAHoleOfAreaBeyondIntegerMaxValue() {
+    // the area of a forbidden area was a product of ints, 2^16 * 2^16 wrapped to 0, and an
+    // internal constraint of area 0 is filtered out: the hole was ignored
+    int side = 1 << 16;
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {{{5, side + 5}, {5}}},
+            new int[][][] {{{0, 1, 0, 1}}},
+            null,
+            new int[] {0, 1},
+            new int[] {0, 4 * side, 0, 4 * side, 0, side, 0, side});
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(1);
+  }
+
+  @Test
+  void geostKeepsObjectsOffAnObstacleOfAreaBeyondIntegerMaxValue() {
+    // the area of the frame of an obstacle was a product of ints, 50000 * 50000 wrapped below 0,
+    // and an internal constraint of area 0 or less is filtered out: the obstacle was ignored
+    int side = 50_000;
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {{{0}, {0}}, {{5, side + 5}, {5}}},
+            new int[][][] {{{0, side, 0, side}}, {{0, 1, 0, 1}}},
+            null,
+            new int[] {0, 1},
+            null);
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(6);
+  }
 }

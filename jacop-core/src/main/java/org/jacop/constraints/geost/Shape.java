@@ -326,19 +326,20 @@ public class Shape {
   public int area() {
 
     if (area < 0) {
-      int holeArea = 0;
+      // in longs, saturated at Integer.MAX_VALUE: the areas of large shapes wrapped
+      long holeArea = 0;
       Collection<Dbox> actualHoles = new LinkedList<>();
       actualHoles = boundingBox.subtractAll(boxes, actualHoles);
       for (Dbox hole : actualHoles) {
-        holeArea += hole.area();
+        holeArea += hole.volume();
         Dbox.dispatchBox(hole);
       }
 
-      if (ASSERTS_ENABLED && boundingBox.area() - holeArea <= 0) {
+      if (ASSERTS_ENABLED && boundingBox.volume() - holeArea <= 0) {
         throw new IllegalStateException(String.valueOf("negative area"));
       }
 
-      area = boundingBox.area() - holeArea;
+      area = (int) Math.min(Integer.MAX_VALUE, boundingBox.volume() - holeArea);
     }
     return area;
   }

@@ -189,7 +189,6 @@ public class ObstacleObjectFrame extends InternalConstraint {
     if (!holesExistRef[0]) {
       clearFrame();
       frame.add(domain);
-      frameArea = domain.area();
     } else {
       updateFrameWithHoles(domain);
     }
@@ -197,11 +196,13 @@ public class ObstacleObjectFrame extends InternalConstraint {
     if (!frame.isEmpty()) {
       Dbox.boundingBox(frame).copyInto(frameBoundingBox);
     }
-    frameArea = 0;
+    // in a long: an area of 0 or less, wrapped, filters the constraint out
+    long area = 0;
     for (Dbox frameComponent : frame) {
-      frameArea += frameComponent.area();
+      area = Math.min(Integer.MAX_VALUE, area + frameComponent.volume());
     }
-    if (!frame.isEmpty()) {
+    frameArea = (int) area;
+    if (!frame.isEmpty() && frameArea < Integer.MAX_VALUE) {
       frameArea++;
     }
 
