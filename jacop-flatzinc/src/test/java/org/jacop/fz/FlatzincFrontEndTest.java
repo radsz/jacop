@@ -15520,4 +15520,21 @@ class FlatzincFrontEndTest {
     assertTrue(guard >= 0 && guard < text.indexOf("lb_array(x)"), text);
     assertTrue(text.contains("include \"all_different.mzn\";"), text);
   }
+
+  @Test
+  void regularNfaOverNoVariableAcceptsOnlyFromAFinalStartState() throws IOException {
+    // gen_jacop_regular_nfa skipped the empty-word test that jacop_regular and jacop_regular_set
+    // make, so an automaton over no variable accepted although its start state is not final
+    String rejecting =
+        "var 0..3: y :: output_var;\n"
+            + "constraint jacop_regular_nfa([],2,1..2,[{1},{2},{2},{2}],1,{2},1,1,2);\n"
+            + "solve satisfy;\n";
+    String accepting = rejecting.replace(",1,{2},1,1,2)", ",1,{1},1,1,2)");
+    for (String[] options : new String[][] {{"-a", "--lcg", "off"}, {"-a", "--lcg", "on"}}) {
+      String out = run(rejecting, options)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+      out = run(accepting, options)[0];
+      assertEquals(4, out.split("----------", -1).length - 1, out);
+    }
+  }
 }

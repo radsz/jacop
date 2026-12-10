@@ -3554,6 +3554,10 @@ class GlobalConstraints implements ParserTreeConstants {
     int minSymbol = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(7));
     int columns = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(8));
 
+    if (emptyWord(x, q0, finalStates)) {
+      return;
+    }
+
     IntVar[] xx = removeDuplicates(x);
 
     Fsm nfa =
