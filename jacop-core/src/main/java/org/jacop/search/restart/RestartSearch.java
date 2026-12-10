@@ -419,6 +419,11 @@ public class RestartSearch<T extends Var> {
     if (solutionLimitReached()) {
       return Optional.of(Boolean.FALSE);
     }
+    if (store.isInterrupted()) {
+      // every run now fails at its root: neither the hook nor relax and reconstruct would end the
+      // restarts, and a run that fails at once proves nothing
+      return Optional.of(Boolean.FALSE);
+    }
     if (timeOutCheck && System.currentTimeMillis() > timeOut) {
       search.timeOutOccured = true;
       log.info("%% =====TIME-OUT=====");
