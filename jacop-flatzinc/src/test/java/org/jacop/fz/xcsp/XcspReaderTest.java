@@ -1336,4 +1336,29 @@ class XcspReaderTest {
           return load[0] == 0 && load[3] == 0 && load[1] <= 2 && load[2] >= 1 && load[2] <= 2;
         });
   }
+
+  /**
+   * An overflow or a malformed construct that the reader does not check ends with s UNSUPPORTED:
+   * the exception went out of the front end with a stack trace and no status line.
+   */
+  @Test
+  void exceptionsWhileReadingAreUnsupported() throws IOException {
+    String[] constraints = {
+      "<intension> le(mul(y,4611686018427387904,4),0) </intension>",
+      "<cumulative><origins> x[0] x[1] </origins><lengths> 1 1 </lengths>"
+          + "<heights> 1 1 </heights></cumulative>",
+      "<allDifferent><matrix> (x[0],x[1],x[2])(x[3],x[4]) </matrix></allDifferent>",
+      "<instantiation><list> x[0] x[1] </list><values> 1 </values></instantiation>"
+    };
+    for (String c : constraints) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars(5, 0, 2)
+                  + "<var id=\"y\"> 0..1 </var></variables><constraints>"
+                  + c
+                  + "</constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), c + ": " + out);
+    }
+  }
 }

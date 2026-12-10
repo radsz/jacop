@@ -199,6 +199,15 @@ public final class Xcsp2jacop {
           // the end of an input that xz could not read, rather than an unsupported instance
           xzStatus(in, false);
           throw e;
+        } catch (ArithmeticException
+            | IllegalArgumentException
+            | IllegalStateException
+            | IndexOutOfBoundsException
+            | NullPointerException e) {
+          // an overflow or a malformed construct the reader does not check: no status line
+          // otherwise
+          xzStatus(in, false);
+          throw new XcspException("cannot read the instance: " + e);
         }
         xzStatus(in, true);
       }
