@@ -259,6 +259,12 @@ class LinearConstraints implements ParserTreeConstants {
       return;
     }
 
+    String atMinValue = p2Fixed ? null : relationAtMinValue(operation, p3);
+    if (atMinValue != null) {
+      poseReifiedOrImplied(new LinearInt(p2, p1, atMinValue, p3), p4, isReified);
+      return;
+    }
+
     switch (operation) {
       case Support.EQ:
         intLinReifEq(p1, p2, p3, p4, p2Fixed, s, isReified);
@@ -577,6 +583,12 @@ class LinearConstraints implements ParserTreeConstants {
 
     Long s = evaluateConstantLinearTerm(p1, p2);
     boolean p2Fixed = s != null;
+
+    String atMinValue = p2Fixed ? null : relationAtMinValue(operation, p3);
+    if (atMinValue != null) {
+      support.pose(new LinearInt(p2, p1, atMinValue, p3));
+      return;
+    }
 
     if (!p2Fixed && (operation == Support.EQ || operation == Support.LE)) {
       recordUnitSum(p1, p2, p3, operation == Support.EQ);
@@ -1326,6 +1338,24 @@ class LinearConstraints implements ParserTreeConstants {
    * @param c the right-hand side
    * @return whether the row holds, or null when it is not decided or fits in int
    */
+  /**
+   * The relation of a row with the right-hand side Integer.MIN_VALUE, which the sums of unit
+   * weights negate and -Integer.MIN_VALUE does not fit an int, so such a row is posted as a {@link
+   * LinearInt}; null for any other right-hand side, which takes the usual forms at the cost of one
+   * comparison.
+   */
+  private static String relationAtMinValue(int operation, int c) {
+    if (c != Integer.MIN_VALUE) {
+      return null;
+    }
+    return switch (operation) {
+      case Support.EQ -> "==";
+      case Support.NE -> "!=";
+      case Support.LE -> "<=";
+      default -> null;
+    };
+  }
+
   private static Boolean decidedBeyondInt(int operation, int[] weights, IntVar[] vars, int c) {
     if (vars.length == 0 || vars.length > 3) {
       return null;

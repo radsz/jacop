@@ -14905,4 +14905,66 @@ class FlatzincFrontEndTest {
             0];
     assertTrue(out.contains("x = 648;"), out);
   }
+
+  @Test
+  void linearRowOfUnitWeightsWithRightHandSideIntegerMinValueKeepsItsSign() throws IOException {
+    // rows of unit weights are posted as sums with the right-hand side negated, and
+    // -Integer.MIN_VALUE wraps to Integer.MIN_VALUE: -x0 - ... - x4 <= -2^31 became the sum
+    // x0 + ... + x4 >= -2^31, which every tuple satisfies, and the equalities lost their solutions
+    int m = 536870909;
+    String vars =
+        "var %d..%d: x0:: output_var;\nvar %d..%d: x1:: output_var;\nvar %d..%d: x2:: output_var;\n"
+                .formatted(m - 1, m, m - 1, m, m - 1, m)
+            + "var %d..%d: x3:: output_var;\nvar 10..17: x4:: output_var;\n".formatted(m - 1, m)
+            + "var bool: b:: output_var;\n";
+    int[] minusOnes = {-1, -1, -1, -1, -1};
+    int[] oneMinusOne = {1, 1, 1, 1, -1};
+    Object[][] rows = {
+      {"int_lin_le", minusOnes}, {"int_lin_eq", minusOnes}, {"int_lin_ne", minusOnes},
+      {"int_lin_eq", oneMinusOne}, {"int_lin_le_reif", minusOnes}, {"int_lin_eq_reif", minusOnes},
+      {"int_lin_ne_reif", minusOnes}, {"int_lin_le_imp", minusOnes}, {"int_lin_eq_imp", minusOnes},
+      {"int_lin_ne_imp", minusOnes}
+    };
+    long c = Integer.MIN_VALUE;
+    for (Object[] row : rows) {
+      String name = (String) row[0];
+      int[] w = (int[]) row[1];
+      String weights = Arrays.stream(w).mapToObj(String::valueOf).collect(Collectors.joining(","));
+      String bArg = name.endsWith("_reif") || name.endsWith("_imp") ? ",b" : "";
+      String model =
+          vars
+              + "constraint %s([%s],[x0,x1,x2,x3,x4],%d%s);\nsolve satisfy;\n"
+                  .formatted(name, weights, c, bArg);
+      Set<String> expected = new TreeSet<>();
+      for (int t = 0; t < 16 * 8; t++) {
+        int[] x = {
+          m - 1 + (t & 1),
+          m - 1 + (t >> 1 & 1),
+          m - 1 + (t >> 2 & 1),
+          m - 1 + (t >> 3 & 1),
+          10 + (t >> 4)
+        };
+        long sum = 0;
+        for (int i = 0; i < 5; i++) {
+          sum += (long) w[i] * x[i];
+        }
+        boolean holds =
+            name.startsWith("int_lin_le")
+                ? sum <= c
+                : name.startsWith("int_lin_eq") ? sum == c : sum != c;
+        for (boolean b : new boolean[] {false, true}) {
+          boolean ok =
+              name.endsWith("_reif") ? b == holds : name.endsWith("_imp") ? !b || holds : holds;
+          if (ok) {
+            expected.add(
+                "b = %s; x0 = %d; x1 = %d; x2 = %d; x3 = %d; x4 = %d;"
+                    .formatted(b, x[0], x[1], x[2], x[3], x[4]));
+          }
+        }
+      }
+      Set<String> found = new TreeSet<>(solveAll(model));
+      found.removeIf(s -> s.startsWith("====="));
+      assertEquals(expected, found, model);
+    }
+  }
 }
