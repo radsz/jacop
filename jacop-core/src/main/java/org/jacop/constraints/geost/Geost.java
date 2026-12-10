@@ -431,6 +431,11 @@ public class Geost extends Constraint
   /** A preallocated array for the lower extreme infeasible point of an internal constraint. */
   private final long[] lowerInfeasible;
 
+  /** The region the boxes of the object being pruned can cover, see buildDomainBoxForObject. */
+  private final long[] domainFrom;
+
+  private final long[] domainTo;
+
   /**
    * It is set by queueVariable after a time variable has been changed. It indicates that we should
    * run the consistency function of the time constraint.
@@ -525,6 +530,8 @@ public class Geost extends Constraint
     c = new int[dimension + 1];
     n = new long[dimension + 1];
     lowerInfeasible = new long[dimension + 1];
+    domainFrom = new long[dimension + 1];
+    domainTo = new long[dimension + 1];
 
     double[] averageSizes = computeAverageSizes(objects);
     order = new PredefinedOrder(computeDimensionOrdering(averageSizes), 0);
@@ -1466,18 +1473,17 @@ public class Geost extends Constraint
     }
     Dbox bb = Dbox.boundingBox(workingList).copyInto(Dbox.newBox(dimension));
 
-    Dbox domainBox = buildDomainBoxForObject(o, bb);
+    buildDomainBoxForObject(o, bb);
 
     lastConstraintToCheck = 0;
     for (InternalConstraint localC : objectConstraints[o.no]) {
-      if (localC.cardInfeasible() > 0 && mayBeInfeasibleWithin(localC, domainBox)) {
+      if (localC.cardInfeasible() > 0 && mayBeInfeasibleWithin(localC)) {
         stillUsefulInternalConstraints[lastConstraintToCheck] = localC;
         lastConstraintToCheck++;
       }
     }
 
     Dbox.dispatchBox(bb);
-    Dbox.dispatchBox(domainBox);
   }
 
   /**
@@ -1486,7 +1492,7 @@ public class Geost extends Constraint
    * Internal constraints use extreme values (up to Integer.MIN_VALUE and Integer.MAX_VALUE) for
    * unbounded dimensions, so the bounds are compared as longs.
    */
-  private boolean mayBeInfeasibleWithin(InternalConstraint c, Dbox domainBox) {
+  private boolean mayBeInfeasibleWithin(InternalConstraint c) {
     int[] lowerBound = c.absInfeasible(Geost.SweepDirection.PRUNEMIN);
     // copied, the arrays returned by absInfeasible may be reused by the next call
     long[] lower = lowerInfeasible;
@@ -1496,8 +1502,8 @@ public class Geost extends Constraint
     int[] upperBound = c.absInfeasible(Geost.SweepDirection.PRUNEMAX);
     for (int i = 0; i < dimension + 1; i++) {
       long upper = (long) upperBound[i] + 1;
-      long from = Math.max(lower[i], domainBox.origin[i]);
-      long to = Math.min(upper + 1, (long) domainBox.origin[i] + domainBox.length[i]);
+      long from = Math.max(lower[i], domainFrom[i]);
+      long to = Math.min(upper + 1, domainTo[i]);
       if (to <= from) {
         return false;
       }
@@ -1505,18 +1511,15 @@ public class Geost extends Constraint
     return true;
   }
 
-  private Dbox buildDomainBoxForObject(GeostObject o, Dbox bb) {
-    Dbox domainBox = Dbox.newBox(dimension + 1);
-    int[] domainBoxOriginShifted = domainBox.origin;
-    int[] domainBoxLengthShifted = domainBox.length;
+  // the region [domainFrom, domainTo) that the boxes of o can cover, in longs: wider than
+  // Integer.MAX_VALUE in a wide domain, and the time of o can be beyond IntDomain.MIN_INT..MAX_INT
+  private void buildDomainBoxForObject(GeostObject o, Dbox bb) {
     for (int i = 0; i < dimension; i++) {
-      domainBoxOriginShifted[i] = o.coords[i].min() + bb.origin[i];
-      domainBoxLengthShifted[i] =
-          o.coords[i].max() + bb.origin[i] + bb.length[i] - domainBoxOriginShifted[i];
+      domainFrom[i] = (long) o.coords[i].min() + bb.origin[i];
+      domainTo[i] = (long) o.coords[i].max() + bb.origin[i] + bb.length[i];
     }
-    domainBoxOriginShifted[dimension] = IntDomain.MIN_INT;
-    domainBoxLengthShifted[dimension] = IntDomain.MAX_INT * 2;
-    return domainBox;
+    domainFrom[dimension] = Integer.MIN_VALUE;
+    domainTo[dimension] = Integer.MAX_VALUE + 1L;
   }
 
   private void collectAllConstraintsWithCardInfeasible(GeostObject o) {

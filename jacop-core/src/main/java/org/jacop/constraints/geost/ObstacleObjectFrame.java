@@ -38,7 +38,6 @@ import java.util.Collection;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.ListIterator;
-import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
@@ -79,8 +78,9 @@ public class ObstacleObjectFrame extends InternalConstraint {
    */
   public List<Dbox> frame;
 
-  int timeSizeOrigin;
-  int timeSizeMax;
+  // longs: the start of the obstacle less the duration of the object can lie beyond the integers
+  long timeSizeOrigin;
+  long timeSizeMax;
 
   /** It specifies the bounding box of the frame. */
   private Dbox frameBoundingBox;
@@ -252,14 +252,16 @@ public class ObstacleObjectFrame extends InternalConstraint {
         domain.length[i] = coordVar.max() + boundingBox.length[i] - coordVar.min();
         continue;
       }
-      domain.origin[i] = coordVar.max() + boundingBox.origin[i];
-      domain.length[i] = coordVar.min() + boundingBox.length[i] - coordVar.max();
-      if (domain.length[i] < 0) {
+      // in longs: the domain of a coordinate can be wider than Integer.MAX_VALUE
+      long compulsory = (long) coordVar.min() + boundingBox.length[i] - coordVar.max();
+      if (compulsory < 0) {
         clearFrame();
         Dbox.dispatchBox(domain);
         Dbox.dispatchBox(boundingBox);
         return false;
       }
+      domain.origin[i] = coordVar.max() + boundingBox.origin[i];
+      domain.length[i] = (int) compulsory;
     }
     return true;
   }
@@ -380,8 +382,9 @@ public class ObstacleObjectFrame extends InternalConstraint {
                 ? frameBoundingBox.origin[i] + frameBoundingBox.length[i]
                 : frameBoundingBox.origin[i];
       } else {
+        // the whole space, which includes values beyond IntDomain.MIN_INT..MAX_INT
         outPoint[i] =
-            minlex == Geost.SweepDirection.PRUNEMAX ? Integer.MAX_VALUE : IntDomain.MIN_INT;
+            minlex == Geost.SweepDirection.PRUNEMAX ? Integer.MAX_VALUE : Integer.MIN_VALUE;
       }
     }
   }
@@ -389,16 +392,16 @@ public class ObstacleObjectFrame extends InternalConstraint {
   private void setAbsInfeasibleTimeDimension(Geost.SweepDirection minlex, int[] outPoint) {
     if (!useTime) {
       outPoint[obstacle.dimension] =
-          minlex == Geost.SweepDirection.PRUNEMAX ? Integer.MAX_VALUE : IntDomain.MIN_INT;
+          minlex == Geost.SweepDirection.PRUNEMAX ? Integer.MAX_VALUE : Integer.MIN_VALUE;
       return;
     }
     int up = obstacle.end.max();
     int low = obstacle.start.min();
-    if (up - low < 0) {
+    if (up < low) {
       outPoint[obstacle.dimension] = 0;
       return;
     }
-    if (minlex == Geost.SweepDirection.PRUNEMAX && up == low) {
+    if (minlex == Geost.SweepDirection.PRUNEMAX && up == low && up < Integer.MAX_VALUE) {
       up = low + 1;
     }
     outPoint[obstacle.dimension] = minlex == Geost.SweepDirection.PRUNEMIN ? low : up;
@@ -445,7 +448,7 @@ public class ObstacleObjectFrame extends InternalConstraint {
       // if there is no overlap in time, no need to continue
       if (min == Geost.SweepDirection.PRUNEMIN) {
         // largest possible origin when objects begin to overlap (infeasible)
-        timeSizeOrigin = obstacle.start.max() - o.duration.min() + 1;
+        timeSizeOrigin = (long) obstacle.start.max() - o.duration.min() + 1;
         // smallest possible end is when placed after the obstacle (feasible)
         if (ASSERTS_ENABLED
             && obstacle.start.min() + obstacle.duration.min() > obstacle.end.min()) {
@@ -467,12 +470,12 @@ public class ObstacleObjectFrame extends InternalConstraint {
          * ending time.
          */
 
-        timeSizeOrigin = obstacle.start.max() + 1;
+        timeSizeOrigin = obstacle.start.max() + 1L;
         if (ASSERTS_ENABLED
             && obstacle.start.min() + obstacle.duration.min() > obstacle.end.min()) {
           throw new IllegalStateException("Assertion failed");
         }
-        timeSizeMax = obstacle.end.min() + o.duration.min();
+        timeSizeMax = (long) obstacle.end.min() + o.duration.min();
       }
 
       if (timeSizeMax - timeSizeOrigin <= 0) {
@@ -485,10 +488,28 @@ public class ObstacleObjectFrame extends InternalConstraint {
 
     } else {
       // time is not included in the dimensions, thus the outbox covers the whole space
-      timeSizeOrigin = IntDomain.MIN_INT;
-      timeSizeMax = IntDomain.MAX_INT;
+      timeSizeOrigin = Long.MIN_VALUE;
+      timeSizeMax = Long.MAX_VALUE;
       return true;
     }
+  }
+
+  /**
+   * It sets the time dimension of an outbox to [timeSizeOrigin, timeSizeMax) as computed by {@link
+   * #timeOnlyCheck}, as far as an int length allows.
+   *
+   * @param outBox the outbox.
+   * @param c the point.
+   * @param dir the sweep direction.
+   * @return false if the point is not in that interval.
+   */
+  protected boolean timeOutBox(Dbox outBox, int[] c, Geost.SweepDirection dir) {
+    int t = c[obstacle.dimension];
+    if (t < timeSizeOrigin || t >= timeSizeMax) {
+      return false;
+    }
+    outBox.setSpan(obstacle.dimension, timeSizeOrigin, timeSizeMax, t, dir);
+    return true;
   }
 
   @Override
@@ -511,60 +532,64 @@ public class ObstacleObjectFrame extends InternalConstraint {
       return null;
     }
 
-    return findContainingOutBox(currentShape, c);
+    return findContainingOutBox(currentShape, c, min);
+  }
+
+  // the origins of a piece of the object that overlap a box of the frame, in longs: next to an
+  // obstacle near the ends of the integers they can lie beyond them
+  private static long pieceFrom(Dbox framePiece, Dbox constrainedPiece, int i) {
+    return (long) framePiece.origin[i]
+        - (constrainedPiece.length[i] - 1)
+        - constrainedPiece.origin[i];
+  }
+
+  private static long pieceTo(Dbox framePiece, Dbox constrainedPiece, int i) {
+    return (long) framePiece.origin[i] + framePiece.length[i] - constrainedPiece.origin[i];
   }
 
   private boolean pointOutsideBoundingBox(int[] c, Dbox otherBb) {
-    int selectedDimIndex = 0;
-    for (int i = 0; i < obstacle.dimension; i++) {
-      int outDimOrigin;
-      int outDimLength;
-      if (selectedDimIndex < selectedDimensions.length
-          && selectedDimensions[selectedDimIndex] == i) {
-        selectedDimIndex++;
-        outDimLength = frameBoundingBox.length[i] + otherBb.length[i] - 1;
-        outDimOrigin = frameBoundingBox.origin[i] - (otherBb.length[i] - 1) - otherBb.origin[i];
-      } else {
-        outDimOrigin = IntDomain.MIN_INT;
-        outDimLength = IntDomain.MAX_INT - IntDomain.MIN_INT;
-      }
-      if (c[i] < outDimOrigin || c[i] >= outDimOrigin + outDimLength) {
+    return pointOutsidePieceOutBox(c, frameBoundingBox, otherBb);
+  }
+
+  private boolean pointOutsidePieceOutBox(int[] c, Dbox framePiece, Dbox constrainedPiece) {
+    // a dimension that is not selected holds every point
+    for (int i : selectedDimensions) {
+      if (i < obstacle.dimension
+          && (c[i] < pieceFrom(framePiece, constrainedPiece, i)
+              || c[i] >= pieceTo(framePiece, constrainedPiece, i))) {
         return true;
       }
     }
     return false;
   }
 
-  private Dbox findContainingOutBox(int currentShape, int[] c) {
+  private Dbox findContainingOutBox(int currentShape, int[] c, Geost.SweepDirection dir) {
     Dbox outBox = Dbox.getAllocatedInstance(obstacle.dimension + 1);
-    int[] outOrigin = outBox.origin;
-    int[] outLength = outBox.length;
-    outOrigin[obstacle.dimension] = timeSizeOrigin;
-    outLength[obstacle.dimension] = timeSizeMax - timeSizeOrigin;
+    if (!timeOutBox(outBox, c, dir)) {
+      return null;
+    }
 
     for (Dbox constrainedPiece : geost.getShape(currentShape).boxes) {
       for (Dbox framePiece : frame) {
-        int selectedDimIndex = 0;
+        if (pointOutsidePieceOutBox(c, framePiece, constrainedPiece)) {
+          continue;
+        }
         for (int i = 0; i < obstacle.dimension; i++) {
-          if (selectedDimIndex < selectedDimensions.length
-              && selectedDimensions[selectedDimIndex] == i) {
-            selectedDimIndex++;
-            outLength[i] = framePiece.length[i] + constrainedPiece.length[i] - 1;
-            outOrigin[i] =
-                framePiece.origin[i]
-                    - (constrainedPiece.length[i] - 1)
-                    - constrainedPiece.origin[i];
+          if (selected[i]) {
+            outBox.setSpan(
+                i,
+                pieceFrom(framePiece, constrainedPiece, i),
+                pieceTo(framePiece, constrainedPiece, i),
+                c[i],
+                dir);
           } else {
-            outOrigin[i] = IntDomain.MIN_INT;
-            outLength[i] = IntDomain.MAX_INT - IntDomain.MIN_INT;
+            outBox.setWhole(i, c[i], dir);
           }
         }
         if (ASSERTS_ENABLED && outBox.checkInvariants() != null) {
           throw new IllegalStateException(String.valueOf(outBox.checkInvariants()));
         }
-        if (outBox.containsPoint(c)) {
-          return outBox;
-        }
+        return outBox;
       }
     }
     return null;

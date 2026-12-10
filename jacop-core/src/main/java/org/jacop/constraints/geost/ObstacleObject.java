@@ -34,7 +34,6 @@ import static org.jacop.core.Store.ASSERTS_ENABLED;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import org.jacop.core.IntDomain;
 
 /**
  * This version of the ObstacleObject internal constraint allows the use of multiple d-boxes per
@@ -179,58 +178,51 @@ public class ObstacleObject extends ObstacleObjectFrame {
     }
 
     Dbox outBox = Dbox.getAllocatedInstance(obstacle.dimension + 1);
-    outBox.origin[obstacle.dimension] = timeSizeOrigin;
-    outBox.length[obstacle.dimension] = timeSizeMax - timeSizeOrigin;
+    if (!timeOutBox(outBox, c, min)) {
+      return null;
+    }
 
-    return findOverlappingOutbox(c, currentShape, outBox);
+    return findOverlappingOutbox(c, currentShape, outBox, min);
   }
 
   private boolean boundingBoxContainsPoint(int[] c, int currentShape) {
     Dbox obstacleBb = geost.getShape(shapeId).boundingBox;
     Dbox otherBb = geost.getShape(currentShape).boundingBox;
     int selectedDimIndex = 0;
+    // in longs: next to an obstacle near the ends of the integers, the origins can lie beyond them;
+    // a dimension that is not selected holds every point
     for (int i = 0; i < obstacle.dimension; i++) {
-      int outDimOrigin;
-      int outDimLength;
       if (selectedDimIndex < selectedDimensions.length
           && selectedDimensions[selectedDimIndex] == i) {
         selectedDimIndex++;
-        outDimOrigin =
-            obstacleBb.origin[i]
+        long from =
+            (long) obstacleBb.origin[i]
                 + obstacle.coords[i].max()
                 - otherBb.origin[i]
                 - otherBb.length[i]
                 + 1;
-        final int max =
-            obstacleBb.origin[i]
+        long to =
+            (long) obstacleBb.origin[i]
                 + obstacleBb.length[i]
                 + obstacle.coords[i].min()
                 - otherBb.origin[i];
-        outDimLength = max - outDimOrigin;
-        if (outDimLength <= 0) {
+        if (c[i] < from || c[i] >= to) {
           return false;
         }
-      } else {
-        outDimOrigin = IntDomain.MIN_INT;
-        outDimLength = IntDomain.MAX_INT - IntDomain.MIN_INT;
-      }
-      if (c[i] < outDimOrigin || c[i] >= outDimOrigin + outDimLength) {
-        return false;
       }
     }
     return true;
   }
 
-  private Dbox findOverlappingOutbox(int[] c, int currentShape, Dbox outBox) {
-    int[] outOrigin = outBox.origin;
-    int[] outLength = outBox.length;
+  private Dbox findOverlappingOutbox(
+      int[] c, int currentShape, Dbox outBox, Geost.SweepDirection dir) {
     for (Dbox constrainedPiece : geost.getShape(currentShape).boxes) {
       for (Dbox preshift : preshiftedElems) {
-        boolean useless = fillOutBoxForPiecePair(outOrigin, outLength, constrainedPiece, preshift);
-        if (ASSERTS_ENABLED && !useless && outBox.checkInvariants() != null) {
-          throw new IllegalStateException(String.valueOf(outBox.checkInvariants()));
-        }
-        if (!useless && outBox.containsPoint(c)) {
+        if (pieceOutBoxContains(c, constrainedPiece, preshift)) {
+          fillOutBoxForPiecePair(outBox, c, constrainedPiece, preshift, dir);
+          if (ASSERTS_ENABLED && outBox.checkInvariants() != null) {
+            throw new IllegalStateException(String.valueOf(outBox.checkInvariants()));
+          }
           return outBox;
         }
       }
@@ -238,27 +230,41 @@ public class ObstacleObject extends ObstacleObjectFrame {
     return null;
   }
 
-  private boolean fillOutBoxForPiecePair(
-      int[] outOrigin, int[] outLength, Dbox constrainedPiece, Dbox preshift) {
-    int selectedDimIndex = 0;
-    boolean useless = false;
-    for (int i = 0; i < obstacle.dimension; i++) {
-      if (selectedDimIndex < selectedDimensions.length
-          && selectedDimensions[selectedDimIndex] == i) {
-        selectedDimIndex++;
-        outOrigin[i] =
-            preshift.origin[i] - constrainedPiece.origin[i] - constrainedPiece.length[i] + 1;
-        final int max = preshift.length[i] - constrainedPiece.origin[i];
-        outLength[i] = max - outOrigin[i];
-        if (outLength[i] <= 0) {
-          useless = true;
-        }
-      } else {
-        outOrigin[i] = IntDomain.MIN_INT;
-        outLength[i] = IntDomain.MAX_INT - IntDomain.MIN_INT;
+  // the origins of the piece that overlap the compulsory part of preshift, in longs: next to an
+  // obstacle near the ends of the integers they can lie beyond them
+  private static long pieceFrom(Dbox constrainedPiece, Dbox preshift, int i) {
+    return (long) preshift.origin[i] - constrainedPiece.origin[i] - constrainedPiece.length[i] + 1;
+  }
+
+  private static long pieceTo(Dbox constrainedPiece, Dbox preshift, int i) {
+    return (long) preshift.length[i] - constrainedPiece.origin[i];
+  }
+
+  private boolean pieceOutBoxContains(int[] c, Dbox constrainedPiece, Dbox preshift) {
+    for (int i : selectedDimensions) {
+      if (i < obstacle.dimension
+          && (c[i] < pieceFrom(constrainedPiece, preshift, i)
+              || c[i] >= pieceTo(constrainedPiece, preshift, i))) {
+        return false;
       }
     }
-    return useless;
+    return true;
+  }
+
+  private void fillOutBoxForPiecePair(
+      Dbox outBox, int[] c, Dbox constrainedPiece, Dbox preshift, Geost.SweepDirection dir) {
+    for (int i = 0; i < obstacle.dimension; i++) {
+      if (selected[i]) {
+        outBox.setSpan(
+            i,
+            pieceFrom(constrainedPiece, preshift, i),
+            pieceTo(constrainedPiece, preshift, i),
+            c[i],
+            dir);
+      } else {
+        outBox.setWhole(i, c[i], dir);
+      }
+    }
   }
 
   @Override
@@ -299,14 +305,15 @@ public class ObstacleObject extends ObstacleObjectFrame {
           upperAbsInsfeasible[i] = obstacle.coords[i].min() + bb.origin[i] + bb.length[i];
           lowerAbsInsfeasible[i] = obstacle.coords[i].max() + bb.origin[i];
         } else {
-          // the obstacle forbids the whole extent of a dimension that is not selected
-          upperAbsInsfeasible[i] = IntDomain.MAX_INT;
-          lowerAbsInsfeasible[i] = IntDomain.MIN_INT;
+          // the obstacle forbids the whole extent of a dimension that is not selected, which
+          // includes values beyond IntDomain.MIN_INT..MAX_INT
+          upperAbsInsfeasible[i] = Integer.MAX_VALUE;
+          lowerAbsInsfeasible[i] = Integer.MIN_VALUE;
         }
       }
 
-      upperAbsInsfeasible[obstacle.dimension] = IntDomain.MAX_INT;
-      lowerAbsInsfeasible[obstacle.dimension] = IntDomain.MIN_INT;
+      upperAbsInsfeasible[obstacle.dimension] = Integer.MAX_VALUE;
+      lowerAbsInsfeasible[obstacle.dimension] = Integer.MIN_VALUE;
 
     } else {
       frameExists = true;

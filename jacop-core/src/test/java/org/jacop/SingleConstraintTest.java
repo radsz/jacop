@@ -20961,4 +20961,35 @@ class SingleConstraintTest extends TestHelper {
                     true));
     assertThat(counts[0]).isEqualTo(counts[1]).isPositive();
   }
+
+  @Test
+  void geostKeepsObjectsApartAtTheEndsOfTheIntegers() {
+    // the outboxes of an obstacle covered only IntDomain.MIN_INT..MAX_INT in a dimension that is
+    // not selected and in time, and their bounds next to an obstacle near the ends wrapped as ints:
+    // overlaps were accepted
+    int low = Integer.MIN_VALUE;
+    int top = Integer.MAX_VALUE;
+    int a = 2_000_000_000;
+    int[][][][] coords = {
+      {{{top - 5, top - 3}, {a, a + 1}}, {{top - 5, top - 3}, {top - 5, top - 3}}},
+      {{{low, low + 1}, {0}}, {{low, top - 6, top - 5}, {0}}},
+      {
+        {{low, low + 1, low + 2, IntDomain.MAX_INT - 2}, {0}},
+        {{low, low + 1, a, a + 1}, {low}},
+        {{low, low + 1}, {low, low + 1, -a + 2}}
+      },
+    };
+    int[][][][] shapes = {
+      {{{0, 2, 0, 1}}},
+      {{{0, 3, 0, 1}, {0, 1, 1, 2}}},
+      {{{0, 2, 0, 1}}, {{1, 1, 0, 1}, {2, 1, 1, 3}}},
+    };
+    int[][][] starts = {null, {{2, 3}, {low + 1, low + 2, 2, 3}}, null};
+    int[][] dims = {{0}, {0, 1}, {0, 1}};
+    long[] expected = {8, 32, 640};
+    for (int t = 0; t < coords.length; t++) {
+      long[] counts = geostEndsCounts(coords[t], shapes[t], starts[t], dims[t], null);
+      assertThat(counts[0]).as("instance %d", t).isEqualTo(counts[1]).isEqualTo(expected[t]);
+    }
+  }
 }
