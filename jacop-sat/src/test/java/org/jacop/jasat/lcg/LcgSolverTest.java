@@ -96,6 +96,7 @@ import org.jacop.constraints.SeqPrecedeChain;
 import org.jacop.constraints.Subcircuit;
 import org.jacop.constraints.SumBool;
 import org.jacop.constraints.SumInt;
+import org.jacop.constraints.SymmetricAlldifferent;
 import org.jacop.constraints.Values;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
@@ -8520,5 +8521,21 @@ class LcgSolverTest {
           store.impose(new Alldistinct(new IntVar[] {v[2], v[1]}));
           store.impose(new Same(new IntVar[] {v[1]}, new IntVar[] {v[2]}));
         });
+  }
+
+  @Test
+  void symmetricAlldifferentExplanationEndsItsValueWalkAtIntegerMaxValue() {
+    // SymmetricAlldifferent rebuilt its graph for an explanation by walking each variable's values
+    // up to min(max, offset + n - 1) with an int, which never passes Integer.MAX_VALUE: with
+    // offset + n - 1 = Integer.MAX_VALUE the solver hung
+    assertLcgAgreesNearMaxValue(
+        new int[][] {{1, 3}, {0, 1}, {0, 1, 2, 4}, {1, 2}, {2, 3, 4}, {4}},
+        v ->
+            v[0].getStore()
+                .impose(
+                    new SymmetricAlldifferent(
+                        new IntVar[] {v[5], v[4], v[3], v[0], v[2]},
+                        Integer.MAX_VALUE - 4,
+                        false)));
   }
 }
