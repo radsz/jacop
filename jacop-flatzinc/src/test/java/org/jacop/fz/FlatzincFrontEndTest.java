@@ -15489,4 +15489,21 @@ class FlatzincFrontEndTest {
     int guard = text.indexOf("if length(b) = 0 then\n    true\n  elseif");
     assertTrue(guard >= 0 && guard < text.indexOf("min(index_set(b)) < 0"), text);
   }
+
+  @Test
+  void binPackingLibraryHoldsForNoItem() throws IOException {
+    // fzn_bin_packing took lb_array(bin) (an evaluation error in MiniZinc for an empty array) and
+    // fzn_bin_packing_capa and fzn_bin_packing_load the minimum of the index set of the bins
+    // (undefined when there is no bin), so a packing with no item stopped the flattening or failed,
+    // while the standard library holds with every load 0
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file :
+        List.of("fzn_bin_packing.mzn", "fzn_bin_packing_capa.mzn", "fzn_bin_packing_load.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("if length(bin) = 0 then");
+      assertTrue(guard >= 0 && guard < text.lastIndexOf("jacop_bin_packing"), file + "\n" + text);
+    }
+    String load = Files.readString(lib.resolve("fzn_bin_packing_load.mzn"), StandardCharsets.UTF_8);
+    assertTrue(load.contains("forall (b in index_set(load)) (load[b] = 0)"), load);
+  }
 }
