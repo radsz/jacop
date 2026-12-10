@@ -33,8 +33,11 @@ package org.jacop.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.junit.jupiter.api.Test;
 
@@ -112,6 +115,36 @@ class SimpleSelectTieBreakTest {
       search.setAssignSolution(false);
       search.labeling(store, select);
       assertEquals(2, search.getSolutionListener().solutionsNo());
+    }
+  }
+
+  @Test
+  void valueSelectorsPickAValueOfADomainOfMoreThan2To31Values() {
+    // IndomainMiddle, IndomainMedian and IntervalDomain.getRandomValue computed the span of the
+    // domain in int: on -2^31..-1, 1..2^31-1 the middle wrapped and the interval walk threw
+    // ArrayIndexOutOfBoundsException, the median fell through to 0, which the domain does not
+    // hold, and the random value threw IllegalArgumentException (bound must be positive)
+    Store store = new Store();
+    IntervalDomain[] domains = {
+      new IntervalDomain(Integer.MIN_VALUE, Integer.MAX_VALUE),
+      new IntervalDomain(-2_000_000_000, 2_000_000_000),
+      new IntervalDomain(-2_000_000_000, 2_000_000_000)
+    };
+    domains[0] = (IntervalDomain) domains[0].subtract(0, 0);
+    domains[2] = (IntervalDomain) domains[2].subtract(-5, 5);
+    for (IntervalDomain d : domains) {
+      IntVar x = new IntVar(store, d);
+      for (Indomain<IntVar> select :
+          List.<Indomain<IntVar>>of(
+              new IndomainMiddle<>(),
+              new IndomainMedian<>(),
+              new IndomainRandom<>(1),
+              new IndomainSimpleRandom<>())) {
+        for (int k = 0; k < 20; k++) {
+          int v = select.indomain(x);
+          assertTrue(d.contains(v), select.getClass().getSimpleName() + " " + v + " on " + d);
+        }
+      }
     }
   }
 }

@@ -3747,13 +3747,19 @@ public class IntervalDomain extends IntDomain {
   public int getRandomValue() {
 
     int min = min();
-    int size = max() - min();
+    // in long: the span of a domain of 2^31 values or more passes Integer.MAX_VALUE
+    long size = (long) max() - min();
 
     if (size == 0) {
       return min;
     }
 
-    int value = min + Store.getRandom().nextInt(size);
+    int value =
+        (int)
+            (min
+                + (size <= Integer.MAX_VALUE
+                    ? Store.getRandom().nextInt((int) size)
+                    : Store.getRandom().nextLong(size)));
     int domainSize = noIntervals();
     if (domainSize == 1) {
       return value;
@@ -3768,7 +3774,7 @@ public class IntervalDomain extends IntDomain {
         if (value <= currentMax) {
           return value;
         }
-      } else if (currentMin - value < value - rightElement(i - 1)) {
+      } else if ((long) currentMin - value < (long) value - rightElement(i - 1)) {
         return currentMin;
       } else {
         return rightElement(i - 1);

@@ -86,11 +86,21 @@ public class IndomainRandom<T extends IntVar> implements Indomain<T> {
       return min;
     }
 
-    int value = generator.nextInt(size);
-
     int domainSize = dom.noIntervals();
+    long value;
+    if (size < Integer.MAX_VALUE) {
+      value = generator.nextInt(size);
+    } else {
+      // the size saturates: a domain of 2^31 values or more is counted in long
+      long n = 0;
+      for (int i = 0; i < domainSize; i++) {
+        n += (long) dom.rightElement(i) - dom.leftElement(i) + 1;
+      }
+      value = generator.nextLong(n);
+    }
+
     if (domainSize == 1) {
-      return value + min;
+      return (int) (value + min);
     }
 
     for (int i = 0; i < domainSize; i++) {
@@ -98,10 +108,10 @@ public class IndomainRandom<T extends IntVar> implements Indomain<T> {
       int currentMin = dom.leftElement(i);
       int currentMax = dom.rightElement(i);
 
-      if (currentMax - currentMin + 1 > value) {
-        return currentMin + value;
+      if ((long) currentMax - currentMin + 1 > value) {
+        return (int) (currentMin + value);
       } else {
-        value -= currentMax - currentMin + 1;
+        value -= (long) currentMax - currentMin + 1;
       }
     }
 
