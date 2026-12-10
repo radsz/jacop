@@ -483,7 +483,14 @@ final class ExprCompiler {
           return m.iff(lit(a[0]), lit(a[1])).not();
         }
         if (a.length > 2) {
-          return lit(Expr.op("eq", a)).not();
+          // pairwise different, as the XCSP3 evaluator reads ne of more than two operands
+          List<Lit> all = new ArrayList<>();
+          for (int i = 0; i < a.length; i++) {
+            for (int j = i + 1; j < a.length; j++) {
+              all.add(lit(Expr.op("ne", a[i], a[j])));
+            }
+          }
+          return m.and(all);
         }
         return m.lit("ne", diff(lin(a[0]), lin(a[1])));
       case "lt":
@@ -706,7 +713,11 @@ final class ExprCompiler {
             return;
           }
           if (e.op.equals("ne")) {
-            m.post(lit(e));
+            for (int i = 0; i < a.length; i++) {
+              for (int j = i + 1; j < a.length; j++) {
+                post(Expr.op("ne", a[i], a[j]));
+              }
+            }
             return;
           }
           for (int i = 0; i + 1 < a.length; i++) {

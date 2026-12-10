@@ -1179,4 +1179,236 @@ class XcspReaderTest {
       assertTrue(!err.contains("Option -a ignored"), all + ": " + err);
     }
   }
+
+  /**
+   * An array with startIndex="1" names its first cell x[1] in references, in the domains given by
+   * "for" and in the solution: its cells were numbered from 0, so x[1] was the second cell and the
+   * last index was out of the bounds.
+   */
+  @Test
+  void arraysWithAStartIndexNumberTheirCellsFromIt() throws IOException {
+    check(
+        "<array id=\"x\" size=\"[3]\" startIndex=\"1\"> 0..2 </array>"
+            + "<array id=\"y\" size=\"[2][2]\" startIndex=\"1\">"
+            + "<domain for=\"y[1][]\"> 1..2 </domain><domain for=\"others\"> 0..2 </domain></array>",
+        "<intension> lt(x[1],x[2]) </intension>"
+            + "<intension> eq(x[3],add(x[1],1)) </intension>"
+            + "<sum><list> y[2][] </list><condition> (eq,x[3]) </condition></sum>"
+            + "<intension> gt(y[1][2],y[1][1]) </intension>",
+        new int[][] {{0, 1, 2}, {0, 1, 2}, {0, 1, 2}, {1, 2}, {1, 2}, {0, 1, 2}, {0, 1, 2}},
+        t -> t[0] < t[1] && t[2] == t[0] + 1 && t[5] + t[6] == t[2] && t[4] > t[3]);
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + "<array id=\"x\" size=\"[3]\" startIndex=\"1\"> 0..2 </array></variables>"
+                + "<constraints><intension> eq(x[1],2) </intension>"
+                + "<intension> eq(x[3],1) </intension></constraints></instance>");
+    assertTrue(out.contains("s SATISFIABLE") && out.contains("x[1] x[2] x[3]"), out);
+  }
+
+  /**
+   * A reified, half-reified or soft constraint, or a cumulative over several machines, is reported
+   * unsupported: the attributes and the machines were not read, so the hard single-resource
+   * constraint was posted, which printed non-solutions and claimed UNSATISFIABLE on satisfiable
+   * instances.
+   */
+  @Test
+  void reifiedSoftAndMultiMachineConstraintsAreUnsupported() throws IOException {
+    String[] constraints = {
+      "<intension reifiedBy=\"b\"> gt(x,1) </intension><intension> le(x,1) </intension>",
+      "<intension hreifiedFrom=\"b\"> gt(x,1) </intension><intension> le(x,1) </intension>",
+      "<intension hreifiedTo=\"b\"> gt(x,1) </intension><intension> le(x,1) </intension>",
+      "<group><intension reifiedBy=\"%0\"> gt(x,%1) </intension><args> b 1 </args></group>"
+          + "<intension> le(x,1) </intension>",
+      "<intension type=\"soft\" violationCost=\"3\"> gt(x,1) </intension>"
+          + "<intension> le(x,1) </intension>",
+      "<cumulative><origins> x b </origins><lengths> 2 1 </lengths><heights> 1 1 </heights>"
+          + "<machines> b b </machines><conditions> (le,0) (le,1) </conditions></cumulative>"
+    };
+    for (String c : constraints) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0..3 </var>"
+                  + "<var id=\"b\"> 0 1 </var></variables><constraints>"
+                  + c
+                  + "</constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), c + ": " + out);
+    }
+    // a hard constraint that says so is posted
+    check(
+        "<var id=\"x\"> 0..3 </var>",
+        "<intension violable=\"false\"> gt(x,1) </intension>",
+        new int[][] {{0, 1, 2, 3}},
+        t -> t[0] > 1);
+  }
+
+  /**
+   * A matrix given as an array reference that leaves out the last dimension, x[0..1] of a 2 x 3
+   * array, has rows of the whole last dimension: the row length was taken from the range of the
+   * first dimension.
+   */
+  @Test
+  void aMatrixReferenceWithoutItsLastDimensionHasWholeRows() throws IOException {
+    check(
+        "<array id=\"x\" size=\"[2][3]\"> 0..2 </array>",
+        "<allDifferent><matrix> x[0..1] </matrix></allDifferent>",
+        6,
+        0,
+        2,
+        t ->
+            t[0] != t[1]
+                && t[0] != t[2]
+                && t[1] != t[2]
+                && t[3] != t[4]
+                && t[3] != t[5]
+                && t[4] != t[5]
+                && t[0] != t[3]
+                && t[1] != t[4]
+                && t[2] != t[5]);
+  }
+
+  /**
+   * ne of more than two operands is pairwise different, as the XCSP3 tools evaluate it, at the top
+   * level and inside a formula: it was read as not all equal.
+   */
+  @Test
+  void naryNeIsPairwiseDifferent() throws IOException {
+    check(
+        vars(4, 0, 2),
+        "<intension> ne(x[0],x[1],x[2]) </intension>"
+            + "<intension> or(ne(x[1],x[2],x[3]),eq(x[0],0)) </intension>",
+        4,
+        0,
+        2,
+        t ->
+            t[0] != t[1]
+                && t[0] != t[2]
+                && t[1] != t[2]
+                && (t[1] != t[2] && t[1] != t[3] && t[2] != t[3] || t[0] == 0));
+  }
+
+  /**
+   * A cardinality whose values and occurrences are all variables (distribute) takes pairwise
+   * different values, as the XCSP3 semantics requires: two equal values could share the
+   * occurrences.
+   */
+  @Test
+  void cardinalityOfVariablesHasDifferentValues() throws IOException {
+    check(
+        vars(3, 0, 2)
+            + "<var id=\"v\"> 0..2 </var><var id=\"w\"> 0..2 </var>"
+            + "<var id=\"n\"> 0..3 </var><var id=\"o\"> 0..3 </var>",
+        "<cardinality><list> x[] </list><values> v w </values><occurs> n o </occurs></cardinality>",
+        // the single variables v w n o come before the array in the output
+        new int[][] {
+          {0, 1, 2}, {0, 1, 2}, {0, 1, 2, 3}, {0, 1, 2, 3}, {0, 1, 2}, {0, 1, 2}, {0, 1, 2}
+        },
+        t -> {
+          int n = 0;
+          int o = 0;
+          for (int i = 4; i < 7; i++) {
+            n += t[i] == t[0] ? 1 : 0;
+            o += t[i] == t[1] ? 1 : 0;
+          }
+          return t[0] != t[1] && n == t[2] && o == t[3];
+        });
+  }
+
+  /**
+   * The startIndex of the conditions of a binPacking numbers the bins: the first condition was
+   * always put on bin 0.
+   */
+  @Test
+  void binPackingConditionsWithAStartIndex() throws IOException {
+    int[] sizes = {2, 1, 1};
+    check(
+        vars(3, 0, 3),
+        "<binPacking><list> x[] </list><sizes> 2 1 1 </sizes>"
+            + "<conditions startIndex=\"1\"> (le,2) (in,1..2) </conditions></binPacking>",
+        3,
+        0,
+        3,
+        t -> {
+          int[] load = new int[4];
+          for (int i = 0; i < 3; i++) {
+            load[t[i]] += sizes[i];
+          }
+          return load[0] == 0 && load[3] == 0 && load[1] <= 2 && load[2] >= 1 && load[2] <= 2;
+        });
+  }
+
+  /**
+   * An overflow or a malformed construct that the reader does not check ends with s UNSUPPORTED:
+   * the exception went out of the front end with a stack trace and no status line.
+   */
+  @Test
+  void exceptionsWhileReadingAreUnsupported() throws IOException {
+    String[] constraints = {
+      "<intension> le(mul(y,4611686018427387904,4),0) </intension>",
+      "<cumulative><origins> x[0] x[1] </origins><lengths> 1 1 </lengths>"
+          + "<heights> 1 1 </heights></cumulative>",
+      "<allDifferent><matrix> (x[0],x[1],x[2])(x[3],x[4]) </matrix></allDifferent>",
+      "<instantiation><list> x[0] x[1] </list><values> 1 </values></instantiation>"
+    };
+    for (String c : constraints) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars(5, 0, 2)
+                  + "<var id=\"y\"> 0..1 </var></variables><constraints>"
+                  + c
+                  + "</constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), c + ": " + out);
+    }
+  }
+
+  /**
+   * A slide with an offset or a collect below 1 is unsupported: an offset of 0 never reached the
+   * end of the list and built windows until memory ran out.
+   */
+  @Test
+  @Timeout(20)
+  void aSlideWithAnOffsetOfZeroIsUnsupported() throws IOException {
+    for (String list : new String[] {"<list offset=\"0\">", "<list collect=\"0\">"}) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars(2, 0, 2)
+                  + "</variables><constraints><slide circular=\"true\">"
+                  + list
+                  + " x[] </list><list> x[] </list><intension> ne(%0,%1) </intension></slide>"
+                  + "</constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), list + ": " + out);
+    }
+  }
+
+  /**
+   * A table written without parentheses on two variables is unsupported, as other arities that do
+   * not match: it restricted the first variable only.
+   */
+  @Test
+  void aUnaryTableOnSeveralVariablesIsUnsupported() throws IOException {
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + vars(2, 0, 3)
+                + "</variables><constraints><extension><list> x[0] x[1] </list>"
+                + "<supports> 1 2 </supports></extension></constraints></instance>");
+    assertTrue(out.contains("s UNSUPPORTED"), out);
+  }
+
+  /**
+   * A matrix written as tuples of different lengths is unsupported: the columns were taken from the
+   * first row, so a longer later row lost its tail silently.
+   */
+  @Test
+  void matrixRowsOfDifferentLengthsAreUnsupported() throws IOException {
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + vars(5, 0, 2)
+                + "</variables><constraints><allDifferent><matrix> (x[3],x[4])(x[0],x[1],x[2]) "
+                + "</matrix></allDifferent></constraints></instance>");
+    assertTrue(out.contains("s UNSUPPORTED"), out);
+  }
 }

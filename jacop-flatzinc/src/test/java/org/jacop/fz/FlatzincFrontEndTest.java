@@ -15332,4 +15332,258 @@ class FlatzincFrontEndTest {
       assertEquals(run(longForm)[0], out[0], search[0]);
     }
   }
+
+  @Test
+  void cumulativeOfUnitTasksKeepsAVariableLimitAtOne() throws IOException {
+    // two or more tasks of length 1 and use 1 under a limit 0..1 were posted as Alldiff of the
+    // starts alone, so the limit 0 stayed allowed: the optimum was b = 0 and -a gave each
+    // placement twice; brute force: 4 * 3 = 12 placements, all with b = 1
+    String model =
+        """
+        var 0..3: s1 :: output_var;
+        var 0..3: s2 :: output_var;
+        var 0..1: b :: output_var;
+        constraint jacop_cumulative([s1,s2],[1,1],[1,1],b);
+        """;
+    for (String lcg : new String[] {"off", "on"}) {
+      String out = run(model + "solve satisfy;\n", "-a", "--lcg", lcg)[0];
+      assertEquals(12, out.split("----------", -1).length - 1, out);
+      assertFalse(out.contains("b = 0;"), out);
+      String opt = run(model + "solve minimize b;\n", "--lcg", lcg)[0];
+      assertTrue(opt.contains("b = 1;\n----------\n=========="), opt);
+    }
+  }
+
+  @Test
+  void impliedCumulativeDisjunctionsKeepAZeroDurationTaskInsideAnother() throws IOException {
+    // with fz_cumulative_use_disjunctions the pair (s1, s2), whose uses 2 + 2 exceed the limit 3,
+    // got s1 + d1 <= s2 or s2 + 2 <= s1 although d1 = 0 lets task 1 sit inside task 2: 112
+    // solutions instead of the 124 of the brute force
+    String model =
+        """
+        var 0..3: s1 :: output_var;
+        var 0..3: s2 :: output_var;
+        var 0..3: s3 :: output_var;
+        var 0..2: d1 :: output_var;
+        constraint jacop_cumulative([s1,s2,s3],[d1,2,1],[2,2,1],3);
+        solve satisfy;
+        """;
+    String old = System.getProperty("fz_cumulative_use_disjunctions");
+    System.setProperty("fz_cumulative_use_disjunctions", "true");
+    try {
+      String out = run(model, "-a")[0];
+      assertEquals(124, out.split("----------", -1).length - 1, out);
+    } finally {
+      restoreProperty("fz_cumulative_use_disjunctions", old);
+    }
+  }
+
+  @Test
+  void diffnKLibraryNumbersTheDimensionsOfGeostFromOne() throws IOException {
+    // diffn_k with fixed sizes in k != 2 dimensions posts geost, whose dimensions are 1..k: with
+    // box_posn over array[BOXES, 0..2] the arrays kept the dimensions 0..2, so geost's index
+    // checks failed or its decomposition (a zero size) read x[o, 1..3] and lost dimension 0
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_diffn_k.mzn"),
+            StandardCharsets.UTF_8);
+    assertFalse(text.contains("array[BOXES, DIMS]"), text);
+    assertEquals(3, text.split("= array2d\\(BOXES, 1\\.\\.k,", -1).length - 1, text);
+    assertTrue(text.contains("geost(k, rect_size, rect_offset, shape, posn, kind)"), text);
+  }
+
+  @Test
+  void lastSubtreeBoundIgnoresSubtreesThatAChildSearchCut() throws IOException {
+    // lds(0) of the second search of seq_search cut x = 0, a = 1 (obj = 0) under the first value
+    // of x; the master's last subtree x = 1 still reported its bound obj >= 1 as a bound of the
+    // whole search, so --gap 70 stopped after obj = 3, (3 - 1) / 3 < 70 %, before obj = 2
+    String model =
+        """
+        var 0..1: x :: output_var;
+        var 0..1: a :: output_var;
+        var 0..2: p1 :: output_var;
+        var 0..2: p2 :: output_var;
+        var 0..2: p3 :: output_var;
+        var 0..3: obj :: output_var;
+        var bool: ab; var bool: b; var bool: ob; var bool: c1; var bool: c2; var bool: c3;
+        constraint int_ne(p1,p2); constraint int_ne(p1,p3); constraint int_ne(p2,p3);
+        constraint int_le(x,obj);
+        constraint int_eq_reif(a,1,ab); constraint int_eq_reif(obj,0,ob);
+        constraint int_le_reif(p1,1,c1); constraint int_le_reif(p2,1,c2);
+        constraint int_le_reif(p3,1,c3);
+        constraint bool_clause([ab,b],[ob]);
+        constraint bool_clause([c1],[b]); constraint bool_clause([c2],[b]);
+        constraint bool_clause([c3],[b]);
+        solve :: seq_search([int_search([x], input_order, indomain_min, complete),
+          int_search([a,p1,p2,p3], input_order, indomain_min, lds(0)),
+          int_search([obj], input_order, indomain_max, lds(0))]) minimize obj;
+        """;
+    String out = run(model, "-a", "--lcg", "off", "--gap", "70")[0];
+    assertTrue(out.contains("obj = 2;"), out);
+    assertFalse(out.contains("=========="), out);
+  }
+
+  @Test
+  void inverseLibraryHoldsForEmptyArrays() throws IOException {
+    // fzn_inverse and fzn_symmetric_all_different passed min(index_set(f)), which MiniZinc leaves
+    // undefined for an empty array, so inverse([], []) and symmetric_all_different([]) made the
+    // model unsatisfiable, while the standard decompositions (forall over the index sets) hold
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file : List.of("fzn_inverse.mzn", "fzn_symmetric_all_different.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("if length(");
+      assertTrue(guard >= 0 && guard < text.indexOf("min(index_set("), file + "\n" + text);
+    }
+  }
+
+  @Test
+  void circuitLibraryHoldsForAnEmptyArray() throws IOException {
+    // fzn_circuit and fzn_subcircuit tested min(index_set(x)) = 1, which MiniZinc leaves undefined
+    // for an empty x, so circuit([]) and subcircuit([]) made the model unsatisfiable, while the
+    // standard library returns true for length(x) = 0
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file : List.of("fzn_circuit.mzn", "fzn_subcircuit.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("if length(x) = 0 then\n    true\n  elseif");
+      assertTrue(guard >= 0 && guard < text.indexOf("min(index_set("), file + "\n" + text);
+    }
+  }
+
+  @Test
+  void diffnLibraryHoldsForNoRectangle() throws IOException {
+    // fzn_diffn and fzn_diffn_nonstrict took lb_array of the sizes, an evaluation error in
+    // MiniZinc for an empty array, and the k-dimensional forms took lb_array or the minimum of an
+    // empty index set, so diffn of no rectangle stopped the flattening or failed, while the
+    // standard decompositions (forall over pairs) hold
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file : List.of("fzn_diffn.mzn", "fzn_diffn_nonstrict.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("if length(x) = 0 then\n      true\n    elseif lb_array(dx)");
+      assertTrue(guard >= 0 && guard < text.indexOf("lb_array(dx) >= 0"), file + "\n" + text);
+    }
+    for (String file : List.of("fzn_diffn_k.mzn", "fzn_diffn_nonstrict_k.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("if card(BOXES) = 0 then\n       true\n     elseif card(DIMS) = 2");
+      assertTrue(guard >= 0, file + "\n" + text);
+    }
+  }
+
+  @Test
+  void disjunctiveStrictLibraryHoldsForNoTask() throws IOException {
+    // fzn_disjunctive_strict tested lb_array(d) > 0, an evaluation error in MiniZinc for an empty
+    // array, so disjunctive_strict([], []) stopped the flattening, while the standard
+    // decomposition (forall over pairs) holds
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_disjunctive_strict.mzn"),
+            StandardCharsets.UTF_8);
+    int guard = text.indexOf("if length(d) = 0 then\n           true\n        elseif");
+    assertTrue(guard >= 0 && guard < text.indexOf("(lb_array(d) > 0)"), text);
+  }
+
+  @Test
+  void linkSetToBooleansLibraryHoldsForNoBoolean() throws IOException {
+    // fzn_link_set_to_booleans tested min(index_set(b)) < 0, which MiniZinc leaves undefined for
+    // an empty b, so link_set_to_booleans(s, []) made the model unsatisfiable, while the standard
+    // decomposition (forall over index_set(b)) holds
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_link_set_to_booleans.mzn"),
+            StandardCharsets.UTF_8);
+    int guard = text.indexOf("if length(b) = 0 then\n    true\n  elseif");
+    assertTrue(guard >= 0 && guard < text.indexOf("min(index_set(b)) < 0"), text);
+  }
+
+  @Test
+  void binPackingLibraryHoldsForNoItem() throws IOException {
+    // fzn_bin_packing took lb_array(bin) (an evaluation error in MiniZinc for an empty array) and
+    // fzn_bin_packing_capa and fzn_bin_packing_load the minimum of the index set of the bins
+    // (undefined when there is no bin), so a packing with no item stopped the flattening or failed,
+    // while the standard library holds with every load 0
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file :
+        List.of("fzn_bin_packing.mzn", "fzn_bin_packing_capa.mzn", "fzn_bin_packing_load.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("if length(bin) = 0 then");
+      assertTrue(guard >= 0 && guard < text.lastIndexOf("jacop_bin_packing"), file + "\n" + text);
+    }
+    String load = Files.readString(lib.resolve("fzn_bin_packing_load.mzn"), StandardCharsets.UTF_8);
+    assertTrue(load.contains("forall (b in index_set(load)) (load[b] = 0)"), load);
+  }
+
+  @Test
+  void argSortLibraryHoldsForAnEmptyArray() throws IOException {
+    // fzn_arg_sort_int declared its sorted copy over lb_array(x)..ub_array(x), an evaluation
+    // error in MiniZinc for an empty x, so arg_sort([], []) stopped the flattening, while the
+    // standard decomposition is all_different(p) and a forall over no pair
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_arg_sort_int.mzn"),
+            StandardCharsets.UTF_8);
+    int guard = text.indexOf("if length(x) = 0 then\n      all_different(p)\n    else");
+    assertTrue(guard >= 0 && guard < text.indexOf("lb_array(x)"), text);
+    assertTrue(text.contains("include \"all_different.mzn\";"), text);
+  }
+
+  @Test
+  void regularNfaOverNoVariableAcceptsOnlyFromAFinalStartState() throws IOException {
+    // gen_jacop_regular_nfa skipped the empty-word test that jacop_regular and jacop_regular_set
+    // make, so an automaton over no variable accepted although its start state is not final
+    String rejecting =
+        """
+        var 0..3: y :: output_var;
+        constraint jacop_regular_nfa([],2,1..2,[{1},{2},{2},{2}],1,{2},1,1,2);
+        solve satisfy;
+        """;
+    String accepting = rejecting.replace(",1,{2},1,1,2)", ",1,{1},1,1,2)");
+    for (String[] options : new String[][] {{"-a", "--lcg", "off"}, {"-a", "--lcg", "on"}}) {
+      String out = run(rejecting, options)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+      out = run(accepting, options)[0];
+      assertEquals(4, out.split("----------", -1).length - 1, out);
+    }
+  }
+
+  @Test
+  void anIntParameterAsABoundOfASetLiteralKeepsItsValue() throws IOException {
+    // the grammar accepts an identifier as a bound of lo..hi but kept 0 for it: 3..n was the
+    // empty set and n..7 was 0..7
+    String[][] cases = {
+      {"constraint set_in(x, 3..n);\n", "3 4 5"},
+      {"constraint set_in(x, n..7);\n", "5 6 7"},
+      {"set of int: S = n..6;\nconstraint set_in(x, S);\n", "5 6"},
+      {
+        "var bool: b :: output_var;\nconstraint set_in_reif(x, n..7, b);\nconstraint bool_eq(b, true);\n",
+        "5 6 7"
+      }
+    };
+    for (String[] c : cases) {
+      String model = "int: n = 5;\nvar 1..10: x :: output_var;\n" + c[0] + "solve satisfy;\n";
+      String out = run(model, "-a")[0];
+      StringBuilder xs = new StringBuilder();
+      for (String line : out.split("\n")) {
+        if (line.startsWith("x = ")) {
+          xs.append(xs.isEmpty() ? "" : " ").append(line.substring(4, line.length() - 1));
+        }
+      }
+      assertEquals(c[1], xs.toString(), model + out);
+    }
+  }
+
+  @Test
+  void anIntParameterAsAnArrayIndexNamesThatElement() throws IOException {
+    // an index given by a parameter was taken 0-based while a literal index is 1-based: a[k] with
+    // k = 1 was a[2]
+    String model =
+        """
+        int: k = 1;
+        array [1..2] of var 0..1: a :: output_array([1..2]);
+        constraint int_eq(a[k], 1);
+        constraint int_eq(a[2], 0);
+        solve satisfy;
+        """;
+    String out = run(model, "-a")[0];
+    assertTrue(out.contains("a = array1d(1..2, [1, 0]);"), out);
+    assertEquals(1, out.split("----------", -1).length - 1, out);
+  }
 }

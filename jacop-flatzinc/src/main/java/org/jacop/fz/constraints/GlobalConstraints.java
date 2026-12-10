@@ -117,6 +117,7 @@ import org.jacop.constraints.WeightedSubcircuits;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
 import org.jacop.constraints.XgtC;
+import org.jacop.constraints.XgteqC;
 import org.jacop.constraints.XgteqY;
 import org.jacop.constraints.XltY;
 import org.jacop.constraints.XlteqC;
@@ -503,6 +504,8 @@ class GlobalConstraints implements ParserTreeConstants {
       // the same start variable twice means two overlapping tasks
       checkForDuplicateVariables(s);
       support.pose(new Alldiff(s));
+      // a limit 0..1: each task of use 1 runs, so the limit is 1
+      support.pose(new XgteqC(b, 1));
     } else {
       support.delayedConstraints.add(new CumulativeUnary(s, d, r, b, true));
     }
@@ -777,7 +780,8 @@ class GlobalConstraints implements ParserTreeConstants {
     // greater than the cumulative capacity bound.
     for (int i = 0; i < s.length; i++) {
       for (int j = i + 1; j < s.length; j++) {
-        if (r[i].min() + r[j].min() > b.max()) {
+        // a task of duration 0 uses nothing and may sit inside the other task
+        if (r[i].min() + r[j].min() > b.max() && d[i].min() > 0 && d[j].min() > 0) {
           if (d[i].singleton() && d[j].singleton()) {
             support.pose(
                 new Or(
@@ -3549,6 +3553,10 @@ class GlobalConstraints implements ParserTreeConstants {
     int minState = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(6));
     int minSymbol = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(7));
     int columns = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(8));
+
+    if (emptyWord(x, q0, finalStates)) {
+      return;
+    }
 
     IntVar[] xx = removeDuplicates(x);
 

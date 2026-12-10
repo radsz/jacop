@@ -692,7 +692,8 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
    * explored everything outside this subtree. Under optimisation each solution not found yet is in
    * the subtree, so the minimum of the cost variable at the node is a bound that no solution better
    * than the best one goes below, and the bounds rise from one such node to the next. The action is
-   * not run while an exit child listener may skip right branches.
+   * not run while an exit child listener may skip right branches, nor once this search or one of
+   * its child searches has skipped one.
    *
    * @param action the action, or null for none
    */
@@ -1005,7 +1006,12 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
       failedDecision(decision);
       return false;
     }
-    if (lastSubtreeListener != null && openRightBranches == 0 && exitChildListener == null) {
+    // a child search that skipped branches (LDS, credit) may have left better solutions in the
+    // subtrees explored before, which the bound of this subtree does not cover
+    if (lastSubtreeListener != null
+        && openRightBranches == 0
+        && exitChildListener == null
+        && !branchesCut) {
       lastSubtreeListener.run();
     }
 

@@ -53,6 +53,10 @@ import org.jacop.fz.xcsp.FznModel.Lit;
  */
 public final class XcspReader {
 
+  private static final String START_INDEX = "startIndex";
+
+  private static final String BIN_PACKING = "jacop_bin_packing(";
+
   private static final Set<String> FZN_KEYWORDS =
       Set.of(
           "ann",
@@ -157,10 +161,13 @@ public final class XcspReader {
     final String id;
     final int[] dims;
     final FznVar[] cells;
+    // the index of the first cell of each dimension (attribute startIndex)
+    final int start;
 
-    ArrayOfVars(String id, int[] dims) {
+    ArrayOfVars(String id, int[] dims, int start) {
       this.id = id;
       this.dims = dims;
+      this.start = start;
       long n = 1;
       for (int d : dims) {
         n *= d;
@@ -179,7 +186,7 @@ public final class XcspReader {
         flat /= dims[d];
       }
       for (int i : idx) {
-        s.append('[').append(i).append(']');
+        s.append('[').append(i + start).append(']');
       }
       return s.toString();
     }
@@ -451,7 +458,9 @@ public final class XcspReader {
         throw new XcspException("unknown array " + as);
       }
       String size = e.attr("size");
-      ArrayOfVars a = new ArrayOfVars(id, size != null ? dims(size) : like.dims.clone());
+      ArrayOfVars a =
+          new ArrayOfVars(
+              id, size != null ? dims(size) : like.dims.clone(), startIndex(e, like.start));
       if (a.cells.length == like.cells.length) {
         for (int i = 0; i < a.cells.length; i++) {
           if (like.cells[i] != null) {
@@ -481,7 +490,7 @@ public final class XcspReader {
       declared.add(new Declared(id, a, null));
       return;
     }
-    ArrayOfVars a = new ArrayOfVars(id, dims(e.attr("size")));
+    ArrayOfVars a = new ArrayOfVars(id, dims(e.attr("size")), startIndex(e, 0));
     arrays.put(id, a);
     boolean sym = isSymbolic(e);
     Dom[] doms = new Dom[a.cells.length];
@@ -518,6 +527,12 @@ public final class XcspReader {
     declared.add(new Declared(id, a, null));
   }
 
+  // the startIndex of an array declaration, or the given default
+  private static int startIndex(Elem e, int otherwise) {
+    String s = e.attr(START_INDEX);
+    return s == null ? otherwise : Integer.parseInt(s.trim());
+  }
+
   // the flat cells of an array reference such as x[1][] or x[2..4][0]
   private static List<Integer> cellsOf(ArrayOfVars a, String ref) {
     int open = ref.indexOf('[');
@@ -543,10 +558,11 @@ public final class XcspReader {
         if (dots >= 0) {
           ranges[d] =
               new int[] {
-                Integer.parseInt(in.substring(0, dots)), Integer.parseInt(in.substring(dots + 2))
+                Integer.parseInt(in.substring(0, dots)) - a.start,
+                Integer.parseInt(in.substring(dots + 2)) - a.start
               };
         } else {
-          int v = Integer.parseInt(in);
+          int v = Integer.parseInt(in) - a.start;
           ranges[d] = new int[] {v, v};
         }
       }
@@ -568,7 +584,7 @@ public final class XcspReader {
     }
     for (int v = ranges[d][0]; v <= ranges[d][1]; v++) {
       if (v < 0 || v >= a.dims[d]) {
-        throw new XcspException("index " + v + " out of the bounds of " + a.id);
+        throw new XcspException("index " + (v + a.start) + " out of the bounds of " + a.id);
       }
       collect(a, ranges, d + 1, flat * a.dims[d] + v, out);
     }
@@ -943,6 +959,15 @@ public final class XcspReader {
    * @param rest the first argument {@code %...} stands for
    */
   void post(Elem c, List<Expr> args, int rest) {
+    // a reified or soft constraint is not the hard constraint: posting it hard loses solutions
+    for (String a : new String[] {"reifiedBy", "hreifiedFrom", "hreifiedTo"}) {
+      if (c.attr(a) != null) {
+        throw new XcspException(c.name + " with attribute " + a);
+      }
+    }
+    if ("soft".equals(c.attr("type")) || "true".equals(c.attr("violable"))) {
+      throw new XcspException("soft " + c.name);
+    }
     switch (c.name) {
       case "intension" -> intension(c, args, rest);
       case "extension" -> extension(c, args, rest);
@@ -1008,6 +1033,9 @@ public final class XcspReader {
       throw new XcspException("extension without supports or conflicts");
     }
     Table t = s.table;
+    if (t.unary && xs.size() != 1) {
+      throw new XcspException("table of arity 1 on " + xs.size() + " variables");
+    }
     if (t.unary || xs.size() == 1) {
       Dom d = t.unary ? t.values() : unaryValues(t);
       Expr x = xs.get(0);
@@ -1310,6 +1338,9 @@ public final class XcspReader {
         }
         int close = t.indexOf(')', open);
         rows.add(items(t.substring(open + 1, close).replace(',', ' '), args, rest));
+        if (rows.get(rows.size() - 1).size() != rows.get(0).size()) {
+          throw new XcspException("matrix rows of different lengths");
+        }
         i = close + 1;
       }
       return rows;
@@ -1325,7 +1356,8 @@ public final class XcspReader {
     // rows of the last dimension of the selection
     int cols = a.dims[a.dims.length - 1];
     String last = ref.substring(ref.lastIndexOf('[') + 1, ref.lastIndexOf(']')).trim();
-    if (!last.isEmpty()) {
+    // a reference that leaves out the last dimension takes all of it
+    if (!last.isEmpty() && ref.chars().filter(ch -> ch == '[').count() == a.dims.length) {
       int dots = last.indexOf("..");
       cols =
           dots < 0
@@ -1635,6 +1667,14 @@ public final class XcspReader {
       return;
     }
     // values that are variables: one count per value
+    if (occurs.stream().allMatch(o -> o.kind == Expr.Kind.VAR)) {
+      // all variables (distribute): the values are pairwise different (XCSP3 semantics)
+      for (int i = 0; i < values.size(); i++) {
+        for (int j = i + 1; j < values.size(); j++) {
+          ec.post(Expr.op("ne", values.get(i), values.get(j)));
+        }
+      }
+    }
     for (int i = 0; i < values.size(); i++) {
       Lin n = countOf(xs, List.of(values.get(i)));
       Expr o = occurs.get(i);
@@ -1665,7 +1705,7 @@ public final class XcspReader {
       List<Expr> idx = items(index.text.toString(), args, rest);
       // the list may be given without its tags, as element allows
       Elem list = c.child("list");
-      int start = Integer.parseInt(list == null ? "0" : list.attrs.getOrDefault("startIndex", "0"));
+      int start = Integer.parseInt(list == null ? "0" : list.attrs.getOrDefault(START_INDEX, "0"));
       String rank = index.attrs.getOrDefault("rank", "any");
       FznVar i = ec.var(idx.get(0));
       if (rank.equals("any")) {
@@ -1761,7 +1801,7 @@ public final class XcspReader {
     List<Expr> xs = mainList(c, args, rest);
     int start =
         Integer.parseInt(
-            c.child("list") == null ? "0" : c.child("list").attrs.getOrDefault("startIndex", "0"));
+            c.child("list") == null ? "0" : c.child("list").attrs.getOrDefault(START_INDEX, "0"));
     if (index == null) {
       // member: v is one of the items
       if (v == null) {
@@ -1895,7 +1935,7 @@ public final class XcspReader {
       return;
     }
     List<Expr> x = items(lists.get(0).text.toString(), args, rest);
-    int sx = Integer.parseInt(lists.get(0).attrs.getOrDefault("startIndex", "0"));
+    int sx = Integer.parseInt(lists.get(0).attrs.getOrDefault(START_INDEX, "0"));
     Elem value = c.child("value");
     if (value != null) {
       // x[i] = 1 iff v = i (x 0/1)
@@ -1923,7 +1963,7 @@ public final class XcspReader {
       return;
     }
     List<Expr> y = items(lists.get(1).text.toString(), args, rest);
-    int sy = Integer.parseInt(lists.get(1).attrs.getOrDefault("startIndex", "0"));
+    int sy = Integer.parseInt(lists.get(1).attrs.getOrDefault(START_INDEX, "0"));
     if (x.size() == y.size()) {
       inverse(x, sx, y, sy);
       return;
@@ -2071,11 +2111,17 @@ public final class XcspReader {
   }
 
   private void cumulative(Elem c, List<Expr> args, int rest) {
+    if (c.child("machines") != null) {
+      throw new XcspException("cumulative with machines");
+    }
     List<Expr> s = list(c, "origins", args, rest);
     List<Expr> d = list(c, "lengths", args, rest);
     List<Expr> h = list(c, "heights", args, rest);
     List<Expr> ends = list(c, "ends", args, rest);
     Condition cond = condition(c, args, rest);
+    if (cond == null) {
+      throw new XcspException("cumulative without condition");
+    }
     if (ends != null) {
       for (int i = 0; i < s.size(); i++) {
         ec.post(Expr.op("eq", Expr.op("add", s.get(i), d.get(i)), ends.get(i)));
@@ -2098,7 +2144,7 @@ public final class XcspReader {
   private void circuit(Elem c, List<Expr> args, int rest) {
     List<Expr> xs = mainList(c, args, rest);
     Elem l = c.child("list");
-    int start = Integer.parseInt(l == null ? "0" : l.attrs.getOrDefault("startIndex", "0"));
+    int start = Integer.parseInt(l == null ? "0" : l.attrs.getOrDefault(START_INDEX, "0"));
     List<Expr> size = list(c, "size", args, rest);
     int n = xs.size();
     List<FznVar> vs = new ArrayList<>();
@@ -2465,13 +2511,13 @@ public final class XcspReader {
       for (Expr x : xs) {
         m.restrict(ec.var(x), Dom.range(0, loads.size() - 1L));
       }
-      m.constraint(
-          "jacop_bin_packing(" + array(xs) + "," + array(loads) + "," + ints(sizes) + ",0)");
+      m.constraint(BIN_PACKING + array(xs) + "," + array(loads) + "," + ints(sizes) + ",0)");
       return;
     }
     Elem conditions = c.child("conditions");
     if (conditions != null) {
-      // one condition per bin 0..m-1, on its load
+      // one condition per bin start..start+m-1, on its load
+      long start = Long.parseLong(conditions.attrs.getOrDefault(START_INDEX, "0").trim());
       List<Condition> conds = new ArrayList<>();
       String t = conditions.trimmed();
       for (int open = t.indexOf('('); open >= 0; open = t.indexOf('(', open + 1)) {
@@ -2479,13 +2525,13 @@ public final class XcspReader {
       }
       List<Expr> load = new ArrayList<>();
       for (Expr x : xs) {
-        m.restrict(ec.var(x), Dom.range(0, conds.size() - 1L));
+        m.restrict(ec.var(x), Dom.range(start, start + conds.size() - 1L));
       }
       for (int b = 0; b < conds.size(); b++) {
         load.add(Expr.of(m.aux(0, total)));
       }
       m.constraint(
-          "jacop_bin_packing(" + array(xs) + "," + array(load) + "," + ints(sizes) + ",0)");
+          BIN_PACKING + array(xs) + "," + array(load) + "," + ints(sizes) + "," + start + ")");
       for (int b = 0; b < conds.size(); b++) {
         post(ec.lin(load.get(b)), conds.get(b));
       }
@@ -2512,8 +2558,7 @@ public final class XcspReader {
         load.add(Expr.of(l));
         m.post("le", ExprCompiler.diff(Lin.of(l), ec.lin(limits.get(b))));
       }
-      m.constraint(
-          "jacop_bin_packing(" + array(xs) + "," + array(load) + "," + ints(sizes) + ",0)");
+      m.constraint(BIN_PACKING + array(xs) + "," + array(load) + "," + ints(sizes) + ",0)");
       return;
     }
     if (cond.op.equals("le") || cond.op.equals("lt")) {
@@ -2539,8 +2584,7 @@ public final class XcspReader {
     for (long b = lo; b <= hi; b++) {
       load.add(Expr.of(m.aux(0, total)));
     }
-    m.constraint(
-        "jacop_bin_packing(" + array(xs) + "," + array(load) + "," + ints(sizes) + "," + lo + ")");
+    m.constraint(BIN_PACKING + array(xs) + "," + array(load) + "," + ints(sizes) + "," + lo + ")");
     for (long b = lo; b <= hi; b++) {
       List<Lit> used = new ArrayList<>();
       for (Expr x : xs) {
@@ -2602,6 +2646,9 @@ public final class XcspReader {
       ls.add(items(lists.get(i).text.toString(), null, 0));
       offsets[i] = Integer.parseInt(lists.get(i).attrs.getOrDefault("offset", "1"));
       collects[i] = Integer.parseInt(lists.get(i).attrs.getOrDefault("collect", "1"));
+      if (offsets[i] < 1 || collects[i] < 1) {
+        throw new XcspException("slide with an offset or a collect below 1");
+      }
     }
     if (lists.size() == 1 && lists.get(0).attr("collect") == null) {
       // without a collect, a window holds the parameters of the template

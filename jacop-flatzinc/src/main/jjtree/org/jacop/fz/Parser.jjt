@@ -963,7 +963,7 @@ void int_flat_expr() #IntFlatExpr:
 }
 {
  LOOKAHEAD(2)
-     <IDENT> // look-up
+     t=<IDENT> {jjtThis.setInt(dict.getInt(name(t)));}
      | aa = array_access_expr() //look-up
      {   int[] intArray = dict.getIntArray(aa.getIdent());
 	 if (intArray != null) {
@@ -1033,7 +1033,7 @@ int int_index_expr() :
 {
     t=<IDENT>  // need to make a look-up in a dictionary
 	{ String ident = name(t); 
-	  i = dict.getInt(ident);	   
+	  i = dict.getInt(ident) - 1; // as an INT_LITERAL below
 	  return i;
 	}
 	| 
