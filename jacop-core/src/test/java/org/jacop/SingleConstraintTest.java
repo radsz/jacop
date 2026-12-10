@@ -20992,4 +20992,21 @@ class SingleConstraintTest extends TestHelper {
       assertThat(counts[0]).as("instance %d", t).isEqualTo(counts[1]).isEqualTo(expected[t]);
     }
   }
+
+  @Test
+  void geostKeepsTheFrameOfAShapeWithHolesOverAWideDimensionNotSelected() {
+    // the frame of an obstacle whose shape has holes spanned its whole domain, scaled by 4, in a
+    // dimension that is not selected: a domain wider than 2^29 wrapped, the frame covered places
+    // the obstacle may leave free, and solutions were lost
+    int top = Integer.MAX_VALUE;
+    int a = -2_000_000_000;
+    long[] counts =
+        geostEndsCounts(
+            new int[][][] {{{0, top - 5, top - 3}, {0, 1}}, {{a + 1, a + 2, a + 3, a + 4}, {1}}},
+            new int[][][] {{{0, 2, 0, 1}, {0, 2, 2, 1}}},
+            null,
+            new int[] {1},
+            null);
+    assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(12);
+  }
 }

@@ -248,8 +248,10 @@ public class ObstacleObjectFrame extends InternalConstraint {
       if (!selected[i]) {
         // objects are unbounded in a dimension that is not selected, so the frame does not need
         // a compulsory part there; only its extent in the selected dimensions is used
-        domain.origin[i] = coordVar.min() + boundingBox.origin[i];
-        domain.length[i] = coordVar.max() + boundingBox.length[i] - coordVar.min();
+        // a projection does not depend on the coordinate, which is read as 0 (the extent of a
+        // wide domain left the integers, and 4 times it in updateFrameWithHoles)
+        domain.origin[i] = boundingBox.origin[i];
+        domain.length[i] = boundingBox.length[i];
         continue;
       }
       // in longs: the domain of a coordinate can be wider than Integer.MAX_VALUE
@@ -339,11 +341,12 @@ public class ObstacleObjectFrame extends InternalConstraint {
 
         // preserve scaling by 4
         for (int i = 0; i < obstacle.dimension; i++) {
-          IntVar coordVar = obstacle.coords[i];
+          // a coordinate in a dimension that is not selected is read as 0, as in the domain
+          long min = selected[i] ? obstacle.coords[i].min() : 0;
+          long max = selected[i] ? obstacle.coords[i].max() : 0;
           holeDomOrigin[i] =
-              (int) (4 * ((long) coordVar.min() + shapeBoundingBox.origin[i] - base[i]))
-                  + hole.origin[i];
-          holeDomSize[i] = 4 * (coordVar.max() - coordVar.min()) + hole.length[i];
+              (int) (4 * (min + shapeBoundingBox.origin[i] - base[i])) + hole.origin[i];
+          holeDomSize[i] = (int) (4 * (max - min)) + hole.length[i];
         }
 
         extendedHoles.add(extendedHole);
