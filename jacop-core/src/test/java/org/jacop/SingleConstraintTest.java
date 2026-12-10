@@ -20405,4 +20405,37 @@ class SingleConstraintTest extends TestHelper {
           .isInstanceOf(ArithmeticException.class);
     }
   }
+
+  // Diffn started its sweep line with a block at IntDomain.MIN_INT, so a compulsory part below
+  // MIN_INT was never inserted and the sweep line lost its order: placements were removed
+  @Test
+  void diffnSweepKeepsBlocksBelowMinInt() {
+    int min = Integer.MIN_VALUE;
+    int[][][] box = {
+      {{min + 1}, {1}, {min, min + 1, min + 2}, {2, 3}},
+      {{min, min + 1}, {1}, {min, min + 1, min + 2}, {1}},
+      {{min, min + 1, min + 2}, {1, 2}, {min, min + 1, min + 2}, {1}}
+    };
+    // a placement, fixed one variable after the other: x, lx, y, ly of each rectangle
+    int[] placement = {min + 1, 1, min, 2, min, 1, min + 1, 1, min, 2, min + 2, 1};
+    Store store = new Store();
+    IntVar[] all = new IntVar[12];
+    IntVar[][] rectangles = new IntVar[3][];
+    for (int i = 0; i < 3; i++) {
+      for (int k = 0; k < 4; k++) {
+        all[4 * i + k] = new IntVar(store, "r" + i + "_" + k);
+        for (int value : box[i][k]) {
+          all[4 * i + k].addDom(value, value);
+        }
+      }
+      rectangles[i] = new IntVar[] {all[4 * i], all[4 * i + 2], all[4 * i + 1], all[4 * i + 3]};
+    }
+    store.impose(new Diffn(rectangles));
+    assertThat(store.consistency()).isTrue();
+    for (int k = 0; k < 12; k++) {
+      store.setLevel(store.level + 1);
+      all[k].domain.in(store.level, all[k], placement[k], placement[k]);
+      assertThat(store.consistency()).as("variable %d", k).isTrue();
+    }
+  }
 }

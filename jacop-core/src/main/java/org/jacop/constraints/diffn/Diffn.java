@@ -1132,7 +1132,7 @@ public class Diffn extends Nooverlap {
   }
 
   private void addBlockToSweepLine(List<Interval> sweepLine, Interval eventBlock) {
-    Interval previous = new Interval(IntDomain.MIN_INT, IntDomain.MIN_INT);
+    Interval previous = new Interval(Integer.MIN_VALUE, Integer.MIN_VALUE);
     for (int i = 0; i < sweepLine.size(); i++) {
       Interval sweepLineElement = sweepLine.get(i);
       if ((eventBlock.max() > sweepLineElement.min() && eventBlock.max() <= sweepLineElement.max())
