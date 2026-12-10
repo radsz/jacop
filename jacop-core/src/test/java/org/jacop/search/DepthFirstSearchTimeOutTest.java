@@ -241,4 +241,47 @@ class DepthFirstSearchTimeOutTest {
     }
     assertThat(cut).isPositive();
   }
+
+  @Test
+  void searchReusedWithANewTimeOutForgetsTheTimeOutOfItsLastLabeling() {
+    // A search keeps its time-out flag from one labeling to the next. Given a new time-out after
+    // a labeling that timed out, a child search that had timed out returned at once at the first
+    // node of the next labeling, so the master found no solution and reported a time-out again,
+    // and a master that explored its whole tree still said it had not.
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", 1, 3), new IntVar(store, "x1", 1, 3)};
+    IntVar[] y = {new IntVar(store, "y0", 1, 3), new IntVar(store, "y1", 1, 3)};
+    store.impose(new XneqY(x[0], x[1]));
+    store.impose(new XneqY(y[0], y[1]));
+    DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+    DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+    master.setPrintInfo(false);
+    child.setPrintInfo(false);
+    master.setAssignSolution(false);
+    child.setSelectChoicePoint(new SimpleSelect<>(y, null, new IndomainMin<>()));
+    child.setTimeOutMilliseconds(-1);
+    master.addChildSearch(child);
+    SimpleSelect<IntVar> select = new SimpleSelect<>(x, null, new IndomainMin<>());
+
+    assertThat(master.labeling(store, select)).isFalse();
+    assertThat(master.timeOutOccured).isTrue();
+
+    master.setTimeOut(60);
+    child.setTimeOut(60);
+    assertThat(master.labeling(store, select)).isTrue();
+    assertThat(child.timeOutOccured).isFalse();
+    assertThat(master.timeOutOccured).isFalse();
+
+    // a search without a child: a complete second labeling is complete
+    DepthFirstSearch<IntVar> single = new DepthFirstSearch<>();
+    single.setPrintInfo(false);
+    single.setAssignSolution(false);
+    single.getSolutionListener().searchAll(true);
+    single.setTimeOutMilliseconds(-1);
+    single.labeling(store, new SimpleSelect<>(y, null, new IndomainMin<>()));
+    assertThat(single.timeOutOccured).isTrue();
+    single.setTimeOut(60);
+    single.labeling(store, new SimpleSelect<>(y, null, new IndomainMin<>()));
+    assertThat(single.exploredCompletely()).isTrue();
+  }
 }

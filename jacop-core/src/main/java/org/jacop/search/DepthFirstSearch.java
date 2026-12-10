@@ -133,7 +133,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   /** It represents store within which a search is performed. */
   @Setter public Store store;
 
-  /** It specifies that the time-out has occured. */
+  /** It specifies that the last labeling stopped at the time-out or another exit limit. */
   public boolean timeOutOccured;
 
   /**
@@ -335,6 +335,9 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
    */
   private boolean setupLabeling(Store store, SelectChoicePoint<T> select) {
     this.store = store;
+    // the flags tell about this labeling: a search reused with a new time-out or node limit after
+    // one that stopped would otherwise report the old stop
+    timeOutOccured = false;
     childSearchTimedOut = false;
     branchesCut = false;
 
@@ -1135,6 +1138,9 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   public boolean labeling() {
 
     boolean raisedLevel = false;
+    // a child search that timed out under an earlier labeling of its master, which got a new
+    // time-out since, would otherwise return at once at every node
+    timeOutOccured = false;
     childSearchTimedOut = false;
     branchesCut = false;
 
