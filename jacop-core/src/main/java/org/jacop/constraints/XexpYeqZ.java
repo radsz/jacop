@@ -146,11 +146,12 @@ public class XexpYeqZ extends AbstractXopYeqZ implements Copyable<XexpYeqZ>, Exp
       IntDomain yDom = new IntervalDomain();
       propagateSupportedValues(xDom, yDom, zDom);
 
-      // under lazy clause generation a large z takes only the bounds of the powers: every value
-      // removed between them would be an atom of its own (millions for z in -6^11..6^12)
+      // under lazy clause generation a large z takes only the bounds of the powers, and a large x
+      // or y those of their supported values: every value removed between them would be an atom
+      // of its own (millions for z in -6^11..6^12)
       AtomicTrail.in(store, z, zDom);
-      x.domain.in(store.level, x, xDom);
-      y.domain.in(store.level, y, yDom);
+      AtomicTrail.in(store, x, xDom);
+      AtomicTrail.in(store, y, yDom);
 
     } while (store.propagationHasOccurred);
   }
@@ -227,7 +228,7 @@ public class XexpYeqZ extends AbstractXopYeqZ implements Copyable<XexpYeqZ>, Exp
       if (xDom.isEmpty()) {
         throw Store.failException;
       }
-      x.domain.in(store.level, x, xDom);
+      AtomicTrail.in(store, x, xDom);
     }
 
     if (z.domain.domainId() != IntDomain.BOUND_DOMAIN_ID && z.getSize() != supported) {

@@ -21562,4 +21562,30 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void powerKeepsTheBoundsOfTheSupportedValuesOfALargeBaseUnderLcg() {
+    // int_pow(x, y, z): once y = 1, x took the values of z in {-3..-1, 5, 1999990}; under lazy
+    // clause generation every value removed between them was an atom, and with values near 2^29
+    // the run ran out of memory
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -2_000_000, 2_000_000);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    IntVar z = new IntVar(store, "z", -3, -1);
+    z.addDom(5, 5);
+    z.addDom(1_999_990, 1_999_990);
+    store.impose(new XexpYeqZ(x, y, z));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    y.domain.in(store.level, y, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x.min()).isEqualTo(-3);
+    assertThat(x.max()).isEqualTo(1_999_990);
+    store.setLevel(store.level + 1);
+    x.domain.in(store.level, x, 6, 1_999_989);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }
