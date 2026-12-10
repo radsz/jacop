@@ -15613,4 +15613,19 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  @Test
+  void floatPowerWithNegativeExponentKeepsABaseWhosePowerPassesTheDoubleRange() throws IOException {
+    // float_pow(x, -3.0, z) was posted as z * x^3 = 1 with x^3 bounded by Double.MAX_VALUE, which
+    // cut x to 5.6e102: x in 1e110..1e150 (z = x^-3, 0 within the precision) was UNSAT
+    for (String xs : new String[] {"1e110..1e150", "-1e150..-1e110", "1e90..1e100"}) {
+      String model =
+          "var "
+              + xs
+              + ": x :: output_var;\nvar -1.0..1.0: z :: output_var;\n"
+              + "constraint float_pow(x, -3.0, z);\nsolve satisfy;\n";
+      String out = run(model)[0];
+      assertTrue(out.contains("----------"), model + out);
+    }
+  }
 }

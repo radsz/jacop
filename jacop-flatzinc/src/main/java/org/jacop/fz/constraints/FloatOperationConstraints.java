@@ -355,9 +355,20 @@ class FloatOperationConstraints implements ParserTreeConstants {
     }
     // x^-n = 1 / x^n, undefined for x = 0 (z * x^n = 1 has no solution with x^n = 0); x^n
     // exceeds the 1e150 of the model's variables when z is small (x = 1e100, n = 2)
+    FloatVar one = new FloatVar(store, 1.0, 1.0);
+    double maxAbs = Math.max(Math.abs(x.min()), Math.abs(x.max()));
+    if (Double.isInfinite(Math.pow(maxAbs, -c))) {
+      // x^n may even pass Double.MAX_VALUE (x = 1e110, n = 3), which would cut those x; then
+      // z = (1 / x)^n, where 1 / x is within the double range for every x with a z: n > 1 here,
+      // so |x|^-n <= Double.MAX_VALUE gives |x| >= 1 / Double.MAX_VALUE
+      FloatVar r = new FloatVar(store, -Double.MAX_VALUE, Double.MAX_VALUE);
+      support.pose(new PmulQeqR(x, r, one));
+      support.pose(power(r, -c, z));
+      return;
+    }
     FloatVar xn = new FloatVar(store, -Double.MAX_VALUE, Double.MAX_VALUE);
     support.pose(power(x, -c, xn));
-    support.pose(new PmulQeqR(z, xn, new FloatVar(store, 1.0, 1.0)));
+    support.pose(new PmulQeqR(z, xn, one));
   }
 
   // x^c = z for c > 0; a c that is not its decimal (0.3) is the interval from its double to the
