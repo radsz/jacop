@@ -225,13 +225,14 @@ class CumulativeTest {
   }
 
   /**
-   * A limit that may be negative holds while no task runs and fails once one runs: the propagators
-   * took no negative limit, and the model stopped with "Resource limit must be &gt;= 0" or "m must
-   * be at least 1" instead of being solved.
+   * A limit that may be negative is pruned to b &ge; 0 over a non-empty task array, as
+   * fzn_cumulative of the MiniZinc standard library requires: the propagators took no negative
+   * limit, and the model stopped with "Resource limit must be &gt;= 0" or "m must be at least 1"
+   * instead of being solved.
    */
   @Test
   @Timeout(TIMEOUT_MS)
-  void aLimitThatMayBeNegativeHoldsOnlyWhileNoTaskRuns() throws IOException {
+  void aLimitThatMayBeNegativeIsPrunedToNonNegative() throws IOException {
     String model =
         "var -1..1: b :: output_var;\nvar 0..2: s0 :: output_var;\nvar 0..2: s1 :: output_var;\n"
             + "var 0..1: d0 :: output_var;\nvar 0..1: r1 :: output_var;\n"
@@ -242,7 +243,7 @@ class CumulativeTest {
         for (int s1 = 0; s1 <= 2; s1++) {
           for (int d0 = 0; d0 <= 1; d0++) {
             for (int r1 = 0; r1 <= 1; r1++) {
-              boolean ok = true;
+              boolean ok = b >= 0;
               for (int t = 0; t <= 4; t++) {
                 int load = (s0 <= t && t < s0 + d0 ? 1 : 0) + (s1 <= t && t < s1 + 2 ? r1 : 0);
                 ok &= load == 0 || load <= b;

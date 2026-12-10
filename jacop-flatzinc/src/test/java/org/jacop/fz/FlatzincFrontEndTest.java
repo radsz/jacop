@@ -10462,25 +10462,6 @@ class FlatzincFrontEndTest {
   }
 
   @Test
-  void optionalCumulativeTakesALimitThatMayBeNegative() throws IOException {
-    // cumulative over optional tasks with var -1..1: b: without lazy clause generation the
-    // CumulativeOptional constructor rejected the limit ("Resource limit must be >= 0"), while
-    // jacop_cumulative reads a negative limit as max(b, 0), which holds while no task runs
-    String model =
-        "var 0..2: s :: output_var;\n"
-            + "var bool: o :: output_var;\n"
-            + "var -1..1: b :: output_var;\n"
-            + "constraint jacop_cumulative_optional([s],[1],[1],b,[o]);\n"
-            + "solve satisfy;\n";
-    for (String[] options : new String[][] {{"-a", "--lcg", "off"}, {"-a", "--lcg", "on"}}) {
-      String out = run(model, options)[0];
-      assertFalse(out.contains("Error"), out);
-      assertEquals(12, out.split("----------", -1).length - 1, out);
-      assertFalse(out.contains("o = true;\nb = 0;"), out);
-    }
-  }
-
-  @Test
   void tableLibraryDecidesATableOfNoVariableByItsRows() throws IOException {
     // array1d of a table with no column is empty whatever its number of rows, so
     // table([], array2d(1..2, 1..0, [])) reached jacop_table_int([], []), the empty table: the
@@ -15656,5 +15637,134 @@ class FlatzincFrontEndTest {
       String out = run(model)[0];
       assertTrue(out.contains("----------"), model + out);
     }
+  }
+
+  @Test
+  void optionalCumulativeOverATaskPrunesANegativeLimit() throws IOException {
+    // cumulative over optional tasks with var -1..1: b: without lazy clause generation the
+    // CumulativeOptional constructor rejected the limit ("Resource limit must be >= 0"); the
+    // limit is now pruned to b >= 0, as fzn_cumulative_opt's time decomposition of the MiniZinc
+    // standard library requires: 3 starts with b = 0..1 when absent, and with b = 1 when present
+    String model =
+        "var 0..2: s :: output_var;\n"
+            + "var bool: o :: output_var;\n"
+            + "var -1..1: b :: output_var;\n"
+            + "constraint jacop_cumulative_optional([s],[1],[1],b,[o]);\n"
+            + "solve satisfy;\n";
+    for (String[] options : new String[][] {{"-a", "--lcg", "off"}, {"-a", "--lcg", "on"}}) {
+      String out = run(model, options)[0];
+      assertFalse(out.contains("Error"), out);
+      assertEquals(9, out.split("----------", -1).length - 1, out);
+      assertFalse(out.contains("o = true;\nb = 0;"), out);
+      assertFalse(out.contains("b = -1;"), out);
+    }
+  }
+
+  @Test
+  void cumulativeOverATaskTakesANonNegativeLimit() throws IOException {
+    // fzn_cumulative of the MiniZinc standard library requires b >= 0 over a non-empty task array
+    // (the load is 0 at a time no task covers), while jacop_cumulative read a negative limit as
+    // max(b, 0): minimize b gave -1 on what MiniZinc emits for cumulative([s1,s2],[d1,d2],[1,1],b).
+    // Each model reaches one branch of the front end: two tasks, the unary branch, fixed lengths
+    // and uses (where every task runs, so b >= 1 anyway), one task, no task of positive use, and no
+    // task at all (b stays free)
+    String[][] models = {
+      {"0..1,0..1", "0..1,0..1", "1,1", "-1..2"},
+      {"0..2,0..2", "0..1,0..1", "1,1", "-1..1"},
+      {"0..2,0..2", "2,1", "1,2", "-1..3"},
+      {"0..2", "0..1", "1", "-1..1"},
+      {"0..1,0..1", "1,1", "0,0", "-1..1"},
+      {"", "", "", "-1..1"}
+    };
+    for (String[] m : models) {
+      int[][] s = ranges(m[0]);
+      int[][] d = ranges(m[1]);
+      int[][] r = ranges(m[2]);
+      int[] b = ranges(m[3])[0];
+      int n = s.length;
+      StringBuilder model = new StringBuilder();
+      String[] sv = new String[n];
+      String[] dv = new String[n];
+      String[] rv = new String[n];
+      for (int i = 0; i < n; i++) {
+        sv[i] = "s" + i;
+        dv[i] = "d" + i;
+        rv[i] = "r" + i;
+        model.append("var ").append(s[i][0]).append("..").append(s[i][1]).append(": s").append(i);
+        model.append(" :: output_var;\nvar ").append(d[i][0]).append("..").append(d[i][1]);
+        model.append(": d").append(i).append(" :: output_var;\nvar ").append(r[i][0]).append("..");
+        model.append(r[i][1]).append(": r").append(i).append(" :: output_var;\n");
+      }
+      model.append("var ").append(b[0]).append("..").append(b[1]).append(": b :: output_var;\n");
+      model.append("constraint jacop_cumulative([").append(String.join(",", sv)).append("],[");
+      model.append(String.join(",", dv)).append("],[").append(String.join(",", rv));
+      model.append("],b);\n");
+      // brute force of the time decomposition: b >= the load at every time, and b >= 0 when n > 0
+      int[][] box = new int[3 * n + 1][];
+      for (int i = 0; i < n; i++) {
+        box[3 * i] = s[i];
+        box[3 * i + 1] = d[i];
+        box[3 * i + 2] = r[i];
+      }
+      box[3 * n] = b;
+      int count = 0;
+      int best = Integer.MAX_VALUE;
+      int[] v = new int[box.length];
+      for (int k = 0; k < box.length; k++) {
+        v[k] = box[k][0];
+      }
+      while (true) {
+        int limit = v[3 * n];
+        boolean ok = n == 0 || limit >= 0;
+        for (int t = -2; t <= 8 && ok && n > 0; t++) {
+          int load = 0;
+          for (int i = 0; i < n; i++) {
+            if (v[3 * i] <= t && t < v[3 * i] + v[3 * i + 1]) {
+              load += v[3 * i + 2];
+            }
+          }
+          ok = load <= limit;
+        }
+        if (ok) {
+          count++;
+          best = Math.min(best, limit);
+        }
+        int k = 0;
+        while (k < box.length && v[k] == box[k][1]) {
+          v[k] = box[k][0];
+          k++;
+        }
+        if (k == box.length) {
+          break;
+        }
+        v[k]++;
+      }
+      for (String lcg : new String[] {"off", "on"}) {
+        String out = run(model + "solve satisfy;\n", "-a", "--lcg", lcg)[0];
+        assertEquals(count, out.split("----------", -1).length - 1, m[0] + " " + lcg + "\n" + out);
+        out = run(model + "solve minimize b;\n", "--lcg", lcg)[0];
+        assertTrue(out.contains("b = " + best + ";\n----------\n=========="), lcg + "\n" + out);
+      }
+    }
+  }
+
+  // "a..b,c,..." as ranges, a constant c as c..c
+  private static int[][] ranges(String text) {
+    if (text.isEmpty()) {
+      return new int[0][];
+    }
+    String[] parts = text.split(",");
+    int[][] result = new int[parts.length][];
+    for (int i = 0; i < parts.length; i++) {
+      int dots = parts[i].indexOf("..", 1);
+      result[i] =
+          dots < 0
+              ? new int[] {Integer.parseInt(parts[i]), Integer.parseInt(parts[i])}
+              : new int[] {
+                Integer.parseInt(parts[i].substring(0, dots)),
+                Integer.parseInt(parts[i].substring(dots + 2))
+              };
+    }
+    return result;
   }
 }

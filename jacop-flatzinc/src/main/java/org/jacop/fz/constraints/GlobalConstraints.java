@@ -343,8 +343,21 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] res = support.getVarArray((SimpleNode) node.jjtGetChild(2));
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
+    nonNegativeLimitOfTasks(str, b);
     cumulativeTasks.add(taskKey(str, dur, res));
     poseCumulative(str, dur, res, b);
+  }
+
+  /**
+   * Prunes the limit of a cumulative over at least one task to b &ge; 0, as the decompositions of
+   * the MiniZinc standard library do (fzn_cumulative, and fzn_cumulative_opt's time decomposition):
+   * the load at a time no task covers is 0 and must fit within the limit. Over no task the limit
+   * stays free.
+   */
+  private void nonNegativeLimitOfTasks(IntVar[] str, IntVar b) {
+    if (str.length > 0 && b.min() < 0) {
+      b.domain.inMin(store.level, b, 0);
+    }
   }
 
   private void poseCumulative(IntVar[] str, IntVar[] dur, IntVar[] res, IntVar b) {
@@ -4931,6 +4944,7 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
     IntVar[] opt = support.getVarArray((SimpleNode) node.jjtGetChild(4));
 
+    nonNegativeLimitOfTasks(str, b);
     if (optionalAsUse()) {
       // a task uses its resource when present: the cumulative over these uses explains its
       // pruning under lazy clause generation
