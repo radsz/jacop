@@ -21535,4 +21535,31 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void valuesKeepsTheBoundsOfTheSingletonValuesOfALargeVariableUnderLcg() {
+    // nvalue(n, [x0, x1, x2]): once x1 = 2, x2 = -1999990 and n = 2, x0 took the values of the
+    // singletons; under lazy clause generation every value removed between them was an atom, and
+    // with values near 2^29 the run ran out of memory
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", -2_000_000, 2_000_000);
+    IntVar x1 = new IntVar(store, "x1", 2, 3);
+    IntVar x2 = new IntVar(store, "x2", -1_999_991, -1_999_990);
+    IntVar n = new IntVar(store, "n", 1, 4);
+    store.impose(new Values(new IntVar[] {x0, x1, x2}, n));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, 2, 2);
+    x2.domain.in(store.level, x2, -1_999_990, -1_999_990);
+    n.domain.in(store.level, n, 2, 2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x0.min()).isEqualTo(-1_999_990);
+    assertThat(x0.max()).isEqualTo(2);
+    store.setLevel(store.level + 1);
+    x0.domain.in(store.level, x0, -5, 1);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }

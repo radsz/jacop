@@ -996,7 +996,9 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
       IntDomain singletonValues = hashedSingletons == null ? singletonValues() : hashedSingletons;
       for (IntVar v : list) {
         if (!v.singleton()) {
-          v.domain.in(store.level, v, singletonValues);
+          // under lazy clause generation a large v takes only the bounds of the singletons'
+          // values (AtomicTrail): every value removed between them would be an atom
+          AtomicTrail.in(store, v, singletonValues);
         }
       }
     } else if (count.min() - differentSingletons == list.length - numberSingleton) {
