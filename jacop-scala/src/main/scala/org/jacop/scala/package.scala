@@ -890,24 +890,24 @@ package object scala {
   /**
     * Wrapper for [[org.jacop.constraints.ValueProcede]].
     *
-    * @param x vectors of variables.
+    * @param x list of variables.
     * @param s value occuring first.
     * @param t value occuring next.
     */
-  def valueprocede(x: Array[Array[IntVar]], s: Int, t: Int) : Unit = {
+  def valueprocede(x: Array[IntVar], s: Int, t: Int) : Unit = {
     val c = new org.jacop.constraints.ValuePrecede(s, t, x.asInstanceOf[Array[org.jacop.core.IntVar]])
     if (trace) println(c)
-    impModel.imposeDecomposition(c)
+    impModel.impose(c)
   }
 
   /**
     * Wrapper for [[org.jacop.constraints.SoftAlldifferent]].
     *
     * @param xVars   array of variables to be constrained to be different.
-    * @param costVar measures degree of violation (uses value based violation).
+    * @param costVar measures degree of violation (uses variable based violation: the number of variables to change to make them all different).
     */
   def softAlldifferent(xVars: Array[IntVar], costVar: IntVar) : Unit = {
-    val violationMeasure = ViolationMeasure.VALUE_BASED
+    val violationMeasure = ViolationMeasure.VARIABLE_BASED
     val c = new SoftAlldifferent(xVars.asInstanceOf[Array[org.jacop.core.IntVar]], costVar, violationMeasure)
     if (trace) println(c)
     impModel.imposeDecomposition(c)
@@ -951,7 +951,7 @@ package object scala {
     */
   def OR(list: PrimitiveConstraint*): PrimitiveConstraint = {
     val c = new Or(list.toArray)
-    list.foreach(e => impModel.constr.remove(impModel.constr.indexOf(e)))
+    list.foreach(e => impModel.unpost(e))
     impModel.constr += c
     c
   }
@@ -964,7 +964,7 @@ package object scala {
     */
   def OR(list: List[PrimitiveConstraint]): PrimitiveConstraint = {
     val c = new Or(list.toArray)
-    list.foreach(e => impModel.constr.remove(impModel.constr.indexOf(e)))
+    list.foreach(e => impModel.unpost(e))
     impModel.constr += c
     c
   }
@@ -977,7 +977,7 @@ package object scala {
     */
   def AND(list: PrimitiveConstraint*): PrimitiveConstraint = {
     val c = new And(list.toArray)
-    list.foreach(e => impModel.constr.remove(impModel.constr.indexOf(e)))
+    list.foreach(e => impModel.unpost(e))
     impModel.constr += c
     c
   }
@@ -990,7 +990,7 @@ package object scala {
     */
   def AND(list: List[PrimitiveConstraint]): PrimitiveConstraint = {
     val c = new And(list.toArray)
-    list.foreach(e => impModel.constr.remove(impModel.constr.indexOf(e)))
+    list.foreach(e => impModel.unpost(e))
     impModel.constr += c
     c
   }
@@ -1003,7 +1003,7 @@ package object scala {
     */
   def NOT(constr: PrimitiveConstraint): PrimitiveConstraint = {
     val c = new Not(constr)
-    impModel.constr.remove(impModel.constr.indexOf(constr))
+    impModel.unpost(constr)
     impModel.constr += c
     c
   }
@@ -1256,7 +1256,7 @@ package object scala {
     */
   def linear[T <: org.jacop.floats.core.FloatVar](res: List[T], weight: Array[Double], result: Double)(implicit m: Manifest[T]) : Unit = {
 
-    val c = new LinearFloat(res.asInstanceOf[Array[org.jacop.floats.core.FloatVar]], weight, "==", result)
+    val c = new LinearFloat(res.toArray.asInstanceOf[Array[org.jacop.floats.core.FloatVar]], weight, "==", result)
     if (trace) println(c)
     impModel.constr += c
   }
@@ -1364,7 +1364,7 @@ package object scala {
     */
   def maximize[T <: org.jacop.core.Var](select: SelectChoicePoint[T], cost: FloatVar, printSolutions: (() => Unit)*)(implicit m: ClassTag[T]): Boolean = {
 
-    val costN = new FloatVar("newCost", org.jacop.core.IntDomain.MIN_INT, org.jacop.core.IntDomain.MAX_INT)
+    val costN = new FloatVar("newCost")
     costN #= -cost
 
     minimize(select, costN, printSolutions: _*)
@@ -1420,9 +1420,12 @@ package object scala {
     */
   def satisfyAll[T <: org.jacop.core.Var](select: SelectChoicePoint[T], printSolutions: (() => Unit)*)(implicit m: ClassTag[T]): Boolean = {
 
+    val previous = allSolutions
     allSolutions = true
-
-    satisfy(select, printSolutions: _*)
+    try
+      satisfy(select, printSolutions: _*)
+    finally
+      allSolutions = previous
 
   }
 
@@ -1486,12 +1489,11 @@ package object scala {
 
       lastLabel.setPrintInfo(false)
       lastLabel.setSolutionListener(new ScalaSolutionListener[T])
-
-      if (limitOnSolutions > 0) {
-        lastLabel.getSolutionListener().setSolutionLimit(limitOnSolutions)
-        lastLabel.respectSolutionListenerAdvice = true
-      }
     }
+
+    // every search of the sequence counts the solutions below it and stops at the limit
+    if (limitOnSolutions > 0)
+      labels.foreach(_.getSolutionListener().setSolutionLimit(limitOnSolutions))
 
     masterLabel.labeling(impModel, select(0), cost)
   }
@@ -1574,10 +1576,13 @@ package object scala {
 
       lastLabel.setPrintInfo(false)
       lastLabel.setSolutionListener(new ScalaSolutionListener[T]);
-
-      if (limitOnSolutions > 0)
-        lastLabel.getSolutionListener().setSolutionLimit(limitOnSolutions)
+      if (allSolutions)
+        lastLabel.getSolutionListener().searchAll(true)
     }
+
+    // every search of the sequence counts the solutions below it and stops at the limit
+    if (limitOnSolutions > 0)
+      labels.foreach(_.getSolutionListener().setSolutionLimit(limitOnSolutions))
 
     lastLabel.getSolutionListener().recordSolutions(recordSolutions)
 
@@ -1592,9 +1597,12 @@ package object scala {
     */
   def satisfyAll_seq[T <: org.jacop.core.Var](select: List[SelectChoicePoint[T]], printSolutions: (() => Unit)*)(implicit m: ClassTag[T]): Boolean = {
 
+    val previous = allSolutions
     allSolutions = true
-
-    satisfy_seq(select, printSolutions: _*)
+    try
+      satisfy_seq(select, printSolutions: _*)
+    finally
+      allSolutions = previous
 
   }
 

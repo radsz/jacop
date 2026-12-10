@@ -269,7 +269,6 @@ public class NetworkFlow extends Constraint
     this.costVariable = cost;
     // may replace costVariable by a copy
     separateRoles(flowVariables);
-    IntVar localCostVariable = this.costVariable;
 
     for (VarHandler ds : flowVariables) {
       for (IntVar v : ds.listVariables()) {
@@ -283,6 +282,16 @@ public class NetworkFlow extends Constraint
         }
       }
     }
+
+    // the cost variable is in the scope, so a network built without one gets it here
+    if (this.costVariable == null) {
+      if (map.isEmpty()) {
+        throw new IllegalArgumentException("NetworkFlow needs a cost variable or a variable");
+      }
+      this.costVariable = new IntVar(map.keySet().iterator().next().getStore(), 0, 0);
+      log.error("WARNING: No cost variable was set, using zero cost.");
+    }
+    IntVar localCostVariable = this.costVariable;
 
     map.put(
         localCostVariable,
@@ -315,9 +324,25 @@ public class NetworkFlow extends Constraint
    * or the cost and also an arc variable, is pruned in one role during the sensitivity analysis
    * while the network still holds its old bounds in the other role (an arc cost no longer equal to
    * its weight's minimum, or a cost bound computed from stale flows). Such a weight and such a cost
-   * get a copy of their own, kept equal to the original by an XeqY imposed with the network.
+   * get a copy of their own, kept equal to the original by an XeqY imposed with the network, and so
+   * does the flow variable of an arc that is also the variable of a domain structure.
    */
   private void separateRoles(List<VarHandler> handlers) {
+    // a flow variable that is also a structure variable lost solutions
+    Set<IntVar> structureVariables = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (VarHandler handler : handlers) {
+      if (!(handler instanceof ArcCompanion)) {
+        structureVariables.addAll(handler.listVariables());
+      }
+    }
+    for (VarHandler handler : handlers) {
+      if (handler instanceof ArcCompanion companion
+          && companion.xVar != null
+          && !companion.xVar.singleton()
+          && structureVariables.contains(companion.xVar)) {
+        companion.xVar = copyOf(companion.xVar);
+      }
+    }
     Set<IntVar> arcVariables = Collections.newSetFromMap(new IdentityHashMap<>());
     for (VarHandler handler : handlers) {
       if (handler instanceof ArcCompanion companion) {
@@ -424,11 +449,6 @@ public class NetworkFlow extends Constraint
 
   @Override
   public void impose(Store store) {
-
-    if (costVariable == null) {
-      costVariable = new IntVar(store, 0, 0);
-      log.error("WARNING: No cost variable was set, using zero cost.");
-    }
 
     network.initialize(store);
     network.restoreAll();

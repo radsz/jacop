@@ -646,6 +646,13 @@ public class Store {
 
     if (v.views != null) {
       queueViews(v, pruningEvent);
+      // the pruning of one variable of a family changed the others, which the constraint that
+      // pruned it sees as variables of its own when it has two of them
+      if (currentConstraint != null
+          && !currentConstraint.isEntailed()
+          && currentConstraint.sharesViewBase()) {
+        addChanged(currentConstraint);
+      }
     }
 
     if ((domainWatcher != null || domainTracker != null) && v instanceof IntVar x) {
@@ -662,8 +669,9 @@ public class Store {
    * Wakes the constraints of the affine views of a changed variable, as if each view had changed
    * itself; a decreasing view changes its maximum when its base changes its minimum. Like the
    * constraints of the variable itself, the constraint whose pruning made the change is told about
-   * it but not queued again, so a propagator should not have two variables of one family (a base
-   * and its view, or two views of one base): its pruning of one would change the other.
+   * it but not queued again here; a constraint with two variables of one family (a base and its
+   * view, or two views of one base), whose pruning of one changes the other, is queued again by
+   * {@link #addChanged(Var, int, int)}.
    */
   private void queueViews(Var base, int pruningEvent) {
     for (AffineView view : base.views) {

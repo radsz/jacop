@@ -62,6 +62,20 @@ class Model extends org.jacop.core.Store {
       this.constr.foreach(println(_))
     this.constr.clear()
   }
+
+  /**
+    * Removes a constraint that was posted to this model and is not imposed yet, so that it is imposed only
+    * inside the constraint that uses it (a reification or an implication). The constraint posted last is
+    * not always this one: the argument of such an operator, such as ~b or b /\ c, may post its own
+    * constraints after it.
+    *
+    * @param c the constraint to remove.
+    */
+  def unpost(c: Constraint): Unit = {
+    val i = constr.lastIndexWhere(_ eq c)
+    if (i >= 0)
+      constr.remove(i)
+  }
 }
 
 /**
@@ -306,13 +320,28 @@ class IntVar(name: String, min: Int, max: Int) extends org.jacop.core.IntVar(get
   }
 
   /**
+    * Creates the result variable of an arithmetic operation. Its bounds are kept within
+    * [[org.jacop.core.IntDomain.MIN_INT]]..[[org.jacop.core.IntDomain.MAX_INT]]: the saturated bounds of
+    * an operation on large domains would otherwise give a variable with an empty domain or constraints
+    * that overflow.
+    *
+    * @param min minimal value of the result.
+    * @param max maximal value of the result.
+    * @return the result variable.
+    */
+  private def resultVar(min: Int, max: Int): IntVar = {
+    def clamp(v: Int) = Math.max(IntDomain.MIN_INT, Math.min(IntDomain.MAX_INT, v))
+    new IntVar(clamp(min), clamp(max))
+  }
+
+  /**
     * Defines add constraint between two IntVar.
     *
     * @param that a second parameter for the addition constraint.
     * @return IntVar variable being the result of the addition constraint.
     */
   def +(that: org.jacop.core.IntVar) = {
-    val result = new IntVar(IntDomain.addInt(this.min(), that.min()), IntDomain.addInt(this.max(), that.max()))
+    val result = resultVar(IntDomain.addInt(this.min(), that.min()), IntDomain.addInt(this.max(), that.max()))
     val c = new XplusYeqZ(this, that, result)
     getModel.constr += c
     result
@@ -325,7 +354,7 @@ class IntVar(name: String, min: Int, max: Int) extends org.jacop.core.IntVar(get
     * @return IntVar variable being the result of the addition constraint.
     */
   def +(that: Int) = {
-    val result = new IntVar(IntDomain.addInt(this.min(), that), IntDomain.addInt(this.max(), that))
+    val result = resultVar(IntDomain.addInt(this.min(), that), IntDomain.addInt(this.max(), that))
     val c = new XplusCeqZ(this, that, result)
     getModel.constr += c
     result
@@ -338,7 +367,7 @@ class IntVar(name: String, min: Int, max: Int) extends org.jacop.core.IntVar(get
     * @return IntVar variable being the result of the subtraction constraint.
     */
   def -(that: org.jacop.core.IntVar) = {
-    val result = new IntVar(IntDomain.subtractInt(this.min(), that.max()), IntDomain.subtractInt(this.max(), that.min()))
+    val result = resultVar(IntDomain.subtractInt(this.min(), that.max()), IntDomain.subtractInt(this.max(), that.min()))
     val c = new XplusYeqZ(result, that, this)
     getModel.constr += c
     result
@@ -351,7 +380,7 @@ class IntVar(name: String, min: Int, max: Int) extends org.jacop.core.IntVar(get
     * @return IntVar variable being the result of the subtraction constraint.
     */
   def -(that: Int) = {
-    val result = new IntVar(IntDomain.subtractInt(this.min(), that), IntDomain.subtractInt(this.max(), that))
+    val result = resultVar(IntDomain.subtractInt(this.min(), that), IntDomain.subtractInt(this.max(), that))
     val c = new XplusCeqZ(result, that, this)
     getModel.constr += c
     result
@@ -365,7 +394,7 @@ class IntVar(name: String, min: Int, max: Int) extends org.jacop.core.IntVar(get
     */
   def *(that: org.jacop.core.IntVar) = {
     val bounds = IntDomain.mulBounds(this.min(), this.max(), that.min(), that.max())
-    val result = new IntVar(bounds.min(), bounds.max())
+    val result = resultVar(bounds.min(), bounds.max())
     val c = new XmulYeqZ(this, that, result)
     getModel.constr += c
     result
@@ -379,7 +408,7 @@ class IntVar(name: String, min: Int, max: Int) extends org.jacop.core.IntVar(get
     */
   def *(that: Int) = {
     val bounds = IntDomain.mulBounds(this.min(), this.max(), that, that)
-    val result = new IntVar(bounds.min(), bounds.max())
+    val result = resultVar(bounds.min(), bounds.max())
     val c = new XmulCeqZ(this, that, result)
     getModel.constr += c
     result
@@ -393,7 +422,7 @@ class IntVar(name: String, min: Int, max: Int) extends org.jacop.core.IntVar(get
     */
   def div(that: org.jacop.core.IntVar) = {
     val bounds = IntDomain.divBounds(this.min(), this.max(), that.min(), that.max())
-    val result = new IntVar(bounds.min(), bounds.max())
+    val result = resultVar(bounds.min(), bounds.max())
     val c = new XdivYeqZ(this, that, result)
     getModel.constr += c
     result
@@ -1473,7 +1502,7 @@ class BoolVar(name: String, min1: Int, max1: Int) extends org.jacop.core.Boolean
     // val c: Constraint = new IfThen(new XeqC(this, 1), thenConstr)
     // getModel.constr.remove(getModel.constr.length - 1)
     val c: Constraint = new Implies(this, thenConstr)
-    getModel.constr.remove(getModel.constr.length - 1)
+    getModel.unpost(thenConstr)
     getModel.constr += c
     c
   }
@@ -1486,7 +1515,7 @@ class BoolVar(name: String, min1: Int, max1: Int) extends org.jacop.core.Boolean
     */
   def <=>(reifC: PrimitiveConstraint): Constraint = {
     val c: Constraint = new Reified(reifC, this)
-    getModel.constr.remove(getModel.constr.length - 1)
+    getModel.unpost(reifC)
     getModel.constr += c
     c
   }
@@ -1653,6 +1682,14 @@ class network extends org.jacop.constraints.netflow.NetworkBuilder {
   */
 case class node(var name: String, var balance: Int) { //extends org.jacop.constraints.netflow.simplex.Node(name, balance) {
 
+  // a network maps its nodes to the nodes it builds: two nodes with the same name and balance are
+  // two nodes, and a node whose name or balance changes stays the same node
+  override def equals(that: Any): Boolean = that match {
+    case n: node => this eq n
+    case _ => false
+  }
+
+  override def hashCode(): Int = System.identityHashCode(this)
 }
 
 
@@ -1692,7 +1729,7 @@ class ScalaSolutionListener[T <: org.jacop.core.Var] extends org.jacop.search.Si
 class Reifier[T <: PrimitiveConstraint](reifC: T) {
   def <=>(b: BoolVar): Constraint = {
     val c: Constraint = new Reified(reifC, b)
-    getModel.constr.remove(getModel.constr.length - 1)
+    getModel.unpost(reifC)
     getModel.constr += c
     c
   }

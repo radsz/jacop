@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import lombok.extern.slf4j.Slf4j;
 import org.jacop.api.Stateful;
 import org.jacop.api.UsesQueueVariable;
+import org.jacop.core.AffineView;
 import org.jacop.core.InitOnce;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
@@ -157,6 +158,10 @@ public class ExtensionalSupportStr extends Constraint implements UsesQueueVariab
    * @param reinsertBefore it specifies if the tuples which were removed and are reinstatiated are
    *     inserted at the beginning.
    * @param residuesBefore it specifies if the residue tuples are moved to the beginning.
+   * @throws IllegalArgumentException if a variable occurs twice in list, or a variable that is not
+   *     fixed has the base of another one (a variable and an affine view of it, or two views of one
+   *     variable): the constraint keeps the domains of its variables between its calls and does not
+   *     see the changes of its own pruning.
    */
   public ExtensionalSupportStr(
       IntVar[] list, int[][] tuples, boolean reinsertBefore, boolean residuesBefore) {
@@ -166,6 +171,11 @@ public class ExtensionalSupportStr extends Constraint implements UsesQueueVariab
     checkInput(
         tuples, t -> t.length == list.length, "tuple needs to have the same size as list argument");
     checkInputForDuplication("list", list);
+    checkInputForDuplicationSkipSingletons(
+        "list (a view stands for its base)",
+        Arrays.stream(list)
+            .map(v -> v instanceof AffineView view ? view.base() : v)
+            .toArray(Var[]::new));
 
     this.list = Arrays.copyOf(list, list.length);
 
@@ -189,6 +199,8 @@ public class ExtensionalSupportStr extends Constraint implements UsesQueueVariab
    *
    * @param variables the variables in the scope of the constraint.
    * @param tuples the support tuples.
+   * @throws IllegalArgumentException if a variable occurs twice in variables, or a variable that is
+   *     not fixed has the base of another one.
    */
   public ExtensionalSupportStr(IntVar[] variables, int[][] tuples) {
     this(variables, tuples, true, true);

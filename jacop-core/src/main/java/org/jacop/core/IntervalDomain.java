@@ -1149,7 +1149,8 @@ public class IntervalDomain extends IntDomain {
     }
 
     int iMin = bounds[2 * m];
-    if (value >= iMin - 1) {
+    // value + 1 cannot wrap here, iMin - 1 can at Integer.MIN_VALUE
+    if (value + 1 >= iMin) {
       return value + 1;
     } else {
       return iMin;
@@ -3693,18 +3694,19 @@ public class IntervalDomain extends IntDomain {
 
     int inputSize = domain.noIntervals();
     int[] input = boundsOf(domain);
-    int count = 0;
+    // in long and saturated at Integer.MAX_VALUE, as getSize: hi - lo + 1 wraps beyond 2^31 values
+    long count = 0;
     int i = 0;
     int j = 0;
     while (i < size && j < inputSize) {
       int lo = Math.max(bounds[2 * i], input[2 * j]);
       int hi = Math.min(bounds[2 * i + 1], input[2 * j + 1]);
-      count += Math.max(0, hi - lo + 1);
+      count += Math.max(0, (long) hi - lo + 1);
       int step = Integer.compare(bounds[2 * i + 1], input[2 * j + 1]);
       i += step <= 0 ? 1 : 0;
       j += step >= 0 ? 1 : 0;
     }
-    return count;
+    return (int) Math.min(count, Integer.MAX_VALUE);
   }
 
   @Override

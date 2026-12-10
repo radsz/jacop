@@ -79,12 +79,14 @@ import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
+import org.jacop.core.Var;
 import org.jacop.floats.core.FloatDomain;
 import org.jacop.fz.constraints.AlldifferentDetector;
 import org.jacop.fz.constraints.CommonSubexpressions;
 import org.jacop.fz.constraints.LinearOverlapDetector;
 import org.jacop.fz.constraints.PartialCopyDetector;
 import org.jacop.fz.constraints.Support;
+import org.jacop.search.DepthFirstSearch;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -9215,18 +9217,37 @@ class FlatzincFrontEndTest {
   }
 
   @Test
-  void nvalueWithAConstantBeyondTheIntegersReportsUnknown() throws IOException {
+  void nvalueWithAConstantBeyondTheIntegersFindsAllSolutions() throws IOException {
     // Values restricted the constant 536870910 to 536870910..MAX_INT, an empty interval, and an
-    // assertion failed (IllegalStateException) instead of the failure the constant leads to
+    // assertion failed (IllegalStateException). Every solution has n = |{c, x2, x3}|: 16 of them,
+    // and the search, over a constant beyond the range, is reported neither complete nor UNSAT
     for (String c : new String[] {"536870910", "2147483647"}) {
       String model =
           "var 0..3: x2 :: output_var;\nvar 0..3: x3 :: output_var;\nvar 1..4: n :: output_var;\n"
               + "constraint jacop_nvalue(n, ["
               + c
               + ", x2, x3]);\nsolve satisfy;\n";
+      Set<String> expected = new TreeSet<>();
+      for (int x2 = 0; x2 <= 3; x2++) {
+        for (int x3 = 0; x3 <= 3; x3++) {
+          expected.add(x2 + " " + x3 + " " + (x2 == x3 ? 2 : 3));
+        }
+      }
       for (String lcg : new String[] {"on", "off"}) {
         String out = run(model, "-a", "--lcg", lcg)[0];
-        assertTrue(out.contains("=====UNKNOWN====="), out);
+        assertFalse(out.contains("=========="), out);
+        assertFalse(out.contains("UNSATISFIABLE"), out);
+        Set<String> found = new TreeSet<>();
+        int count = 0;
+        for (String sol : out.split("----------")) {
+          Matcher m = Pattern.compile("x2 = (\\d+);\\s*x3 = (\\d+);\\s*n = (\\d+);").matcher(sol);
+          if (m.find()) {
+            found.add(m.group(1) + " " + m.group(2) + " " + m.group(3));
+            count++;
+          }
+        }
+        assertEquals(16, count, out);
+        assertEquals(expected, found, out);
       }
     }
   }
@@ -14472,5 +14493,232 @@ class FlatzincFrontEndTest {
     out = run(oneLine, "-a", "-p", "2", "--lcg", "off")[0];
     assertEquals(3, out.split("----------", -1).length - 1, out);
     assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void restartGeometricWithBaseJustAboveOneEnds() {
+    // the limit of restart_geometric(1.000001, 1) rounds to 1 for about 700000 runs; the calculator
+    // counted as growing, so the restart search did not grow the limit of a repeated run and a
+    // fixed
+    // search repeated the same cut run until the time-out
+    StringBuilder fzn = new StringBuilder();
+    for (int i = 0; i < 7; i++) {
+      fzn.append("var 1..6: x").append(i).append(" :: output_var;\n");
+    }
+    fzn.append("array [1..7] of var int: x = [x0,x1,x2,x3,x4,x5,x6];\n");
+    for (int i = 0; i < 7; i++) {
+      for (int j = i + 1; j < 7; j++) {
+        fzn.append("constraint int_ne(x").append(i).append(",x").append(j).append(");\n");
+      }
+    }
+    fzn.append(
+        "solve :: int_search(x,input_order,indomain_min,complete)"
+            + " :: restart_geometric(1.000001,1) satisfy;\n");
+    System.setProperty("org.jacop.fz.alldifferent", "false");
+    try {
+      String out =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(30),
+              () -> run(fzn.toString(), "--lcg", "off", "--symmetry", "off", "-t", "5000"))[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+    } finally {
+      System.clearProperty("org.jacop.fz.alldifferent");
+    }
+  }
+
+  @Test
+  void prioritySearchUnderAFloatObjectiveBisectsTheCost() {
+    // the bound of the float bisection was set on the priority search, which never bounds the cost
+    // itself: each solution improved on the last by one float, 127,000 solutions in 7 s ended at
+    // obj = 8.6 against the optimum -17.5 that the same searches in a seq_search prove in 0.6 s
+    String model =
+        """
+        var -3.0..2.0: x0 :: output_var;
+        var 1.0..3.0: x1 :: output_var;
+        var -4.0..2.0: x2 :: output_var;
+        var 1..2: p1;
+        var 1..2: p2;
+        var -1000.0..1000.0: obj :: output_var;
+        var -100.0..100.0: t;
+        constraint float_lin_le([1.5,-2.0],[x0,x1],-0.56);
+        constraint float_times(x2,x0,t);
+        constraint float_lin_eq([2.0,0.5,2.0,-3.0,-1.0],[t,x0,x1,x2,obj],0.0);
+        solve :: priority_search([p1,p2],[seq_search([\
+        float_search([x0],0.0001,input_order,indomain_split,complete),\
+        float_search([x2],0.0001,input_order,indomain_split,complete)]),\
+        float_search([x1],0.0001,input_order,indomain_split,complete)],input_order,complete)\
+         minimize obj;
+        """;
+    String out =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(30), () -> run(model, "--lcg", "off", "-t", "5000"))[0];
+    assertTrue(out.contains("----------\n=========="), out);
+    String[] objs = out.split("obj = ");
+    double obj =
+        Double.parseDouble(objs[objs.length - 1].substring(0, objs[objs.length - 1].indexOf(';')));
+    assertEquals(-17.5, obj, 0.001, out);
+  }
+
+  // FlatzincLoader keeps the float settings its caller made, so a run in the same JVM must not
+  // leave its own: after a float_search of precision 0.1, float_ne of 0.0 and 0.05 failed when
+  // the loader read the model. A missing model file ended the JVM instead of the load.
+  @Test
+  void aModelLoadedAfterARunIsReadAtTheDefaultFloatSettings() throws Exception {
+    run(
+        """
+        var 0.0..1.0: z :: output_var;
+        solve :: float_search([z],0.1,input_order,indomain_split,complete) satisfy;
+        """);
+    Path fzn = tmp.resolve("loaded.fzn");
+    Files.writeString(
+        fzn,
+        """
+        var -1.0..1.0: x :: output_var;
+        var -1.0..1.0: y :: output_var;
+        constraint float_eq(x,0.0);
+        constraint float_eq(y,0.05);
+        constraint float_ne(x,y);
+        solve satisfy;
+        """,
+        StandardCharsets.UTF_8);
+    PrintStream originalOut = System.out;
+    try (PrintStream quiet =
+        new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8)) {
+      System.setOut(quiet);
+      FlatzincLoader loader = new FlatzincLoader(new String[] {fzn.toString()});
+      loader.load();
+      DepthFirstSearch<Var> label = loader.getDfs();
+      assertNotNull(label);
+      label.setPrintInfo(false);
+      assertTrue(label.labeling(loader.getStore(), loader.getSelectChoicePoint()));
+      FlatzincLoader missing =
+          new FlatzincLoader(new String[] {tmp.resolve("missing.fzn").toString()});
+      assertThrows(IllegalArgumentException.class, missing::load);
+    } finally {
+      System.setOut(originalOut);
+    }
+  }
+
+  // The portfolio keeps a float model in one thread, and took var for a float declaration only
+  // with white space or a comment after it: var-10e-1..3e0, which the lexer reads as var and a
+  // negative float, let the threads share the static float precision, and -p 2 printed k = 9 as
+  // optimal where one thread proves k = 8.
+  @Test
+  void portfolioSeesAFloatDeclarationWithoutASpaceAfterVar() throws IOException {
+    String floats =
+        """
+        var-10e-1..3e0: x0 :: output_var;
+        var-10e-1..2e0: x1 :: output_var;
+        var-10e-1..10e-1: x2 :: output_var;
+        var-2e0..2e0: x3 :: output_var;
+        var 0..30: k :: output_var;
+        var-0e0..300e-1: fk;
+        var-1e1..1e1: t;
+        constraint int2float(k, fk);
+        constraint float_lin_le([2.0,1.0],[x1,x0],2.88);
+        constraint float_lin_le([1.0,0.5,0.5,3.0],[x1,x2,x3,x0],-0.14);
+        constraint float_lin_le([0.5,2.0,3.0,3.0],[x2,x1,x3,x0],2.14);
+        constraint float_lin_le([1.0,-6.0,-6.0,-6.0],[fk,x0,x3,x1],0.0);
+        constraint float_times(x2,x0,t);
+        constraint float_le(t,0.48);
+        solve :: seq_search([int_search([k],input_order,indomain_max,complete),\
+         float_search([x2], 0.001, input_order, indomain_reverse_split, complete),\
+         float_search([x3], 0.1, input_order, indomain_split, complete),\
+         float_search([x1], 1.0e-7, input_order, indomain_split, complete),\
+         float_search([x0], 0.001, input_order, indomain_split, complete)]) maximize k;
+        """;
+    String out = run(floats, "-p", "2", "--lcg", "off")[0];
+    assertTrue(out.contains("%% -p ignored: the model has float variables"), out);
+    assertTrue(out.contains("k = 8;"), out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void aStringOptionWithoutItsValueDoesNotTakeTheModelFile() throws IOException {
+    // -o model.fzn took the model file as the output file: the model was solved and then written
+    // over by its solution; --proof model.fzn wrote model.fzn.opb/.pbp and the other string options
+    // read the path as a setting, while a numeric option without its value is reported
+    String model = "var 1..3: x :: output_var;\nconstraint int_le(2, x);\nsolve satisfy;\n";
+    String[] options = {
+      "-o",
+      "--outputfile",
+      "--proof",
+      "--free-engine",
+      "--free-config",
+      "--default-search",
+      "--lp",
+      "--presolve",
+      "--presolve-implied",
+      "--symmetry",
+      "--presolve-dual",
+      "--components",
+      "--presolve-level",
+      "--presolve-probe"
+    };
+    for (String option : options) {
+      Path fzn = tmp.resolve("swallowed.fzn");
+      Files.writeString(fzn, model, StandardCharsets.UTF_8);
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      PrintStream originalOut = System.out;
+      PrintStream originalErr = System.err;
+      int status;
+      try (PrintStream capture = new PrintStream(out, true, StandardCharsets.UTF_8)) {
+        System.setOut(capture);
+        System.setErr(capture);
+        status = new Fz2jacop().callMain(new String[] {"-a", option, fzn.toString()});
+      } finally {
+        System.setOut(originalOut);
+        System.setErr(originalErr);
+      }
+      String printed = out.toString(StandardCharsets.UTF_8);
+      assertEquals(model, Files.readString(fzn, StandardCharsets.UTF_8), option);
+      assertEquals(1, status, option + ": " + printed);
+      assertTrue(
+          printed.contains("%% Error: option " + option + ": no value before the file name " + fzn),
+          option + ": " + printed);
+      assertFalse(Files.exists(tmp.resolve("swallowed.fzn.opb")), option);
+    }
+  }
+
+  @Test
+  void floatRelaxationKeepsTheExactWeightOfARepeatedVariable() throws IOException {
+    // the LP relaxation of a float objective added the weights of x in doubles (1 + 2^-60 - 1 = 0)
+    // and dropped x from its row: c = 0 against c in 2..4, UNSATISFIABLE for a model with optimum 2
+    String out =
+        run(
+            """
+            var 2305843009213693952.0..4611686018427387904.0: x :: output_var;
+            var -10.0..10.0: c :: output_var;
+            var -10.0..10.0: y :: output_var;
+            constraint float_lin_eq([1.0, 8.67361737988403547205962240695953369140625e-19, -1.0, \
+            -1.0], [x, x, x, c], 0.0);
+            constraint float_lin_le([1.0, 1.0], [c, y], 13.0);
+            solve :: float_search([x, c, y], 0.001, input_order, indomain_split, complete) \
+            minimize c;
+            """)[
+            0];
+    assertFalse(out.contains("UNSATISFIABLE"), out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  /**
+   * The integer of a bool2int, an alias of its Boolean in no constraint, stays a variable of LCG's
+   * branching, while an alias of an equality of integers is left out: taking the integers of
+   * bool2int out changed LCG's activity branching on every model with bool2int (mqueens n11 with -f
+   * made 1.6 times the conflicts and gave way to search without learning, 10 to 50 s instead of 5
+   * to 10 s).
+   */
+  @Test
+  void lcgKeepsTheIntegersOfBool2intAmongItsVariables() {
+    Store store = new Store();
+    BooleanVar b = new BooleanVar(store, "b");
+    IntVar i = new IntVar(store, "i", 0, 1);
+    IntVar x = new IntVar(store, "x", 0, 10);
+    IntVar y = new IntVar(store, "y", 0, 10);
+    Set<Var> kept = Collections.newSetFromMap(new IdentityHashMap<>());
+    assertFalse(Solve.unusedAlias(i, b, kept));
+    assertTrue(Solve.unusedAlias(y, x, kept));
+    kept.add(y);
+    assertFalse(Solve.unusedAlias(y, x, kept));
   }
 }

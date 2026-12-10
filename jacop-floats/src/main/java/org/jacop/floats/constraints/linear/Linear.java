@@ -34,9 +34,11 @@ import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.DoubleStream;
 import java.util.stream.Stream;
@@ -155,6 +157,12 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
 
   /** The decimal the sum stands for, with the fixed variables moved into it exactly. */
   protected BigDecimal decimalSum;
+
+  /**
+   * Whether the decimals are the exact values of the double weights and sum, taken for a row that
+   * repeats a variable, whose weights add up exactly only as decimals.
+   */
+  private boolean exactDecimals;
 
   /** The doubles around the decimal of each weight, by position in list. */
   private double[] weightLow;
@@ -331,6 +339,15 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
           "Constraint Linear has sum " + sum + " that is not finite.");
     }
 
+    if (decimals == null && repeatsVariable(list, weights)) {
+      // the weights of a repeated variable may add up to a weight that is no double (and adding
+      // them in doubles rounds at every step): the row keeps their exact sum and bounds it by the
+      // doubles around it, like a row of decimal constants; an exact row drops the decimals again
+      decimals = Arrays.stream(weights).mapToObj(Linear::exactValue).toArray(BigDecimal[]::new);
+      decimalOfSum = exactValue(sum);
+      exactDecimals = true;
+    }
+
     if (decimals != null && (decimals.length != weights.length || decimalOfSum == null)) {
       throw new IllegalArgumentException(
           "Constraint Linear has decimals that do not match its weights and sum.");
@@ -436,6 +453,60 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     }
   }
 
+  /**
+   * Returns the largest double not above the weight at position i of {@link #list}: the weight
+   * itself, or for a row of decimal constants or one that repeats a variable, the double below the
+   * decimal it stands for (whose double in {@link #weights} is only its nearest).
+   *
+   * @param i the position in list
+   * @return the lower bound of the weight
+   */
+  public double weightLow(int i) {
+    return weightLow == null ? weights[i] : weightLow[i];
+  }
+
+  /**
+   * Returns the smallest double not below the weight at position i of {@link #list}.
+   *
+   * @param i the position in list
+   * @return the upper bound of the weight
+   * @see #weightLow(int)
+   */
+  public double weightHigh(int i) {
+    return weightHigh == null ? weights[i] : weightHigh[i];
+  }
+
+  /**
+   * Returns the largest double not above the sum the row stands for.
+   *
+   * @return the lower bound of the sum
+   * @see #weightLow(int)
+   */
+  public double sumLow() {
+    return decimalWeights == null ? sum : sumLow;
+  }
+
+  /**
+   * Returns the smallest double not below the sum the row stands for.
+   *
+   * @return the upper bound of the sum
+   * @see #weightLow(int)
+   */
+  public double sumHigh() {
+    return decimalWeights == null ? sum : sumHigh;
+  }
+
+  /** Whether a variable takes two nonzero weights in list. */
+  private static boolean repeatsVariable(FloatVar[] list, double[] weights) {
+    Set<FloatVar> seen = new HashSet<>();
+    for (int i = 0; i < list.length; i++) {
+      if (weights[i] != 0 && !seen.add(list[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** The largest double not above the decimal and the smallest double not below it. */
   private static double[] doublesAround(BigDecimal decimal) {
     double d = decimal.doubleValue();
@@ -463,7 +534,9 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
           // a constant of a row of decimal constants is the decimal it stands for, like the
           // weights (a literal 0.7 among the variables of a FlatZinc row): it moves into the
           // decimal sum, and the sum is its double once all constants are in
-          decimalSum = decimalSum.subtract(decimals[i].multiply(decimalOf(list[i].value())));
+          BigDecimal value =
+              exactDecimals ? exactValue(list[i].value()) : decimalOf(list[i].value());
+          decimalSum = decimalSum.subtract(decimals[i].multiply(value));
         } else if (list[i].min() == list[i].max() && foldsExactly(list[i].value(), weights[i])) {
           this.sum -= list[i].value() * weights[i];
         } else if (parameters.get(list[i]) != null) {

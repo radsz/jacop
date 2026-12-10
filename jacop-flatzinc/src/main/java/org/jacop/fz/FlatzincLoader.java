@@ -30,6 +30,7 @@
 
 package org.jacop.fz;
 
+import java.io.FileInputStream;
 import org.jacop.core.FailException;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
@@ -60,14 +61,24 @@ public class FlatzincLoader {
     opt.doNotRunSearch();
   }
 
-  /** Loads and parses the flatzinc model without running the search. */
+  /**
+   * Loads and parses the flatzinc model without running the search. A model that fails or does not
+   * parse is reported by a line on the standard output; the accessors return null then.
+   *
+   * @throws IllegalArgumentException if the model file is not found.
+   */
   public void load() {
 
     if (opt.getVerbose()) {
       IO.println("%% Flatzinc2JaCoP: compiling and executing " + opt.getFileName());
     }
 
-    parser = new Parser(opt.getFile());
+    // a file that is not found ends the caller's load, not the JVM
+    FileInputStream file = opt.openFile();
+    if (file == null) {
+      throw new IllegalArgumentException("File " + opt.getFileName() + " not found");
+    }
+    parser = new Parser(file);
     parser.setOptions(opt);
 
     try {

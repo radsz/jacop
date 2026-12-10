@@ -82,7 +82,10 @@ public class Regular extends LayeredGraphConstraint implements Copyable<Regular>
    * It constructs a regular constraint.
    *
    * @param fsm (deterministic) finite automaton
-   * @param list variables which values have to be accepted by the automaton.
+   * @param list variables which values have to be accepted by the automaton, without repetitions,
+   *     nor a variable and an affine view of it or two views of one variable.
+   * @throws IllegalArgumentException if a variable that is not fixed occurs twice in list, itself
+   *     or as the base of a view.
    */
   public Regular(Fsm fsm, IntVar[] list) {
     super(list, 3);

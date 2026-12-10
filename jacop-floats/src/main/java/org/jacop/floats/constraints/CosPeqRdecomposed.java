@@ -75,8 +75,11 @@ public class CosPeqRdecomposed extends DecomposedConstraint<Constraint> {
 
     StringBuilder result = new StringBuilder("Decomposition of CosPeqR(" + p + ", " + q + "): { ");
 
-    for (Constraint c : constraints) {
-      result.append(c).append(System.lineSeparator());
+    if (constraints != null) {
+      // the constraints exist only once the decomposition is made
+      for (Constraint c : constraints) {
+        result.append(c).append(System.lineSeparator());
+      }
     }
     result.append("}");
 

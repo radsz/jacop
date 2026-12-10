@@ -225,7 +225,7 @@ public class SmallDenseDomain extends IntDomain {
    */
   private long windowBits(IntervalDomain input) {
     long result = 0;
-    int windowMax = minBound + 63;
+    int windowMax = (int) Math.min(Integer.MAX_VALUE, (long) minBound + 63);
     for (int i = 0; i < input.size; i++) {
       int intervalMin = input.bounds[2 * i];
       int intervalMax = input.bounds[2 * i + 1];
@@ -487,8 +487,8 @@ public class SmallDenseDomain extends IntDomain {
 
       this.singleton = size == 1;
 
-      this.max = min + 63;
-      this.max = previousValue(this.minBound + 64);
+      // the largest value: bit 63 - k is minBound + k
+      this.max = this.minBound + 63 - Long.numberOfTrailingZeros(this.bits);
 
     } else {
 
@@ -499,12 +499,18 @@ public class SmallDenseDomain extends IntDomain {
   }
 
   /**
-   * It creates a domain with values between min and max inclusive.
+   * It creates a domain with values between min and max inclusive, at most 64 values.
    *
    * @param min min element in the domain
    * @param max max element in the domain
+   * @throws IllegalArgumentException when min..max holds more than 64 values.
    */
   public SmallDenseDomain(int min, int max) {
+
+    if ((long) max - min > 63) {
+      throw new IllegalArgumentException(
+          "The domain " + min + ".." + max + " can not be handled properly by " + this.getClass());
+    }
 
     if (min <= max) {
 
@@ -599,8 +605,9 @@ public class SmallDenseDomain extends IntDomain {
   @Override
   public boolean contains(int value) {
 
+    // value - minBound, not minBound + 63, which wraps near Integer.MAX_VALUE
     return value >= minBound
-        && value <= minBound + 63
+        && (long) value - minBound <= 63
         && (bits & TWO_N_ARRAY[63 - (value - minBound)]) != 0;
   }
 
@@ -948,7 +955,8 @@ public class SmallDenseDomain extends IntDomain {
       }
 
       adaptMin();
-      max = previousValue(max + 1);
+      // from the bits: previousValue(max + 1) wraps when max is Integer.MAX_VALUE
+      max = minBound + 63 - Long.numberOfTrailingZeros(bits);
 
       if (ASSERTS_ENABLED && max > previousMax) {
         throw new IllegalStateException(String.valueOf(DOMAIN_UPDATE_INCORRECT));
@@ -1061,7 +1069,7 @@ public class SmallDenseDomain extends IntDomain {
     if (complement < minBound) {
       return;
     }
-    if (complement > minBound + 63) {
+    if ((long) complement - minBound > 63) {
       return;
     }
 
@@ -1168,12 +1176,12 @@ public class SmallDenseDomain extends IntDomain {
   }
 
   private long computeInShiftBitsForSmallDense(SmallDenseDomain input, int shift) {
-    if (minBound <= input.minBound + shift) {
-      int internalShift = input.minBound + shift - minBound;
+    // in long: domains far apart are more than Integer.MAX_VALUE values apart
+    long internalShift = (long) input.minBound + shift - minBound;
+    if (internalShift >= 0) {
       return internalShift < 64 ? input.bits >>> internalShift : 0L;
     }
-    int internalShift = minBound - input.minBound - shift;
-    return internalShift < 64 ? input.bits << internalShift : 0L;
+    return -internalShift < 64 ? input.bits << -internalShift : 0L;
   }
 
   private void applyInShiftForIntervalDomain(
@@ -1367,7 +1375,8 @@ public class SmallDenseDomain extends IntDomain {
       }
 
       adaptMin();
-      max = previousValue(max + 1);
+      // from the bits: previousValue(max + 1) wraps when max is Integer.MAX_VALUE
+      max = minBound + 63 - Long.numberOfTrailingZeros(bits);
 
       if (ASSERTS_ENABLED && max > previousMax) {
         throw new IllegalStateException(String.valueOf(DOMAIN_UPDATE_INCORRECT));
@@ -1729,7 +1738,7 @@ public class SmallDenseDomain extends IntDomain {
       return;
     }
 
-    if (domain.max() - domain.min() > 63) {
+    if ((long) domain.max() - domain.min() > 63) {
       throw new IllegalArgumentException(
           "The resulting domain can not be handled properly by " + this.getClass());
     }
@@ -2085,7 +2094,7 @@ public class SmallDenseDomain extends IntDomain {
       throw new IllegalStateException(String.valueOf(checkInvariants()));
     }
 
-    if (max - min > 63) {
+    if ((long) max - min > 63) {
       // SEQ_ARRAY holds the runs of at most 64 values
       throw new IllegalArgumentException(
           "The resulting domain can not be handled properly by " + this.getClass());
@@ -2111,7 +2120,7 @@ public class SmallDenseDomain extends IntDomain {
     int newMax = Math.max(this.max, max);
     int newMin = Math.min(this.minBound, min);
 
-    if (newMax - newMin > 63) {
+    if ((long) newMax - newMin > 63) {
       throw new IllegalArgumentException(
           "The resulting domain can not be handled properly by " + this.getClass());
     }

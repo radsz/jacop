@@ -212,7 +212,8 @@ public class MultiCostRegular extends Constraint
    * It constructs a multi-cost regular constraint whose transition costs do not depend on the
    * position.
    *
-   * @param list the variables whose values form the word, without duplicates.
+   * @param list the variables whose values form the word, without duplicates, nor a variable and an
+   *     affine view of it or two views of one variable.
    * @param transition the successor of state q on value firstValue + j is transition[q][j], -1 if
    *     there is no transition; states are numbered from 0.
    * @param firstValue the value of the first column of transition and costs.
@@ -221,6 +222,8 @@ public class MultiCostRegular extends Constraint
    * @param costs the cost of resource r for the transition from state q on value firstValue + j is
    *     costs[r][q][j].
    * @param cost the variables equal to the sums of the costs of each resource.
+   * @throws IllegalArgumentException if a variable that is not fixed occurs twice in list, or in
+   *     list and cost, itself or as the base of a view.
    */
   public MultiCostRegular(
       IntVar[] list,
@@ -236,7 +239,8 @@ public class MultiCostRegular extends Constraint
   /**
    * It constructs a multi-cost regular constraint whose transition costs depend on the position.
    *
-   * @param list the variables whose values form the word, without duplicates.
+   * @param list the variables whose values form the word, without duplicates, nor a variable and an
+   *     affine view of it or two views of one variable.
    * @param transition the successor of state q on value firstValue + j is transition[q][j], -1 if
    *     there is no transition; states are numbered from 0.
    * @param firstValue the value of the first column of transition and costs.
@@ -245,6 +249,8 @@ public class MultiCostRegular extends Constraint
    * @param costs the cost of resource r for the transition from state q on value firstValue + j
    *     taken by the i-th variable is costs[r][i][q][j].
    * @param cost the variables equal to the sums of the costs of each resource.
+   * @throws IllegalArgumentException if a variable that is not fixed occurs twice in list, or in
+   *     list and cost, itself or as the base of a view.
    */
   public MultiCostRegular(
       IntVar[] list,
@@ -264,6 +270,17 @@ public class MultiCostRegular extends Constraint
         if (x == c && !c.singleton()) {
           throw new IllegalArgumentException(
               "MultiCostRegular: a cost must not be one of the variables in list");
+        }
+      }
+    }
+    checkInputForDuplicationSkipSingletons(
+        "list (a view stands for its base)",
+        Arrays.stream(list).map(CostRegular::base).toArray(Var[]::new));
+    for (IntVar c : cost) {
+      for (IntVar x : list) {
+        if (!x.singleton() && CostRegular.base(x) == CostRegular.base(c)) {
+          throw new IllegalArgumentException(
+              "MultiCostRegular: a cost must not have the base of a variable in list");
         }
       }
     }

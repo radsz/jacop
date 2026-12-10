@@ -33,9 +33,13 @@ package org.jacop.search;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.DoubleUnaryOperator;
 import lombok.extern.slf4j.Slf4j;
 import org.jacop.constraints.XltC;
 import org.jacop.core.IntVar;
@@ -53,6 +57,13 @@ import org.jacop.search.restart.Calculator;
  * <p>Based on paper "Priority Search with MiniZinc" by Thibaut Feydy, Adrian Goldwaser, Andreas
  * Schutt, Peter J. Stuckey,and Kenneth D. Young, in ModRef'2017: The Sixtenth International
  * Workshop on Constraint Modelling and Reformulation at CP 2017.
+ *
+ * <p>A priority search runs its sub-searches and takes their time-outs, solutions and statistics.
+ * It does not use the limits and listeners of a depth first search that it inherits other than its
+ * initialize, exit and solution listeners and its solution limit: node, decision, wrong decision
+ * and backtrack limits, its own time-out, and the consistency, decision, time-out, exit child and
+ * last subtree listeners are ignored, and so is the select given to {@link #labeling(Store,
+ * SelectChoicePoint)}. Set limits and listeners on the sub-searches instead.
  *
  * @param <T> type of variable being used in the Search.
  * @author Krzysztof Kuchcinski
@@ -388,7 +399,13 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     return false;
   }
 
-  /** {@inheritDoc} */
+  /**
+   * Starts the labeling process using this search's sub-searches; the select is kept but not used.
+   *
+   * @param store the constraint store.
+   * @param select not used: the sub-searches have their own.
+   * @return {@code true} if at least one solution was found, {@code false} otherwise.
+   */
   public boolean labeling(Store store, SelectChoicePoint<T> select) {
 
     heuristic = select;
@@ -629,6 +646,32 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
   }
 
   /**
+   * Sets the bound a float cost must meet after each solution on the searches that find the
+   * solutions: the sub-searches, which hand it to the searches of their chains, and the child
+   * searches. The priority search itself never bounds the cost, so a bound kept here only was
+   * ignored, and a float objective under a priority search moved by one float per solution.
+   *
+   * @param bound the bound from the best cost, or null for the next float below it
+   */
+  @Override
+  public void setFloatCostBound(DoubleUnaryOperator bound) {
+    super.setFloatCostBound(bound);
+    if (search == null) {
+      return;
+    }
+    for (int i = 0; i < n; i++) {
+      search.get(2 * i).setFloatCostBound(bound);
+    }
+    if (childSearches != null) {
+      for (Search<? extends Var> child : childSearches) {
+        if (child instanceof DepthFirstSearch<?> childSearch) {
+          childSearch.setFloatCostBound(bound);
+        }
+      }
+    }
+  }
+
+  /**
    * Sets the cost variable for optimization.
    *
    * @param cost the cost variable.
@@ -700,6 +743,12 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
    * @param calc the restart calculator to add.
    */
   public void addRestartCalculator(DepthFirstSearch<T> s, Calculator calc) {
+    addRestartCalculator(s, calc, Collections.newSetFromMap(new IdentityHashMap<>()));
+  }
+
+  @SuppressWarnings("unchecked")
+  private void addRestartCalculator(
+      DepthFirstSearch<T> s, Calculator calc, Set<DepthFirstSearch<?>> seen) {
 
     List<DepthFirstSearch<T>> searchList;
     if (s instanceof PrioritySearch<T> prioritySearch) {
@@ -709,12 +758,24 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     }
 
     for (DepthFirstSearch<T> dfs : searchList) {
+      if (!seen.add(dfs)) {
+        continue;
+      }
       if (dfs instanceof PrioritySearch<T> prioritySearch) {
         for (int i = 0; i < prioritySearch.search.size() / 2; i++) {
-          addRestartCalculator(prioritySearch.search.get(2 * i), calc);
+          addRestartCalculator(prioritySearch.search.get(2 * i), calc, seen);
         }
       } else {
         dfs.setConsistencyListener(calc.on(dfs.getConsistencyListener()));
+        // the later searches of a chain (seq_search) fail as well, and the linking search at its
+        // end is reached here once
+        if (dfs.childSearches != null) {
+          for (Search<? extends Var> child : dfs.childSearches) {
+            if (child instanceof DepthFirstSearch<?> childSearch) {
+              addRestartCalculator((DepthFirstSearch<T>) childSearch, calc, seen);
+            }
+          }
+        }
       }
     }
   }
@@ -943,7 +1004,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         // a child that links to an enclosing priority search reports the solutions there, not
         // in its own listener, but its cost is still the bound for the searches of this one
         constraineCostFromChild(child);
-        if (result) {
+        // the next child is an alternative for the subtree below this node, which a depth first
+        // search does not try after a time-out either
+        if (result || child.timeOutOccured) {
           break;
         }
         if (child.getSolutionListener().solutionsNo() > currentChildSolutionNo) {
@@ -983,7 +1046,9 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
         // a child cut short by its time-out stops the search that runs this one, as a child of a
         // depth first search does, so the priority search does not report a complete search
         timeOutOccured |= child.timeOutOccured;
-        if (result) {
+        // the next child is an alternative for the subtree below this node, which a depth first
+        // search does not try after a time-out either
+        if (result || child.timeOutOccured) {
           break;
         }
         if (child.getSolutionListener().solutionsNo() > currentChildSolutionNo) {

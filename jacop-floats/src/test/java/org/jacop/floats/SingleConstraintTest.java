@@ -60,6 +60,7 @@ import org.jacop.floats.constraints.AcosPeqR;
 import org.jacop.floats.constraints.AsinPeqR;
 import org.jacop.floats.constraints.AtanPeqR;
 import org.jacop.floats.constraints.CosPeqR;
+import org.jacop.floats.constraints.CosPeqRdecomposed;
 import org.jacop.floats.constraints.ElementFloat;
 import org.jacop.floats.constraints.ElementFloatVariable;
 import org.jacop.floats.constraints.EquationSystem;
@@ -1748,5 +1749,219 @@ class SingleConstraintTest {
     } finally {
       FloatDomain.setPrecision(precision);
     }
+  }
+
+  /**
+   * A second minimize() on the same Optimize answered true with the cost of the first one when the
+   * store had no solution any more, and took the solution of the first call for one of the store as
+   * it is now when its cost lay in the cost domain.
+   */
+  @Test
+  void floatOptimizeForgetsTheSolutionOfAnEarlierCall() {
+    double precision = FloatDomain.precision();
+    FloatDomain.setPrecision(1e-4);
+    try {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 0, 10);
+      FloatVar y = new FloatVar(store, "y", 0, 10);
+      FloatVar c = new FloatVar(store, "c", -100, 100);
+      store.impose(new PplusQeqR(x, y, c));
+      DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+      SplitSelectFloat<FloatVar> select =
+          new SplitSelectFloat<>(store, new FloatVar[] {x, y}, null);
+      org.jacop.floats.search.Optimize<FloatVar> optimize =
+          new org.jacop.floats.search.Optimize<>(store, search, select, c);
+      assertThat(optimize.minimize()).isTrue();
+      assertThat(optimize.getFinalCost().min()).isCloseTo(0, offset(1e-3));
+      store.impose(new PgteqC(x, 5.0));
+      assertThat(optimize.minimize()).isTrue();
+      assertThat(optimize.getFinalCost().min()).isCloseTo(5, offset(1e-3));
+      store.impose(new PgteqC(y, 11.0));
+      assertThat(optimize.minimize()).isFalse();
+      assertThat(optimize.getFinalCost()).isNull();
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
+  }
+
+  /**
+   * Optimize replaced the solution listener of its search, so a child listener the caller had set
+   * was never called, and a select other than a SplitSelectFloat, such as one over the integer
+   * variables of a float cost, was a ClassCastException.
+   */
+  @Test
+  void floatOptimizeKeepsTheListenersOfItsSearchAndTakesAnySelect() {
+    double precision = FloatDomain.precision();
+    FloatDomain.setPrecision(1e-4);
+    try {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 0, 10);
+      FloatVar y = new FloatVar(store, "y", 0, 10);
+      FloatVar c = new FloatVar(store, "c", -100, 100);
+      store.impose(new PplusQeqR(x, y, c));
+      DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+      int[] calls = {0};
+      search
+          .getSolutionListener()
+          .setChildrenListeners(
+              new SimpleSolutionListener<FloatVar>() {
+                @Override
+                public boolean executeAfterSolution(
+                    Search<FloatVar> s, SelectChoicePoint<FloatVar> select) {
+                  calls[0]++;
+                  return super.executeAfterSolution(s, select);
+                }
+              });
+      SplitSelectFloat<FloatVar> select =
+          new SplitSelectFloat<>(store, new FloatVar[] {x, y}, null);
+      org.jacop.floats.search.Optimize<FloatVar> optimize =
+          new org.jacop.floats.search.Optimize<>(store, search, select, c);
+      assertThat(optimize.minimize()).isTrue();
+      assertThat(optimize.getFinalCost().min()).isCloseTo(0, offset(1e-3));
+      assertThat(calls[0]).isPositive();
+
+      Store ints = new Store();
+      IntVar i = new IntVar(ints, "i", 2, 5);
+      FloatVar f = new FloatVar(ints, "f", -10, 10);
+      ints.impose(new XeqP(i, f));
+      org.jacop.floats.search.Optimize<IntVar> overInts =
+          new org.jacop.floats.search.Optimize<>(
+              ints,
+              new DepthFirstSearch<>(),
+              new SimpleSelect<>(new IntVar[] {i}, null, new IndomainMax<>()),
+              f);
+      assertThat(overInts.minimize()).isTrue();
+      assertThat(overInts.getFinalCost().min()).isCloseTo(2, offset(1e-3));
+      assertThat(overInts.getFinalVarValues()[0].min()).isEqualTo(2);
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
+  }
+
+  /**
+   * f0 = -5.5 x0^2 x1 - 20.8828125 and f1 = 1.5 x0 x1 - 1.09375 x1 - 8.34375 vanish at (-1.125,
+   * -3). No row order of the Jacobian is diagonally dominant, so Gauss-Seidel preconditions it with
+   * the inverse of its midpoint, which multiplied A from the right and b from the left and removed
+   * the root.
+   */
+  @Test
+  void equationSystemKeepsTheRootOfAPreconditionedJacobian() {
+    Store store = new Store();
+    FloatVar x0 = new FloatVar(store, "x0", -1.137657234224151, -0.9958612298625037);
+    FloatVar x1 = new FloatVar(store, "x1", -3.0246780338325094, -2.9405619513415995);
+    FloatVar squared = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(x0, x0, squared));
+    FloatVar cubic = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(squared, x1, cubic));
+    FloatVar f0 = new FloatVar(store, "f0", -1e150, 1e150);
+    store.impose(
+        new LinearFloat(new FloatVar[] {cubic, f0}, new double[] {-5.5, -1}, "==", 20.8828125));
+    FloatVar product = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(x1, x0, product));
+    FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+    store.impose(
+        new LinearFloat(
+            new FloatVar[] {x1, product, f1}, new double[] {-1.09375, 1.5, -1}, "==", 8.34375));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f0, f1}, new FloatVar[] {x0, x1}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x0.min()).isLessThanOrEqualTo(-1.125);
+    assertThat(x0.max()).isGreaterThanOrEqualTo(-1.125);
+    assertThat(x1.min()).isLessThanOrEqualTo(-3.0);
+    assertThat(x1.max()).isGreaterThanOrEqualTo(-3.0);
+  }
+
+  /**
+   * f0 = -11 x0 - 5.5 and f1 = -x1 - 1032192.5 x0 - 516096.2783203125 vanish at (-0.5,
+   * -0.0283203125). Interval Newton took f(xInit) rounded to nearest: at the midpoint of the wide
+   * box of x0, f1 is about 5e9, and its rounding error moved x1 off its root by 1e-7.
+   */
+  @Test
+  void equationSystemEnclosesTheValuesOfTheFunctionsAtTheMidpoint() {
+    Store store = new Store();
+    FloatVar x0 = new FloatVar(store, "x0", -28860.38038837829, 38162.48311171986);
+    FloatVar x1 = new FloatVar(store, "x1", -6.554470410961514, 10.15232871438699);
+    FloatVar f0 = new FloatVar(store, "f0", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {x0, f0}, new double[] {-11, -1}, "==", 5.5));
+    FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+    store.impose(
+        new LinearFloat(
+            new FloatVar[] {x1, x0, f1},
+            new double[] {-1, -1032192.5, -1},
+            "==",
+            516096.2783203125));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f0, f1}, new FloatVar[] {x0, x1}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x0.min()).isLessThanOrEqualTo(-0.5);
+    assertThat(x0.max()).isGreaterThanOrEqualTo(-0.5);
+    assertThat(x1.min()).isLessThanOrEqualTo(-0.0283203125);
+    assertThat(x1.max()).isGreaterThanOrEqualTo(-0.0283203125);
+  }
+
+  /**
+   * x0 + c x1^2 = 1 + c and c x0^2 + x1 = 1 + c with c = 1023/2048 vanish at (1, 1). The Jacobian
+   * is diagonally dominant by a ratio near 1, so Gauss-Seidel from zero had not converged after its
+   * 100 iterations, and its last iterate, which missed the root, pruned the box.
+   */
+  @Test
+  void equationSystemKeepsTheRootWhenGaussSeidelConvergesSlowly() {
+    double c = 1023.0 / 2048;
+    Store store = new Store();
+    FloatVar x0 = new FloatVar(store, "x0", 0.999, 1.0005);
+    FloatVar x1 = new FloatVar(store, "x1", 0.999, 1.0005);
+    FloatVar square0 = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(x0, x0, square0));
+    FloatVar square1 = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(x1, x1, square1));
+    FloatVar f0 = new FloatVar(store, "f0", -1e150, 1e150);
+    store.impose(
+        new LinearFloat(new FloatVar[] {x0, square1, f0}, new double[] {1, c, -1}, "==", 1 + c));
+    FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+    store.impose(
+        new LinearFloat(new FloatVar[] {square0, x1, f1}, new double[] {c, 1, -1}, "==", 1 + c));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f0, f1}, new FloatVar[] {x0, x1}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x0.min()).isLessThanOrEqualTo(1.0);
+    assertThat(x0.max()).isGreaterThanOrEqualTo(1.0);
+    assertThat(x1.min()).isLessThanOrEqualTo(1.0);
+    assertThat(x1.max()).isGreaterThanOrEqualTo(1.0);
+  }
+
+  /**
+   * x + 2^-60 x - y = 2^60 holds at x = 2^60 + 256, y = 257 + 2^-52. The row merged the two weights
+   * of x into the double 1, which lost the 2^-60 x and cut y at 256.
+   */
+  @Test
+  void linearFloatKeepsTheExactWeightOfARepeatedVariable() {
+    double big = Math.scalb(1.0, 60);
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", big, big + 256);
+    FloatVar y = new FloatVar(store, "y", 0, 300);
+    store.impose(
+        new LinearFloat(
+            new FloatVar[] {x, x, y}, new double[] {1, Math.scalb(1.0, -60), -1}, "==", big));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.max()).isGreaterThanOrEqualTo(257.0);
+  }
+
+  /** The decomposition of cos printed its constraints before it had made them. */
+  @Test
+  void cosDecompositionPrintsBeforeItIsImposed() {
+    Store store = new Store();
+    FloatVar p = new FloatVar(store, "p", 0, 1);
+    FloatVar q = new FloatVar(store, "q", -1, 1);
+    CosPeqRdecomposed cos = new CosPeqRdecomposed(p, q);
+    assertThat(cos.toString()).startsWith("Decomposition of CosPeqR(");
+    cos.imposeDecomposition(store);
+    assertThat(store.consistency()).isTrue();
+    assertThat(cos.toString()).contains("PplusCeqR").contains("SinPeqR");
+    assertThat(q.min()).isLessThanOrEqualTo(Math.cos(1));
+    assertThat(q.max()).isGreaterThanOrEqualTo(1.0);
   }
 }

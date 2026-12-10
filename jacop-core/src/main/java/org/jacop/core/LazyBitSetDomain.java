@@ -129,6 +129,19 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   }
 
   /**
+   * Whether a domain with values between min and max can be kept as a lazy bit set: its values must
+   * lie in {@link IntDomain#MIN_INT}..{@link IntDomain#MAX_INT}, since the size is counted in an
+   * int and the search for the next or the previous value steps past the bounds.
+   *
+   * @param min the minimum value of the domain.
+   * @param max the maximum value of the domain.
+   * @return true when min and max lie in MIN_INT..MAX_INT.
+   */
+  public static boolean holds(int min, int max) {
+    return min >= MIN_INT && max <= MAX_INT;
+  }
+
+  /**
    * It creates a domain with values between min and max inclusive.
    *
    * @param min the minimum value of the domain.
@@ -139,6 +152,10 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     this.rangeHoles = rangeHoles;
     if (min > max) {
       throw new IllegalArgumentException("Empty domain " + min + ".." + max);
+    }
+    if (!holds(min, max)) {
+      throw new IllegalArgumentException(
+          "Domain " + min + ".." + max + " reaches beyond " + MIN_INT + ".." + MAX_INT);
     }
     this.minBound = min;
     this.maxBound = max;
@@ -723,16 +740,17 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
       while (k < intervals && complement.rightElement(k) < a) {
         k++;
       }
-      int start = a;
+      // long: a removed interval may end at Integer.MAX_VALUE
+      long start = a;
       while (k < intervals && complement.leftElement(k) <= b) {
         int left = complement.leftElement(k);
         int right = complement.rightElement(k);
         if (left > start) {
-          result[out++] = start;
+          result[out++] = (int) start;
           result[out++] = left - 1;
-          newSize += left - start;
+          newSize += (int) (left - start);
         }
-        start = Math.max(start, right + 1);
+        start = Math.max(start, (long) right + 1);
         if (right > b) {
           // the removed interval also covers the next intervals of the domain
           break;
@@ -740,9 +758,9 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
         k++;
       }
       if (start <= b) {
-        result[out++] = start;
+        result[out++] = (int) start;
         result[out++] = b;
-        newSize += b - start + 1;
+        newSize += (int) (b - start + 1);
       }
     }
     if (newSize == size) {

@@ -573,4 +573,32 @@ class GoalsFlatzincTest {
     pb.redirectOutput(tmp.resolve("killed.out").toFile());
     return pb.start();
   }
+
+  // --gap and --proof went to every subproblem: a subproblem stopped by the gap printed no
+  // ==========, so a run without a time-out ended with a dominated solution and TIME-OUT, and the
+  // proof files left were those of the last temporary subproblem, not of the model
+  @Test
+  void gapAndProofAreNotPassedToTheSubproblems() throws IOException {
+    String model =
+        """
+        var 0..10: x :: output_var;
+        var 0..10: y :: output_var;
+        var 0..30: z :: output_var;
+        constraint int_lin_le([1,1],[x,y],10);
+        constraint int_lin_eq([1,2,-1],[x,y,z],0);
+        solve :: int_search([x,y],input_order,indomain_min,complete) \
+        :: goal_hierarchy([max_goal(z), max_goal(x)]) satisfy;
+        """;
+    String optimum = "x = 0;\ny = 10;\nz = 20;\n----------\n==========\n";
+    assertEquals(optimum, run(model));
+    String gap = run(model, "--gap", "50");
+    assertTrue(gap.endsWith(optimum), gap);
+    assertTrue(gap.contains("%% --gap ignored"), gap);
+    assertTrue(run(model, "--gap=50").endsWith(optimum));
+    Path proof = tmp.resolve("goals-proof");
+    String proved = run(model, "--proof", proof.toString());
+    assertTrue(proved.endsWith(optimum), proved);
+    assertTrue(proved.contains("%% --proof ignored"), proved);
+    assertFalse(Files.exists(tmp.resolve("goals-proof.opb")));
+  }
 }

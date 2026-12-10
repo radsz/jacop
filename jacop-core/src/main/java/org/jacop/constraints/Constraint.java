@@ -34,7 +34,9 @@ import static java.util.stream.Collectors.joining;
 
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +48,7 @@ import lombok.NoArgsConstructor;
 import org.jacop.api.RemoveLevelLate;
 import org.jacop.api.Stateful;
 import org.jacop.api.UsesQueueVariable;
+import org.jacop.core.AffineView;
 import org.jacop.core.Domain;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
@@ -135,6 +138,12 @@ public abstract class Constraint extends DecomposedConstraint<Constraint> {
 
   /** The variables of {@link #scopeArraySource}, for iterating without an iterator. */
   private Var[] scopeArray;
+
+  /** The set {@link #sharesViewBase} was computed from. */
+  private Set<Var> viewBaseSource;
+
+  /** Whether two variables of {@link #viewBaseSource} have the same base. */
+  private boolean viewBaseShared;
 
   private static final int NOT_ENTAILED = Integer.MAX_VALUE;
 
@@ -787,6 +796,31 @@ public abstract class Constraint extends DecomposedConstraint<Constraint> {
       scopeArraySource = current;
     }
     return scopeArray;
+  }
+
+  /**
+   * Tells whether two variables of this constraint change together: a variable and an affine view
+   * of it, or two views of the same variable. The store then queues the constraint again after its
+   * own pruning, which changes the other variable of the pair as well.
+   *
+   * @return true if two variables of the scope have the same base.
+   */
+  public final boolean sharesViewBase() {
+    Set<Var> current = arguments();
+    if (current != viewBaseSource) {
+      Set<Var> bases = Collections.newSetFromMap(new IdentityHashMap<>());
+      boolean shared = false;
+      for (Var v : current) {
+        Var base = v instanceof AffineView view ? view.base() : v;
+        if (!bases.add(base)) {
+          shared = true;
+          break;
+        }
+      }
+      viewBaseShared = shared;
+      viewBaseSource = current;
+    }
+    return viewBaseShared;
   }
 
   /**

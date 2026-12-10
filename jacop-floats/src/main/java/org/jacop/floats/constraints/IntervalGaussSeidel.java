@@ -32,6 +32,7 @@ package org.jacop.floats.constraints;
 
 import java.util.Arrays;
 import lombok.extern.slf4j.Slf4j;
+import org.jacop.core.Store;
 import org.jacop.floats.core.FloatDomain;
 import org.jacop.floats.core.FloatInterval;
 import org.jacop.floats.core.FloatIntervalDomain;
@@ -52,7 +53,7 @@ public class IntervalGaussSeidel {
   final int maxIterations = 100;
 
   FloatInterval[][] A;
-  double[] b;
+  FloatInterval[] b;
 
   /**
    * Constructs an IntervalGaussSeidel solver for the system Ax = b.
@@ -61,14 +62,23 @@ public class IntervalGaussSeidel {
    * @param b the right-hand side vector
    */
   public IntervalGaussSeidel(FloatInterval[][] a, double[] b) {
+    this(a, Arrays.stream(b).mapToObj(v -> new FloatInterval(v, v)).toArray(FloatInterval[]::new));
+  }
+
+  /**
+   * It creates an interval Gauss-Seidel solver for a right-hand side known as intervals.
+   *
+   * @param a the interval matrix of coefficients
+   * @param b the intervals of the right-hand side
+   */
+  public IntervalGaussSeidel(FloatInterval[][] a, FloatInterval[] b) {
 
     this.A = new FloatInterval[a.length][];
     for (int i = 0; i < a.length; i++) {
       this.A[i] = new FloatInterval[a[i].length];
       System.arraycopy(a[i], 0, this.A[i], 0, a[i].length);
     }
-    this.b = new double[b.length];
-    System.arraycopy(b, 0, this.b, 0, b.length);
+    this.b = Arrays.copyOf(b, b.length);
   }
 
   double minAbs(FloatInterval v) {
@@ -94,7 +104,7 @@ public class IntervalGaussSeidel {
   /** Applies the computed row permutation to A and b. */
   private void applyRestructuring(int[] row) {
     FloatInterval[][] tempA = new FloatInterval[A.length][A.length];
-    double[] tempb = new double[A.length];
+    FloatInterval[] tempb = new FloatInterval[A.length];
     for (int i = 0; i < A.length; i++) {
       tempb[i] = b[row[i]];
       System.arraycopy(A[row[i]], 0, tempA[i], 0, A[i].length);
@@ -144,10 +154,11 @@ public class IntervalGaussSeidel {
   }
 
   /**
-   * Solves the system of linear equations using the Gauss-Seidel method.
+   * Solves the system of linear equations using the Gauss-Seidel method, starting from zero.
    *
    * @return the solution vector as an array of FloatIntervals, or null if the system cannot be
-   *     solved
+   *     solved or the iteration did not converge (an iterate that has not converged need not hold
+   *     the solutions)
    */
   public FloatInterval[] solve() {
     int n = 0;
@@ -177,7 +188,7 @@ public class IntervalGaussSeidel {
       }
       n++;
       if (n == maxIterations) {
-        break;
+        return null;
       }
 
       if (hasConverged(x, previousX)) {
@@ -187,6 +198,45 @@ public class IntervalGaussSeidel {
       copyToPrevious(x, previousX);
     }
 
+    return x;
+  }
+
+  /**
+   * Narrows a box of the solutions of the system with the interval Gauss-Seidel method. Every
+   * update is intersected with the box, so the solutions in the box stay in it whatever the number
+   * of iterations.
+   *
+   * @param box the intervals the solutions are looked for in
+   * @return the narrowed box, or null if the system cannot be made diagonally dominant
+   * @throws org.jacop.core.FailException when no solution lies in the box
+   */
+  public FloatInterval[] solve(FloatInterval[] box) {
+    if (!ensureDiagonalDominance()) {
+      return null;
+    }
+
+    FloatInterval[] x = new FloatInterval[box.length];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = box[i].copy();
+    }
+    for (int n = 0; n < maxIterations; n++) {
+      boolean changed = false;
+      for (int i = 0; i < b.length; i++) {
+        FloatIntervalDomain w = rowUpdate(i, x);
+        double lo = Math.max(x[i].min(), w.min());
+        double hi = Math.min(x[i].max(), w.max());
+        if (lo > hi) {
+          throw Store.failException;
+        }
+        if (lo != x[i].min() || hi != x[i].max()) {
+          changed = true;
+          x[i] = new FloatInterval(lo, hi);
+        }
+      }
+      if (!changed) {
+        break;
+      }
+    }
     return x;
   }
 
@@ -226,20 +276,24 @@ public class IntervalGaussSeidel {
 
   private void performGaussSeidelIteration(FloatInterval[] x) {
     for (int i = 0; i < b.length; i++) {
-      FloatIntervalDomain sum = new FloatIntervalDomain(b[i], b[i]);
-
-      for (int j = 0; j < A[i].length; j++) {
-        if (j != i) {
-          FloatIntervalDomain v1 =
-              FloatDomain.mulBounds(A[i][j].min(), A[i][j].max(), x[j].min(), x[j].max());
-          sum = FloatDomain.subBounds(sum.min(), sum.max(), v1.min(), v1.max());
-        }
-      }
-
-      FloatIntervalDomain w =
-          FloatDomain.divBounds(sum.min(), sum.max(), A[i][i].min(), A[i][i].max());
+      FloatIntervalDomain w = rowUpdate(i, x);
       x[i] = new FloatInterval(w.min(), w.max());
     }
+  }
+
+  // (b_i - sum of A_ij x_j over j != i) / A_ii
+  private FloatIntervalDomain rowUpdate(int i, FloatInterval[] x) {
+    FloatIntervalDomain sum = new FloatIntervalDomain(b[i].min(), b[i].max());
+
+    for (int j = 0; j < A[i].length; j++) {
+      if (j != i) {
+        FloatIntervalDomain v1 =
+            FloatDomain.mulBounds(A[i][j].min(), A[i][j].max(), x[j].min(), x[j].max());
+        sum = FloatDomain.subBounds(sum.min(), sum.max(), v1.min(), v1.max());
+      }
+    }
+
+    return FloatDomain.divBounds(sum.min(), sum.max(), A[i][i].min(), A[i][i].max());
   }
 
   private static void copyToPrevious(FloatInterval[] x, FloatInterval[] previousX) {
@@ -269,7 +323,7 @@ public class IntervalGaussSeidel {
     return true;
   }
 
-  void precondition(FloatInterval[][] aa, double[] bb) {
+  void precondition(FloatInterval[][] aa, FloatInterval[] bb) {
 
     if (DEBUG) {
       log.info("Before preconditioning\n" + this);
@@ -294,9 +348,18 @@ public class IntervalGaussSeidel {
       }
     }
 
-    FloatIntervalDomain[][] newA = Matrix.mult(F, inv);
-    Matrix comp = new Matrix(inv);
-    double[] newB = comp.mult(bb);
+    // the system A x = b becomes (inv A) x = inv b: inv multiplies A from the left, as it does b
+    FloatIntervalDomain[][] newA = multiply(inv, F);
+    FloatInterval[] newB = new FloatInterval[bb.length];
+    for (int i = 0; i < newB.length; i++) {
+      FloatIntervalDomain sum = new FloatIntervalDomain(0.0, 0.0);
+      for (int k = 0; k < bb.length; k++) {
+        FloatIntervalDomain p =
+            FloatDomain.mulBounds(inv[i][k], inv[i][k], bb[k].min(), bb[k].max());
+        sum = FloatDomain.addBounds(sum.min(), sum.max(), p.min(), p.max());
+      }
+      newB[i] = new FloatInterval(sum.min(), sum.max());
+    }
 
     A = new FloatInterval[newA.length][newA[0].length];
     for (int i = 0; i < newA.length; i++) {
@@ -309,6 +372,22 @@ public class IntervalGaussSeidel {
     if (DEBUG) {
       log.info("After preconditioning\n" + this);
     }
+  }
+
+  private static FloatIntervalDomain[][] multiply(double[][] m, FloatInterval[][] f) {
+    FloatIntervalDomain[][] result = new FloatIntervalDomain[m.length][f[0].length];
+    for (int i = 0; i < m.length; i++) {
+      for (int j = 0; j < f[0].length; j++) {
+        FloatIntervalDomain sum = new FloatIntervalDomain(0.0, 0.0);
+        for (int k = 0; k < f.length; k++) {
+          FloatIntervalDomain p =
+              FloatDomain.mulBounds(m[i][k], m[i][k], f[k][j].min(), f[k][j].max());
+          sum = FloatDomain.addBounds(sum.min(), sum.max(), p.min(), p.max());
+        }
+        result[i][j] = sum;
+      }
+    }
+    return result;
   }
 
   /**

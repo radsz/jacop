@@ -258,7 +258,7 @@ public class BoundSetDomain extends SetDomain {
    */
   public BoundSetDomain(int e1, int e2) {
 
-    if (e2 - e1 > 63) {
+    if ((long) e2 - e1 > 63) {
       this.glbDomain = new IntervalDomain(0);
       this.lubDomain = new IntervalDomain(e1, e2);
     } else {
@@ -266,7 +266,8 @@ public class BoundSetDomain extends SetDomain {
       this.lubDomain = new SmallDenseDomain(e1, e2);
     }
 
-    this.cardDomain = new IntervalDomain(0, e2 - e1 + 1);
+    // e2 - e1 + 1 wraps for more than 2^31 elements
+    this.cardDomain = new IntervalDomain(0, (int) Math.min((long) e2 - e1 + 1, Integer.MAX_VALUE));
 
     initCommonFields();
   }

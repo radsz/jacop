@@ -42,6 +42,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -1001,5 +1002,147 @@ class XcspReaderTest {
           files.map(f -> f.getFileName().toString()).filter(f -> f.startsWith("xcsp")).toList();
       assertEquals(List.of(), left);
     }
+  }
+
+  /**
+   * The options of the front end are read as the FlatZinc options are: --fzn=FILE keeps the model,
+   * and --time-out=T starts the watchdog that answers at the time limit (here moved to just after
+   * the start by a negative margin). The raw arguments were read: --fzn=FILE went on to the
+   * FlatZinc solver and was ignored, and --time-out gave no watchdog, so the run went on to the end
+   * of its 60 s time-out.
+   */
+  @Test
+  void optionsWithAnEqualsSignOrLongNamesAreRead() throws Exception {
+    Path in = tmp.resolve("model.xml");
+    Path fzn = tmp.resolve("kept.fzn");
+    Files.writeString(
+        in,
+        "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0..3 </var></variables>"
+            + "<constraints><intension> le(x,2) </intension></constraints></instance>",
+        StandardCharsets.UTF_8);
+    PrintStream originalOut = System.out;
+    try {
+      System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+      assertEquals(0, Xcsp2jacop.run(new String[] {"--fzn=" + fzn, "--fzn-only", in.toString()}));
+    } finally {
+      System.setOut(originalOut);
+    }
+    assertTrue(Files.exists(fzn));
+    // a dense knapsack: a first solution at once, no proof of the optimum for minutes
+    int n = 60;
+    StringBuilder vs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      vs.append(" x").append(i);
+    }
+    StringBuilder cop = new StringBuilder("<instance format=\"XCSP3\" type=\"COP\"><variables>");
+    for (int i = 0; i < n; i++) {
+      cop.append("<var id=\"x").append(i).append("\"> 0..20 </var>");
+    }
+    cop.append("</variables><constraints>");
+    for (int r = 0; r < n; r++) {
+      StringBuilder w = new StringBuilder();
+      long sum = 0;
+      for (int i = 0; i < n; i++) {
+        int c = 1 + (i * 37 + r * 11 + i * r) % 49;
+        w.append(' ').append(c);
+        sum += c;
+      }
+      cop.append("<sum><list>")
+          .append(vs)
+          .append(" </list><coeffs>")
+          .append(w)
+          .append(" </coeffs><condition> (le,")
+          .append(sum * 5)
+          .append(") </condition></sum>");
+    }
+    StringBuilder w = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      w.append(' ').append(1 + i * 23 % 49);
+    }
+    cop.append("</constraints><objectives><maximize type=\"sum\"><list>")
+        .append(vs)
+        .append(" </list><coeffs>")
+        .append(w)
+        .append(" </coeffs></maximize></objectives></instance>");
+    Path hard = tmp.resolve("hard.xml");
+    Files.writeString(hard, cop, StandardCharsets.UTF_8);
+    for (String timeOut : new String[] {"--time-out=60000", "--time-out"}) {
+      List<String> command =
+          new ArrayList<>(
+              List.of(
+                  Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                  "-Dorg.jacop.fz.xcsp.watchdogMargin=-59000",
+                  "-cp",
+                  System.getProperty("java.class.path"),
+                  "org.jacop.fz.xcsp.Xcsp2jacop",
+                  "--lcg",
+                  "off",
+                  timeOut));
+      if (!timeOut.contains("=")) {
+        command.add("60000");
+      }
+      command.add(hard.toString());
+      Process p =
+          new ProcessBuilder(command)
+              .redirectError(tmp.resolve("hard.err").toFile())
+              .redirectOutput(tmp.resolve("hard.out").toFile())
+              .start();
+      boolean ended = p.waitFor(20, TimeUnit.SECONDS);
+      if (!ended) {
+        p.destroyForcibly().waitFor();
+      }
+      assertTrue(ended, timeOut + ": no watchdog");
+      String out = Files.readString(tmp.resolve("hard.out"));
+      assertTrue(out.contains("\ns "), out);
+    }
+  }
+
+  /**
+   * An instance that xz cannot read, missing or not compressed, is an error of the input, s UNKNOWN
+   * as for a missing plain file: the exit status of xz was not looked at, and the empty or cut XML
+   * it gave was reported as an unsupported instance.
+   */
+  @Test
+  void anInputThatXzCannotReadIsUnknown() throws IOException {
+    Path broken = tmp.resolve("broken.xml.xz");
+    Files.writeString(broken, "<instance format=\"XCSP3\" type=\"CSP\">", StandardCharsets.UTF_8);
+    for (Path in : new Path[] {broken, tmp.resolve("missing.xml.xz")}) {
+      PrintStream originalOut = System.out;
+      ByteArrayOutputStream captured = new ByteArrayOutputStream();
+      try {
+        System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        assertEquals(1, Xcsp2jacop.run(new String[] {in.toString()}));
+      } finally {
+        System.setOut(originalOut);
+      }
+      String out = captured.toString(StandardCharsets.UTF_8);
+      assertTrue(out.endsWith("s UNKNOWN\n"), out);
+    }
+  }
+
+  /**
+   * --fzn without its file name took the instance as the FlatZinc file: the instance was read and
+   * then written over by its FlatZinc translation.
+   */
+  @Test
+  void fznWithoutItsFileNameDoesNotWriteOverTheInstance() throws IOException {
+    Path in = tmp.resolve("model.xml");
+    String instance =
+        "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0..3 </var></variables>"
+            + "<constraints><intension> le(x,2) </intension></constraints></instance>";
+    Files.writeString(in, instance, StandardCharsets.UTF_8);
+    PrintStream originalOut = System.out;
+    ByteArrayOutputStream captured = new ByteArrayOutputStream();
+    int status;
+    try {
+      System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+      status = Xcsp2jacop.run(new String[] {"--fzn", in.toString()});
+    } finally {
+      System.setOut(originalOut);
+    }
+    String out = captured.toString(StandardCharsets.UTF_8);
+    assertEquals(instance, Files.readString(in, StandardCharsets.UTF_8), out);
+    assertEquals(1, status, out);
+    assertTrue(out.contains("c option --fzn: no file name before the instance " + in), out);
   }
 }

@@ -498,8 +498,13 @@ public class Options {
     fileName = args[args.length - 1];
   }
 
-  // --name=value before the file name is the same as --name value
-  static String[] splitValues(String[] args) {
+  /**
+   * Splits each --name=value before the file name into --name and value, as the options are read.
+   *
+   * @param args the command line, the file name last
+   * @return the command line with every --name=value split
+   */
+  public static String[] splitValues(String[] args) {
     List<String> split = new ArrayList<>();
     for (int i = 0; i < args.length - 1; i++) {
       int eq = args[i].indexOf('=');
@@ -512,6 +517,17 @@ public class Options {
     }
     split.add(args[args.length - 1]);
     return split.toArray(new String[0]);
+  }
+
+  // the value of the string option at i: the last argument is the model file, never a value, so
+  // that
+  // an option without its value (-o model.fzn) does not take the model file and write over it
+  private static String value(String[] args, int i) {
+    if (i + 1 >= args.length - 1) {
+      throw new IllegalArgumentException(
+          "option " + args[i] + ": no value before the file name " + args[args.length - 1]);
+    }
+    return args[i + 1];
   }
 
   private int parseOption(String[] args, int i) {
@@ -609,7 +625,7 @@ public class Options {
   }
 
   private int handleFreeEngine(String[] args, int i) {
-    String engine = args[++i];
+    String engine = value(args, i++);
     switch (engine) {
       case "legacy" -> newFreeSearchEngine = false;
       case "new" -> newFreeSearchEngine = true;
@@ -619,7 +635,7 @@ public class Options {
   }
 
   private int handleDefaultSearch(String[] args, int i) {
-    String search = args[++i];
+    String search = value(args, i++);
     switch (search) {
       case "free" -> freeSearchWithoutAnnotation = true;
       case "input" -> freeSearchWithoutAnnotation = false;
@@ -629,7 +645,7 @@ public class Options {
   }
 
   private int handleFreeConfig(String[] args, int i) {
-    for (String setting : args[++i].split(",")) {
+    for (String setting : value(args, i++).split(",")) {
       String[] kv = setting.split("=", 2);
       if (kv.length == 2) {
         freeConfig.put(kv[0].strip(), kv[1].strip());
@@ -641,7 +657,7 @@ public class Options {
   }
 
   private int handleProof(String[] args, int i) {
-    proof = args[++i];
+    proof = value(args, i++);
     lcg = true;
     lcgGiven = true;
     return i + 1;
@@ -668,7 +684,7 @@ public class Options {
   }
 
   private int handleLp(String[] args, int i) {
-    switch (args[++i]) {
+    switch (value(args, i++)) {
       case "on" -> {
         lp = true;
         lpSimplex = LinearRelaxation.Simplex.DENSE;
@@ -693,7 +709,7 @@ public class Options {
   }
 
   private int handlePresolve(String[] args, int i) {
-    Presolve mode = presolveMode(args[++i]);
+    Presolve mode = presolveMode(value(args, i++));
     if (mode != null) {
       presolve = mode;
     }
@@ -701,7 +717,7 @@ public class Options {
   }
 
   private int handlePresolveImplied(String[] args, int i) {
-    switch (args[++i]) {
+    switch (value(args, i++)) {
       case "on" -> presolveImplied = true;
       case "off" -> presolveImplied = false;
       default -> optionMessage("%% Presolve-implied mode " + args[i] + " not known; ignored");
@@ -710,7 +726,7 @@ public class Options {
   }
 
   private int handleSymmetry(String[] args, int i) {
-    String mode = args[++i];
+    String mode = value(args, i++);
     switch (mode) {
       case "on" -> {
         symmetry = true;
@@ -726,7 +742,7 @@ public class Options {
   }
 
   private int handlePresolveDual(String[] args, int i) {
-    switch (args[++i]) {
+    switch (value(args, i++)) {
       case "on" -> presolveDual = true;
       case "off" -> presolveDual = false;
       default -> optionMessage("%% Presolve dual mode " + args[i] + " not known; ignored");
@@ -735,7 +751,7 @@ public class Options {
   }
 
   private int handleComponents(String[] args, int i) {
-    switch (args[++i]) {
+    switch (value(args, i++)) {
       case "on" -> components = true;
       case "off" -> components = false;
       default -> optionMessage("%% Components mode " + args[i] + " not known; ignored");
@@ -754,7 +770,7 @@ public class Options {
   }
 
   private int handlePresolveLevel(String[] args, int i) {
-    Rule.Timing level = presolveLevel(args[++i]);
+    Rule.Timing level = presolveLevel(value(args, i++));
     if (level != null) {
       presolveLevel = level;
     }
@@ -809,7 +825,7 @@ public class Options {
   }
 
   private int handleProbe(String[] args, int i) {
-    Probing.Mode mode = probeMode(args[++i]);
+    Probing.Mode mode = probeMode(value(args, i++));
     if (mode != null) {
       probe = mode;
     }
@@ -925,7 +941,7 @@ public class Options {
   }
 
   private int handleOutputFile(String[] args, int i) {
-    outputFilename = args[++i];
+    outputFilename = value(args, i++);
     return i + 1;
   }
 

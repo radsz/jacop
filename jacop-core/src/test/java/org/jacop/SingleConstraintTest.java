@@ -241,9 +241,11 @@ import org.jacop.constraints.regular.MultiCostRegular;
 import org.jacop.constraints.regular.Regular;
 import org.jacop.constraints.table.BinaryBitTable;
 import org.jacop.constraints.table.HybridTable;
+import org.jacop.constraints.table.NegativeTable;
 import org.jacop.constraints.table.Restriction;
 import org.jacop.constraints.table.SimpleTable;
 import org.jacop.constraints.table.Table;
+import org.jacop.constraints.table.TableReified;
 import org.jacop.core.AffineView;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.FailException;
@@ -282,6 +284,7 @@ import org.jacop.search.restart.ConstantCalculator;
 import org.jacop.search.restart.RestartHook;
 import org.jacop.search.restart.RestartSearch;
 import org.jacop.util.DominatorTree;
+import org.jacop.util.Mdd;
 import org.jacop.util.QueueForward;
 import org.jacop.util.fsm.Fsm;
 import org.jacop.util.fsm.FsmState;
@@ -17658,5 +17661,813 @@ class SingleConstraintTest extends TestHelper {
         .isEqualTo(chain[0].getDecisions() + chain[1].getDecisions() + chain[2].getDecisions());
     assertThat(priority.getBacktracks())
         .isEqualTo(chain[0].getBacktracks() + chain[1].getBacktracks() + chain[2].getBacktracks());
+  }
+
+  // A restart search over a priority search put its fail limit on the first search of each chain
+  // (seq_search) only: the failures of the later searches were not counted and no run was cut,
+  // so the restart annotation did nothing.
+  @SuppressWarnings("unchecked")
+  @Test
+  void restartLimitsCountTheLaterSearchesOfAChainInAPrioritySearch() {
+    Store store = new Store();
+    IntVar p = new IntVar(store, "p", 1, 2);
+    IntVar[] x = new IntVar[7];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 1, 6);
+    }
+    for (int i = 0; i < x.length; i++) {
+      for (int j = i + 1; j < x.length; j++) {
+        store.impose(new XneqY(x[i], x[j]));
+      }
+    }
+    DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+    SelectChoicePoint<IntVar> select =
+        new SimpleSelect<>(new IntVar[] {p}, null, new IndomainMin<>());
+    first.setSelectChoicePoint(select);
+    first.setPrintInfo(false);
+    DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+    second.setSelectChoicePoint(new SimpleSelect<>(x, null, new IndomainMin<>()));
+    second.setPrintInfo(false);
+    first.addChildSearch(second);
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {p}, null, new DepthFirstSearch[] {first});
+    priority.setPrintInfo(false);
+    ConstantCalculator calculator = new ConstantCalculator(5);
+    RestartSearch<IntVar> restarts = new RestartSearch<>(store, priority, select, calculator);
+    restarts.setTimeOutMilliseconds(10000);
+    assertThat(restarts.labeling()).isFalse();
+    assertThat(restarts.complete()).isTrue();
+    assertThat(restarts.restarts()).isPositive();
+  }
+
+  // Shaving counted the nodes it entered and left: a node a labeling cut before its consistency
+  // was left without having been entered, so after a labeling cut by a node limit the next one
+  // with the same listener read the shavable values at a negative depth.
+  @Test
+  void shavingSurvivesALabelingCutByANodeLimit() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[6];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 6);
+    }
+    Shaving<IntVar> shaving = new Shaving<>();
+    shaving.setStore(store);
+    for (Constraint c :
+        List.<Constraint>of(
+            new Alldistinct(x), new XplusYeqZ(x[1], x[2], x[3]), new XneqY(x[0], x[5]))) {
+      store.impose(c);
+      shaving.addShavingConstraint(c);
+    }
+    int[] solutions = new int[2];
+    for (int listener = 0; listener < 2; listener++) {
+      for (int round = 0; round < 3; round++) {
+        DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+        search.setPrintInfo(false);
+        search.setAssignSolution(false);
+        if (listener == 1) {
+          search.setConsistencyListener(shaving);
+          search.setExitChildListener(shaving);
+        }
+        search.getSolutionListener().searchAll(true);
+        search.getSolutionListener().recordSolutions(false);
+        if (round < 2) {
+          search.setNodesOut(3);
+        }
+        search.labeling(store, new SimpleSelect<>(x, null, new IndomainMin<>()));
+        solutions[listener] = search.getSolutionListener().solutionsNo();
+      }
+    }
+    assertThat(solutions[1]).isEqualTo(solutions[0]).isPositive();
+  }
+
+  // The linking search of a priority search went on to the next alternative child search after
+  // one timed out, which a depth first search does not: the second child found a solution, the
+  // time-out of the first was lost and assigning the solution failed with "Smaller number of
+  // solutions were found" (with assertions on).
+  @SuppressWarnings("unchecked")
+  @Test
+  void prioritySearchTriesNoChildSearchAfterOneTimedOut() {
+    Store store = new Store();
+    IntVar v = new IntVar(store, "v", 0, 1);
+    IntVar[] y = new IntVar[8];
+    for (int i = 0; i < y.length; i++) {
+      y[i] = new IntVar(store, "y" + i, 1, 7);
+    }
+    for (int i = 0; i < y.length; i++) {
+      for (int j = i + 1; j < y.length; j++) {
+        store.impose(new XneqY(y[i], y[j]));
+      }
+    }
+    IntVar z = new IntVar(store, "z", 0, 3);
+    DepthFirstSearch<IntVar> sub = new DepthFirstSearch<>();
+    sub.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {v}, null, new IndomainMin<>()));
+    sub.setPrintInfo(false);
+    PrioritySearch<IntVar> priority =
+        new PrioritySearch<>(new IntVar[] {v}, null, new DepthFirstSearch[] {sub});
+    priority.setPrintInfo(false);
+    DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+    first.setSelectChoicePoint(new SimpleSelect<>(y, null, new IndomainMin<>()));
+    first.setPrintInfo(false);
+    first.setNodesOut(50);
+    DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+    second.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {z}, null, new IndomainMin<>()));
+    second.setPrintInfo(false);
+    priority.addChildSearch(first);
+    priority.addChildSearch(second);
+    assertThat(priority.labeling(store)).isFalse();
+    assertThat(priority.timeOutOccured).isTrue();
+    assertThat(second.getNodes()).isZero();
+  }
+
+  // getSolution() after an optimization or a search for all solutions read solutions[n-1] of a
+  // listener that keeps only its last solution (ArrayIndexOutOfBoundsException), and
+  // assignSolution(int) of a priority search without a solution assigned a row of null domains
+  // (NullPointerException); a number beyond the solutions read past the records.
+  @Test
+  void solutionAccessorsAnswerWithoutTheAskedSolution() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 5);
+    IntVar cost = new IntVar(store, "cost", -5, 0);
+    store.impose(new XplusYeqC(x, cost, 0));
+    DepthFirstSearch<IntVar> label = new DepthFirstSearch<>();
+    label.setPrintInfo(false);
+    assertThat(
+            label.labeling(
+                store, new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()), cost))
+        .isTrue();
+    assertThat(label.getSolutionListener().solutionsNo()).isEqualTo(6);
+    assertThat(((IntDomain) label.getSolution()[0]).value()).isEqualTo(5);
+    assertThat(label.getSolution(1)).isNull();
+    assertThat(label.getSolution(7)).isNull();
+
+    for (boolean record : new boolean[] {false, true}) {
+      for (boolean consistent : new boolean[] {false, true}) {
+        Store s = new Store();
+        IntVar a = new IntVar(s, "a", 0, 2);
+        IntVar b = new IntVar(s, "b", 0, 2);
+        if (!consistent) {
+          s.impose(new XneqY(a, a));
+        }
+        DepthFirstSearch<IntVar> first = new DepthFirstSearch<>();
+        first.setSelectChoicePoint(new SimpleSelect<>(new IntVar[] {a}, null, new IndomainMin<>()));
+        first.setPrintInfo(false);
+        DepthFirstSearch<IntVar> second = new DepthFirstSearch<>();
+        second.setSelectChoicePoint(
+            new SimpleSelect<>(new IntVar[] {b}, null, new IndomainMin<>()));
+        second.setPrintInfo(false);
+        @SuppressWarnings("unchecked")
+        DepthFirstSearch<IntVar>[] searches = new DepthFirstSearch[] {first, second};
+        PrioritySearch<IntVar> priority = new PrioritySearch<>(new IntVar[] {a, b}, null, searches);
+        priority.setPrintInfo(false);
+        priority.getSolutionListener().recordSolutions(record);
+        assertThat(priority.labeling(s)).isEqualTo(consistent);
+        int n = priority.getSolutionListener().solutionsNo();
+        assertThat(n).isEqualTo(consistent ? 1 : 0);
+        s.setLevel(s.level + 1);
+        if (record || !consistent) {
+          // a search that keeps only its last solution assigns that one for any number
+          assertThat(priority.assignSolution(n)).isFalse();
+        }
+        assertThat(priority.getSolution(n + 1)).isNull();
+        if (!consistent) {
+          assertThat(priority.assignSolution(0)).isFalse();
+          assertThat(priority.getSolutionListener().assignSolution(s, 0)).isFalse();
+          assertThat(priority.getSolution()).isNull();
+        }
+        s.removeLevel(s.level);
+        s.setLevel(s.level - 1);
+      }
+    }
+  }
+
+  @Test
+  void oldCumulativeAnswersSatisfiedOnFixedTasks() {
+    // consistency() dropped the profiles that satisfied() read, so satisfied() always threw
+    // IllegalStateException, also after consistency() and with every task fixed
+    Store store = new Store();
+    IntVar[] starts = {new IntVar(store, "s0", 0, 0), new IntVar(store, "s1", 1, 1)};
+    IntVar[] durations = {new IntVar(store, "d0", 2, 2), new IntVar(store, "d1", 2, 2)};
+    IntVar[] resources = {new IntVar(store, "r0", 1, 1), new IntVar(store, "r1", 1, 1)};
+    org.jacop.constraints.Cumulative capacity =
+        new org.jacop.constraints.Cumulative(
+            starts, durations, resources, new IntVar(store, "c", 3, 3), true, true, false);
+    org.jacop.constraints.Cumulative peak =
+        new org.jacop.constraints.Cumulative(
+            starts, durations, resources, new IntVar(store, "p", 0, 5), true, true);
+    store.impose(capacity);
+    store.impose(peak);
+    assertThat(store.consistency()).isTrue();
+    assertThat(capacity.satisfied()).isTrue();
+    assertThat(peak.satisfied()).isTrue();
+  }
+
+  @Test
+  void oldCumulativeWithoutProfileRejectsAnOverload() {
+    // without doProfile only edge finding ran, which never compared fixed tasks with the limit:
+    // two tasks of resource 2 at the same time were accepted under limit 3, and a task of
+    // resource 2 under limit 1
+    for (boolean edgeFinding : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar[] starts = {new IntVar(store, "s0", 0, 0), new IntVar(store, "s1", 0, 0)};
+      IntVar[] durations = {new IntVar(store, "d0", 1, 1), new IntVar(store, "d1", 1, 1)};
+      IntVar[] resources = {new IntVar(store, "r0", 2, 2), new IntVar(store, "r1", 2, 2)};
+      store.impose(
+          new org.jacop.constraints.Cumulative(
+              starts, durations, resources, new IntVar(store, "c", 3, 3), edgeFinding, false));
+      assertThat(store.consistency()).isFalse();
+
+      Store single = new Store();
+      IntVar[] start = {new IntVar(single, "s", 5, 5)};
+      IntVar[] duration = {new IntVar(single, "d", 1, 1)};
+      IntVar[] resource = {new IntVar(single, "r", 0, 2)};
+      single.impose(
+          new org.jacop.constraints.Cumulative(
+              start, duration, resource, new IntVar(single, "c", 1, 1), edgeFinding, false, false));
+      assertThat(single.consistency()).isTrue();
+      assertThat(resource[0].max()).isEqualTo(1);
+    }
+  }
+
+  @Test
+  void networkFlowStructureArcWithFixedFlowIsRestored() {
+    // an arc of a domain structure whose flow variable became fixed left the network without
+    // leaving the structure, so putting it back on backtracking counted one ungrounded arc too
+    // many and the next event read past the arcs (ArrayIndexOutOfBoundsException)
+    int[] expected = {7, 5, 3};
+    for (org.jacop.constraints.netflow.DomainStructure.Behavior behavior :
+        org.jacop.constraints.netflow.DomainStructure.Behavior.values()) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 2);
+      IntVar y = new IntVar(store, "y", 0, 2);
+      IntVar s = new IntVar(store, "s", 0, 2);
+      NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", -10, 10));
+      Node a = net.addNode("a", 0);
+      Node b = net.addNode("b", 0);
+      org.jacop.constraints.netflow.simplex.Arc arc = net.addArc(a, b, 1, x);
+      net.addArc(b, a, 1, y);
+      net.handlerList.add(
+          new org.jacop.constraints.netflow.DomainStructure(
+              s,
+              new IntDomain[] {new IntervalDomain(1, 1)},
+              new org.jacop.constraints.netflow.simplex.Arc[] {arc},
+              behavior));
+      store.impose(new NetworkFlow(net));
+      // s = 1 iff the arc is at its upper flow 2, s != 1 iff it is at its lower flow 0, as the
+      // behavior asks
+      assertThat(countAllSolutions(store, new IntVar[] {x, s, y}))
+          .as("%s", behavior)
+          .isEqualTo(expected[behavior.ordinal()]);
+    }
+  }
+
+  @Test
+  void networkFlowWithoutCostVariableUsesZeroCost() {
+    // a builder without a cost variable put null into the scope (NullPointerException on
+    // imposition) instead of the zero cost variable that imposition meant to add
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 2);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    NetworkBuilder net = new NetworkBuilder();
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    net.addArc(a, b, 0, x);
+    net.addArc(b, a, 0, y);
+    store.impose(new NetworkFlow(net));
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.max()).isEqualTo(2);
+    assertThat(countAllSolutions(store, new IntVar[] {x, y})).isEqualTo(3);
+  }
+
+  @Test
+  void networkFlowKeepsTheFlowOfAnArcGroundedByItsStructure() {
+    // restoring the arc of a changed weight variable set its bounds from its flow variable also
+    // while the arc was deleted, so an arc grounded by its structure at a flow inside its bounds
+    // came back from a deeper level with other bounds and the wrong flow: after s = 3 had
+    // grounded y, s = 4 was accepted with y = 1 (outside the domain of y's arc)
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -1, 0);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar w = new IntVar(store, "w", -1, 2);
+    w.domain.subtractAdapt(1);
+    IntVar s = new IntVar(store, "s", 0, 4);
+    s.domain.subtractAdapt(2);
+    IntVar cost = new IntVar(store, "cost", -60, 60);
+    NetworkBuilder net = new NetworkBuilder(cost);
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    net.addArc(a, b, -1, 0, 1);
+    org.jacop.constraints.netflow.simplex.Arc ax = net.addArc(b, a, 2, x);
+    org.jacop.constraints.netflow.simplex.Arc ay = net.addArc(b, a, w, y);
+    IntervalDomain dx = new IntervalDomain(0, 1);
+    dx.unionAdapt(4, 4);
+    IntervalDomain dy = new IntervalDomain(0, 1);
+    dy.unionAdapt(3, 3);
+    net.handlerList.add(
+        new org.jacop.constraints.netflow.DomainStructure(
+            s, new IntDomain[] {dx, dy}, new org.jacop.constraints.netflow.simplex.Arc[] {ax, ay}));
+    store.impose(new NetworkFlow(net));
+    // s in {0, 1}: x = 0, y = 1; s = 3: x = -1, y = 1; s = 4: x = 0, y = 0; each with three w
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, w, s, cost})).isEqualTo(12);
+  }
+
+  @Test
+  void networkFlowImposedAfterAFlowIsNarrowedKeepsItsStructure() {
+    // imposition set the bounds of every arc from the current domain of its flow variable, so a
+    // structure arc whose flow was fixed before the imposition counted that flow as its upper
+    // bound: x = 0 then made the arc active and s = 0 was accepted, as if x = 1
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    IntVar s = new IntVar(store, "s", 0, 3);
+    NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", -10, 10));
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    org.jacop.constraints.netflow.simplex.Arc arc = net.addArc(a, b, 0, x);
+    net.addArc(b, a, 0, y);
+    net.handlerList.add(
+        new org.jacop.constraints.netflow.DomainStructure(
+            s,
+            new IntDomain[] {new IntervalDomain(0, 0)},
+            new org.jacop.constraints.netflow.simplex.Arc[] {arc}));
+    store.impose(new XeqC(x, 0));
+    assertThat(store.consistency()).isTrue();
+    store.impose(new NetworkFlow(net));
+    assertThat(store.consistency()).isTrue();
+    assertThat(s.min()).isEqualTo(1);
+    assertThat(countAllSolutions(store, new IntVar[] {x, y, s})).isEqualTo(3);
+  }
+
+  @Test
+  void fsmTransformationsKeepEveryTransitionBetweenTwoStates() {
+    // the outgoing arcs of a state were kept per successor, so of two transitions to the same
+    // successor only the last one read survived, and a SmallDenseDomain label threw a
+    // ClassCastException
+    for (boolean dense : new boolean[] {false, true}) {
+      FsmState q = new FsmState();
+      Fsm fsm = new Fsm();
+      fsm.initState = q;
+      fsm.allStates.add(q);
+      fsm.finalStates.add(q);
+      IntDomain zero = dense ? new SmallDenseDomain(0, 0) : new IntervalDomain(0, 0);
+      q.addTransition(new FsmTransition(zero, q));
+      q.addTransition(new FsmTransition(new IntervalDomain(3, 3), q));
+      Store store = new Store();
+      IntVar[] x = {new IntVar(store, "x0", 0, 3), new IntVar(store, "x1", 0, 3)};
+      assertThat(fsm.transformIntoTuples(x)).hasNumberOfRows(4);
+      Store first = new Store();
+      IntVar[] y = {new IntVar(first, "y0", 0, 3), new IntVar(first, "y1", 0, 3)};
+      first.impose(new ExtensionalSupportMdd(fsm.transformIntoMdd(y)));
+      assertThat(countAllSolutions(first, y)).isEqualTo(4);
+      Store second = new Store();
+      IntVar[] z = {new IntVar(second, "z0", 0, 3), new IntVar(second, "z1", 0, 3)};
+      second.impose(new ExtensionalSupportMdd(fsm.transformDirectlyIntoMdd(z)));
+      assertThat(countAllSolutions(second, z)).isEqualTo(4);
+    }
+  }
+
+  @Test
+  void fsmDirectMddKeepsTheWordsOfANondeterministicAutomaton() {
+    // the direct construction gave each value of a state one successor, so of a value leading
+    // to two states (as after Fsm.union) only one path stayed in the diagram
+    FsmState q0 = new FsmState();
+    FsmState q1 = new FsmState();
+    FsmState q2 = new FsmState();
+    FsmState q3 = new FsmState();
+    Fsm fsm = new Fsm();
+    fsm.initState = q0;
+    fsm.allStates.addAll(List.of(q0, q1, q2, q3));
+    fsm.finalStates.add(q3);
+    q0.addTransition(new FsmTransition(new IntervalDomain(0, 1), q1));
+    q0.addTransition(new FsmTransition(new IntervalDomain(0, 0), q2));
+    q1.addTransition(new FsmTransition(new IntervalDomain(0, 0), q3));
+    q2.addTransition(new FsmTransition(new IntervalDomain(1, 1), q3));
+    // words 00, 10 and 01
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+    store.impose(new ExtensionalSupportMdd(fsm.transformDirectlyIntoMdd(x)));
+    assertThat(countAllSolutions(store, x)).isEqualTo(3);
+  }
+
+  @Test
+  void mddReducedAgainKeepsItsTuples() {
+    // the reduction walked the diagram as a tree, so a node shared by two parents, as in a
+    // reduced diagram or one built by Fsm.transformDirectlyIntoMdd, was found equal to itself
+    // on its second visit and removed
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", 0, 2), new IntVar(store, "x1", 0, 2)};
+    Mdd mdd = new Mdd(x, new int[][] {{0, 1}, {1, 1}, {2, 0}});
+    mdd.reduce();
+    store.impose(new ExtensionalSupportMdd(mdd));
+    assertThat(countAllSolutions(store, x)).isEqualTo(3);
+  }
+
+  @Test
+  void constraintOverTwoViewsOfOneVariableReachesItsFixpoint() {
+    // the constraint whose pruning of a view changed the base was not queued again, so it did not
+    // see the change of its other variable of the same base: x < y over x = y = u stopped at u = 1
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", 0, 2);
+    store.impose(new XltY(new AffineView(store, "x", u, 1, 0), u));
+    assertThat(store.consistency()).isFalse();
+
+    // x + y = z over x = -2*u0, y = -2*u1 - 1 and z = u1 holds only at u0 = 1, u1 = -1
+    store = new Store();
+    IntVar u0 = new IntVar(store, "u0", -1, 1);
+    IntVar u1 = new IntVar(store, "u1", -1, 1);
+    store.impose(
+        new XplusYeqZ(
+            new AffineView(store, "x", u0, -2, 0), new AffineView(store, "y", u1, -2, -1), u1));
+    assertThat(countAllSolutions(store, new IntVar[] {u0, u1})).isEqualTo(1);
+  }
+
+  @Test
+  void lexChainOverTwoViewsOfOneVariableSeesTheRepetition() {
+    // repeated variables were found by identity only, so x = u - 1 and y = u - 1 were taken for two
+    // variables and [x] <lex [y] stopped short of its fixpoint at the root and accepted u = 2
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", 1, 3);
+    IntVar x = new AffineView(store, "x", u, 1, -1);
+    IntVar y = new AffineView(store, "y", u, 1, -1);
+    store.impose(new LexChain(new IntVar[][] {{x}, {y}}, true));
+    assertThat(store.consistency()).isFalse();
+  }
+
+  @Test
+  void amongCountsAVariableThatItsPruningOfAViewDecided() {
+    // with n = 1 - u2 and x1 = u2 + 1 in the list, the pruning of n decided x1 inside the set while
+    // the variables left were pruned outside it, and x1 was never counted
+    int expected = 0;
+    for (int v0 = 0; v0 <= 4; v0++) {
+      for (int v1 = -4; v1 <= 0; v1++) {
+        for (int v2 = 0; v2 <= 1; v2++) {
+          int count = 0;
+          for (int value : new int[] {v0, v2 + 1, v2 + 2, -v1}) {
+            count += value <= 1 ? 1 : 0;
+          }
+          expected += count == 1 - v2 ? 1 : 0;
+        }
+      }
+    }
+    Store store = new Store();
+    IntVar u0 = new IntVar(store, "u0", 0, 4);
+    IntVar u1 = new IntVar(store, "u1", -4, 0);
+    IntVar u2 = new IntVar(store, "u2", 0, 1);
+    IntVar[] list = {
+      u0,
+      new AffineView(store, "x1", u2, 1, 1),
+      new AffineView(store, "x2", u2, 1, 2),
+      new AffineView(store, "x3", u1, -1, 0)
+    };
+    store.impose(new Among(list, new IntervalDomain(0, 1), new AffineView(store, "n", u2, -1, 1)));
+    assertThat(countAllSolutions(store, new IntVar[] {u0, u1, u2})).isEqualTo(expected);
+  }
+
+  @Test
+  void amongVarRejectsTwoViewsOfOneVariable() {
+    // AmongVar does not take a variable twice; a view and its base, or two views of one base,
+    // change
+    // together within a pass and lost solutions (y0 = 1 - u and y1 = -1 - u)
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", -3, -1);
+    IntVar[] x = {new IntVar(store, "x0", 0, 2), new IntVar(store, "x1", 0, 2)};
+    IntVar[] y = {new AffineView(store, "y0", u, -1, 1), new AffineView(store, "y1", u, -1, -1)};
+    IntVar n = new IntVar(store, "n", 0, 2);
+    assertThatThrownBy(() -> new AmongVar(x, y, n)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new AmongVar(x, new IntVar[] {u, y[0]}, n))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void knapsackRejectsAQuantityOfTheBaseOfAnotherOfItsVariables() {
+    // a quantity that is a view of the capacity's base, or two quantities of one base, changed
+    // together inside the constraint's pruning and broke its tree of items
+    // (IllegalStateException "Sum of profits for the tree does not reflect the quantity variables")
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", -2, 0);
+    IntVar q = new AffineView(store, "q", u, -1, 0);
+    IntVar other = new IntVar(store, "other", 0, 2);
+    IntVar capacity = new AffineView(store, "capacity", u, -1, 1);
+    IntVar profit = new IntVar(store, "profit", 0, 10);
+    assertThatThrownBy(
+            () ->
+                new Knapsack(
+                    new int[] {1, 1}, new int[] {1, 1}, new IntVar[] {q, other}, capacity, profit))
+        .isInstanceOf(IllegalArgumentException.class);
+    IntVar w = new IntVar(store, "w", 0, 10);
+    assertThatThrownBy(
+            () -> new Knapsack(new int[] {1, 1}, new int[] {1, 1}, new IntVar[] {q, u}, w, profit))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void layeredGraphConstraintsRejectTwoVariablesOfOneViewFamily() {
+    // the pruning of one level changed another level of the same base, which the constraint does
+    // not see while it prunes: over [u, w, 2 - u] the table accepted u = 1, w = 1, a tuple it does
+    // not hold, and the automaton accepted the word 0 -1 0 over [-u, -u - 1, u]
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", 0, 2);
+    IntVar w = new IntVar(store, "w", 0, 1);
+    IntVar v = new AffineView(store, "v", u, -1, 2);
+    assertThatThrownBy(
+            () ->
+                new ExtensionalSupportMdd(
+                    new IntVar[] {u, w, v}, new int[][] {{1, 1, 2}, {2, 1, 1}, {2, 1, 2}}))
+        .isInstanceOf(IllegalArgumentException.class);
+
+    IntVar y = new IntVar(store, "y", -1, 0);
+    IntVar x0 = new AffineView(store, "x0", y, -1, 0);
+    IntVar x1 = new AffineView(store, "x1", y, -1, -1);
+    FsmState q0 = new FsmState();
+    FsmState q1 = new FsmState();
+    Fsm fsm = new Fsm();
+    fsm.initState = q0;
+    fsm.allStates.add(q0);
+    fsm.allStates.add(q1);
+    fsm.finalStates.add(q0);
+    IntervalDomain evenValues = new IntervalDomain(0, 0);
+    evenValues.unionAdapt(2, 2);
+    q0.addTransition(new FsmTransition(evenValues, q0));
+    q0.addTransition(new FsmTransition(new IntervalDomain(-1, -1), q1));
+    q1.addTransition(new FsmTransition(new IntervalDomain(-1, -1), q0));
+    q1.addTransition(new FsmTransition(evenValues, q1));
+    assertThatThrownBy(() -> new Regular(fsm, new IntVar[] {x0, x1, y}))
+        .isInstanceOf(IllegalArgumentException.class);
+    // a fixed view of the base of another variable changes nothing
+    IntVar f = new IntVar(store, "f", 1, 1);
+    store.impose(
+        new Regular(
+            fsm,
+            new IntVar[] {
+              new AffineView(store, "g", f, 1, 0), new AffineView(store, "h", f, 2, 0)
+            }));
+  }
+
+  @Test
+  void costRegularsRejectTwoVariablesOfOneViewFamily() {
+    // the pruning of one variable changed another of the same base, which the constraint does not
+    // see while it prunes: with cost = 2 - x1 the word 1 1 of cost 0 was accepted with cost 1
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+    int[][] transition = {{0, 1, 0}, {0, 0, 0}};
+    int[][] costs = {{2, 0, 2}, {1, 0, 0}};
+    IntVar cost = new AffineView(store, "cost", x[1], -1, 2);
+    assertThatThrownBy(() -> new CostRegular(x, transition, 0, 0, new int[] {0}, costs, cost))
+        .isInstanceOf(IllegalArgumentException.class);
+    IntVar[] y = {x[0], new AffineView(store, "y1", x[0], -1, 1)};
+    IntVar free = new IntVar(store, "free", 0, 10);
+    assertThatThrownBy(() -> new CostRegular(y, transition, 0, 0, new int[] {0}, costs, free))
+        .isInstanceOf(IllegalArgumentException.class);
+    int[][][] resources = {costs, costs};
+    assertThatThrownBy(
+            () ->
+                new MultiCostRegular(
+                    x, transition, 0, 0, new int[] {0}, resources, new IntVar[] {free, cost}))
+        .isInstanceOf(IllegalArgumentException.class);
+    IntVar other = new IntVar(store, "other", 0, 10);
+    assertThatThrownBy(
+            () ->
+                new MultiCostRegular(
+                    y, transition, 0, 0, new int[] {0}, resources, new IntVar[] {free, other}))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void compactTablesRejectTwoVariablesOfOneViewFamily() {
+    // the pruning of one column changed another column of the same base, which the table does not
+    // see while it prunes: over [u + 1, u] with u in {-1, 1} the negative table failed although
+    // u = -1 gives the allowed tuple (0, -1), and the reified table accepted non-solutions
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", -1, 1);
+    u.domain.subtractAdapt(0);
+    IntVar x = new AffineView(store, "x", u, 1, 1);
+    int[][] forbidden = {{-1, 0}, {0, 1}, {1, -1}, {2, -1}, {2, 1}, {2, 2}};
+    assertThatThrownBy(() -> new NegativeTable(new IntVar[] {x, u}, forbidden))
+        .isInstanceOf(IllegalArgumentException.class);
+    IntVar w = new IntVar(store, "w", 0, 1);
+    IntVar b = new AffineView(store, "b", w, -1, 1);
+    int[][] tuples = {{0, 0}, {1, 1}};
+    assertThatThrownBy(() -> new TableReified(new IntVar[] {x, w}, tuples, b))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new TableReified(new IntVar[] {x, u}, tuples, new IntVar(store, 0, 1)))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void hybridTableRejectsTwoVariablesOfOneViewFamily() {
+    // the pruning of one column changed another column of the same base, which the table does not
+    // see while it prunes: over [1 - u, u] it accepted u = 0, x = 1, which no tuple allows
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", -1, 2);
+    IntVar x = new AffineView(store, "x", u, -1, 1);
+    Restriction[][] tuples = {
+      {Restriction.le(0), Restriction.eq(-1)},
+      {Restriction.eq(1), Restriction.eq(-1)},
+      {Restriction.eq(-1), Restriction.eq(0)}
+    };
+    assertThatThrownBy(() -> new HybridTable(new IntVar[] {x, u}, tuples))
+        .isInstanceOf(IllegalArgumentException.class);
+    HybridTable other =
+        new HybridTable(new IntVar[] {new IntVar(store, 0, 1), new IntVar(store, 0, 1)}, tuples);
+    IntVar y = new AffineView(store, "y", u, 2, 0);
+    assertThatThrownBy(() -> new HybridTable(new IntVar[] {x, y}, other))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  // returnSolution(), toString(), printAllSolutions() and getParentSolution(0) of a search without
+  // a
+  // solution read solutions[-1] (recording), a row of null domains (not recording) or
+  // parentSolutionNo[-1], and threw instead of answering
+  @Test
+  void solutionListenerAnswersWithoutASolution() {
+    for (boolean record : new boolean[] {false, true}) {
+      Store s = new Store();
+      IntVar a = new IntVar(s, "a", 0, 2);
+      s.impose(new XneqY(a, a));
+      DepthFirstSearch<IntVar> label = new DepthFirstSearch<>();
+      label.setPrintInfo(false);
+      label.getSolutionListener().recordSolutions(record);
+      assertThat(label.labeling(s, new SimpleSelect<>(new IntVar[] {a}, null, new IndomainMin<>())))
+          .isFalse();
+      SimpleSolutionListener<IntVar> listener =
+          (SimpleSolutionListener<IntVar>) label.getSolutionListener();
+      assertThat(listener.solutionsNo()).isZero();
+      assertThat(listener.returnSolution()).isNull();
+      assertThat(listener.toString()).isEqualTo("\nSolution : []\n");
+      assertThat(label.toStringFull()).contains("Solution : []");
+      listener.printAllSolutions();
+      assertThat(listener.getParentSolution(0)).isEqualTo(-1);
+    }
+    SimpleSolutionListener<IntVar> fresh = new SimpleSolutionListener<>();
+    fresh.recordSolutions(true);
+    fresh.printAllSolutions();
+    assertThat(fresh.returnSolution()).isNull();
+    assertThat(fresh.toString()).isEqualTo("\nSolution : []\n");
+  }
+
+  // the complement of a domain ends at MIN_INT..MAX_INT, and a variable keeps values beyond them
+  // (1b3da3430): Not(In(x, {5})), Values and CountValues pruned with a complement and removed them
+  // all, failing on x = MAX_INT + 1..MAX_INT + 10
+  @Test
+  void complementPruningKeepsValuesBeyondTheIntRange() {
+    int[][] ranges = {
+      {IntDomain.MAX_INT + 1, IntDomain.MAX_INT + 10},
+      {IntDomain.MIN_INT - 10, IntDomain.MIN_INT - 1},
+      {IntDomain.MAX_INT - 2, IntDomain.MAX_INT + 3}
+    };
+    for (int[] r : ranges) {
+      for (int kind = 0; kind < 4; kind++) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", r[0], r[1]);
+        if (kind == 3) {
+          // a counted value in x, so that the rest of CountValues has to remove it
+          x.addDom(new IntervalDomain(5, 5));
+        }
+        switch (kind) {
+          case 0 -> store.impose(new Not(new In(x, new IntervalDomain(5, 5))));
+          case 1 -> store.impose(new Values(new IntVar[] {x}, new IntVar(store, 1, 1)));
+          case 2 ->
+              store.impose(
+                  new Values(
+                      new IntVar[] {x, new IntVar(store, "y", r[0], r[0])},
+                      new IntVar(store, 2, 2)));
+          default ->
+              store.impose(
+                  new CountValues(
+                      new IntVar[] {x, new IntVar(store, "y", 7, 7)},
+                      new IntVar[] {new IntVar(store, 0, 0)},
+                      new int[] {5}));
+        }
+        assertThat(store.consistency()).as("kind " + kind + " " + x).isTrue();
+        int expectedMin = kind == 2 ? r[0] + 1 : r[0];
+        assertThat(x.min()).as("kind " + kind).isEqualTo(expectedMin);
+        assertThat(x.max()).as("kind " + kind).isEqualTo(r[1]);
+        assertThat(x.getSize()).as("kind " + kind).isEqualTo(r[1] - expectedMin + 1);
+      }
+    }
+  }
+
+  @Test
+  void regularTakesTheStatesThatAreNotInAllStates() {
+    // a final state reached by a transition but not added to allStates kept its global id when
+    // Fsm.resize numbered allStates: Regular threw ArrayIndexOutOfBoundsException (the Scala DSL
+    // builds such automata with init and addFinalStates)
+    for (int mode = 0; mode < 3; mode++) {
+      Fsm fsm = new Fsm();
+      FsmState s0 = new FsmState();
+      FsmState s1 = new FsmState();
+      fsm.initState = s0;
+      fsm.allStates.add(s0);
+      fsm.finalStates.add(s1);
+      s0.addTransition(new FsmTransition(new IntervalDomain(1, 1), s1));
+      s1.addTransition(new FsmTransition(new IntervalDomain(2, 2), s1));
+      Store store = new Store();
+      IntVar[] x = {new IntVar(store, "x0", 0, 2), new IntVar(store, "x1", 0, 2)};
+      if (mode == 0) {
+        store.impose(new Regular(fsm, x));
+      } else if (mode == 1) {
+        store.imposeDecomposition(new Regular(fsm, x));
+      } else {
+        store.impose(new ExtensionalSupportMdd(fsm.transformIntoMdd(x)));
+      }
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      search.getSolutionListener().searchAll(true);
+      search.getSolutionListener().recordSolutions(true);
+      assertThat(search.labeling(store, new SimpleSelect<>(x, null, new IndomainMin<>())))
+          .as("mode " + mode)
+          .isTrue();
+      // the only word of length 2 is 1 2
+      assertThat(search.getSolutionListener().solutionsNo()).as("mode " + mode).isEqualTo(1);
+      assertThat(x[0].value()).isEqualTo(1);
+      assertThat(x[1].value()).isEqualTo(2);
+    }
+  }
+
+  @Test
+  void cumulativeUnaryWithoutProfileAndEdgeFindingRejectsAnOverload() {
+    // with doProfile and doEdgeFind false no rule ran, so two fixed tasks at the same time on a
+    // unary resource were accepted; the optional variant also with the optional overload off
+    for (int kind = 0; kind < 3; kind++) {
+      Store store = new Store();
+      IntVar[] starts = {new IntVar(store, "s0", 0, 0), new IntVar(store, "s1", 1, 1)};
+      IntVar[] durations = {new IntVar(store, "d0", 2, 2), new IntVar(store, "d1", 1, 1)};
+      IntVar[] resources = {new IntVar(store, "r0", 1, 1), new IntVar(store, "r1", 1, 1)};
+      IntVar limit = new IntVar(store, "limit", 1, 1);
+      IntVar[] present = {new IntVar(store, "o0", 1, 1), new IntVar(store, "o1", 1, 1)};
+      if (kind == 0) {
+        store.impose(new CumulativeUnary(starts, durations, resources, limit, false, false));
+      } else {
+        CumulativeUnaryOptional c =
+            new CumulativeUnaryOptional(starts, durations, resources, limit, present, false, false);
+        c.doOptionalOverload(kind == 2);
+        store.impose(c);
+      }
+      assertThat(store.consistency()).as("kind " + kind).isFalse();
+
+      // an absent task or one of use 0 may overlap
+      Store free = new Store();
+      IntVar[] s = {new IntVar(free, "s0", 0, 0), new IntVar(free, "s1", 1, 1)};
+      IntVar[] d = {new IntVar(free, "d0", 2, 2), new IntVar(free, "d1", 1, 1)};
+      IntVar[] r = {new IntVar(free, "r0", 1, 1), new IntVar(free, "r1", 0, 1)};
+      IntVar[] o = {new IntVar(free, "o0", 1, 1), new IntVar(free, "o1", 0, 1)};
+      IntVar l = new IntVar(free, "limit", 1, 1);
+      if (kind == 0) {
+        free.impose(new CumulativeUnary(s, d, r, l, false, false));
+      } else {
+        CumulativeUnaryOptional c = new CumulativeUnaryOptional(s, d, r, l, o, false, false);
+        c.doOptionalOverload(kind == 2);
+        free.impose(c);
+      }
+      assertThat(free.consistency()).as("kind " + kind).isTrue();
+    }
+  }
+
+  @Test
+  void extensionalSupportStrRejectsTwoVariablesOfOneViewFamily() {
+    // the constraint keeps the domains of its variables between calls and does not see the
+    // changes of its own pruning: over [u, 1 - u, u + 1] it threw ArrayIndexOutOfBoundsException
+    Store store = new Store();
+    IntVar u = new IntVar(store, "u", -1, 2);
+    IntVar x = new AffineView(store, "x", u, -1, 1);
+    IntVar y = new AffineView(store, "y", u, 1, 1);
+    int[][] tuples = {{0, -1, 0}, {1, 0, -1}};
+    assertThatThrownBy(() -> new ExtensionalSupportStr(new IntVar[] {u, x, y}, tuples))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new ExtensionalSupportStr(new IntVar[] {x, y}, new int[][] {{0, 1}}))
+        .isInstanceOf(IllegalArgumentException.class);
+    // a fixed view of a fixed base is accepted
+    IntVar c = new IntVar(store, "c", 3, 3);
+    IntVar d = new AffineView(store, "d", c, 2, 0);
+    store.impose(new ExtensionalSupportStr(new IntVar[] {c, d, u}, new int[][] {{3, 6, 1}}));
+    assertThat(store.consistency()).isTrue();
+    assertThat(u.value()).isEqualTo(1);
+  }
+
+  @Test
+  void networkFlowKeepsTheSolutionsOfAFlowThatIsAlsoAStructureVariable() {
+    // x3 is the flow of an arc and the variable of the structure of another arc (x3 = 3 makes it
+    // active, at its upper flow 2): the solution x3 = 3 was lost
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", 1, 2);
+    IntVar x1 = new IntVar(store, "x1", 1, 3);
+    IntVar x2 = new IntVar(store, "x2", 0, 1);
+    IntVar x3 = new IntVar(store, "x3", 1, 3);
+    IntVar cost = new IntVar(store, "cost", -20, 20);
+    NetworkBuilder net = new NetworkBuilder(cost);
+    Node a = net.addNode("a", 0);
+    Node b = net.addNode("b", 0);
+    org.jacop.constraints.netflow.simplex.Arc arc = net.addArc(b, a, 0, x0);
+    net.addArc(b, a, 2, x1);
+    net.addArc(b, a, 0, x2);
+    net.addArc(a, b, -2, x3);
+    net.handlerList.add(
+        new org.jacop.constraints.netflow.DomainStructure(
+            x3,
+            new IntDomain[] {new IntervalDomain(3, 3)},
+            new org.jacop.constraints.netflow.simplex.Arc[] {arc},
+            org.jacop.constraints.netflow.DomainStructure.Behavior.PRUNE_ACTIVE));
+    store.impose(new NetworkFlow(net));
+    // x0 + x1 + x2 = x3, and x3 = 3 forces x0 = 2: (1, 1, 0, 2) and (2, 1, 0, 3)
+    assertThat(countAllSolutions(store, new IntVar[] {x0, x1, x2, x3, cost})).isEqualTo(2);
   }
 }

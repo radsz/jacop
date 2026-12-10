@@ -258,6 +258,9 @@ public class CumulativeUnary extends Cumulative {
     if (!doProfile) {
       // the profile bounds the resource use by the limit; edge finding assumes each task fits
       fitTasksInLimit(store);
+      if (!doUnaryEdgeFind) {
+        checkCompulsoryParts(null);
+      }
     }
 
     TaskView[] tn = filterZeroTasks(tvn);
@@ -428,6 +431,37 @@ public class CumulativeUnary extends Cumulative {
    *
    * @param store the constraint store.
    */
+  /**
+   * Without the profile and the unary rules the constraint still rejects two tasks that must run
+   * and whose compulsory parts overlap: no two tasks with positive uses fit within the limit, so
+   * every fixed schedule that overloads the resource is rejected.
+   *
+   * @param opt the presence of each task, or null when every task is present.
+   */
+  void checkCompulsoryParts(IntVar[] opt) {
+    for (int i = 0; i < tvn.length; i++) {
+      if (!mustRun(tvn[i], opt == null ? null : opt[i])) {
+        continue;
+      }
+      long lstI = tvn[i].start.max();
+      long ectI = (long) tvn[i].start.min() + tvn[i].dur.min();
+      for (int j = 0; j < i; j++) {
+        if (mustRun(tvn[j], opt == null ? null : opt[j])
+            && Math.max(lstI, tvn[j].start.max())
+                < Math.min(ectI, (long) tvn[j].start.min() + tvn[j].dur.min())) {
+          throw Store.failException;
+        }
+      }
+    }
+  }
+
+  private static boolean mustRun(TaskView t, IntVar present) {
+    return t.dur.min() > 0
+        && t.res.min() > 0
+        && (present == null || present.min() == 1)
+        && t.start.max() < (long) t.start.min() + t.dur.min();
+  }
+
   void fitTasksInLimit(Store store) {
     int limitMax = limit.max();
     for (TaskView t : tvn) {

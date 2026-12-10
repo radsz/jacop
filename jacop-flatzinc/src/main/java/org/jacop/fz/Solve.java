@@ -3412,12 +3412,37 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       Collections.addAll(kept, clause[1]);
     }
     List<IntVar> aliases = new ArrayList<>();
-    for (IntVar x : dictionary.aliasTable.keySet()) {
-      if (!x.singleton() && x.dom().sizeConstraints() == 0 && !kept.contains(x)) {
-        aliases.add(x);
-      }
-    }
+    dictionary.aliasTable.forEach(
+        (x, target) -> {
+          if (unusedAlias(x, target, kept)) {
+            aliases.add(x);
+          }
+        });
     return aliases;
+  }
+
+  /**
+   * Whether an alias is left out of LCG and of the LP probe as an unused variable: it is not fixed,
+   * in no constraint, not kept (printed, the objective, in on_restart or in a collected clause),
+   * and not the integer of a bool2int, an alias of its Boolean. Those integers stay variables of
+   * LCG's branching, as they were before the aliases of equalities left it: taking them out too
+   * changed the activity branching of every model with bool2int. With -f, mqueens n11 (MiniZinc
+   * Challenge 2014) then made more conflicts on 15 of 18 seeds (57,000 instead of 35,000 on average
+   * over 12 of them) and at 60 s gave way to search without learning at the speed check (10 to 50 s
+   * instead of 5 to 10 s); under the virtual clock (240 s) mapping mesh_star_mpeg lost its proof,
+   * celar graph11 ended at 198,651 instead of 111,094 and skill_allocation_mzn_5d_1 took 11,631
+   * nodes instead of 6,434.
+   *
+   * @param alias the variable that is an alias
+   * @param target the variable it is an alias of
+   * @param kept the variables that stay variables of the solver
+   * @return true if the alias is an unused variable of LCG
+   */
+  static boolean unusedAlias(IntVar alias, IntVar target, Set<Var> kept) {
+    return !alias.singleton()
+        && alias.dom().sizeConstraints() == 0
+        && !kept.contains(alias)
+        && !(target instanceof BooleanVar);
   }
 
   // the printed variables: the output variables and the arrays of the output

@@ -300,6 +300,7 @@ setup to run configuration. -->
                                 <include>**/ConvexAllocationLcgTest.java</include>
                                 <include>**/ConvexAllocationFlatzincTest.java</include>
                                 <include>**/ProbTest.java</include>
+                                <include>**/ScalaDslTest.java</include>
                                 <include>**/VeriPbProofTest.java</include>
                                 <include>**/LinearConflictTest.java</include>
                                 <include>**/ModelConstraintsTest.java</include>
@@ -650,6 +651,7 @@ setup to run configuration. -->
                                 <include>**/ConvexAllocationLcgTest.java</include>
                                 <include>**/ConvexAllocationFlatzincTest.java</include>
                                 <include>**/ProbTest.java</include>
+                                <include>**/ScalaDslTest.java</include>
                                 <include>**/VeriPbProofTest.java</include>
                                 <include>**/LinearConflictTest.java</include>
                                 <include>**/ModelConstraintsTest.java</include>
@@ -976,6 +978,7 @@ setup to run configuration. -->
                                 <include>**/ConvexAllocationLcgTest.java</include>
                                 <include>**/ConvexAllocationFlatzincTest.java</include>
                                 <include>**/ProbTest.java</include>
+                                <include>**/ScalaDslTest.java</include>
                                 <include>**/VeriPbProofTest.java</include>
                                 <include>**/LinearConflictTest.java</include>
                                 <include>**/ModelConstraintsTest.java</include>
@@ -1301,6 +1304,7 @@ setup to run configuration. -->
                                 <include>**/ConvexAllocationLcgTest.java</include>
                                 <include>**/ConvexAllocationFlatzincTest.java</include>
                                 <include>**/ProbTest.java</include>
+                                <include>**/ScalaDslTest.java</include>
                                 <include>**/VeriPbProofTest.java</include>
                                 <include>**/LinearConflictTest.java</include>
                                 <include>**/ModelConstraintsTest.java</include>

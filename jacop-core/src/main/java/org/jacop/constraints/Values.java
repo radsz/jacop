@@ -130,7 +130,6 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
 
   private int[] cachedSingletons;
   private IntDomain cachedSingletonValues;
-  private IntDomain cachedOtherValues;
 
   /** The value matched to each variable of the list, or NO_VALUE. */
   private int[] matchedValue;
@@ -491,13 +490,14 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
       long nextRight = right < numberOfPoints ? rightPoints[right] : Long.MAX_VALUE;
       long next = Math.min(nextLeft, nextRight);
       if (below + above < numberOfPoints && from <= next - 1) {
-        int rangeMin = (int) Math.max(from, IntDomain.MIN_INT);
+        // the ranges reach past MIN_INT..MAX_INT: a variable may hold values beyond them
+        int rangeMin = (int) Math.max(from, Integer.MIN_VALUE);
         if (ranges > 0 && supportedMax[ranges - 1] == rangeMin - 1) {
           ranges--;
         } else {
           supportedMin[ranges] = rangeMin;
         }
-        supportedMax[ranges++] = (int) Math.min(next - 1, IntDomain.MAX_INT);
+        supportedMax[ranges++] = (int) Math.min(next - 1, Integer.MAX_VALUE);
       }
       if (next == Long.MAX_VALUE) {
         break;
@@ -977,16 +977,7 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
     }
     cachedSingletons = Arrays.copyOf(singletons, differentSingletons);
     cachedSingletonValues = values;
-    cachedOtherValues = null;
     return values;
-  }
-
-  private IntDomain otherValues() {
-    IntDomain singletonValues = singletonValues();
-    if (cachedOtherValues == null) {
-      cachedOtherValues = singletonValues.complement();
-    }
-    return cachedOtherValues;
   }
 
   /**
@@ -1006,11 +997,12 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
         }
       }
     } else if (count.min() - differentSingletons == list.length - numberSingleton) {
-      IntDomain otherValues =
-          hashedSingletons == null ? otherValues() : hashedSingletons.complement();
+      // removes the values of the singletons: a complement ends at MIN_INT..MAX_INT, and v may
+      // hold values beyond them
+      IntDomain singletonValues = hashedSingletons == null ? singletonValues() : hashedSingletons;
       for (IntVar v : list) {
         if (!v.singleton()) {
-          v.domain.in(store.level, v, otherValues);
+          v.domain.inComplement(store.level, v, singletonValues);
         }
       }
     }

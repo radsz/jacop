@@ -174,9 +174,11 @@ final class Portfolio {
 
   // floats are solved in one thread: their precision and derivatives are kept in static fields; a
   // float literal has a fraction or an exponent (1e0..2e0 is a float range too); comments may stand
-  // between var and the type, and end at a line feed or a carriage return
+  // between var and the type, and end at a line feed or a carriage return; a negative bound may
+  // follow var without a space (var-1.5..2.0), which the lexer reads as two tokens
   private static final Pattern FLOAT_VAR =
-      Pattern.compile("\\bvar(?:\\s|%[^\n\r]*+)++(float\\b|-?\\d+(\\.\\d|[eE]))");
+      Pattern.compile(
+          "\\bvar(?:(?:\\s|%[^\n\r]*+)++(float\\b|-?\\d+(\\.\\d|[eE]))|-\\d+(\\.\\d|[eE]))");
 
   private static final ThreadLocal<OutputStream> CAPTURE = new ThreadLocal<>();
 
@@ -824,8 +826,10 @@ final class Portfolio {
    * The options given without those the portfolio handles itself: the number of threads,
    * statistics, the seed (already set), and the model file.
    */
-  private static List<String> baseArguments(String[] args) {
+  static List<String> baseArguments(String[] given) {
     List<String> base = new ArrayList<>();
+    // --name=value as the options read it
+    String[] args = Options.splitValues(given);
     for (int i = 0; i < args.length - 1; i++) {
       switch (args[i]) {
         case "-p", "--parallel", "-r", "--random-seed", "-t", "--time-out" -> i++;

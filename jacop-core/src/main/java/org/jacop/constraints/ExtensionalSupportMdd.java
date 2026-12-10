@@ -95,7 +95,10 @@ public class ExtensionalSupportMdd extends LayeredGraphConstraint
   /**
    * It creates an extensional constraint.
    *
-   * @param diagram multiple-valued decision diagram describing allowed tuples.
+   * @param diagram multiple-valued decision diagram describing allowed tuples, over variables
+   *     without repetitions, nor a variable and an affine view of it or two views of one variable.
+   * @throws IllegalArgumentException if a variable that is not fixed occurs twice in the diagram,
+   *     itself or as the base of a view.
    */
   public ExtensionalSupportMdd(Mdd diagram) {
     super(checkedVars(diagram), 1);

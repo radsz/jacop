@@ -97,6 +97,12 @@ public class Mdd {
   /** The nodes kept by the reduction at each level, by their children. */
   List<Map<Children, Integer>> unique;
 
+  /**
+   * The node each node already visited by the reduction stands for, as a node may have several
+   * parents.
+   */
+  private Map<Integer, Integer> reducedTo;
+
   TreeMap<Integer, Integer> reducedNodes;
   int memorySavings;
 
@@ -658,12 +664,14 @@ public class Mdd {
     }
 
     memorySavings = 0;
+    reducedTo = new HashMap<>();
 
     reduce(0, 0);
 
     shrink();
 
     unique = null;
+    reducedTo = null;
     reducedNodes = null;
   }
 
@@ -689,7 +697,13 @@ public class Mdd {
         nodeChildren[k] = TERMINAL;
         numberOfChildren++;
       } else if (diagram[node + k] != NOEDGE) {
-        nodeChildren[k] = reduce(diagram[node + k], level + 1);
+        int child = diagram[node + k];
+        Integer known = reducedTo.get(child);
+        if (known == null) {
+          known = reduce(child, level + 1);
+          reducedTo.put(child, known);
+        }
+        nodeChildren[k] = known;
         diagram[node + k] = nodeChildren[k];
         numberOfChildren++;
       }

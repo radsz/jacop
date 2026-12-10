@@ -129,4 +129,22 @@ class PortfolioSettingsTest {
     thread.portfolioWorker = new Portfolio(given).new Worker("lcg", List.of());
     assertFalse(Fz2jacop.printsAtShutdown(thread));
   }
+
+  // the options were compared as typed: --random-seed=7 stayed in the options of every thread,
+  // whose
+  // own Options set the shared seed again while the other threads searched, and --parallel=4,
+  // --time-out=500 and --lcg=on stayed too
+  @Test
+  void optionsWithAnEqualsSignAreReadForTheThreads() {
+    assertEquals(
+        List.of("-v", "--lcg", "on"),
+        Portfolio.baseArguments(
+            new String[] {
+              "--random-seed=7", "--parallel=4", "-v", "--time-out=500", "--lcg=on", "m.fzn"
+            }));
+    assertEquals(
+        Portfolio.baseArguments(new String[] {"-r", "7", "-p", "4", "-t", "500", "m.fzn"}),
+        Portfolio.baseArguments(
+            new String[] {"--random-seed=7", "--parallel=4", "--time-out=500", "m.fzn"}));
+  }
 }

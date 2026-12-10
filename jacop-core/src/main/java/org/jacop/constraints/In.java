@@ -101,7 +101,9 @@ public class In extends PrimitiveConstraint implements Copyable<In>, Explainable
 
   @Override
   public void notConsistency(Store store) {
-    x.domain.in(store.level, x, domComplement);
+    // removes the values of dom: domComplement ends at MIN_INT..MAX_INT, and x may hold values
+    // beyond them
+    x.domain.inComplement(store.level, x, dom);
   }
 
   @Override

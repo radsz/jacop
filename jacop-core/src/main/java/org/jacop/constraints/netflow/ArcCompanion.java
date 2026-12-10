@@ -251,6 +251,10 @@ public final class ArcCompanion implements VarHandler, Comparable<ArcCompanion> 
       network.modified(this);
       if (xVar.singleton()) {
         network.remove(arc);
+        // the arc leaves its structure too, so that putting it back on backtracking ungrounds it
+        if (structure != null && !structure.isGrounded(arcId)) {
+          structure.groundRemovedArc(arcId);
+        }
       }
 
       // process changes on s-variable
@@ -289,6 +293,23 @@ public final class ArcCompanion implements VarHandler, Comparable<ArcCompanion> 
    */
   public void restore(MutableNetwork network) {
 
+    restoreWeight(network);
+
+    // a deleted arc keeps the bounds and flow it was removed with, which putting it back adds to
+    // the balances again: a structure grounds an arc at a flow inside bounds its variable no
+    // longer has
+    if (xVar != null && arc.index != DELETED_ARC) {
+      changeCapacity(xVar.min(), xVar.max());
+    }
+  }
+
+  /**
+   * Restores the weight of the arc from its weight variable.
+   *
+   * @param network the network
+   */
+  void restoreWeight(MutableNetwork network) {
+
     if (wVar != null) {
 
       int newCost = wVar.min();
@@ -305,10 +326,6 @@ public final class ArcCompanion implements VarHandler, Comparable<ArcCompanion> 
         }*/
       arc.cost = newCost;
       arc.sister.cost = -newCost;
-    }
-
-    if (xVar != null) {
-      changeCapacity(xVar.min(), xVar.max());
     }
   }
 

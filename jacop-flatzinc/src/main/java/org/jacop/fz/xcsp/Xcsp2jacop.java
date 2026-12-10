@@ -39,7 +39,9 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.jacop.fz.Fz2jacop;
+import org.jacop.fz.Options;
 
 /**
  * Solves an XCSP3 instance with JaCoP and prints the answer in the format of the XCSP3 competition.
@@ -104,19 +106,6 @@ public final class Xcsp2jacop {
     return w;
   }
 
-  // the value of -t in milliseconds, 0 without one
-  private static long timeLimit(List<String> fzArgs) {
-    int i = fzArgs.indexOf("-t");
-    if (i < 0 || i + 1 >= fzArgs.size()) {
-      return 0;
-    }
-    try {
-      return Long.parseLong(fzArgs.get(i + 1));
-    } catch (NumberFormatException e) {
-      return 0;
-    }
-  }
-
   /**
    * Runs the solver without exiting the JVM.
    *
@@ -131,18 +120,49 @@ public final class Xcsp2jacop {
       return 1;
     }
     long t0 = System.nanoTime();
-    String file = args[args.length - 1];
+    // --name=value and the last of several time-outs, as the FlatZinc options are read
+    String[] given = Options.splitValues(args);
+    String file = given[given.length - 1];
     List<String> fzArgs = new ArrayList<>();
     Path keep = null;
     boolean only = false;
-    for (int i = 0; i < args.length - 1; i++) {
-      switch (args[i]) {
-        case "--fzn" -> keep = Path.of(args[++i]);
+    String timeOut = null;
+    for (int i = 0; i < given.length - 1; i++) {
+      switch (given[i]) {
+        case "--fzn" -> {
+          if (i + 2 < given.length) {
+            keep = Path.of(given[++i]);
+          } else {
+            // without its file name: the instance would be read and written over
+            stdout.println("c option --fzn: no file name before the instance " + file);
+            stdout.println("c usage: Xcsp2jacop [FlatZinc options] instance.xml");
+            return 1;
+          }
+        }
         case "--fzn-only" -> only = true;
-        default -> fzArgs.add(args[i]);
+        case "-t", "--time-out" -> {
+          if (i + 2 < given.length) {
+            timeOut = given[++i];
+          } else {
+            fzArgs.add(given[i]); // without its value: the options report it
+          }
+        }
+        default -> fzArgs.add(given[i]);
       }
     }
-    long limit = timeLimit(fzArgs);
+    long limit = 0;
+    if (timeOut != null) {
+      try {
+        limit = Long.parseLong(timeOut);
+      } catch (NumberFormatException _) {
+        // not a number: the options report it
+      }
+      if (limit <= 0) {
+        // the options read it, or report it
+        fzArgs.add("-t");
+        fzArgs.add(timeOut);
+      }
+    }
     Thread dog =
         watchdog && limit > 0
             ? startWatchdog(stdout, t0 + (limit + WATCHDOG_MARGIN_MS) * 1_000_000)
@@ -173,7 +193,14 @@ public final class Xcsp2jacop {
               : Path.of(System.getProperty("java.io.tmpdir"));
       reader = new XcspReader(dir);
       try (InputStream in = open(file)) {
-        reader.read(in);
+        try {
+          reader.read(in);
+        } catch (XcspException e) {
+          // the end of an input that xz could not read, rather than an unsupported instance
+          xzStatus(in, false);
+          throw e;
+        }
+        xzStatus(in, true);
       }
       fzn = keep != null ? keep : Files.createTempFile(dir, "xcsp", ".fzn");
       Outputs outputs = outputs(reader);
@@ -219,9 +246,9 @@ public final class Xcsp2jacop {
       }
       if (limit > 0) {
         // the time limit runs from the start, reading included
-        int i = fzArgs.indexOf("-t");
         long left = limit - (System.nanoTime() - t0) / 1_000_000;
-        fzArgs.set(i + 1, Long.toString(Math.max(1, left)));
+        fzArgs.add("-t");
+        fzArgs.add(Long.toString(Math.max(1, left)));
       }
       fzArgs.add(fzn.toAbsolutePath().toString());
       int status;
@@ -274,6 +301,43 @@ public final class Xcsp2jacop {
         "xz not found in /usr/bin, /bin, /usr/local/bin or /opt/homebrew/bin; set -Dorg.jacop.fz.xcsp.xz");
   }
 
+  // the output of xz, with the process that writes it
+  private static final class XzInput extends BufferedInputStream {
+    final Process process;
+
+    XzInput(Process process) {
+      super(process.getInputStream(), 1 << 16);
+      this.process = process;
+    }
+  }
+
+  /**
+   * Throws an IOException when xz failed: a file it could not find or read to its end.
+   *
+   * @param in the input of the instance
+   * @param read whether the instance was read to its end, so xz has ended or is ending
+   */
+  private static void xzStatus(InputStream in, boolean read) throws IOException {
+    if (!(in instanceof XzInput xz)) {
+      return;
+    }
+    try {
+      boolean ended;
+      if (read) {
+        // the reader read the input to its end
+        ended = xz.process.waitFor(10, TimeUnit.SECONDS);
+      } else {
+        // xz may still be writing the rest of an instance whose reading stopped
+        ended = xz.process.waitFor(100, TimeUnit.MILLISECONDS);
+      }
+      if (ended && xz.process.exitValue() != 0) {
+        throw new IOException("xz failed with exit status " + xz.process.exitValue());
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
   // the instance, uncompressed by xz when its name ends with .lzma or .xz
   private static InputStream open(String file) throws IOException {
     if (file.endsWith(".lzma") || file.endsWith(".xz")) {
@@ -281,7 +345,7 @@ public final class Xcsp2jacop {
           new ProcessBuilder(xz(), "-dc", file)
               .redirectError(ProcessBuilder.Redirect.INHERIT)
               .start();
-      return new BufferedInputStream(p.getInputStream(), 1 << 16);
+      return new XzInput(p);
     }
     return new BufferedInputStream(Files.newInputStream(Path.of(file)), 1 << 16);
   }

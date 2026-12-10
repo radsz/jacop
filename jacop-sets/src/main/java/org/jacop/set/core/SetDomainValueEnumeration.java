@@ -99,7 +99,8 @@ public class SetDomainValueEnumeration extends ValueEnumeration {
     max = domain.lub();
     currentLevel = 0;
     maxLevel = max.getSize() - min.getSize();
-    pascalPlace = 0;
+    // places count from 1, as in the constructor
+    pascalPlace = 1;
   }
 
   /**

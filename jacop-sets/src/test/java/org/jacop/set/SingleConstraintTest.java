@@ -79,6 +79,7 @@ import org.jacop.set.constraints.XeqA;
 import org.jacop.set.constraints.XinA;
 import org.jacop.set.core.BoundSetDomain;
 import org.jacop.set.core.SetDomain;
+import org.jacop.set.core.SetDomainValueEnumeration;
 import org.jacop.set.core.SetVar;
 import org.junit.jupiter.api.Test;
 
@@ -1632,5 +1633,43 @@ class SingleConstraintTest {
       assertThat(store.consistency()).isTrue();
       assertThat(b.domain.glb().isEmpty()).as("event " + event).isTrue();
     }
+  }
+
+  /**
+   * SetVar(store, name, e1, e2) compared e2 - e1 with 63 and built the cardinality 0..e2 - e1 + 1
+   * in int: for more than 2^31 elements the lub became 64 or 1 element and the cardinality empty or
+   * 0, so a set over MIN_VALUE..MAX_VALUE could not hold 7.
+   */
+  @Test
+  void setVariableOverMoreThanTwoToThe31ElementsKeepsItsLub() {
+    int[][] ranges = {
+      {Integer.MIN_VALUE, Integer.MAX_VALUE},
+      {-2_000_000_000, 2_000_000_000},
+      {0, Integer.MAX_VALUE}
+    };
+    for (int[] range : ranges) {
+      Store store = new Store();
+      SetVar s = new SetVar(store, "s", range[0], range[1]);
+      assertThat(s.domain.lub().min()).isEqualTo(range[0]);
+      assertThat(s.domain.lub().max()).isEqualTo(range[1]);
+      assertThat(s.domain.card().max()).isEqualTo(Integer.MAX_VALUE);
+      store.impose(new EinA(7, s));
+      assertThat(store.consistency()).as("%s..%s", range[0], range[1]).isTrue();
+      assertThat(s.domain.glb().contains(7)).isTrue();
+    }
+  }
+
+  @Test
+  void setValueEnumerationAfterDomainHasChangedListsEachSetOnce() {
+    // domainHasChanged restarted at place 0 instead of 1, so the greatest lower bound came twice
+    BoundSetDomain d = new BoundSetDomain(new IntervalDomain(5, 5), new IntervalDomain(5, 7));
+    SetDomainValueEnumeration e = (SetDomainValueEnumeration) d.valueEnumeration();
+    e.nextSetElement();
+    e.domainHasChanged();
+    List<String> sets = new ArrayList<>();
+    while (e.hasMoreElements()) {
+      sets.add(e.nextSetElement().toString());
+    }
+    assertThat(sets).hasSize(4).doesNotHaveDuplicates();
   }
 }

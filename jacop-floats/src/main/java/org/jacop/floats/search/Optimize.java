@@ -31,9 +31,11 @@
 package org.jacop.floats.search;
 
 import java.util.Arrays;
+import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.jacop.constraints.Not;
 import org.jacop.constraints.PrimitiveConstraint;
+import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.floats.constraints.PlteqC;
@@ -43,6 +45,7 @@ import org.jacop.floats.core.FloatVar;
 import org.jacop.search.Search;
 import org.jacop.search.SelectChoicePoint;
 import org.jacop.search.SimpleSolutionListener;
+import org.jacop.search.SolutionListener;
 
 /**
  * Implements optimization for floating point variables.
@@ -72,6 +75,7 @@ public class Optimize<T extends Var> {
    * @param select the choice point selector for variables
    * @param cost the float variable to minimize
    */
+  @SuppressWarnings("unchecked")
   public Optimize(Store store, Search<T> search, SelectChoicePoint<T> select, FloatVar cost) {
 
     this.store = store;
@@ -82,11 +86,28 @@ public class Optimize<T extends Var> {
     search.setAssignSolution(false);
     search.setPrintInfo(false);
 
-    Var[] sVar = ((SplitSelectFloat<?>) select).searchVariables;
-    variables = new Var[sVar.length];
-    System.arraycopy(sVar, 0, variables, 0, sVar.length);
+    if (select instanceof SplitSelectFloat<?> floatSelect) {
+      Var[] sVar = floatSelect.searchVariables;
+      variables = new Var[sVar.length];
+      System.arraycopy(sVar, 0, variables, 0, sVar.length);
+    } else {
+      // any other select, such as one over the integer variables of a float cost
+      Map<T, Integer> position = select.getVariablesMapping();
+      variables = new Var[position.size()];
+      for (Map.Entry<T, Integer> entry : position.entrySet()) {
+        variables[entry.getValue()] = entry.getKey();
+      }
+    }
 
-    search.setSolutionListener(new ResultListener(variables));
+    // the listener the caller set (its child listeners, its recording) is still told of each
+    // solution; the result listener decides when the search of a cost interval stops
+    SolutionListener<T> previous = search.getSolutionListener();
+    if (previous instanceof Optimize<?>.ResultListener earlier) {
+      previous = (SolutionListener<T>) earlier.previous;
+    }
+    ResultListener result = new ResultListener(variables);
+    result.previous = previous;
+    search.setSolutionListener(result);
 
     split = new SplitSelectFloat<>(store, new FloatVar[] {cost}, null);
 
@@ -101,6 +122,11 @@ public class Optimize<T extends Var> {
    * @return true if at least one solution was found, false otherwise
    */
   public boolean minimize() {
+
+    // the solution of an earlier call need not be one of the store as it is now
+    lastCost = null;
+    costValue = Double.NaN;
+    Arrays.fill(lastVarValues, null);
 
     // a search cut by its time-out fails in the cost intervals after it, also when it found a
     // solution in an earlier one
@@ -216,6 +242,9 @@ public class Optimize<T extends Var> {
 
     final Var[] variables;
 
+    // the solution listener of the search before this one was set
+    SolutionListener<T> previous;
+
     /**
      * Creates a result listener that tracks solutions for the given variables.
      *
@@ -229,6 +258,9 @@ public class Optimize<T extends Var> {
     public boolean executeAfterSolution(Search<T> search, SelectChoicePoint<T> select) {
 
       final boolean returnCode = super.executeAfterSolution(search, select);
+      if (previous != null) {
+        previous.executeAfterSolution(search, select);
+      }
 
       costValue = cost.max();
 
@@ -237,8 +269,11 @@ public class Optimize<T extends Var> {
 
       lastCost = new FloatInterval(cost.min(), cost.max());
       for (int i = 0; i < variables.length; i++) {
-        FloatVar v = (FloatVar) variables[i];
-        lastVarValues[i] = new FloatInterval(v.min(), v.max());
+        if (variables[i] instanceof FloatVar v) {
+          lastVarValues[i] = new FloatInterval(v.min(), v.max());
+        } else if (variables[i] instanceof IntVar v) {
+          lastVarValues[i] = new FloatInterval(v.min(), v.max());
+        }
       }
 
       return returnCode;

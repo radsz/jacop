@@ -32,23 +32,28 @@ package org.jacop;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.NoSuchElementException;
 import java.util.Random;
 import java.util.TreeSet;
+import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XneqC;
 import org.jacop.core.AffineView;
+import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Interval;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.IntervalEnumeration;
+import org.jacop.core.LazyBitSetDomain;
 import org.jacop.core.SmallDenseDomain;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
@@ -1159,5 +1164,193 @@ class IntDomainTest {
     assertThatThrownBy(() -> SmallDenseDomain.emptyDomain.union(-3, 100))
         .isInstanceOf(IllegalArgumentException.class);
     assertThat(SmallDenseDomain.emptyDomain.isEmpty()).isTrue();
+  }
+
+  @Test
+  void intVarBeyondMinIntMaxIntKeepsAllItsValues() {
+    // a LazyBitSetDomain counted the values of MIN_VALUE..MAX_VALUE in an int: 0, an empty domain,
+    // so any model over such a variable was unsatisfiable; wider spans than 2^31 got a negative
+    // size
+    int[][] ranges = {
+      {Integer.MIN_VALUE, Integer.MAX_VALUE},
+      {0, Integer.MAX_VALUE},
+      {-2_000_000_000, 2_000_000_000},
+      {IntDomain.MIN_INT - 1, IntDomain.MAX_INT + 1},
+      {Integer.MAX_VALUE - 100, Integer.MAX_VALUE}
+    };
+    for (int[] range : ranges) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", range[0], range[1]);
+      assertThat(x.dom().isEmpty()).as("%s..%s", range[0], range[1]).isFalse();
+      assertThat(x.min()).isEqualTo(range[0]);
+      assertThat(x.max()).isEqualTo(range[1]);
+      assertThat((long) x.getSize())
+          .isEqualTo(Math.min(Integer.MAX_VALUE, (long) range[1] - range[0] + 1));
+      assertThat(x.dom().contains(range[1])).isTrue();
+      int value = range[0] / 2 + range[1] / 2;
+      x.domain.in(store.level, x, value, value);
+      assertThat(x.value()).isEqualTo(value);
+    }
+    Store store0 = new Store();
+    IntVar whole = new IntVar(store0, "whole", Integer.MIN_VALUE, Integer.MAX_VALUE);
+    store0.impose(new XeqC(whole, 5));
+    assertThat(store0.consistency()).isTrue();
+    assertThat(whole.value()).isEqualTo(5);
+    // widening a variable beyond the range keeps the values too
+    Store store = new Store();
+    IntVar y = new IntVar(store, "y", 0, 100);
+    y.addDom(Integer.MAX_VALUE - 1, Integer.MAX_VALUE);
+    y.addDom(Integer.MIN_VALUE, Integer.MIN_VALUE);
+    assertThat(y.getSize()).isEqualTo(104);
+    assertThat(y.dom().contains(Integer.MAX_VALUE)).isTrue();
+    assertThat(y.dom().contains(Integer.MIN_VALUE)).isTrue();
+    assertThatThrownBy(() -> new LazyBitSetDomain(Integer.MIN_VALUE, Integer.MAX_VALUE))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void lazyBitSetRemovesIntervalsEndingAtMaxValue() {
+    // removing many intervals at once from holes kept as intervals moved past the last removed
+    // interval with right + 1, which wraps at Integer.MAX_VALUE: the values stayed and the size
+    // grew beyond the span
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 100_000);
+    IntervalDomain removed = new IntervalDomain();
+    for (int v = 1; v <= 9; v += 2) {
+      removed.unionAdapt(v, v);
+    }
+    removed.unionAdapt(50_000, Integer.MAX_VALUE);
+    x.domain.inComplement(store.level, x, removed);
+    assertThat(x.max()).isEqualTo(49_999);
+    assertThat(x.getSize()).isEqualTo(49_995);
+    assertThat(x.dom().contains(50_000)).isFalse();
+  }
+
+  @Test
+  void intervalDomainNextValueOfMinValue() {
+    // iMin - 1 wrapped for an interval starting at Integer.MIN_VALUE, so the next value of
+    // MIN_VALUE was MIN_VALUE itself
+    IntervalDomain d = new IntervalDomain(Integer.MIN_VALUE, Integer.MIN_VALUE + 5);
+    assertThat(d.nextValue(Integer.MIN_VALUE)).isEqualTo(Integer.MIN_VALUE + 1);
+    d.unionAdapt(0, 3);
+    assertThat(d.nextValue(Integer.MIN_VALUE)).isEqualTo(Integer.MIN_VALUE + 1);
+    assertThat(d.nextValue(Integer.MIN_VALUE + 5)).isEqualTo(0);
+  }
+
+  @Test
+  void intervalDomainSizeOfIntersectionBeyondTwoToThe31Saturates() {
+    // hi - lo + 1 wrapped to a negative count for an interval of more than 2^31 values, which was
+    // then counted as 0: MIN_VALUE..MAX_VALUE and -5..MAX_VALUE seemed to have no common value
+    IntervalDomain whole = new IntervalDomain(Integer.MIN_VALUE, Integer.MAX_VALUE);
+    assertThat(whole.sizeOfIntersection(new IntervalDomain(-5, Integer.MAX_VALUE)))
+        .isEqualTo(Integer.MAX_VALUE);
+    IntervalDomain twoParts = new IntervalDomain(Integer.MIN_VALUE, -10);
+    twoParts.unionAdapt(10, Integer.MAX_VALUE);
+    assertThat(whole.sizeOfIntersection(twoParts)).isEqualTo(Integer.MAX_VALUE);
+    assertThat(twoParts.sizeOfIntersection(new IntervalDomain(-20, 20))).isEqualTo(22);
+  }
+
+  @Test
+  void smallDenseDomainRejectsMoreThan64ValuesAtTheIntExtremes() {
+    // the span checks max - min > 63 wrapped: MIN_VALUE..MAX_VALUE became the 64 values from
+    // MIN_VALUE and a union reaching MIN_VALUE indexed SEQ_ARRAY out of its bounds; the constructor
+    // had no check at all and made 0..100 the values 0..36
+    assertThatThrownBy(() -> new SmallDenseDomain(Integer.MIN_VALUE, Integer.MAX_VALUE))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new SmallDenseDomain(0, 100))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(
+            () ->
+                new SmallDenseDomain(0, 5)
+                    .setDomain(new IntervalDomain(Integer.MIN_VALUE, Integer.MAX_VALUE)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new SmallDenseDomain(0, 40).union(Integer.MIN_VALUE, 3))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new SmallDenseDomain(0, 40).unionAdapt(Integer.MIN_VALUE, 3))
+        .isInstanceOf(IllegalArgumentException.class);
+    SmallDenseDomain top = new SmallDenseDomain(Integer.MAX_VALUE - 3, Integer.MAX_VALUE);
+    assertThatThrownBy(() -> top.unionAdapt(Integer.MIN_VALUE, Integer.MIN_VALUE))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(new SmallDenseDomain(Integer.MAX_VALUE - 63, Integer.MAX_VALUE).getSize())
+        .isEqualTo(64);
+  }
+
+  @Test
+  void intervalDomainUpToMaxValueSubtractsALazyBitSet() {
+    // the walk over the runs of the interval domain took to + 1 as "no value of the bit set after
+    // this point", which wrapped for a run ending at Integer.MAX_VALUE and looped forever
+    IntervalDomain upToMax = new IntervalDomain(60_259, Integer.MAX_VALUE);
+    LazyBitSetDomain bits = new LazyBitSetDomain(-117_965, 117_883);
+    IntDomain result =
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> upToMax.subtract(bits));
+    assertThat(result.noIntervals()).isEqualTo(1);
+    assertThat(result.min()).isEqualTo(117_884);
+    assertThat(result.max()).isEqualTo(Integer.MAX_VALUE);
+  }
+
+  @Test
+  void intervalDomainFromMinValueIntersectsALazyBitSet() {
+    // the walk over the runs of the bit set started at nextValue(min - 1), which wrapped to
+    // Integer.MAX_VALUE for a domain starting at Integer.MIN_VALUE and found no common value
+    IntervalDomain fromMin = new IntervalDomain(Integer.MIN_VALUE, 5);
+    fromMin.unionAdapt(9, 9);
+    LazyBitSetDomain bits = new LazyBitSetDomain(0, 100);
+    assertThat(fromMin.isIntersecting(bits)).isTrue();
+    assertThat(new IntervalDomain(Integer.MIN_VALUE, -1).isIntersecting(bits)).isFalse();
+    SmallDenseDomain dense = new SmallDenseDomain(0, 30);
+    dense.subtractAdapt(3, 20);
+    assertThat(fromMin.isIntersecting(dense)).isTrue();
+  }
+
+  @Test
+  void smallDenseDomainNearMaxValueKeepsAndRemovesItsValues() {
+    // minBound + 63 wrapped to a negative value when minBound > Integer.MAX_VALUE - 63: contains
+    // answered false for every value above the wrap, x != c was ignored, an interval domain was
+    // seen
+    // as empty and the domain built from bits got a wrapped maximum
+    int top = Integer.MAX_VALUE;
+    SmallDenseDomain near = new SmallDenseDomain(top - 5, top);
+    assertThat(near.contains(top)).isTrue();
+    assertThat(near.contains(top - 5)).isTrue();
+    assertThat(near.contains(Integer.MIN_VALUE)).isFalse();
+
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", new SmallDenseDomain(top - 5, top));
+    x.domain.inComplement(store.level, x, top - 2);
+    assertThat(x.dom().contains(top - 2)).isFalse();
+    assertThat(x.getSize()).isEqualTo(5);
+
+    IntervalDomain twoValues = new IntervalDomain(top - 4, top - 4);
+    twoValues.unionAdapt(top, top);
+    assertThat(x.dom().isIntersecting(twoValues)).isTrue();
+    assertThat(x.dom().sizeOfIntersection(twoValues)).isEqualTo(2);
+    assertThat(x.dom().contains(twoValues)).isTrue();
+
+    SmallDenseDomain fromBits = new SmallDenseDomain(top - 63, -1L);
+    assertThat(fromBits.max()).isEqualTo(top);
+    assertThat(fromBits.getSize()).isEqualTo(64);
+  }
+
+  @Test
+  void smallDenseDomainUpToMaxValueKeepsItsMaximumAfterRemovingInnerValues() {
+    // the new maximum was previousValue(max + 1), and max + 1 wrapped to Integer.MIN_VALUE
+    int top = Integer.MAX_VALUE;
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", new SmallDenseDomain(top - 5, top));
+    x.domain.inComplement(store.level, x, new IntervalDomain(top - 3, top - 2));
+    assertThat(x.dom().max()).isEqualTo(top);
+    assertThat(x.max()).isEqualTo(top);
+    assertThat(x.getSize()).isEqualTo(4);
+  }
+
+  @Test
+  void smallDenseDomainShiftedByAFarSmallDenseDomainFails() {
+    // the distance between the two windows was an int difference, which wrapped for windows more
+    // than Integer.MAX_VALUE apart and made the far window overlap this one
+    Store store = new Store();
+    IntVar z = new IntVar(store, "z", new SmallDenseDomain(-600_000_000, -599_999_990));
+    SmallDenseDomain far = new SmallDenseDomain(2_000_000_000, 2_000_000_010);
+    assertThatThrownBy(() -> z.domain.inShift(store.level, z, far, 0))
+        .isInstanceOf(FailException.class);
   }
 }

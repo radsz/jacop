@@ -40,6 +40,7 @@ import org.jacop.api.SatisfiedPresent;
 import org.jacop.api.Stateful;
 import org.jacop.api.UsesQueueVariable;
 import org.jacop.api.VarMap;
+import org.jacop.core.AffineView;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
@@ -98,7 +99,9 @@ public class LexChain extends Constraint
   /**
    * True when a variable occurs more than once in the chain, not counting a variable fixed at the
    * root (a constant such as the first rows of a symmetry-broken matrix shares one variable per
-   * value): its domain never changes, so neither propagation nor the reasons see the repetition.
+   * value): its domain never changes, so neither propagation nor the reasons see the repetition. A
+   * variable and an affine view of it, or two views of one variable, count as a repetition: the
+   * pruning of one changes the other.
    */
   private boolean hasDuplicates;
 
@@ -246,11 +249,15 @@ public class LexChain extends Constraint
     super.impose(store);
   }
 
-  /** Whether a variable occurs twice; with skipFixed, a fixed variable does not count. */
+  /**
+   * Whether a variable occurs twice, an affine view standing for its base; with skipFixed, a fixed
+   * variable does not count.
+   */
   private static boolean repeats(IntVar[] all, boolean skipFixed) {
     Set<IntVar> seen = Collections.newSetFromMap(new IdentityHashMap<>());
     for (IntVar v : all) {
-      if (!(skipFixed && v.singleton()) && !seen.add(v)) {
+      if (!(skipFixed && v.singleton())
+          && !seen.add(v instanceof AffineView view ? view.base() : v)) {
         return true;
       }
     }

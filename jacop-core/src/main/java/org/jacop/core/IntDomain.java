@@ -774,7 +774,9 @@ public abstract class IntDomain extends Domain {
       return false;
     }
     int bMax = b.max();
-    for (int y = b.nextValue(a.min() - 1); y <= a.max(); y = b.nextValue(y)) {
+    // a.min() - 1 would wrap when a starts at Integer.MIN_VALUE
+    int first = b.contains(a.min()) ? a.min() : b.nextValue(a.min());
+    for (int y = first; y <= a.max(); y = b.nextValue(y)) {
       if (!b.contains(y)) {
         return false;
       }
@@ -818,8 +820,9 @@ public abstract class IntDomain extends Domain {
     while (from <= to) {
       int hole = b.contains(from) ? from : b.nextValue(from);
       if (hole <= from && !b.contains(from)) {
-        // no value of b at or after from
-        hole = to + 1;
+        // no value of b at or after from; to + 1 would wrap when to is Integer.MAX_VALUE
+        result.unionAdapt(from, to);
+        return;
       }
       if (hole > from) {
         result.unionAdapt(from, Math.min(to, hole - 1));

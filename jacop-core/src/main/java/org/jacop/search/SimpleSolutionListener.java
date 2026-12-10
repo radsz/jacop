@@ -133,16 +133,22 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
     return solutionLimit >= 0 && noSolutions >= solutionLimit;
   }
 
-  /** It returns the solution number no. The first solution has an index 1. */
+  /**
+   * It returns the solution number no. The first solution has an index 1. A listener that does not
+   * record its solutions keeps only the last one.
+   *
+   * @param no the number of the solution, from 1 to {@link #solutionsNo()}.
+   * @return the solution, or null if there is no such solution or it was not kept.
+   */
   public Domain[] getSolution(int no) {
 
-    if (ASSERTS_ENABLED && no > noSolutions) {
-      throw new IllegalStateException("Assertion failed");
+    if (solutions == null || no < 1 || no > noSolutions) {
+      return null;
     }
-    if (ASSERTS_ENABLED && !recordSolutions) {
-      throw new IllegalStateException("Assertion failed");
+    if (!recordSolutions) {
+      // the last solution overwrites the only one kept, after an optimization or a search for all
+      return no == noSolutions ? solutions[0] : null;
     }
-
     return solutions[no - 1];
   }
 
@@ -312,7 +318,8 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
    *
    * @param store the store in the context of which the search took place.
    * @param number the solution number to assign (0-based index).
-   * @return true if the store is consistent after assigning the solution, false otherwise.
+   * @return true if the store is consistent after assigning the solution, false otherwise, also
+   *     when there is no solution of that number or it was not kept.
    */
   public boolean assignSolution(Store store, int number) {
 
@@ -320,9 +327,16 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
       number = 0;
     }
 
-    if (ASSERTS_ENABLED && number >= noSolutions) {
-      throw new IllegalStateException(String.valueOf("Smaller number of solutions were found."));
+    // without that solution (none found, or a number beyond them) there is nothing to assign: a
+    // listener that knows its variables before its first solution holds no domains for them yet
+    if (number < 0
+        || number >= noSolutions
+        || solutions == null
+        || number >= solutions.length
+        || solutions[number] == null) {
+      return false;
     }
+
     if (ASSERTS_ENABLED && !recordSolutions && number != 0) {
       throw new IllegalStateException(String.valueOf("The solutions were not stored."));
     }
@@ -365,7 +379,8 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
       solutionIndex = noSolutions - 1;
     }
 
-    if (vars != null) {
+    // without a solution there are no values to show
+    if (vars != null && noSolutions > 0) {
       for (int i = 0; i < vars.length; i++) {
         buf.append(vars[i].id()).append("=").append(solutions[solutionIndex][i]);
         if (i < vars.length - 1) {
@@ -382,10 +397,14 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   /**
    * Returns the most recent solution as an array of primitive constraints.
    *
-   * @return array of primitive constraints enforcing the last solution, or null if no variables.
+   * @return array of primitive constraints enforcing the last solution, or null if no variables or
+   *     no solution.
    */
   public PrimitiveConstraint[] returnSolution() {
 
+    if (noSolutions == 0) {
+      return null;
+    }
     return returnSolution(noSolutions - 1);
   }
 
@@ -484,7 +503,7 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   /** Prints all recorded solutions, or the last solution if solutions were not recorded. */
   public void printAllSolutions() {
 
-    if (recordSolutions) {
+    if (recordSolutions && noSolutions > 0) {
       printRecordedSolutionsContent();
     } else {
       printLastOrNoSolutionContent();
@@ -497,7 +516,7 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
     log.info("{}", appendVarIds(new StringBuilder()));
     for (int s = 0; s < noSolutions; s++) {
       StringBuilder solutionLine = new StringBuilder();
-      for (int i = 0; i < solutions[0].length; i++) {
+      for (int i = 0; vars != null && i < vars.length; i++) {
         solutionLine.append(solutions[s][i]).append(" ");
       }
       log.info("{}", solutionLine);
@@ -510,7 +529,7 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
       log.info("Number of Solutions: {}", noSolutions);
       log.info("{}", appendVarIds(new StringBuilder()));
       StringBuilder solutionLine = new StringBuilder();
-      for (int i = 0; i < solutions[0].length; i++) {
+      for (int i = 0; vars != null && i < vars.length; i++) {
         solutionLine.append(solutions[0][i]).append(" ");
       }
       log.info("{}", solutionLine);
@@ -520,7 +539,7 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
   }
 
   private StringBuilder appendVarIds(StringBuilder sb) {
-    for (int i = 0; i < solutions[0].length; i++) {
+    for (int i = 0; vars != null && i < vars.length; i++) {
       sb.append(vars[i].id()).append(" ");
     }
     return sb;
@@ -534,7 +553,9 @@ public class SimpleSolutionListener<T extends Var> implements SolutionListener<T
    */
   public int getParentSolution(int childSolutionNo) {
 
-    if (parentSolutionNo == null || parentSolutionNo.length < childSolutionNo) {
+    if (parentSolutionNo == null
+        || childSolutionNo < 1
+        || parentSolutionNo.length < childSolutionNo) {
       return -1;
     }
 

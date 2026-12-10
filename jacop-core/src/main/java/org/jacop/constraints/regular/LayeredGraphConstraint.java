@@ -43,6 +43,7 @@ import java.util.function.Supplier;
 import org.jacop.api.Stateful;
 import org.jacop.api.UsesQueueVariable;
 import org.jacop.constraints.Constraint;
+import org.jacop.core.AffineView;
 import org.jacop.core.InitOnce;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
@@ -424,13 +425,22 @@ public abstract class LayeredGraphConstraint extends Constraint
   /**
    * It constructs a layered graph constraint.
    *
-   * @param list the variables of the levels, without duplicates.
+   * @param list the variables of the levels, without duplicates, nor a variable and an affine view
+   *     of it or two views of one variable: the pruning of one level would change another, which
+   *     the constraint does not see while it prunes.
    * @param queueIndex the queue of the constraint.
+   * @throws IllegalArgumentException if a variable that is not fixed occurs twice in list, itself
+   *     or as the base of a view.
    */
   protected LayeredGraphConstraint(IntVar[] list, int queueIndex) {
 
     checkInputForNullness("list", list);
     checkInputForDuplicationSkipSingletons("list", list);
+    checkInputForDuplicationSkipSingletons(
+        "list (a view stands for its base)",
+        Arrays.stream(list)
+            .map(v -> v instanceof AffineView view ? view.base() : v)
+            .toArray(Var[]::new));
 
     this.queueIndex = queueIndex;
     this.list = Arrays.copyOf(list, list.length);
