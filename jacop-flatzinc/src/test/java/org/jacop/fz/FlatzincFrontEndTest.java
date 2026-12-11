@@ -16212,4 +16212,27 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  @Test
+  void clausalCompilationChecksEachArrayOnce() throws IOException, ParseException {
+    // the clausal compiler checked the domains of the whole array y, and added it to the ordered
+    // variables, for each argument y[i]: n constraints over the elements of an array of n
+    // variables took 48 s to 84 s to load at n = 20,000, against 2 s
+    int n = 20_000;
+    StringBuilder model = new StringBuilder();
+    model.append("array [1..%d] of var 1..3: y :: output_array([1..%d]);\n".formatted(n, n));
+    for (int i = 1; i < n; i++) {
+      model.append("constraint int_ne(y[%d],y[%d]);\n".formatted(i, i + 1));
+    }
+    model.append("solve satisfy;\n");
+    Path fzn = tmp.resolve("clausal-array.fzn");
+    Files.writeString(fzn, model.toString(), StandardCharsets.UTF_8);
+    String out = runInThisJvm(new Options(new String[] {"-s", "--lcg", "on", fzn.toString()}), fzn);
+    assertTrue(out.contains("----------"), out.substring(Math.max(0, out.length() - 2000)));
+    String stat = "%%%mzn-stat: initTime=";
+    int at = out.indexOf(stat);
+    assertTrue(at >= 0);
+    double init = Double.parseDouble(out.substring(at + stat.length(), out.indexOf('\n', at)));
+    assertTrue(init < 8, "the model took " + init + " s to load");
+  }
 }
