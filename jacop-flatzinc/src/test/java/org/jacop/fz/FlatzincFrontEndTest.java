@@ -15914,4 +15914,24 @@ class FlatzincFrontEndTest {
       assertFalse(out.contains("=========="), out);
     }
   }
+
+  @Test
+  void unboundedVariableDeclaredEqualToANarrowedOneKeepsItsDeclaredBounds() throws IOException {
+    // a in {3, 536870910} is narrowed to 3, and d = a, declared var int, became fixed to 3 when
+    // the equality was imposed: it was then not noted as unbounded, its declared bounds were taken
+    // as 3..3 and d = 3 was claimed optimal, while d = 536870910 is better
+    for (String a :
+        new String[] {"var {3, 536870910}: a;\n", "array [1..1] of var {3, 536870910}: as;\n"}) {
+      String model =
+          a
+              + "var int: d :: output_var = "
+              + (a.startsWith("var") ? "a" : "as[1]")
+              + ";\nsolve maximize d;\n";
+      for (String lcg : new String[] {"on", "off"}) {
+        String out = run(model, "--lcg", lcg)[0];
+        assertTrue(out.contains("d = 3;\n----------\n"), out);
+        assertFalse(out.contains("=========="), out);
+      }
+    }
+  }
 }

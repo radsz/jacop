@@ -373,8 +373,12 @@ public class VariablesParameters implements ParserTreeConstants {
         ident = ((ASTVarDeclItem) node).getIdent();
         varInt = new IntVar(store, ident, MIN_INT, MAX_INT);
         initAndRegisterIntVar(store, ident, varInt, node, initChild, table, outputVar);
-        if (table.getVariable(ident) == varInt && !varInt.singleton()) {
-          // an unbounded declaration is narrowed to JaCoP's range too
+        if (table.getVariable(ident) == varInt
+            && !(varInt.singleton()
+                && initChild < node.jjtGetNumChildren()
+                && constant_int(node, initChild))) {
+          // an unbounded declaration is narrowed to JaCoP's range too, also when it is declared
+          // equal to a variable that the narrowing left a single value
           dictionary.noteUnboundedDomain(ident);
         }
         break;
