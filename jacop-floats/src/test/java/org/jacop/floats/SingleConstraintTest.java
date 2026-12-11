@@ -2257,4 +2257,25 @@ class SingleConstraintTest {
       FloatDomain.setMinReduction(ratio);
     }
   }
+
+  /**
+   * x * x - f = 0.25 with x in -1..1 has the roots -0.5 and 0.5. An equation system of one equation
+   * inverted its 1 by 1 Jacobian when the derivative 2x held 0, and the cofactor of a 1 by 1 matrix
+   * took the determinant of an empty minor, which threw ArrayIndexOutOfBoundsException.
+   */
+  @Test
+  void equationSystemOfOneEquationKeepsItsRoots() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -1, 1);
+    FloatVar square = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(x, x, square));
+    FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {square, f}, new double[] {1, -1}, "==", 0.25));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(-0.5);
+    assertThat(x.max()).isGreaterThanOrEqualTo(0.5);
+  }
 }
