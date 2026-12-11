@@ -68,6 +68,10 @@ public class XmodYeqZ extends AbstractXopYeqZ implements Copyable<XmodYeqZ>, Exp
     super(idNumber, x, y, z);
   }
 
+  // the narrowing to a fixpoint, so that the search of the bounds of a wide y moves them once
+  private static final DivModPowBounds.Narrowing NARROWING =
+      b -> DivModPowBounds.fixpoint(DivModPowBounds::mod, b);
+
   @Override
   public void consistency(final Store store) {
 
@@ -76,7 +80,7 @@ public class XmodYeqZ extends AbstractXopYeqZ implements Copyable<XmodYeqZ>, Exp
     do {
       store.propagationHasOccurred = false;
       long[] b = {x.min(), x.max(), y.min(), y.max(), z.min(), z.max()};
-      if (!DivModPowBounds.mod(b)) {
+      if (!NARROWING.narrow(b)) {
         throw Store.failException;
       }
       x.domain.in(store.level, x, (int) b[0], (int) b[1]);
@@ -91,12 +95,12 @@ public class XmodYeqZ extends AbstractXopYeqZ implements Copyable<XmodYeqZ>, Exp
 
   @Override
   public boolean explain(AtomicTrail trail, int entry, EntryList out) {
-    return BoxExplanation.explain(trail, entry, new IntVar[] {x, y, z}, DivModPowBounds::mod, out);
+    return BoxExplanation.explain(trail, entry, new IntVar[] {x, y, z}, NARROWING, out);
   }
 
   @Override
   public boolean explainFailure(AtomicTrail trail, EntryList out) {
-    return BoxExplanation.explainFailure(trail, new IntVar[] {x, y, z}, DivModPowBounds::mod, out);
+    return BoxExplanation.explainFailure(trail, new IntVar[] {x, y, z}, NARROWING, out);
   }
 
   // x keeps the values whose remainder is in the domain of z

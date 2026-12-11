@@ -21588,4 +21588,40 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void divisionAndRemainderMoveTheBoundsOfALargeDivisorOnceUnderLcg() {
+    // int_mod(2000000, y, z): once z = 7, the only divisor is 1999993 (prime); the bounds of y were
+    // searched 128 divisors per propagation, and under lazy clause generation every step was an
+    // atom, so with values near 2^29 the run ran out of memory
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 2_000_000, 2_000_000);
+    IntVar y = new IntVar(store, "y", 1, 2_100_000);
+    IntVar z = new IntVar(store, "z", 7, 8);
+    store.impose(new XmodYeqZ(x, y, z));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    z.domain.in(store.level, z, 7, 7);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(y.singleton(1_999_993)).isTrue();
+    trail.detach();
+
+    // int_div(-1999992, y, z): once z = 0, y > 1999992 (the searches from both ends stop 128
+    // divisors before it)
+    store = new Store();
+    x = new IntVar(store, "x", -1_999_992, -1_999_992);
+    y = new IntVar(store, "y", 1, 2_100_000);
+    z = new IntVar(store, "z", -1, 0);
+    store.impose(new XdivYeqZ(x, y, z));
+    assertThat(store.consistency()).isTrue();
+    trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    z.domain.in(store.level, z, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(y.min()).isBetween(1_999_864, 1_999_993);
+    trail.detach();
+  }
 }

@@ -31,6 +31,8 @@
 
 package org.jacop.constraints;
 
+import java.util.Arrays;
+
 /**
  * Bounds reasoning for {@code x div y = z}, {@code x mod y = z} (both rounding towards zero) and
  * {@code x ^ y = z} (with {@code 1 div x^-y} for a negative exponent and no solution for {@code x =
@@ -63,6 +65,26 @@ final class DivModPowBounds {
   @FunctionalInterface
   interface Narrowing {
     boolean narrow(long[] box);
+  }
+
+  /**
+   * Narrows b by f until it no longer changes. The bounds of a wide y are searched {@link
+   * #ENUMERATION_LIMIT} divisors per narrowing, so a constraint that applied each narrowing to its
+   * domains recorded, under lazy clause generation, an atom for every step of the search.
+   *
+   * @param f the narrowing
+   * @param b the box {xl, xh, yl, yh, zl, zh}, narrowed in place
+   * @return false when it holds no solution
+   */
+  static boolean fixpoint(Narrowing f, long[] b) {
+    long[] before = new long[b.length];
+    do {
+      System.arraycopy(b, 0, before, 0, b.length);
+      if (!f.narrow(b)) {
+        return false;
+      }
+    } while (!Arrays.equals(before, b));
+    return true;
   }
 
   /** The hulls of the supported values found so far. */
