@@ -21860,4 +21860,47 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void softGccKeepsOnlyTheBoundsOfTheCountedValuesInALargeVariableUnderLcg() {
+    // once both hard counters are 1 in search the arcs of the values that are not counted are
+    // closed and x1, x2 were restricted to {0, 500000}; under lazy clause generation every value
+    // removed between them was an atom
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", -1_000_000, 1_000_000);
+    IntVar x2 = new IntVar(store, "x2", -1_000_000, 1_000_000);
+    IntVar h1 = new IntVar(store, "h1", 0, 1);
+    IntVar h2 = new IntVar(store, "h2", 0, 1);
+    IntVar s1 = new IntVar(store, "s1", 0, 2);
+    IntVar s2 = new IntVar(store, "s2", 0, 2);
+    IntVar cost = new IntVar(store, "cost", 0, 10);
+    store.imposeDecomposition(
+        new SoftGCC(
+            new IntVar[] {x1, x2},
+            new IntVar[] {h1, h2},
+            new int[] {0, 500_000},
+            new IntVar[] {s1, s2},
+            cost,
+            ViolationMeasure.VALUE_BASED));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    h1.domain.in(store.level, h1, 1, 1);
+    h2.domain.in(store.level, h2, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x1.min()).isZero();
+    assertThat(x1.max()).isEqualTo(500_000);
+    int level = store.level;
+    store.setLevel(level + 1);
+    x1.domain.in(store.level, x1, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x2.singleton(500_000)).isTrue();
+    store.removeLevel(store.level);
+    store.setLevel(level + 1);
+    // a value that is not counted, left between the bounds, has no flow
+    x1.domain.in(store.level, x1, 1, 499_999);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }
