@@ -1782,4 +1782,30 @@ class SingleConstraintTest {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void negatedXinAKeepsOnlyTheBoundsOutsideAWideGlbInALargeVariableUnderLcg() {
+    // set_in_reif(x, a, b) with b = 0 in search removed the glb 5..999995 of a from the middle of
+    // x; under lazy clause generation every value removed was an atom (out of memory at 1e8)
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1_000_000);
+    SetVar a =
+        new SetVar(
+            store,
+            "a",
+            new BoundSetDomain(new IntervalDomain(5, 999_995), new IntervalDomain(0, 1_000_000)));
+    IntVar b = new IntVar(store, "b", 0, 1);
+    store.impose(new Reified(new XinA(x, a), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    store.setLevel(store.level + 1);
+    // a value of the glb fails
+    x.domain.in(store.level, x, 500_000, 500_000);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }
