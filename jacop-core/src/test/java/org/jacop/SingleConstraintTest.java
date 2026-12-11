@@ -22137,4 +22137,30 @@ class SingleConstraintTest extends TestHelper {
     assertThat(a.min()).isEqualTo(3);
     assertThat(a.max()).isEqualTo(10);
   }
+
+  /**
+   * x ^ 1 = z: the propagation for a fixed exponent kept the values of x whose power is in z by a
+   * pass over every value of x, so with a wide x one propagation took seconds (3 s for x and z in
+   * -536870000..536870000 once y = 1). The values in common are now taken by intersection.
+   */
+  @Test
+  void powerWithExponentOneIntersectsTheDomainsWithoutAPassOverEachValue() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(3),
+        () -> {
+          for (int k = 0; k < 4; k++) {
+            Store store = new Store();
+            IntVar x = new IntVar(store, "x", -536_870_000, 536_870_000 - k);
+            IntVar y = new IntVar(store, "y", 1, 1);
+            IntVar z = new IntVar(store, "z", -536_870_000 + k, 536_870_000);
+            z.domain.inComplement(store.level, z, 7);
+            store.impose(new XexpYeqZ(x, y, z));
+            assertThat(store.consistency()).isTrue();
+            assertThat(x.min()).isEqualTo(-536_870_000 + k);
+            assertThat(z.max()).isEqualTo(536_870_000 - k);
+            assertThat(x.domain.contains(7)).isFalse();
+            assertThat(x.getSize()).isEqualTo(z.getSize());
+          }
+        });
+  }
 }
