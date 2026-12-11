@@ -33,6 +33,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.stream.Stream;
 import org.jacop.api.SatisfiedPresent;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
@@ -88,6 +89,9 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
   /** Whether y may use only part of x (UsedBy) instead of all of it (Same). */
   private final boolean subset;
 
+  /** Whether a variable occurs more than once in x and y together. */
+  private final boolean repeated;
+
   private final BoundedFlow flow = new BoundedFlow();
   private final Map<Integer, Integer> valueNode = new HashMap<>();
   private final CardinalityExplanation.Budget budget = new CardinalityExplanation.Budget();
@@ -102,6 +106,8 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
     this.x = Arrays.copyOf(x, x.length);
     this.y = Arrays.copyOf(y, y.length);
     this.subset = subset;
+    this.repeated =
+        Stream.concat(Arrays.stream(x), Arrays.stream(y)).distinct().count() < x.length + y.length;
     this.queueIndex = 2;
     setScope(this.x, this.y);
   }
@@ -113,6 +119,25 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
 
   @Override
   public void consistency(Store store) {
+    if (!repeated) {
+      propagate(store);
+      return;
+    }
+    // a variable in several positions is pruned once per position from the same flow; under lazy
+    // clause generation a large one loses only the bounds of a removal (AtomicTrail), so a value
+    // one position removes can be what another keeps, and the constraint is not run again on its
+    // own changes: UsedBy([x4, x2, x1], [x2, x3]) fixed x2 = 1 and x3 = 1 with only one 1 in x
+    boolean before = store.propagationHasOccurred;
+    boolean changed = false;
+    do {
+      store.propagationHasOccurred = false;
+      propagate(store);
+      changed |= store.propagationHasOccurred;
+    } while (store.propagationHasOccurred);
+    store.propagationHasOccurred = before || changed;
+  }
+
+  private void propagate(Store store) {
     int n = x.length;
     int p = y.length;
     valueNode.clear();

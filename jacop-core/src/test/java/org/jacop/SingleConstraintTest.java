@@ -21837,4 +21837,27 @@ class SingleConstraintTest extends TestHelper {
     assertThat(f4.singleton(1_000_000)).isTrue();
     trail.detach();
   }
+
+  @Test
+  void usedByWithAVariableInBothListsRechecksItsOwnPruningUnderLcg() {
+    // x2 is in both lists. As an element of y it loses 1 and 1000..30000, which under LCG moves
+    // only its bounds (AtomicTrail) and keeps 1; as an element of x it keeps only 1, which x3
+    // needs. UsedBy fixed x2 = 1 and x3 = 1 and was not run again on its own changes, so y used
+    // two 1s of x, which has one. Without a trail the two prunings leave x2 empty.
+    for (boolean lcg : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x4 = new IntVar(store, "x4", 0, 0);
+      IntVar x1 = new IntVar(store, "x1", 3, 3);
+      IntVar x2 = new IntVar(store, "x2", 0, 1);
+      x2.addDom(3, 3);
+      x2.addDom(1000, 30_000);
+      IntVar x3 = new IntVar(store, "x3", 1, 2);
+      AtomicTrail trail = lcg ? new AtomicTrail(store) : null;
+      store.impose(new UsedBy(new IntVar[] {x4, x2, x1}, new IntVar[] {x2, x3}));
+      assertThat(store.consistency()).as("lcg " + lcg).isFalse();
+      if (trail != null) {
+        trail.detach();
+      }
+    }
+  }
 }
