@@ -158,7 +158,7 @@ public abstract class AbstractOptionalIntervals extends Constraint implements Sa
     x.domain.in(store.level, x, (int) Math.max(lo, x.min()), (int) Math.min(hi, x.max()));
   }
 
-  /** It makes the domains of x and y equal. */
+  /** It makes the domains of x and y equal, as far as {@link AtomicTrail#equate} does. */
   static void unify(Store store, IntVar x, IntVar y) {
     if (x == y) {
       return;
@@ -166,8 +166,9 @@ public abstract class AbstractOptionalIntervals extends Constraint implements Sa
     if (!x.domain.isIntersecting(y.domain)) {
       throw Store.failException;
     }
-    x.domain.in(store.level, x, y.domain);
-    y.domain.in(store.level, y, x.domain);
+    // under lazy clause generation a large domain takes only the bounds of a sparse one: every
+    // value removed between them would be an atom
+    AtomicTrail.equate(store, x, y);
   }
 
   /** Whether x and y have a common value. */

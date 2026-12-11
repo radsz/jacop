@@ -108,11 +108,13 @@ public class MaxSimple extends Constraint
 
       max.domain.in(store.level, max, minValue, maxValue);
 
+      // under lazy clause generation a large variable takes only the bounds of a sparse max:
+      // every value removed between them would be an atom
       if (x1.max() < max.min()) {
-        x2.domain.in(store.level, x2, max.dom());
+        AtomicTrail.in(store, x2, max.dom());
       }
       if (x2.max() < max.min()) {
-        x1.domain.in(store.level, x1, max.dom());
+        AtomicTrail.in(store, x1, max.dom());
       }
 
     } while (store.propagationHasOccurred);

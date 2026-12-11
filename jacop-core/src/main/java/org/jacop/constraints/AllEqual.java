@@ -87,23 +87,30 @@ public class AllEqual extends PrimitiveConstraint
   @Override
   public void consistency(final Store store) {
 
-    // bottom up
-    for (int i = 1; i < n; i++) {
+    // domain consistency; with lazy clause generation a large domain takes only the bounds of the
+    // others (AtomicTrail.in), so the passes repeat until the bounds agree
+    boolean differ;
+    do {
+      // bottom up
+      for (int i = 1; i < n; i++) {
+        AtomicTrail.in(store, x[i - 1], x[i].domain);
+        AtomicTrail.in(store, x[i], x[i - 1].domain);
+      }
 
-      // domain consistency
-      x[i - 1].domain.in(store.level, x[i - 1], x[i].domain);
+      // top down
+      for (int i = n - 2; i >= 0; i--) {
+        AtomicTrail.in(store, x[i + 1], x[i].domain);
+        AtomicTrail.in(store, x[i], x[i + 1].domain);
+      }
 
-      x[i].domain.in(store.level, x[i], x[i - 1].domain);
-    }
-
-    // top down
-    for (int i = n - 2; i >= 0; i--) {
-
-      // domain consistency
-      x[i + 1].domain.in(store.level, x[i], x[i].domain);
-
-      x[i].domain.in(store.level, x[i], x[i + 1].domain);
-    }
+      differ = false;
+      for (int i = 1; i < n; i++) {
+        if (x[i].min() != x[0].min() || x[i].max() != x[0].max()) {
+          differ = true;
+          break;
+        }
+      }
+    } while (differ);
   }
 
   /**

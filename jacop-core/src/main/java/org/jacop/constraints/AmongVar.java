@@ -56,6 +56,7 @@ import org.jacop.core.MutableVar;
 import org.jacop.core.Store;
 import org.jacop.core.TimeStampInt;
 import org.jacop.core.Var;
+import org.jacop.lcg.AtomicTrail;
 
 /**
  * Among constraint in its general form. It establishes the following relation. The given number N
@@ -248,6 +249,8 @@ public class AmongVar extends Constraint
   }
 
   private boolean applyNsingletonPruningForX(Store store, IntDomain lbSdom, int lb0, int ub0) {
+    // under lazy clause generation the pruning of AmongVar changes a large variable by its bounds
+    // only (AtomicTrail): every value removed from its middle would be an atom
     if (lb0 == n.min() && ub0 == n.min()) {
       removeConstraint();
       return true;
@@ -255,7 +258,7 @@ public class AmongVar extends Constraint
     if (lb0 == n.min()) {
       for (int i = lb0; i < ub0; i++) {
         IntVar x = listOfX[i];
-        x.domain.in(store.level, x, x.domain.subtract(lbSdom));
+        AtomicTrail.inComplement(store, x, lbSdom);
         if (DEBUG_ALL) {
           log.debug("-- {} in {}", x.id(), x.domain);
         }
@@ -264,7 +267,7 @@ public class AmongVar extends Constraint
     if (ub0 == n.min()) {
       for (int i = lb0; i < ub0; i++) {
         IntVar x = listOfX[i];
-        x.domain.in(store.level, x, x.domain.intersect(lbSdom));
+        AtomicTrail.in(store, x, lbSdom);
         if (DEBUG_ALL) {
           log.debug("-- {} in {}", x.id(), x.domain);
         }
@@ -330,7 +333,7 @@ public class AmongVar extends Constraint
     for (int i = ygroundedCount; i < listOfY.length; i++) {
       IntVar y = listOfY[i];
       if (y.domain.isIntersecting(futureDom)) {
-        y.domain.in(store.level, y, y.domain.intersect(futureDom));
+        AtomicTrail.in(store, y, futureDom);
       } else {
         y.removeConstraint(this);
       }
@@ -513,7 +516,7 @@ public class AmongVar extends Constraint
     for (int i = ygroundedCount; i < listOfY.length; i++) {
       IntVar y = listOfY[i];
       if (y.domain.isIntersecting(k)) {
-        y.domain.in(store.level, y, y.domain.subtract(k));
+        AtomicTrail.inComplement(store, y, k);
       }
     }
   }
@@ -531,7 +534,7 @@ public class AmongVar extends Constraint
       for (int i = ygroundedCount; i < listOfY.length; i++) {
         IntVar y = listOfY[i];
         if (y.domain.isIntersecting(k)) {
-          y.domain.in(store.level, y, k);
+          AtomicTrail.in(store, y, k);
         }
       }
     }
@@ -539,7 +542,7 @@ public class AmongVar extends Constraint
       for (int i = ygroundedCount; i < listOfY.length; i++) {
         IntVar y = listOfY[i];
         if (y.domain.isIntersecting(k)) {
-          y.domain.in(store.level, y, k);
+          AtomicTrail.in(store, y, k);
         }
       }
     }
@@ -975,7 +978,7 @@ public class AmongVar extends Constraint
                       throw Store.failException;
                     }
                   } else {
-                    y.domain.inComplement(store.level, y, a, b);
+                    AtomicTrail.inComplement(store, y, new IntervalDomain(a, b));
                     if (y.singleton()) {
                       if (futureDom.getSize() > 0) {
                         futureDom = futureDom.subtract(y.value(), y.value());
@@ -1161,13 +1164,13 @@ public class AmongVar extends Constraint
         if (lbSdom.getSize() > 0 && n.value() == lb0) {
           for (int i = lb0; i < ub0; i++) {
             x = listOfX[i];
-            x.domain.in(store.level, x, x.domain.subtract(lbSdom));
+            AtomicTrail.inComplement(store, x, lbSdom);
           }
         }
         if (n.value() == ub0) {
           for (int i = lb0; i < ub0; i++) {
             x = listOfX[i];
-            x.domain.in(store.level, x, x.domain.intersect(ubSdom));
+            AtomicTrail.in(store, x, ubSdom);
           }
         }
       }

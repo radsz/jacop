@@ -15830,4 +15830,108 @@ class FlatzincFrontEndTest {
                 + "constraint int_le(z, 100);\nsolve maximize x;\n")[0];
     assertTrue(out.contains("x = 1;\ny = 1;\n----------\n=========="), out);
   }
+
+  @Test
+  void objectiveDeclaredAsAListIsNotScaledOverItsDeclaredBounds() throws IOException {
+    // z = 4 * x makes the objective a multiple of 4; declared {-2000000000, 0, ..., 4} it keeps
+    // 0..4 when narrowed. Scaled over its declared bounds -2000000000..4 it took -500000000..1,
+    // so x = -1000 (z = -4000, not in the list) was printed as the optimum
+    String model =
+        "var {-2000000000, 0, 1, 2, 3, 4}: z;\nvar -1000..1000: x :: output_var;\n"
+            + "constraint int_lin_eq([1, -4], [z, x], 0);\nsolve minimize z;\n";
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(model, "--lcg", lcg)[0];
+      assertTrue(out.contains("x = 0;\n----------\n=========="), out);
+      assertFalse(out.contains("x = -"), out);
+    }
+  }
+
+  @Test
+  void elementWithAFixedIndexCopiesNoHolesIntoALargeValueUnderLcg() throws IOException {
+    // once x1 = 4 selects x2 in {-1, 536870909}, the value v (declared int) took the domain of x2:
+    // under lazy clause generation every value removed between -1 and 536870909 became an atom,
+    // and the enumeration ran out of memory after two of its four solutions
+    String model =
+        "var 3..4: x1 :: output_var;\nvar {-1, 536870909}: x2 :: output_var;\n"
+            + "var int: v :: output_var;\n"
+            + "constraint array_var_int_element(x1, [1, 2, 5, x2], v);\nsolve satisfy;\n";
+    String out = run(model, "--lcg", "on", "-a")[0];
+    assertTrue(out.contains("x1 = 4;\nx2 = 536870909;\nv = 536870909;\n"), out);
+    assertTrue(out.contains("x1 = 4;\nx2 = -1;\nv = -1;\n"), out);
+    assertEquals(4, out.split("----------", -1).length - 1, out);
+    assertTrue(out.endsWith("==========\n"), out);
+  }
+
+  @Test
+  void portfolioClaimsNoOptimumBelowAnObjectiveCutByTheNarrowing() throws IOException {
+    // w = x1 is declared down to -2147483647, which x1 takes; narrowed, the best solution is w = 1.
+    // A portfolio thread that found no solution of its own under that bound reported UNSAT (or its
+    // bound), shown harmless only with the objective free to move, and w = 1 was claimed optimal
+    String model =
+        "var {2, 100}: x0 :: output_var;\n"
+            + "var {-2147483647, 1, 3, 4, 600000000}: x1 :: output_var;\n"
+            + "var -2147483647..3600000000: w :: output_var = x1;\nsolve minimize w;\n";
+    for (int i = 0; i < 8; i++) {
+      String out = run(model, "-p", "2")[0];
+      assertTrue(out.contains("w = 1;"), out);
+      assertFalse(out.contains("=========="), out);
+    }
+  }
+
+  @Test
+  void productOfAnUnboundedFactorIsNotSaturatedBeyondItsDeclaredDomain() throws IOException {
+    // x is declared without bounds: the corners of int_times(x, y, z) were computed as plain long
+    // products of +-INF (2^61 - 1) and wrapped (INF * 8 = -8), so z, declared
+    // -600000000..600000000,
+    // seemed to contain every product and was posted saturated; x = 100000000, y = 8 (z = 8 * 10^8)
+    // was printed as a solution, while 8 * x <= 6 * 10^8 and x >= 10^8 have none (unsatisfiable)
+    String model =
+        "var int: x :: output_var;\nvar {8, 16}: y :: output_var;\n"
+            + "var -600000000..600000000: z;\nconstraint int_times(x, y, z);\n"
+            + "constraint int_le(100000000, x);\nsolve satisfy;\n";
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(model, "--lcg", lcg)[0];
+      assertFalse(out.contains("----------"), out);
+      assertFalse(out.contains("x = "), out);
+    }
+  }
+
+  @Test
+  void objectiveEqualToAnArrayElementDeclaredAsAListIsNotScaledOverItsNarrowedBounds()
+      throws IOException {
+    // obj = a[1] with a[1] in {-2000000000, 0, 1}, and obj = 2 * w: the optimum is obj =
+    // -2000000000 (w = -1000000000), beyond JaCoP's range. The element of the array was not seen
+    // as declared with a list, so its narrowed bounds 0..1 were taken as declared, the scaled
+    // objective was fixed to 0 and obj = 0 was claimed optimal
+    String model =
+        "array [1..1] of var {-2000000000, 0, 1}: a;\n"
+            + "var -6000000000..6000000000: obj :: output_var = a[1];\n"
+            + "var -3000000000..3000000000: w :: output_var;\n"
+            + "constraint int_lin_eq([1, -2], [obj, w], 0);\nsolve minimize obj;\n";
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(model, "--lcg", lcg)[0];
+      assertTrue(out.contains("obj = 0;\nw = 0;\n----------\n"), out);
+      assertFalse(out.contains("=========="), out);
+    }
+  }
+
+  @Test
+  void unboundedVariableDeclaredEqualToANarrowedOneKeepsItsDeclaredBounds() throws IOException {
+    // a in {3, 536870910} is narrowed to 3, and d = a, declared var int, became fixed to 3 when
+    // the equality was imposed: it was then not noted as unbounded, its declared bounds were taken
+    // as 3..3 and d = 3 was claimed optimal, while d = 536870910 is better
+    for (String a :
+        new String[] {"var {3, 536870910}: a;\n", "array [1..1] of var {3, 536870910}: as;\n"}) {
+      String model =
+          a
+              + "var int: d :: output_var = "
+              + (a.startsWith("var") ? "a" : "as[1]")
+              + ";\nsolve maximize d;\n";
+      for (String lcg : new String[] {"on", "off"}) {
+        String out = run(model, "--lcg", lcg)[0];
+        assertTrue(out.contains("d = 3;\n----------\n"), out);
+        assertFalse(out.contains("=========="), out);
+      }
+    }
+  }
 }

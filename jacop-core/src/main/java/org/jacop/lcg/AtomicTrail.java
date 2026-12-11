@@ -41,6 +41,7 @@ import org.jacop.core.BooleanVar;
 import org.jacop.core.DomainChangeRecorder;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 
@@ -199,11 +200,11 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
 
   /**
    * Intersects the domain of x with d, as {@code x.domain.in} does, but while a trail records the
-   * changes and x has more than {@link #HOLE_LIMIT} values only with d's bounds. Every value
-   * removed between the bounds is a {@code !=} atom with its own literals, so copying a sparse
-   * domain into a large one (an equality between a variable of millions of values and one of a few)
-   * would make millions of them. The weaker pruning is sound; the holes come once x is small
-   * enough.
+   * changes and x has more than {@link #HOLE_LIMIT} values only with the bounds of the
+   * intersection. Every value removed between the bounds is a {@code !=} atom with its own
+   * literals, so copying a sparse domain into a large one (an equality between a variable of
+   * millions of values and one of a few) would make millions of them. The weaker pruning is sound;
+   * the holes come once x is small enough.
    *
    * @param store the store
    * @param x the variable
@@ -211,9 +212,87 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
    */
   public static void in(Store store, IntVar x, IntDomain d) {
     if (store.domainChangeRecorder != null && x.getSize() > HOLE_LIMIT) {
-      x.domain.in(store.level, x, d.min(), d.max());
+      // the bounds of x and d together, so that both bounds of x are values of d
+      IntDomain both = x.domain.intersect(d);
+      if (both.isEmpty()) {
+        x.domain.in(store.level, x, d);
+        return;
+      }
+      x.domain.in(store.level, x, both.min(), both.max());
     } else {
       x.domain.in(store.level, x, d);
+    }
+  }
+
+  /**
+   * Intersects the domain of x with d shifted by shift, as {@code x.domain.inShift} does, but while
+   * a trail records the changes and x has more than {@link #HOLE_LIMIT} values only with the bounds
+   * of the intersection, as {@link #in} does.
+   *
+   * @param store the store
+   * @param x the variable
+   * @param d the domain whose shift x is restricted to
+   * @param shift the shift added to the values of d
+   */
+  public static void inShift(Store store, IntVar x, IntDomain d, int shift) {
+    if (store.domainChangeRecorder != null && x.getSize() > HOLE_LIMIT && !d.isEmpty()) {
+      IntervalDomain shifted = new IntervalDomain(d.noIntervals());
+      for (int i = 0, n = d.noIntervals(); i < n; i++) {
+        // in long: values shifted beyond the int range are no values of x
+        long lo = Math.max((long) d.leftElement(i) + shift, Integer.MIN_VALUE);
+        long hi = Math.min((long) d.rightElement(i) + shift, Integer.MAX_VALUE);
+        if (lo <= hi) {
+          shifted.unionAdapt((int) lo, (int) hi);
+        }
+      }
+      IntDomain both = x.domain.intersect(shifted);
+      if (both.isEmpty()) {
+        x.domain.inShift(store.level, x, d, shift);
+        return;
+      }
+      x.domain.in(store.level, x, both.min(), both.max());
+    } else {
+      x.domain.inShift(store.level, x, d, shift);
+    }
+  }
+
+  /**
+   * Makes x and y equal as far as {@link #in} does: each takes the other's domain until their
+   * bounds agree, so that a large one takes only the bounds of a sparse one while a trail records
+   * the changes.
+   *
+   * @param store the store
+   * @param x a variable
+   * @param y the variable equal to x
+   */
+  public static void equate(Store store, IntVar x, IntVar y) {
+    do {
+      in(store, x, y.domain);
+      in(store, y, x.domain);
+    } while (x.min() != y.min() || x.max() != y.max());
+  }
+
+  /**
+   * Removes the values of d from the domain of x, as {@code x.domain.inComplement} does, but while
+   * a trail records the changes and x has more than {@link #HOLE_LIMIT} values only by moving the
+   * bounds of x to its first and last values not in d: removing a wide interval of d from the
+   * middle of x would make a {@code !=} atom of every value in it. The holes come once x is small
+   * enough.
+   *
+   * @param store the store
+   * @param x the variable
+   * @param d the values x is to take none of
+   */
+  public static void inComplement(Store store, IntVar x, IntDomain d) {
+    if (store.domainChangeRecorder != null && x.getSize() > HOLE_LIMIT) {
+      IntDomain rest = x.domain.subtract(d);
+      if (rest.isEmpty()) {
+        x.domain.inComplement(store.level, x, d);
+        return;
+      }
+      x.domain.in(store.level, x, rest.min(), rest.max());
+    } else {
+      x.domain.inComplement(store.level, x, d);
     }
   }
 

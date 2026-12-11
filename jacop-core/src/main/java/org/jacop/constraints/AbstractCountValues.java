@@ -39,6 +39,7 @@ import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.TrailedInts;
+import org.jacop.lcg.AtomicTrail;
 
 /**
  * Abstract base for CountValues and CountValuesBounds constraints. Provides shared fields (list,
@@ -797,7 +798,9 @@ public abstract class AbstractCountValues extends Constraint implements Satisfie
       }
     }
     if ((remove & (1 << values.length)) != 0) {
-      v.domain.in(store.level, v, valuesDomain);
+      // under lazy clause generation a large v takes only the bounds of the counted values
+      // (AtomicTrail): every value removed between them would be an atom
+      AtomicTrail.in(store, v, valuesDomain);
     }
   }
 
@@ -853,7 +856,7 @@ public abstract class AbstractCountValues extends Constraint implements Satisfie
     } else if (this.restEq == getCounterRestMax()) {
       for (int j = start; j < n; j++) {
         IntVar v = list[j];
-        v.domain.in(store.level, v, valuesDomain);
+        AtomicTrail.in(store, v, valuesDomain);
       }
     }
   }

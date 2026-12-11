@@ -1082,7 +1082,9 @@ public class GlobalCardinality extends Constraint
       }
     }
     if (removeUncounted) {
-      x.domain.in(store.level, x, valuesDomain);
+      // under lazy clause generation a large x takes only the bounds of the counted values
+      // (AtomicTrail): every value removed between them would be an atom
+      AtomicTrail.in(store, x, valuesDomain);
     }
     if (removedValues != null) {
       x.domain.in(store.level, x, x.dom().subtract(removedValues));

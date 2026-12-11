@@ -74,6 +74,7 @@ import org.jacop.constraints.Alldifferent;
 import org.jacop.constraints.AlldifferentExcept;
 import org.jacop.constraints.AlldifferentExceptZero;
 import org.jacop.constraints.Alldistinct;
+import org.jacop.constraints.Alternative;
 import org.jacop.constraints.Among;
 import org.jacop.constraints.AmongSeq;
 import org.jacop.constraints.AmongVar;
@@ -21043,5 +21044,820 @@ class SingleConstraintTest extends TestHelper {
             new int[] {0},
             null);
     assertThat(counts[0]).isEqualTo(counts[1]).isEqualTo(2);
+  }
+
+  @Test
+  void reifiedInRemovesNoWideRangeValueByValueUnderLcg() {
+    // set_in_reif(y, {-1, 2000000}, b) with b fixed in search: under lazy clause generation every
+    // value of y removed between -1 and 2000000 was a != atom of its own; with values near 2^29
+    // the enumeration ran out of memory. A large y now takes the bounds of its values in the set
+    // and the holes come once it is small, in both directions of the reification
+    IntervalDomain set = new IntervalDomain(-1, -1);
+    set.unionAdapt(2_000_000, 2_000_000);
+    for (int positive = 0; positive < 2; positive++) {
+      Store store = new Store();
+      IntVar y = new IntVar(store, "y", -5, 2_000_000);
+      IntVar b = new IntVar(store, "b", 0, 1);
+      store.impose(
+          new Reified(new In(y, positive == 1 ? set : new IntervalDomain(-4, 1_999_999)), b));
+      assertThat(store.consistency()).isTrue();
+      AtomicTrail trail = new AtomicTrail(store);
+      store.setLevel(store.level + 1);
+      b.domain.in(store.level, b, positive, positive);
+      assertThat(store.consistency()).isTrue();
+      assertThat(trail.size()).isLessThan(10);
+      assertThat(y.min()).isEqualTo(positive == 1 ? -1 : -5);
+      assertThat(y.max()).isEqualTo(2_000_000);
+      store.setLevel(store.level + 1);
+      y.domain.inComplement(store.level, y, y.min());
+      assertThat(store.consistency()).isTrue();
+      assertThat(y.singleton(2_000_000)).isTrue();
+      trail.detach();
+    }
+  }
+
+  @Test
+  void conditionalSelectCopiesNoHolesIntoALargeValueUnderLcg() {
+    // if_then_else_int([c, true], [x1, x2], y): once c = 1 selects x1 in {-1, 2000000}, y took its
+    // domain and under lazy clause generation every value removed between the two was an atom;
+    // with values near 2^29 the enumeration ran out of memory
+    Store store = new Store();
+    IntVar c = new IntVar(store, "c", 0, 1);
+    IntVar x1 = new IntVar(store, "x1", -1, -1);
+    x1.addDom(2_000_000, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", -10, -5);
+    IntVar y = new IntVar(store, "y", -10, 2_000_000);
+    store.impose(
+        new ConditionalSelect(new IntVar[] {c, new IntVar(store, 1, 1)}, new IntVar[] {x1, x2}, y));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    c.domain.in(store.level, c, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(y.min()).isEqualTo(-1);
+    assertThat(y.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    y.domain.inComplement(store.level, y, -1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.singleton(2_000_000)).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void countVarCopiesNoHolesIntoALargeValueUnderLcg() {
+    // count_var([x1], y, c): once c = 1, y took the domain of x1 in {-1, 2000000} and under lazy
+    // clause generation every value removed between the two was an atom; with values near 2^29
+    // the search ran out of memory
+    Store store = new Store();
+    IntVar c = new IntVar(store, "c", 0, 1);
+    IntVar x1 = new IntVar(store, "x1", -1, -1);
+    x1.addDom(2_000_000, 2_000_000);
+    IntVar y = new IntVar(store, "y", -10, 2_000_000);
+    store.impose(new CountVar(new IntVar[] {x1}, c, y));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    c.domain.in(store.level, c, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(y.min()).isEqualTo(-1);
+    assertThat(y.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    y.domain.inComplement(store.level, y, -1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.singleton(2_000_000)).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void memberCopiesNoHolesIntoALargeValueUnderLcg() {
+    // member([x1, x2], y): once x2 <= -5 leaves only x1 in {-1, 2000000} for y >= -4, y took the
+    // domain of x1 and under lazy clause generation every value removed between the two was an
+    // atom; with values near 2^29 the enumeration ran out of memory
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", -1, -1);
+    x1.addDom(2_000_000, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", -10, 1_999_999);
+    IntVar y = new IntVar(store, "y", -4, 2_000_000);
+    store.impose(new Member(new IntVar[] {x1, x2}, y));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, -10, -5);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(y.min()).isEqualTo(-1);
+    assertThat(y.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    y.domain.inComplement(store.level, y, -1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.singleton(2_000_000)).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void maxCopiesNoHolesIntoALargeVariableUnderLcg() {
+    // jacop_maximum(m, [x1, x2]): once x2 <= -5 leaves x1 alone, x1 took the domain of m in {-1,
+    // 2_000_000}
+    // and under lazy clause generation every value removed between the two was an atom; with
+    // values near 2^29 the enumeration ran out of memory
+    Store store = new Store();
+    IntVar m = new IntVar(store, "m", -1, -1);
+    m.addDom(2_000_000, 2_000_000);
+    IntVar x1 = new IntVar(store, "x1", -10, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", -10, 10);
+    store.impose(new Max(new IntVar[] {x1, x2}, m));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, -10, -5);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x1.min()).isEqualTo(-1);
+    assertThat(x1.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    x1.domain.inComplement(store.level, x1, -1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    assertThat(m.singleton(2_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void minCopiesNoHolesIntoALargeVariableUnderLcg() {
+    // jacop_minimum(m, [x1, x2]): once x2 >= 5 leaves x1 alone, x1 took the domain of m in {1,
+    // -2_000_000}
+    // and under lazy clause generation every value removed between the two was an atom; with
+    // values near 2^29 the enumeration ran out of memory
+    Store store = new Store();
+    IntVar m = new IntVar(store, "m", 1, 1);
+    m.addDom(-2_000_000, -2_000_000);
+    IntVar x1 = new IntVar(store, "x1", -2_000_000, 10);
+    IntVar x2 = new IntVar(store, "x2", -10, 10);
+    store.impose(new Min(new IntVar[] {x1, x2}, m));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, 5, 10);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x1.min()).isEqualTo(-2_000_000);
+    assertThat(x1.max()).isEqualTo(1);
+    store.setLevel(store.level + 1);
+    x1.domain.inComplement(store.level, x1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x1.singleton(-2_000_000)).isTrue();
+    assertThat(m.singleton(-2_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void maxSimpleCopiesNoHolesIntoALargeVariableUnderLcg() {
+    // int_max(x1, x2, m): once x2 <= -5 leaves x1 alone, x1 took the domain of m in {-1, 2_000_000}
+    // and under lazy clause generation every value removed between the two was an atom; with
+    // values near 2^29 the enumeration ran out of memory
+    Store store = new Store();
+    IntVar m = new IntVar(store, "m", -1, -1);
+    m.addDom(2_000_000, 2_000_000);
+    IntVar x1 = new IntVar(store, "x1", -10, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", -10, 10);
+    store.impose(new MaxSimple(x1, x2, m));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, -10, -5);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x1.min()).isEqualTo(-1);
+    assertThat(x1.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    x1.domain.inComplement(store.level, x1, -1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    assertThat(m.singleton(2_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void minSimpleCopiesNoHolesIntoALargeVariableUnderLcg() {
+    // int_min(x1, x2, m): once x2 >= 5 leaves x1 alone, x1 took the domain of m in {1, -2_000_000}
+    // and under lazy clause generation every value removed between the two was an atom; with
+    // values near 2^29 the enumeration ran out of memory
+    Store store = new Store();
+    IntVar m = new IntVar(store, "m", 1, 1);
+    m.addDom(-2_000_000, -2_000_000);
+    IntVar x1 = new IntVar(store, "x1", -2_000_000, 10);
+    IntVar x2 = new IntVar(store, "x2", -10, 10);
+    store.impose(new MinSimple(x1, x2, m));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, 5, 10);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x1.min()).isEqualTo(-2_000_000);
+    assertThat(x1.max()).isEqualTo(1);
+    store.setLevel(store.level + 1);
+    x1.domain.inComplement(store.level, x1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x1.singleton(-2_000_000)).isTrue();
+    assertThat(m.singleton(-2_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void elementVariableCopiesNoHolesIntoALargeValueUnderLcg() {
+    // array_var_int_element(k, [x1, x2], v) :: domain: once k = 1 selects x1 in {-1, 2000000}, v
+    // took its domain and under lazy clause generation every value removed between the two was
+    // an atom; with values near 2^29 the enumeration ran out of memory
+    Store store = new Store();
+    IntVar k = new IntVar(store, "k", 1, 2);
+    IntVar x1 = new IntVar(store, "x1", -1, -1);
+    x1.addDom(2_000_000, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", -10, 1_999_990);
+    IntVar v = new IntVar(store, "v", -10, 2_000_000);
+    store.impose(new ElementVariable(k, new IntVar[] {x1, x2}, v));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    k.domain.in(store.level, k, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(v.min()).isEqualTo(-1);
+    assertThat(v.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    v.domain.inComplement(store.level, v, -1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(v.singleton(2_000_000)).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void elementVariableMovesWideSupportsByIntervalsUnderLcg() {
+    // array_var_int_element(k, [x1, x3, x2], v) :: domain: once x2 <= -5 and then k != 3, the
+    // values x2 supported were checked one by one for another support and removed from v one by
+    // one; under lazy clause generation each was an atom, and with x2 up to 2^29 the run ran out
+    // of memory
+    Store store = new Store();
+    IntVar k = new IntVar(store, "k", 1, 3);
+    IntVar x1 = new IntVar(store, "x1", -1, -1);
+    x1.addDom(2_000_000, 2_000_000);
+    IntVar x3 = new IntVar(store, "x3", -2, -2);
+    x3.addDom(1_999_999, 1_999_999);
+    IntVar x2 = new IntVar(store, "x2", -10, 1_999_990);
+    IntVar v = new IntVar(store, "v", -10, 2_000_000);
+    store.impose(new ElementVariable(k, new IntVar[] {x1, x3, x2}, v));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, -10, -5);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(v.min()).isEqualTo(-10);
+    assertThat(v.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    k.domain.inComplement(store.level, k, 3);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(v.min()).isEqualTo(-2);
+    assertThat(v.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    v.domain.in(store.level, v, -1, 1_999_999);
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(store.level + 1);
+    v.domain.inComplement(store.level, v, 1_999_999);
+    assertThat(store.consistency()).isTrue();
+    assertThat(v.singleton(-1)).isTrue();
+    assertThat(k.singleton(1)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void lexChainRemovesNoWideGapValueByValueUnderLcg() {
+    // jacop_lex_chain_lesseq_int: between (z, 1999990) and (w, -1999990), once w = 1 the middle
+    // vector (y1, y2) has no y2 strictly between -1999990 and 1999990; under lazy clause
+    // generation every value removed from that gap was an atom, and with values near 2^29 the run
+    // ran out of memory
+    Store store = new Store();
+    IntVar z = new IntVar(store, "z", 0, 1);
+    IntVar w = new IntVar(store, "w", 1, 2);
+    IntVar y1 = new IntVar(store, "y1", 0, 1);
+    IntVar y2 = new IntVar(store, "y2", -2_000_000, 2_000_000);
+    IntVar c1 = new IntVar(store, "c1", 1_999_990, 1_999_990);
+    IntVar c2 = new IntVar(store, "c2", -1_999_990, -1_999_990);
+    store.impose(new LexChain(new IntVar[][] {{z, c1}, {y1, y2}, {w, c2}}, false));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    w.domain.in(store.level, w, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    y1.domain.in(store.level, y1, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y2.min()).isEqualTo(-2_000_000);
+    assertThat(y2.max()).isEqualTo(-1_999_990);
+    trail.detach();
+  }
+
+  @Test
+  void countValuesRestrictsALargeVariableToTheBoundsOfTheValuesUnderLcg() {
+    // global_cardinality_low_up([x0, x1, x2], [5, 1999990], [1, 1], [3, 3]): once x0 <= 51216
+    // takes neither value, x1 and x2 must take them, and under lazy clause generation every value
+    // removed between 5 and 1999990 was an atom; with values near 2^29 the run ran out of memory
+    for (boolean bounds : new boolean[] {true, false}) {
+      Store store = new Store();
+      IntVar[] x = new IntVar[3];
+      for (int i = 0; i < 3; i++) {
+        x[i] = new IntVar(store, "x" + i, -2_000_000, 2_000_000);
+      }
+      x[0].domain.inComplement(0, x[0], 5);
+      int[] values = {5, 1_999_990};
+      IntVar[] counters = {new IntVar(store, "c1", 1, 3), new IntVar(store, "c2", 1, 3)};
+      store.impose(
+          bounds
+              ? new CountValuesBounds(x, new int[] {1, 1}, new int[] {3, 3}, values)
+              : new CountValues(x, counters, values));
+      assertThat(store.consistency()).isTrue();
+      AtomicTrail trail = new AtomicTrail(store);
+      store.setLevel(store.level + 1);
+      x[0].domain.in(store.level, x[0], -2_000_000, 51_216);
+      assertThat(store.consistency()).isTrue();
+      assertThat(trail.size()).isLessThan(20);
+      assertThat(x[1].min()).isEqualTo(5);
+      assertThat(x[1].max()).isEqualTo(1_999_990);
+      store.setLevel(store.level + 1);
+      x[1].domain.in(store.level, x[1], 6, 1_999_989);
+      assertThat(store.consistency()).isFalse();
+      trail.detach();
+    }
+  }
+
+  @Test
+  void globalCardinalityRestrictsALargeVariableToTheBoundsOfTheValuesUnderLcg() {
+    // global_cardinality([x0, x1, x2], [5, 1999990], [c1, c2]) :: domain: once x0 <= 51216 takes
+    // neither value, x1 and x2 must take them, and under lazy clause generation every value
+    // removed between 5 and 1999990 was an atom; with values near 2^29 the run ran out of memory
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < 3; i++) {
+      x[i] = new IntVar(store, "x" + i, -2_000_000, 2_000_000);
+    }
+    x[0].domain.inComplement(0, x[0], 5);
+    IntVar[] counters = {new IntVar(store, "c1", 1, 3), new IntVar(store, "c2", 1, 3)};
+    store.impose(new GlobalCardinality(x, new int[] {5, 1_999_990}, counters));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x[0].domain.in(store.level, x[0], -2_000_000, 51_216);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x[1].min()).isEqualTo(5);
+    assertThat(x[1].max()).isEqualTo(1_999_990);
+    store.setLevel(store.level + 1);
+    x[1].domain.in(store.level, x[1], 6, 1_999_989);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void interDistanceRemovesNoWideRegionValueByValueUnderLcg() {
+    // inter_distance([x0, x1], 1000000): once x0 is in 0..10, x1 has no value within 10 - p + 1..p
+    // -
+    // 1, and under lazy clause generation every value removed from that region was an atom; with
+    // values near 2^29 the run ran out of memory
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", -2_000_000, 2_000_000);
+    IntVar x1 = new IntVar(store, "x1", -2_000_000, 2_000_000);
+    store.impose(new InterDistance(new IntVar[] {x0, x1}, 1_000_000));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x0.domain.in(store.level, x0, 0, 10);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, -999_989, 999_999);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void amongPrunesALargeVariableByItsBoundsOnlyUnderLcg() {
+    // among(n, [x0, x1], s): once n = 2 both variables took s, and once n = 0 both lost s; under
+    // lazy clause generation every value removed between the values of s, or inside an interval of
+    // s, was an atom, and with values near 2^29 the run ran out of memory
+    for (int count : new int[] {2, 0}) {
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", -2_000_000, 2_000_000);
+      IntVar x1 = new IntVar(store, "x1", -2_000_000, 2_000_000);
+      IntVar n = new IntVar(store, "n", 0, 2);
+      IntervalDomain s = new IntervalDomain();
+      if (count == 2) {
+        s.unionAdapt(-1_999_990, -1_999_990);
+        s.unionAdapt(-2, -2);
+        s.unionAdapt(1_999_990, 1_999_990);
+      } else {
+        s.unionAdapt(-1_999_990, 1_999_990);
+      }
+      store.impose(new Among(new IntVar[] {x0, x1}, s, n));
+      assertThat(store.consistency()).isTrue();
+      AtomicTrail trail = new AtomicTrail(store);
+      store.setLevel(store.level + 1);
+      n.domain.in(store.level, n, count, count);
+      assertThat(store.consistency()).isTrue();
+      assertThat(trail.size()).isLessThan(10);
+      store.setLevel(store.level + 1);
+      x0.domain.in(store.level, x0, -1, 5);
+      assertThat(store.consistency()).isEqualTo(false);
+      store.removeLevel(store.level);
+      store.setLevel(store.level - 1);
+      x1.domain.in(store.level, x1, -2, 5);
+      assertThat(store.consistency()).isEqualTo(count == 2);
+      trail.detach();
+    }
+  }
+
+  @Test
+  void amongVarPrunesALargeVariableByItsBoundsOnlyUnderLcg() {
+    // among_var(n, [x0], [y0, y1]): once n = 1, x0 took the values of y0 in {-1999990, 1999990}
+    // and y1 in {-2, 5}; under lazy clause generation every value removed between them was an
+    // atom, and with values near 2^29 the run ran out of memory
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", -2_000_000, 2_000_000);
+    IntVar y0 = new IntVar(store, "y0", -1_999_990, -1_999_990);
+    y0.addDom(1_999_990, 1_999_990);
+    IntVar y1 = new IntVar(store, "y1", -2, -2);
+    y1.addDom(5, 5);
+    IntVar n = new IntVar(store, "n", 0, 2);
+    store.impose(new AmongVar(new IntVar[] {x0}, new IntVar[] {y0, y1}, n));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    n.domain.in(store.level, n, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x0.min()).isEqualTo(-1_999_990);
+    assertThat(x0.max()).isEqualTo(1_999_990);
+    store.setLevel(store.level + 1);
+    x0.domain.in(store.level, x0, -1, 4);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void countVarKeepsTheBoundsOfTheSupportedValuesOfALargeVariableUnderLcg() {
+    // count_eq([x0, x1], y, c): once c = 1 and x1 can equal no value of y, x0 took the values of
+    // y in {-1999997, 1..3}; under lazy clause generation every value removed between them was an
+    // atom, and with values near 2^29 the run ran out of memory
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", -2_000_000, 6);
+    IntVar x1 = new IntVar(store, "x1", -1_999_996, -1_999_994);
+    x1.addDom(1_999_982, 1_999_982);
+    IntVar c = new IntVar(store, "c", 0, 1);
+    IntVar y = new IntVar(store, "y", -1_999_997, -1_999_997);
+    y.addDom(1, 3);
+    store.impose(new CountVar(new IntVar[] {x0, x1}, c, y));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    c.domain.in(store.level, c, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x0.min()).isEqualTo(-1_999_997);
+    assertThat(x0.max()).isEqualTo(3);
+    store.setLevel(store.level + 1);
+    x0.domain.in(store.level, x0, -5, 0);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void valuesKeepsTheBoundsOfTheSingletonValuesOfALargeVariableUnderLcg() {
+    // nvalue(n, [x0, x1, x2]): once x1 = 2, x2 = -1999990 and n = 2, x0 took the values of the
+    // singletons; under lazy clause generation every value removed between them was an atom, and
+    // with values near 2^29 the run ran out of memory
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", -2_000_000, 2_000_000);
+    IntVar x1 = new IntVar(store, "x1", 2, 3);
+    IntVar x2 = new IntVar(store, "x2", -1_999_991, -1_999_990);
+    IntVar n = new IntVar(store, "n", 1, 4);
+    store.impose(new Values(new IntVar[] {x0, x1, x2}, n));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, 2, 2);
+    x2.domain.in(store.level, x2, -1_999_990, -1_999_990);
+    n.domain.in(store.level, n, 2, 2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x0.min()).isEqualTo(-1_999_990);
+    assertThat(x0.max()).isEqualTo(2);
+    store.setLevel(store.level + 1);
+    x0.domain.in(store.level, x0, -5, 1);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void powerKeepsTheBoundsOfTheSupportedValuesOfALargeBaseUnderLcg() {
+    // int_pow(x, y, z): once y = 1, x took the values of z in {-3..-1, 5, 1999990}; under lazy
+    // clause generation every value removed between them was an atom, and with values near 2^29
+    // the run ran out of memory
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -2_000_000, 2_000_000);
+    IntVar y = new IntVar(store, "y", 0, 3);
+    IntVar z = new IntVar(store, "z", -3, -1);
+    z.addDom(5, 5);
+    z.addDom(1_999_990, 1_999_990);
+    store.impose(new XexpYeqZ(x, y, z));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    y.domain.in(store.level, y, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(x.min()).isEqualTo(-3);
+    assertThat(x.max()).isEqualTo(1_999_990);
+    store.setLevel(store.level + 1);
+    x.domain.in(store.level, x, 6, 1_999_989);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void divisionAndRemainderMoveTheBoundsOfALargeDivisorOnceUnderLcg() {
+    // int_mod(2000000, y, z): once z = 7, the only divisor is 1999993 (prime); the bounds of y were
+    // searched 128 divisors per propagation, and under lazy clause generation every step was an
+    // atom, so with values near 2^29 the run ran out of memory
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 2_000_000, 2_000_000);
+    IntVar y = new IntVar(store, "y", 1, 2_100_000);
+    IntVar z = new IntVar(store, "z", 7, 8);
+    store.impose(new XmodYeqZ(x, y, z));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    z.domain.in(store.level, z, 7, 7);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(y.singleton(1_999_993)).isTrue();
+    trail.detach();
+
+    // int_div(-1999992, y, z): once z = 0, y > 1999992 (the searches from both ends stop 128
+    // divisors before it)
+    store = new Store();
+    x = new IntVar(store, "x", -1_999_992, -1_999_992);
+    y = new IntVar(store, "y", 1, 2_100_000);
+    z = new IntVar(store, "z", -1, 0);
+    store.impose(new XdivYeqZ(x, y, z));
+    assertThat(store.consistency()).isTrue();
+    trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    z.domain.in(store.level, z, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(y.min()).isBetween(1_999_864, 1_999_993);
+    trail.detach();
+  }
+
+  @Test
+  void xplusCeqZCopiesNoShiftedHolesIntoALargeVariableUnderLcg() {
+    // int_lin_eq_reif([1, -1], [x, z], -7, b): once b = 1 in search z took x + 7 with x in {0,
+    // 1e6, 2e6}, and under lazy clause generation every value removed between them was an atom
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 0);
+    x.addDom(1_000_000, 1_000_000);
+    x.addDom(2_000_000, 2_000_000);
+    IntVar z = new IntVar(store, "z", 0, 2_000_007);
+    BooleanVar b = new BooleanVar(store, "b");
+    store.impose(new Reified(new XplusCeqZ(x, 7, z), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(z.min()).isEqualTo(7);
+    assertThat(z.max()).isEqualTo(2_000_007);
+    store.setLevel(store.level + 1);
+    z.domain.in(store.level, z, 8, 2_000_006);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.singleton(1_000_000)).isTrue();
+    assertThat(z.singleton(1_000_007)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void xplusCneqZNegationCopiesNoShiftedHolesIntoALargeVariableUnderLcg() {
+    // int_lin_ne_reif([1, -1], [x, z], -7, b): once b = 0 in search the negation made z = x + 7
+    // with x in {0, 1e6, 2e6}, and under lazy clause generation every value removed between them
+    // was an atom
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 0);
+    x.addDom(1_000_000, 1_000_000);
+    x.addDom(2_000_000, 2_000_000);
+    IntVar z = new IntVar(store, "z", 0, 2_000_007);
+    BooleanVar b = new BooleanVar(store, "b");
+    store.impose(new Reified(new XplusCneqZ(x, 7, z), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(z.min()).isEqualTo(7);
+    assertThat(z.max()).isEqualTo(2_000_007);
+    store.setLevel(store.level + 1);
+    z.domain.in(store.level, z, 8, 2_000_006);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.singleton(1_000_000)).isTrue();
+    assertThat(z.singleton(1_000_007)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void reifiedAllEqualCopiesNoHolesIntoALargeVariableUnderLcg() {
+    // jacop_all_equal_int_reif([a, c, d], b): once b = 1 in search a and d took the domain of c in
+    // {0, 1e6, 2e6}, and under lazy clause generation every value removed between them was an atom
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 2_000_000);
+    IntVar c = new IntVar(store, "c", 0, 0);
+    c.addDom(1_000_000, 1_000_000);
+    c.addDom(2_000_000, 2_000_000);
+    IntVar d = new IntVar(store, "d", 0, 2_000_000);
+    BooleanVar b = new BooleanVar(store, "b");
+    store.impose(new Reified(new AllEqual(new IntVar[] {a, c, d}), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    d.domain.in(store.level, d, 1, 1_999_999);
+    assertThat(store.consistency()).isTrue();
+    assertThat(a.singleton(1_000_000)).isTrue();
+    assertThat(c.singleton(1_000_000)).isTrue();
+    assertThat(d.singleton(1_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void alternativeUnifiesNoHolesIntoALargeMasterUnderLcg() {
+    // jacop_alternative(true, s0, 1, [p1, p2], [s1, s2], [1, 1]): once p1 = 1 in search the master
+    // start s0 in 0..2e6 took the domain of s1 in {0, 1e6, 2e6}, and under lazy clause generation
+    // every value removed between them was an atom
+    Store store = new Store();
+    IntVar p0 = new IntVar(store, "p0", 1, 1);
+    IntVar s0 = new IntVar(store, "s0", 0, 2_000_000);
+    IntVar d0 = new IntVar(store, "d0", 1, 1);
+    IntVar p1 = new IntVar(store, "p1", 0, 1);
+    IntVar p2 = new IntVar(store, "p2", 0, 1);
+    IntVar s1 = new IntVar(store, "s1", 0, 0);
+    s1.addDom(1_000_000, 1_000_000);
+    s1.addDom(2_000_000, 2_000_000);
+    IntVar s2 = new IntVar(store, "s2", 3, 3);
+    s2.addDom(1_999_997, 1_999_997);
+    IntVar one = new IntVar(store, "one", 1, 1);
+    store.impose(
+        new Alternative(
+            p0, s0, d0, new IntVar[] {p1, p2}, new IntVar[] {s1, s2}, new IntVar[] {one, one}));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    p1.domain.in(store.level, p1, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(s0.min()).isEqualTo(0);
+    assertThat(s0.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    s0.domain.in(store.level, s0, 1, 1_999_999);
+    assertThat(store.consistency()).isTrue();
+    assertThat(s0.singleton(1_000_000)).isTrue();
+    assertThat(s1.singleton(1_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void sameKeepsOnlyTheBoundsOfMatchedValuesInALargeVariableUnderLcg() {
+    // jacop_same([x1, x2], [y1, y2]) with y1 in {0, 2e6}: once y2 is cut to 0..1000 in search the
+    // network fits and x1, x2 kept only the values y can match, and under lazy clause generation
+    // every value removed between 1000 and 2e6 was an atom
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 0, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", 0, 2_000_000);
+    IntVar y1 = new IntVar(store, "y1", 0, 0);
+    y1.addDom(2_000_000, 2_000_000);
+    IntVar y2 = new IntVar(store, "y2", 0, 2_000_000);
+    store.impose(new Same(new IntVar[] {x1, x2}, new IntVar[] {y1, y2}));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    y2.domain.in(store.level, y2, 0, 1000);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, 1001, 2_000_000);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    assertThat(y1.singleton(2_000_000)).isTrue();
+    assertThat(x2.max()).isLessThanOrEqualTo(1000);
+    trail.detach();
+  }
+
+  @Test
+  void sameRestrictsALargeVariableToTheBoundsOfAWideUnionUnderLcg() {
+    // jacop_same([x1, x2, x3], [y1, y2, y3]) over too many values for the network: once x3 = 5 in
+    // search each y took the union {0, 1, 5, 1999999, 2e6} of x, and under lazy clause generation
+    // every value removed between them was an atom
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 0, 0);
+    x1.addDom(2_000_000, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", 1, 1);
+    x2.addDom(1_999_999, 1_999_999);
+    IntVar x3 = new IntVar(store, "x3", 0, 2_000_000);
+    IntVar[] y = new IntVar[3];
+    for (int i = 0; i < 3; i++) {
+      y[i] = new IntVar(store, "y" + i, 0, 2_000_000);
+    }
+    store.impose(new Same(new IntVar[] {x1, x2, x3}, y));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x3.domain.in(store.level, x3, 5, 5);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    for (IntVar v : y) {
+      v.domain.in(store.level, v, 2, 1_999_998);
+    }
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void networkFlowCopiesNoShiftedHolesThroughANodeOfDegreeTwoUnderLcg() {
+    // node b has arcs a->b (f1 in {0, 1e6, 2e6}), b->c (f2) and b->c (f3); once f3 = 0 in search
+    // b has degree two and f2 took the domain of f1, and under lazy clause generation every value
+    // removed between them was an atom
+    Store store = new Store();
+    IntVar f1 = new IntVar(store, "f1", 0, 0);
+    f1.addDom(1_000_000, 1_000_000);
+    f1.addDom(2_000_000, 2_000_000);
+    IntVar f2 = new IntVar(store, "f2", 0, 2_000_000);
+    IntVar f3 = new IntVar(store, "f3", 0, 2_000_000);
+    IntVar f4 = new IntVar(store, "f4", 0, 2_000_000);
+    NetworkBuilder net = new NetworkBuilder();
+    Node a = net.addNode("a", 2_000_000);
+    Node b = net.addNode("b", 0);
+    Node c = net.addNode("c", -2_000_000);
+    net.addArc(a, b, 1, f1);
+    net.addArc(b, c, 1, f2);
+    net.addArc(b, c, 1, f3);
+    net.addArc(a, c, 1, f4);
+    net.setCostVariable(new IntVar(store, "cost", 0, 100_000_000));
+    store.impose(new NetworkFlow(net));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    f3.domain.in(store.level, f3, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    f2.domain.in(store.level, f2, 1, 1_999_999);
+    assertThat(store.consistency()).isTrue();
+    assertThat(f1.singleton(1_000_000)).isTrue();
+    assertThat(f2.singleton(1_000_000)).isTrue();
+    assertThat(f4.singleton(1_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void usedByWithAVariableInBothListsRechecksItsOwnPruningUnderLcg() {
+    // x2 is in both lists. As an element of y it loses 1 and 1000..30000, which under LCG moves
+    // only its bounds (AtomicTrail) and keeps 1; as an element of x it keeps only 1, which x3
+    // needs. UsedBy fixed x2 = 1 and x3 = 1 and was not run again on its own changes, so y used
+    // two 1s of x, which has one. Without a trail the two prunings leave x2 empty.
+    for (boolean lcg : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x4 = new IntVar(store, "x4", 0, 0);
+      IntVar x1 = new IntVar(store, "x1", 3, 3);
+      IntVar x2 = new IntVar(store, "x2", 0, 1);
+      x2.addDom(3, 3);
+      x2.addDom(1000, 30_000);
+      IntVar x3 = new IntVar(store, "x3", 1, 2);
+      AtomicTrail trail = lcg ? new AtomicTrail(store) : null;
+      store.impose(new UsedBy(new IntVar[] {x4, x2, x1}, new IntVar[] {x2, x3}));
+      assertThat(store.consistency()).as("lcg " + lcg).isFalse();
+      if (trail != null) {
+        trail.detach();
+      }
+    }
   }
 }

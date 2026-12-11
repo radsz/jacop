@@ -98,6 +98,9 @@ public class ElementVariable extends AbstractElement
   IntDomain[] supports;
   private boolean valueHasChanged;
 
+  // sets of supports up to this size move value by value, larger ones by domain operations
+  static final int ENUMERATED_SUPPORTS = 64;
+
   /**
    * It constructs an element constraint.
    *
@@ -208,8 +211,9 @@ public class ElementVariable extends AbstractElement
 
   private void enforceSingletonIndex(Store store) {
     int position = index.value() - 1 - indexOffset;
-    value.domain.in(store.level, value, list[position].domain);
-    list[position].domain.in(store.level, list[position], value.domain);
+    // under lazy clause generation a large value or list variable takes only the bounds of a
+    // sparse other (AtomicTrail): every value removed between them would be an atom
+    AtomicTrail.equate(store, value, list[position]);
   }
 
   private void doFirstConsistencyCheck(Store store) {
@@ -219,7 +223,7 @@ public class ElementVariable extends AbstractElement
       int position = e.nextElement() - 1 - indexOffset;
       valDomain.addDom(list[position].domain);
     }
-    value.domain.in(store.level, value, valDomain);
+    AtomicTrail.in(store, value, valDomain);
     valueHasChanged = true;
     indexHasChanged = true;
     variableQueue.addAll(Arrays.asList(list));
@@ -284,7 +288,7 @@ public class ElementVariable extends AbstractElement
       }
     }
     if (propagation) {
-      value.domain.in(store.level, value, nextValueDomain);
+      AtomicTrail.in(store, value, nextValueDomain);
     }
   }
 
@@ -305,15 +309,46 @@ public class ElementVariable extends AbstractElement
     if (lostSupports.isEmpty()) {
       return;
     }
-    for (ValueEnumeration enumer = lostSupports.valueEnumeration(); enumer.hasMoreElements(); ) {
-      int lostSupport = enumer.nextElement();
-      int nextSupportPosition = findNextSupportPosition(lostSupport);
-      if (nextSupportPosition != -1) {
-        supports[nextSupportPosition].unionAdapt(lostSupport);
-        supports[position].subtractAdapt(lostSupport);
-      } else {
-        value.domain.inComplement(store.level, value, lostSupport);
+    moveSupports(store, position, lostSupports);
+  }
+
+  /**
+   * Moves the values of value supported at a position to other positions the index can select, and
+   * removes from value those that have no other support. A set of more than {@link
+   * #ENUMERATED_SUPPORTS} values moves by domain operations over its intervals: enumerating the
+   * values of a wide interval, such as a list variable of 2^29 values, took hours, and under lazy
+   * clause generation every value removed from value was an atom.
+   */
+  private void moveSupports(Store store, int position, IntDomain moving) {
+    if (moving.getSize() <= ENUMERATED_SUPPORTS) {
+      for (ValueEnumeration e = moving.valueEnumeration(); e.hasMoreElements(); ) {
+        int support = e.nextElement();
+        int nextSupportPosition = findNextSupportPosition(support);
+        if (nextSupportPosition != -1) {
+          supports[nextSupportPosition].unionAdapt(support);
+          supports[position].subtractAdapt(support);
+        } else {
+          value.domain.inComplement(store.level, value, support);
+        }
       }
+      return;
+    }
+    IntDomain rest = moving;
+    for (int i = 0; i < list.length && !rest.isEmpty(); i++) {
+      if (i == position || !index.domain.contains(i + 1 + indexOffset)) {
+        continue;
+      }
+      IntDomain moved = rest.intersect(list[i].domain);
+      if (!moved.isEmpty()) {
+        supports[i] = supports[i].union(moved);
+        rest = rest.subtract(moved);
+      }
+    }
+    // the values without another support stay with this position, as above
+    supports[position] = supports[position].subtract(moving.subtract(rest));
+    if (!rest.isEmpty()) {
+      // under lazy clause generation a large value loses only the ends of rest (AtomicTrail)
+      AtomicTrail.inComplement(store, value, rest);
     }
   }
 
@@ -327,15 +362,8 @@ public class ElementVariable extends AbstractElement
         continue;
       }
       IntDomain released = supports[position].intersect(value.domain);
-      for (ValueEnumeration e = released.valueEnumeration(); e.hasMoreElements(); ) {
-        int support = e.nextElement();
-        int nextSupportPosition = findNextSupportPosition(support);
-        if (nextSupportPosition != -1) {
-          supports[nextSupportPosition].unionAdapt(support);
-          supports[position].subtractAdapt(support);
-        } else {
-          value.domain.inComplement(store.level, value, support);
-        }
+      if (!released.isEmpty()) {
+        moveSupports(store, position, released);
       }
     }
   }

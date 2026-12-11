@@ -197,7 +197,13 @@ public final class SaturatedProducts {
       long[] declared = support.dictionary.clampedDeclaredBounds(v);
       long[] dx = support.dictionary.declaredBounds(x);
       long[] dy = support.dictionary.declaredBounds(y);
-      long[] corners = {dx[0] * dy[0], dx[0] * dy[1], dx[1] * dy[0], dx[1] * dy[1]};
+      // saturating: an unbounded factor (var int) has the bounds +-INF, whose plain products wrap
+      long[] corners = {
+        ClampedBounds.multiply(dx[0], dy[0]),
+        ClampedBounds.multiply(dx[0], dy[1]),
+        ClampedBounds.multiply(dx[1], dy[0]),
+        ClampedBounds.multiply(dx[1], dy[1])
+      };
       for (long p : corners) {
         if (p < declared[0] || p > declared[1]) {
           return false;

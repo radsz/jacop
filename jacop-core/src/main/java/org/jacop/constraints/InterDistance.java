@@ -40,6 +40,7 @@ import org.jacop.api.VarMap;
 import org.jacop.constraints.cumulative.UnaryExplanation;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.EntryList;
@@ -273,8 +274,12 @@ public class InterDistance extends Constraint
       }
       for (int j = 0; j < n; j++) {
         if (j != i && x[j].max() >= a && x[j].min() <= b) {
-          x[j].domain.inComplement(
-              store.level, x[j], (int) Math.max(a, x[j].min()), (int) Math.min(b, x[j].max()));
+          // under lazy clause generation a large x[j] loses only its ends in the region
+          // (AtomicTrail): every value removed from its middle would be an atom
+          AtomicTrail.inComplement(
+              store,
+              x[j],
+              new IntervalDomain((int) Math.max(a, x[j].min()), (int) Math.min(b, x[j].max())));
         }
       }
     }

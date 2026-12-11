@@ -45,6 +45,7 @@ import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Interval;
 import org.jacop.core.IntervalDomain;
+import org.jacop.lcg.AtomicTrail;
 
 /**
  * Network extension that performs domain pruning for network flow constraints.
@@ -197,7 +198,9 @@ public class Pruning extends Network {
       statistics.Nvars.arcsExamined++;
       sizeBefore = nVar.domain.getSize();
     }
-    nVar.domain.inShift(store.level, nVar, domain, shift);
+    // under lazy clause generation a large variable takes only the bounds of a sparse shifted
+    // domain: every value removed between them would be an atom
+    AtomicTrail.inShift(store, nVar, domain, shift);
     if (DO_INSTRUMENTATION) {
       int sizeAfter = nVar.domain.getSize();
       if (sizeAfter < sizeBefore) {

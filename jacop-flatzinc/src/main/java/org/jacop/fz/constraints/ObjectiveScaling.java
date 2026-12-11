@@ -214,12 +214,13 @@ public final class ObjectiveScaling {
   }
 
   // the bounds of the scaled family, the tightest of its members' declared bounds divided by g;
-  // null when a member has holes or the bounds do not fit JaCoP's range
+  // null when a member has holes, was declared as a list that lost values beyond the range (its
+  // declared bounds hold values the list does not), or the bounds do not fit JaCoP's range
   private long[] scaledBounds(long g) {
     long low = Long.MIN_VALUE;
     long high = Long.MAX_VALUE;
     for (IntVar v : family.keySet()) {
-      if (v.getSize() != (long) v.max() - v.min() + 1) {
+      if (v.getSize() != (long) v.max() - v.min() + 1 || dictionary.clampedDeclaredAsList(v)) {
         return null;
       }
       long[] b = dictionary.declaredMemberBounds(v);

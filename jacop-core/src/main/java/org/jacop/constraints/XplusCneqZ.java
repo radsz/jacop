@@ -134,6 +134,16 @@ public class XplusCneqZ extends AbstractConstraintXandCandZ
       return;
     }
 
+    if (store.domainChangeRecorder != null && c != Integer.MIN_VALUE) {
+      // under lazy clause generation a large variable takes only the bounds of the shifted other
+      // (AtomicTrail.inShift): every value removed between them would be an atom
+      do {
+        AtomicTrail.inShift(store, x, z.domain, -c);
+        AtomicTrail.inShift(store, z, x.domain, c);
+      } while ((long) x.min() + c != z.min() || (long) x.max() + c != z.max());
+      return;
+    }
+
     // after the two shifts z equals x shifted by c, a fixpoint unless x only keeps its bounds
     if (c == Integer.MIN_VALUE) {
       XplusCeqZ.inShiftedByTwoTo31(store.level, x, z);

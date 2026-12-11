@@ -11319,6 +11319,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     // the solutions better than the best one must not lie beyond the narrowed domains
     int best = bestPrintedCost.get();
+    if (best == Integer.MAX_VALUE && options.portfolioWorker() != null) {
+      // a portfolio thread may end its search, or prove a bound, without a solution of its own
+      // under the best one of the portfolio: the bound is the narrowed model's, so the objective
+      // must keep its value. Shown harmless for satisfiability alone, a cut value of the objective
+      // may be moved: x >= -1 for x in {-600000000, -1, 4} proved x = -1 optimal
+      if (clampBoundHarmless == null) {
+        clampBoundHarmless =
+            dictionary.clampsHarmless(objective, -ClampedBounds.INF, ClampedBounds.INF);
+      }
+      return clampBoundHarmless;
+    }
     if (best == Integer.MAX_VALUE) {
       return dictionary.clampsHarmless(null, -ClampedBounds.INF, ClampedBounds.INF);
     }
@@ -11336,13 +11347,20 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // the best cost for which clampHarmless was computed
   private int clampCheckedCost = Integer.MAX_VALUE;
   private boolean clampHarmless;
+  // whether the narrowing keeps the objective of every solution, for a portfolio thread
+  private Boolean clampBoundHarmless;
 
   /** Whether the narrowing of declared domains may hide a solution of a satisfaction problem. */
   private boolean clampedDomainsHideSolutions() {
     return dictionary.floatDomainsNarrowed()
         || dictionary.constantBeyondRange()
         || dictionary.domainsClamped()
-            && !dictionary.clampsHarmless(null, -ClampedBounds.INF, ClampedBounds.INF);
+            && (!dictionary.clampsHarmless(null, -ClampedBounds.INF, ClampedBounds.INF)
+                // a portfolio thread searches under the bound of the portfolio's best solution:
+                // finding none proves that solution optimal, which needs the objective kept
+                || options.portfolioWorker() != null
+                    && objectiveVariable != null
+                    && !clampedDomainsKeepOptimum());
   }
 
   // whether the narrowing of declared domains may cut off some of the solutions an enumeration

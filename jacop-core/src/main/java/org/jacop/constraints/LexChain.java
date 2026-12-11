@@ -43,6 +43,7 @@ import org.jacop.api.VarMap;
 import org.jacop.core.AffineView;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.lcg.AtomicTrail;
@@ -598,7 +599,9 @@ public class LexChain extends Constraint
     for (int j = alpha + 1; j <= last; j++) {
       // values in (b[j], a[j]) are below a's suffix and above b's suffix
       if (b[j] + 1 < a[j]) {
-        v[j].domain.inComplement(store.level, v[j], b[j] + 1, a[j] - 1);
+        // under lazy clause generation a large v[j] loses only its ends in the gap (AtomicTrail):
+        // every value removed from its middle would be an atom
+        AtomicTrail.inComplement(store, v[j], new IntervalDomain(b[j] + 1, a[j] - 1));
       }
     }
   }
