@@ -98,6 +98,12 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
   private final long[] suffixBest;
 
   /**
+   * Whether an earlier position has the same variable and the same function, so that it always
+   * holds the same value first: such a position is never the first maximum.
+   */
+  private final boolean[] repeated;
+
+  /**
    * It creates the constraint index = first position of max_k f[k](list[k]).
    *
    * @param list the arguments
@@ -135,6 +141,12 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
     this.prefixWorst = new long[list.length + 1];
     this.suffixWorst = new long[list.length + 1];
     this.suffixBest = new long[list.length + 1];
+    this.repeated = new boolean[list.length];
+    for (int k = 0; k < list.length; k++) {
+      for (int i = 0; i < k && !repeated[k]; i++) {
+        repeated[k] = sameFunction(i, k);
+      }
+    }
     setScope(Stream.concat(Arrays.stream(list), Stream.of(index)));
   }
 
@@ -382,7 +394,18 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
 
   private boolean canBeFirst(int k) {
     long b = best(k);
-    return b > prefixWorst[k] && b >= suffixWorst[k + 1];
+    return !repeated[k] && b > prefixWorst[k] && b >= suffixWorst[k + 1];
+  }
+
+  // positions i and k have the same variable and the same function of it
+  private boolean sameFunction(int i, int k) {
+    if (list[i] != list[k]) {
+      return false;
+    }
+    if (f[i] == null || f[k] == null) {
+      return f[i] == f[k];
+    }
+    return first[i] == first[k] && Arrays.equals(f[i], f[k]);
   }
 
   @Override
@@ -574,6 +597,10 @@ public class ArgMaxMonotone extends Constraint implements SatisfiedPresent, Expl
 
     // position j cannot be the first maximum because of one other position
     private boolean notFirst(int j, EntryList out) {
+      if (repeated[j]) {
+        // an earlier position with the same value is first whatever the value
+        return true;
+      }
       long best = high(j);
       for (int i = 0; i < list.length; i++) {
         if (i == j) {

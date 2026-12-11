@@ -22020,4 +22020,32 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void argExtremumNeverIndexesARepeatedVariable() {
+    // arg_max([x, x]): the second x is never the first maximum. Left to the bounds, the index fixed
+    // to it lowered x one value per pass, 24 s to fail over 10^9 values and one atom per value
+    // under lazy clause generation (out of memory in a FlatZinc arg_max with -f)
+    for (int kind = 0; kind < 3; kind++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", -500_000_000, 500_000_000);
+      IntVar y = new IntVar(store, "y", 0, 10);
+      IntVar index = new IntVar(store, "index", 1, 3);
+      IntVar[] list = {x, y, x};
+      store.impose(
+          switch (kind) {
+            case 0 -> new ArgMax(list, index, 0);
+            case 1 -> new ArgMin(list, index, 0);
+            default -> new ArgMaxMonotone(list, new int[3][], new int[3], index, 0);
+          });
+      assertThat(store.consistency()).isTrue();
+      assertThat(index.dom().toString()).isEqualTo("{1..2}");
+      AtomicTrail trail = new AtomicTrail(store);
+      store.setLevel(store.level + 1);
+      index.domain.in(store.level, index, 1, 1);
+      assertThat(store.consistency()).isTrue();
+      assertThat(trail.size()).isLessThan(1000);
+      trail.detach();
+    }
+  }
 }

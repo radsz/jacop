@@ -31,6 +31,9 @@
 package org.jacop.constraints;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.jacop.api.SatisfiedPresent;
@@ -73,6 +76,14 @@ public abstract class AbstractArgMinMax extends Constraint
   private final long[] suffixWorst;
 
   /**
+   * Whether the variable of each position is also at an earlier position, which then always holds
+   * the same value first: such a position is never the first extremum. Left to the bounds, a fixed
+   * index at it lowered the variable one value per pass (arg_max([a, a]) over a in
+   * -500000000..500000000 took 24 s to fail, and ran out of memory under LCG).
+   */
+  private final boolean[] repeated;
+
+  /**
    * Constructs an arg-min/max constraint.
    *
    * @param idNum the id counter for the concrete subclass.
@@ -94,6 +105,7 @@ public abstract class AbstractArgMinMax extends Constraint
     this.list = Arrays.copyOf(list, list.length);
     this.prefixWorst = new long[list.length + 1];
     this.suffixWorst = new long[list.length + 1];
+    this.repeated = repeatedPositions(this.list);
 
     setScope(Stream.concat(Arrays.stream(list), Stream.of(extremeIndex)));
   }
@@ -193,7 +205,22 @@ public abstract class AbstractArgMinMax extends Constraint
 
   private boolean canBeFirst(int i, boolean max) {
     long best = best(i, max);
-    return best > prefixWorst[i] && best >= suffixWorst[i + 1];
+    return !repeated[i] && best > prefixWorst[i] && best >= suffixWorst[i + 1];
+  }
+
+  /**
+   * Marks the positions whose variable is also at an earlier position.
+   *
+   * @param list the variables.
+   * @return true at each position whose variable occurs before it.
+   */
+  static boolean[] repeatedPositions(IntVar[] list) {
+    boolean[] repeated = new boolean[list.length];
+    Set<IntVar> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (int i = 0; i < list.length; i++) {
+      repeated[i] = !seen.add(list[i]);
+    }
+    return repeated;
   }
 
   // Values are negated for the minimum, so that larger is always better.
