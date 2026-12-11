@@ -21963,4 +21963,35 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isTrue();
     trail.detach();
   }
+
+  @Test
+  void diffnRemovesAWideForbiddenRegionFromALargeOriginByItsBoundsOnlyUnderLcg() {
+    // once the wide rectangle r1 is placed in search, the sweep removed the origins of r2 that
+    // overlap it, 100000 values from the middle of a large domain: under lazy clause generation
+    // every one was an atom
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 0, 1_000_000);
+    IntVar x2 = new IntVar(store, "x2", 0, 1_000_000);
+    IntVar y1 = new IntVar(store, "y1", 0, 0);
+    IntVar y2 = new IntVar(store, "y2", 0, 0);
+    IntVar lx1 = new IntVar(store, "lx1", 100_000, 100_000);
+    IntVar lx2 = new IntVar(store, "lx2", 10, 10);
+    IntVar ly = new IntVar(store, "ly", 10, 10);
+    store.impose(
+        new Diffn(
+            new IntVar[] {x1, x2},
+            new IntVar[] {y1, y2},
+            new IntVar[] {lx1, lx2},
+            new IntVar[] {ly, ly}));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, 500_000, 500_000);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(1000);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, 550_000, 550_000);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }
