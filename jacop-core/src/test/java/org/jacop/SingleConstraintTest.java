@@ -22858,4 +22858,42 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isTrue();
     assertThat(new int[] {a.min(), a.max(), b.min(), b.max()}).containsExactly(3, 9, 3, 9);
   }
+
+  @Test
+  void hybridTableKeepsItselfWhileALargeVariableHoldsUnsupportedValuesUnderLcg() {
+    // jacop_short_table_int([b, x], [0, *, 1, 5, 1, 1999995]): b = 1 under lazy clause generation
+    // removed the classes between 5 and 1999995 from x, an atom for every value; removed by the
+    // bounds only, they stay in x, and the table must stay until x has left them
+    Store store = new Store();
+    IntVar b = new IntVar(store, "b", 0, 1);
+    IntVar x = new IntVar(store, "x", 0, 2_000_000);
+    Restriction[][] rows = {
+      {Restriction.eq(0), Restriction.any()},
+      {Restriction.eq(1), Restriction.le(5)},
+      {Restriction.eq(1), Restriction.ge(1_999_995)}
+    };
+    store.impose(new HybridTable(new IntVar[] {b, x}, rows));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x.min()).isZero();
+    assertThat(x.max()).isEqualTo(2_000_000);
+    int level = store.level;
+    store.setLevel(level + 1);
+    x.domain.in(store.level, x, 7, 7);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(level + 1);
+    store.setLevel(level + 1);
+    x.domain.in(store.level, x, 6, 1_999_994);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(level + 1);
+    store.setLevel(level + 1);
+    x.domain.in(store.level, x, 1_999_990, 2_000_000);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(1_999_995);
+    trail.detach();
+  }
 }
