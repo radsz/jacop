@@ -35,6 +35,7 @@ import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.TimeStamp;
 import org.jacop.core.Var;
@@ -671,7 +672,9 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
     long from = Math.max(bLst - a.length[d].min() + 1, x.min());
     long to = Math.min(bEct - 1, x.max());
     if (from <= to) {
-      x.domain.inComplement(store.level, x, (int) from, (int) to);
+      // under lazy clause generation a large origin loses only its ends in the overlapping
+      // origins (AtomicTrail): every value removed from its middle would be an atom
+      AtomicTrail.inComplement(store, x, new IntervalDomain((int) from, (int) to));
     }
   }
 

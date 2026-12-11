@@ -21994,4 +21994,30 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void diffnKRemovesAWideOverlapFromALargeOriginByItsBoundsOnlyUnderLcg() {
+    // as for Diffn: once box a is placed in search, the origins of b that overlap its compulsory
+    // part were removed from the middle of a large domain, one atom each under lazy clause
+    // generation
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 0, 1_000_000);
+    IntVar x2 = new IntVar(store, "x2", 0, 1_000_000);
+    IntVar y = new IntVar(store, "y", 0, 0);
+    IntVar lx1 = new IntVar(store, "lx1", 100_000, 100_000);
+    IntVar lx2 = new IntVar(store, "lx2", 10, 10);
+    IntVar ly = new IntVar(store, "ly", 10, 10);
+    store.impose(
+        new DiffnK(new IntVar[][] {{x1, y}, {x2, y}}, new IntVar[][] {{lx1, ly}, {lx2, ly}}));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, 500_000, 500_000);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(1000);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, 550_000, 550_000);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }
