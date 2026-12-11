@@ -21743,4 +21743,61 @@ class SingleConstraintTest extends TestHelper {
     assertThat(s1.singleton(1_000_000)).isTrue();
     trail.detach();
   }
+
+  @Test
+  void sameKeepsOnlyTheBoundsOfMatchedValuesInALargeVariableUnderLcg() {
+    // jacop_same([x1, x2], [y1, y2]) with y1 in {0, 2e6}: once y2 is cut to 0..1000 in search the
+    // network fits and x1, x2 kept only the values y can match, and under lazy clause generation
+    // every value removed between 1000 and 2e6 was an atom
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 0, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", 0, 2_000_000);
+    IntVar y1 = new IntVar(store, "y1", 0, 0);
+    y1.addDom(2_000_000, 2_000_000);
+    IntVar y2 = new IntVar(store, "y2", 0, 2_000_000);
+    store.impose(new Same(new IntVar[] {x1, x2}, new IntVar[] {y1, y2}));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    y2.domain.in(store.level, y2, 0, 1000);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, 1001, 2_000_000);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x1.singleton(2_000_000)).isTrue();
+    assertThat(y1.singleton(2_000_000)).isTrue();
+    assertThat(x2.max()).isLessThanOrEqualTo(1000);
+    trail.detach();
+  }
+
+  @Test
+  void sameRestrictsALargeVariableToTheBoundsOfAWideUnionUnderLcg() {
+    // jacop_same([x1, x2, x3], [y1, y2, y3]) over too many values for the network: once x3 = 5 in
+    // search each y took the union {0, 1, 5, 1999999, 2e6} of x, and under lazy clause generation
+    // every value removed between them was an atom
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 0, 0);
+    x1.addDom(2_000_000, 2_000_000);
+    IntVar x2 = new IntVar(store, "x2", 1, 1);
+    x2.addDom(1_999_999, 1_999_999);
+    IntVar x3 = new IntVar(store, "x3", 0, 2_000_000);
+    IntVar[] y = new IntVar[3];
+    for (int i = 0; i < 3; i++) {
+      y[i] = new IntVar(store, "y" + i, 0, 2_000_000);
+    }
+    store.impose(new Same(new IntVar[] {x1, x2, x3}, y));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x3.domain.in(store.level, x3, 5, 5);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    for (IntVar v : y) {
+      v.domain.in(store.level, v, 2, 1_999_998);
+    }
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }

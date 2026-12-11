@@ -211,19 +211,15 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
       for (IntVar v : x) {
         unionX.unionAdapt(v.domain);
       }
+      // under lazy clause generation a large variable takes only the bounds of the union
+      // (AtomicTrail.in): every value removed between them would be an atom
       boolean changed = false;
       for (IntVar v : y) {
-        if (!unionX.contains(v.domain)) {
-          v.domain.in(store.level, v, unionX);
-          changed = true;
-        }
+        changed |= restrict(store, v, unionX);
       }
       if (!subset) {
         for (IntVar v : x) {
-          if (!unionY.contains(v.domain)) {
-            v.domain.in(store.level, v, unionY);
-            changed = true;
-          }
+          changed |= restrict(store, v, unionY);
         }
       }
       if (!changed) {
@@ -245,14 +241,29 @@ public abstract class AbstractSame extends Constraint implements SatisfiedPresen
           keep.unionAdapt(vals[k], vals[k]);
         }
       }
-      v.domain.in(store.level, v, keep);
+      // under lazy clause generation a large variable keeps only the bounds of these values
+      AtomicTrail.in(store, v, keep);
       return;
     }
+    IntDomain removed = new IntervalDomain();
     for (int k = 0; k < arcs.length; k++) {
       if (flow.flow(arcs[k]) == 0 && !flow.variable(arcs[k])) {
-        v.domain.inComplement(store.level, v, vals[k]);
+        removed.unionAdapt(vals[k], vals[k]);
       }
     }
+    if (!removed.isEmpty()) {
+      AtomicTrail.inComplement(store, v, removed);
+    }
+  }
+
+  // restricts v to the union, by its bounds only under lazy clause generation; whether v changed
+  private static boolean restrict(Store store, IntVar v, IntDomain union) {
+    if (union.contains(v.domain)) {
+      return false;
+    }
+    int size = v.getSize();
+    AtomicTrail.in(store, v, union);
+    return v.getSize() != size;
   }
 
   private boolean allFixed() {
