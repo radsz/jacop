@@ -22804,4 +22804,31 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  /**
+   * A variable at positions i &lt; j of IncreasingNValue makes x[i..j] equal, but each place was
+   * filtered as a variable of its own, up to a fixpoint that removed one value per pass:
+   * increasing_nvalue(2, [a, a]) over 0..400000 ran for minutes before it failed, and [a, b, a]
+   * kept two distinct values possible.
+   */
+  @Test
+  void increasingNValueWithARepeatedVariableTiesThePlacesBetween() {
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 5);
+    IntVar b = new IntVar(store, "b", 2, 9);
+    IntVar count = new IntVar(store, "count", 1, 3);
+    store.impose(new IncreasingNValue(new IntVar[] {a, b, a}, count));
+    assertThat(store.consistency()).isTrue();
+    assertThat(new int[] {a.min(), a.max(), b.min(), b.max()}).containsExactly(2, 5, 2, 5);
+    assertThat(count.singleton(1)).as("count %s", count).isTrue();
+
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store wide = new Store();
+          IntVar x = new IntVar(wide, "x", 0, 400_000);
+          wide.impose(new IncreasingNValue(new IntVar[] {x, x}, new IntVar(wide, 2, 2)));
+          assertThat(wide.consistency()).isFalse();
+        });
+  }
 }
