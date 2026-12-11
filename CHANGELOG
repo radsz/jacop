@@ -10016,6 +10016,16 @@ Version 5.0 (unreleased)
    instead of not in 240 s). --free-config fixed-first-free=0 leaves -f
    as before.
 
+555. The MiniZinc decomposition of clique (fzn_clique_decomposed, used when
+   use_jacop_graph_constraints is not set) states each non-edge as
+   not(c[i] /\ c[j]) (De Morgan) instead of c[i] != true \/ c[j] != true.
+   The flattened model now has one bool_clause over the node literals per
+   non-edge instead of extra negated variables, so JaCoP sees the
+   independent sets directly. On random graphs, max clique: 200 nodes,
+   10k edges proved in 1 s (was not proved in 120 s); 700 nodes,
+   61k edges proved in 4.7 s (was not proved in 120 s). Contributed by
+   Krzysztof Kuchcinski.
+
 Version 4.11
 =============
 
