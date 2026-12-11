@@ -43,6 +43,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.TreeSet;
+import java.util.function.IntFunction;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -314,6 +317,330 @@ class CommonSubexpressionsFlatzincTest {
     String out = run(model, true, "-debug");
     assertTrue(out.contains("1 duplicate constraints removed"), out);
     assertEquals(1, solutions(out), out);
+  }
+
+  /**
+   * A cumulative, disjunctive or diffn whose arguments come from one small pool of variables and
+   * constants, so that one variable plays several roles (a start and a duration, a use and the
+   * limit, an origin and a length), with equalities that the front end aliases: the solutions and
+   * the optimum must not change with aliasing, LCG or symmetry breaking.
+   */
+  @Test
+  void aliasingKeepsSolutionsOfSchedulingConstraintsWithVariablesInSeveralRoles()
+      throws IOException {
+    Random random = new Random(45);
+    int trials = Integer.getInteger("cse.trials", 300);
+    List<String[]> configurations =
+        List.of(
+            new String[] {"--lcg", "off", "--symmetry", "off"},
+            new String[] {"--lcg", "on"},
+            new String[] {"--lcg", "on", "--symmetry", "on"});
+    for (int trial = 0; trial < trials; trial++) {
+      String model = schedulingModel(random, trial % 9);
+      String objective = model.replaceAll("(?s).*solve (?:minimize|maximize) (v\\d+);.*", "$1");
+      boolean optimise = !objective.equals(model);
+      String expected = null;
+      for (String[] configuration : configurations) {
+        String[] options = optimise ? configuration : concat(configuration, "-a");
+        for (boolean cse : new boolean[] {false, true}) {
+          String out = run(model, cse, options);
+          String answer = optimise ? lastValue(out, objective) : solutionSet(out);
+          if (expected == null) {
+            expected = answer;
+          } else {
+            assertEquals(
+                expected,
+                answer,
+                "trial " + trial + " " + Arrays.toString(options) + " cse " + cse + "\n" + model);
+          }
+        }
+      }
+    }
+  }
+
+  private static String schedulingModel(Random random, int kind) {
+    int nv = 3 + random.nextInt(4);
+    StringBuilder fzn = new StringBuilder();
+    for (int i = 0; i < nv; i++) {
+      int lo = random.nextInt(2);
+      int hi = lo + 1 + random.nextInt(3);
+      if (random.nextInt(4) == 0) {
+        fzn.append("var {").append(lo).append(", ").append(hi + 1).append("}: v").append(i);
+      } else {
+        fzn.append("var ").append(lo).append("..").append(hi).append(": v").append(i);
+      }
+      fzn.append(" :: output_var;\n");
+    }
+    int nb = 3;
+    for (int i = 0; i < nb; i++) {
+      fzn.append("var bool: b").append(i).append(" :: output_var;\n");
+    }
+    int n = 2 + random.nextInt(2);
+    IntFunction<String> ints =
+        k ->
+            pool(
+                k,
+                () -> random.nextInt(4) == 0 ? "" + random.nextInt(3) : "v" + random.nextInt(nv));
+    IntFunction<String> bools =
+        k ->
+            pool(
+                k,
+                () ->
+                    random.nextInt(4) == 0 ? "" + random.nextBoolean() : "b" + random.nextInt(nb));
+    String limit = random.nextInt(5) == 0 ? "" + (1 + random.nextInt(2)) : "v" + random.nextInt(nv);
+    String c =
+        switch (kind) {
+          case 0 ->
+              "jacop_cumulative("
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + limit
+                  + ")";
+          case 1 ->
+              "jacop_cumulative_optional("
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + limit
+                  + ", "
+                  + bools.apply(n)
+                  + ")";
+          case 2 ->
+              "jacop_cumulatives("
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(3)
+                  + ", "
+                  + (random.nextInt(4) != 0)
+                  + ", "
+                  + random.nextInt(2)
+                  + ")";
+          case 3 ->
+              "jacop_cumulatives_optional("
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(3)
+                  + ", "
+                  + (random.nextInt(4) != 0)
+                  + ", "
+                  + random.nextInt(2)
+                  + ", "
+                  + bools.apply(n)
+                  + ")";
+          case 4 ->
+              "jacop_disjunctive_optional("
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + bools.apply(n)
+                  + ")";
+          case 5 ->
+              "jacop_disjunctive_strict_optional("
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + bools.apply(n)
+                  + ")";
+          case 6 -> "jacop_diff2(" + ints.apply(4 * n) + ")";
+          case 7 ->
+              "jacop_diff2_strict("
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ", "
+                  + ints.apply(n)
+                  + ")";
+          default -> {
+            int k = 1 + random.nextInt(3);
+            yield "jacop_diffn_k("
+                + ints.apply(k * n)
+                + ", "
+                + ints.apply(k * n)
+                + ", "
+                + k
+                + ", "
+                + random.nextBoolean()
+                + ")";
+          }
+        };
+    fzn.append("constraint ").append(c).append(";\n");
+    int equalities = 1 + random.nextInt(2);
+    for (int e = 0; e < equalities; e++) {
+      int a = random.nextInt(nv);
+      int b = random.nextInt(nv);
+      if (a == b) {
+        b = (a + 1) % nv;
+      }
+      int t = random.nextInt(10);
+      if (t < 6) {
+        fzn.append("constraint int_eq(v").append(a).append(", v").append(b).append(");\n");
+      } else if (t < 8) {
+        fzn.append("constraint int_lin_eq([1, -1], [v")
+            .append(a)
+            .append(", v")
+            .append(b)
+            .append("], 0);\n");
+      } else {
+        fzn.append("constraint bool_eq(b")
+            .append(random.nextInt(nb))
+            .append(", b")
+            .append(random.nextInt(nb))
+            .append(");\n");
+      }
+    }
+    int extra = random.nextInt(4);
+    for (int e = 0; e < extra; e++) {
+      String x = "v" + random.nextInt(nv);
+      String y = "v" + random.nextInt(nv);
+      String z = "v" + random.nextInt(nv);
+      String z2 = "v" + random.nextInt(nv);
+      String b = "b" + random.nextInt(nb);
+      String b2 = "b" + random.nextInt(nb);
+      fzn.append(
+          switch (random.nextInt(12)) {
+            case 0 -> "constraint int_plus(" + x + ", " + y + ", " + z + ");\n";
+            case 1 ->
+                "constraint int_max("
+                    + x
+                    + ", "
+                    + y
+                    + ", "
+                    + z
+                    + ");\nconstraint int_max("
+                    + y
+                    + ", "
+                    + x
+                    + ", "
+                    + z2
+                    + ");\n";
+            case 2 ->
+                "constraint int_times("
+                    + x
+                    + ", "
+                    + y
+                    + ", "
+                    + z
+                    + ");\nconstraint int_times("
+                    + x
+                    + ", "
+                    + y
+                    + ", "
+                    + z2
+                    + ");\n";
+            case 3 -> "constraint int_eq_reif(" + x + ", " + y + ", " + b + ");\n";
+            case 4 -> "constraint int_eq_reif(" + x + ", " + random.nextInt(3) + ", " + b + ");\n";
+            case 5 -> "constraint bool2int(" + b + ", " + x + ");\n";
+            case 6 ->
+                "constraint array_int_element("
+                    + x
+                    + ", [2, 0, 1, 3], "
+                    + z
+                    + ");\nconstraint array_int_element("
+                    + x
+                    + ", [2, 0, 1, 3], "
+                    + z2
+                    + ");\n";
+            case 7 -> "constraint int_lin_eq([1, 1, -1], [" + x + ", " + y + ", " + z + "], 0);\n";
+            case 8 ->
+                "constraint int_le_reif("
+                    + x
+                    + ", "
+                    + y
+                    + ", "
+                    + b
+                    + ");\nconstraint int_le_reif("
+                    + x
+                    + ", "
+                    + y
+                    + ", "
+                    + b2
+                    + ");\n";
+            case 9 -> "constraint int_ne(" + x + ", " + y + ");\n";
+            case 10 ->
+                "constraint int_min("
+                    + x
+                    + ", "
+                    + y
+                    + ", "
+                    + z
+                    + ");\nconstraint int_min("
+                    + x
+                    + ", "
+                    + y
+                    + ", "
+                    + z2
+                    + ");\n";
+            default -> "constraint int_le(" + x + ", " + y + ");\n";
+          });
+    }
+    switch (random.nextInt(6)) {
+      case 0 -> fzn.append("solve minimize v").append(random.nextInt(nv)).append(";\n");
+      case 1 -> fzn.append("solve maximize v").append(random.nextInt(nv)).append(";\n");
+      case 2 ->
+          fzn.append("solve :: int_search([v")
+              .append(random.nextInt(nv))
+              .append(", v")
+              .append(random.nextInt(nv))
+              .append("], input_order, indomain_max, complete) satisfy;\n");
+      default -> fzn.append("solve satisfy;\n");
+    }
+    return fzn.toString();
+  }
+
+  private static String pool(int k, Supplier<String> element) {
+    return IntStream.range(0, k)
+        .mapToObj(i -> element.get())
+        .collect(Collectors.joining(", ", "[", "]"));
+  }
+
+  private static String[] concat(String[] options, String option) {
+    String[] all = Arrays.copyOf(options, options.length + 1);
+    all[options.length] = option;
+    return all;
+  }
+
+  // the solutions as a sorted set and the final status line
+  private static String solutionSet(String out) {
+    String[] parts = out.split("----------\\R", -1);
+    TreeSet<String> set = new TreeSet<>(Arrays.asList(parts).subList(0, parts.length - 1));
+    assertEquals(parts.length - 1, set.size(), "a solution twice\n" + out);
+    return set + "|" + parts[parts.length - 1].replaceAll("(?m)^%.*\\R?", "").trim();
+  }
+
+  // the value of the objective in the last solution and the final status
+  private static String lastValue(String out, String objective) {
+    String last = "none";
+    for (String line : out.split("\\R")) {
+      if (line.startsWith(objective + " = ")) {
+        last = line;
+      }
+    }
+    return last
+        + "|"
+        + (out.contains("==========") ? "optimal" : out.contains("UNSATISFIABLE") ? "unsat" : out);
   }
 
   private static int solutions(String out) {
