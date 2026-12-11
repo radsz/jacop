@@ -22112,4 +22112,29 @@ class SingleConstraintTest extends TestHelper {
     assertThat(y.min()).isEqualTo(-268_435_000);
     assertThat(y.max()).isEqualTo(268_435_000);
   }
+
+  /**
+   * A strictly increasing list with a variable at two positions has no solution: the bound passes
+   * found that out by moving the bounds of the variable one value per pass, so
+   * strictly_increasing([a, a]) over a wide a took 16 s to fail.
+   */
+  @Test
+  void strictlyIncreasingWithARepeatedVariableFailsAtOnce() {
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", -536_870_000, 536_870_000);
+    IntVar b = new IntVar(store, "b", -536_870_000, 536_870_000);
+    store.impose(new Increasing(new IntVar[] {a, b, a}, true));
+    long changes = store.domainChanges();
+    assertThat(store.consistency()).isFalse();
+    assertThat(store.domainChanges() - changes).isLessThan(100);
+
+    // non-strict: every variable between the two positions equals the repeated one
+    store = new Store();
+    a = new IntVar(store, "a", -536_870_000, 536_870_000);
+    b = new IntVar(store, "b", 3, 10);
+    store.impose(new Increasing(new IntVar[] {a, b, a}, false));
+    assertThat(store.consistency()).isTrue();
+    assertThat(a.min()).isEqualTo(3);
+    assertThat(a.max()).isEqualTo(10);
+  }
 }

@@ -122,6 +122,11 @@ public class Increasing extends Constraint
     // distinct variables the two passes reach the fixpoint. A repeated variable can be changed
     // behind a pass, so then the passes are repeated. The bounds are in long: a strict step from
     // Integer.MAX_VALUE or to Integer.MIN_VALUE (a constant) has no value in int.
+    if (strict == 1 && hasDuplicates) {
+      // a variable at positions i < j would be below itself; the passes found that out by moving
+      // its bounds one value per pass (16 s over -536870000..536870000)
+      throw Store.failException;
+    }
     do {
       store.propagationHasOccurred = false;
       for (int i = 1; i < n; i++) {
