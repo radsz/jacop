@@ -106,9 +106,10 @@ public class CumulativeUnary extends Cumulative {
   private int activeCount;
   private boolean trailLeftOut;
   private boolean firstLoad;
-  // a start variable is also a duration or a resource use, or a duration is also a use: pruning a
-  // start inside a call changes a task the call has already set aside, so the call repeats
-  private final IntVar[] taskSizes;
+  // a start variable is also a duration, a resource use or a presence, or a duration is also a use
+  // or a presence: pruning a start inside a call changes a task the call has already set aside, so
+  // the call repeats
+  IntVar[] taskSizes;
   private int[] taskSizeBounds;
 
   /**
@@ -143,7 +144,7 @@ public class CumulativeUnary extends Cumulative {
       tvn[i].index = i;
     }
 
-    taskSizes = sharedTaskVars(starts, durations, resources);
+    taskSizes = sharedTaskVars(starts, durations, resources, null, limit);
 
     if (!doProfile && !doEdgeFind) {
       log.warn("CumulativeUnary has no effect (no propagators defined).");
@@ -262,25 +263,37 @@ public class CumulativeUnary extends Cumulative {
   }
 
   /**
-   * The durations and resource uses, when some variable is both a start and a duration or use, or
-   * both a duration and a use; null otherwise.
+   * The durations, resource uses, presences (null when there are none) and the limit, when some
+   * variable is both a start and a duration, use, presence or the limit, or a duration, use,
+   * presence or the limit is also another of them; null otherwise.
    */
-  private static IntVar[] sharedTaskVars(IntVar[] starts, IntVar[] durations, IntVar[] resources) {
+  static IntVar[] sharedTaskVars(
+      IntVar[] starts, IntVar[] durations, IntVar[] resources, IntVar[] presences, IntVar limit) {
     Set<IntVar> sizes = Collections.newSetFromMap(new IdentityHashMap<>());
     sizes.addAll(Arrays.asList(durations));
     boolean shared = Arrays.stream(resources).anyMatch(sizes::contains);
     sizes.addAll(Arrays.asList(resources));
+    IntVar[] others = presences == null ? new IntVar[0] : presences;
+    shared |= Arrays.stream(others).anyMatch(sizes::contains);
+    sizes.addAll(Arrays.asList(others));
+    // a rule that prunes a start that is also the limit does not wake the constraint up, and the
+    // pass already compared the uses with the old limit
+    shared |= sizes.contains(limit);
+    sizes.add(limit);
     shared |= Arrays.stream(starts).anyMatch(sizes::contains);
     if (!shared) {
       return null;
     }
-    IntVar[] result = new IntVar[durations.length + resources.length];
+    IntVar[] result = new IntVar[durations.length + resources.length + others.length + 1];
     System.arraycopy(durations, 0, result, 0, durations.length);
     System.arraycopy(resources, 0, result, durations.length, resources.length);
+    System.arraycopy(others, 0, result, durations.length + resources.length, others.length);
+    result[result.length - 1] = limit;
     return result;
   }
 
-  // records the bounds of the durations and uses; true if one changed since the last record
+  // records the bounds of the durations, uses and presences; true if one changed since the last
+  // record
   private boolean taskSizesChanged() {
     if (taskSizeBounds == null) {
       taskSizeBounds = new int[2 * taskSizes.length];
@@ -308,7 +321,7 @@ public class CumulativeUnary extends Cumulative {
     } while (taskSizesChanged());
   }
 
-  private void consistencyPass(Store store) {
+  void consistencyPass(Store store) {
 
     sameStartPruning(store);
 

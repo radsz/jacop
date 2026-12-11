@@ -22959,4 +22959,55 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isTrue();
     assertThat(l20.singleton(0)).isTrue();
   }
+
+  @Test
+  void cumulativeUnaryRechecksTheUsesWhenTheLimitIsAStartItPruned() {
+    // l is the limit and the start of task a: the edge finding put a before b and fixed l = 3
+    // after the call had compared the uses with the limit 4, and b using 4 > 3 was accepted
+    for (boolean optional : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar l = new IntVar(store, "l", 3, 4);
+      IntVar[] starts = {l, new IntVar(store, "sb", 4, 4)};
+      IntVar[] durations = {new IntVar(store, 1, 1), new IntVar(store, 2, 2)};
+      IntVar[] uses = {new IntVar(store, 3, 3), new IntVar(store, 4, 4)};
+      IntVar present = new IntVar(store, 1, 1);
+      store.impose(
+          optional
+              ? new CumulativeUnaryOptional(
+                  starts, durations, uses, l, new IntVar[] {present, present})
+              : new CumulativeUnary(starts, durations, uses, l));
+      // l = 4: [4, 5) using 3 and [4, 6) using 4 exceed 4; l = 3: b alone exceeds 3
+      boolean consistent = store.consistency();
+      assertThat(consistent && l.singleton()).as("optional " + optional).isFalse();
+    }
+  }
+
+  @Test
+  void cumulativeUnaryOptionalRechecksATaskWhosePresenceIsAStartItPruned() {
+    // s2 is the start of task 2 and the presence of task 0; without profile and edge finding the
+    // optional overload made task 0 absent, which fixed s2 = 0, and the present tasks 1 = [0, 1)
+    // and 2 = [0, 2) were accepted though they overlap
+    for (boolean profile : new boolean[] {false, true}) {
+      for (boolean edgeFind : new boolean[] {false, true}) {
+        Store store = new Store();
+        IntVar s0 = new IntVar(store, "s0", 0, 0);
+        IntVar s1 = new IntVar(store, "s1", 0, 0);
+        IntVar s2 = new IntVar(store, "s2", 0, 1);
+        IntVar one = new IntVar(store, 1, 1);
+        IntVar[] durations = {one, one, new IntVar(store, 2, 2)};
+        store.impose(
+            new CumulativeUnaryOptional(
+                new IntVar[] {s0, s1, s2},
+                durations,
+                new IntVar[] {one, one, one},
+                one,
+                new IntVar[] {s2, one, one},
+                profile,
+                edgeFind));
+        assertThat(store.consistency())
+            .as("profile " + profile + ", edge finding " + edgeFind)
+            .isFalse();
+      }
+    }
+  }
 }
