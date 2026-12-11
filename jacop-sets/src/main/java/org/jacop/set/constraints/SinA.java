@@ -134,7 +134,7 @@ public class SinA extends PrimitiveConstraint {
   @Override
   public void notConsistency(Store store) {
 
-    if (set.getSize() > a.domain.lub().getSize() + 1) {
+    if (set.getSize() > a.domain.lub().getSize() + 1L) {
       return;
     }
 

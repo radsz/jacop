@@ -59,6 +59,7 @@ import org.jacop.set.constraints.AdiffBeqC;
 import org.jacop.set.constraints.AdisjointB;
 import org.jacop.set.constraints.AeqS;
 import org.jacop.set.constraints.AinB;
+import org.jacop.set.constraints.AinS;
 import org.jacop.set.constraints.AintersectBeqC;
 import org.jacop.set.constraints.AleB;
 import org.jacop.set.constraints.AllDisjoint;
@@ -74,6 +75,7 @@ import org.jacop.set.constraints.ElementSetVariable;
 import org.jacop.set.constraints.Match;
 import org.jacop.set.constraints.PartitionSet;
 import org.jacop.set.constraints.SetMirror;
+import org.jacop.set.constraints.SinA;
 import org.jacop.set.constraints.SumWeightedSet;
 import org.jacop.set.constraints.XeqA;
 import org.jacop.set.constraints.XinA;
@@ -1692,5 +1694,49 @@ class SingleConstraintTest {
       assertThat(index.value()).isEqualTo(1 + offset);
       assertThat(value.domain.glb().eq(new IntervalDomain(1, 2))).isTrue();
     }
+  }
+
+  @Test
+  void notAinSAndNotSinAFailOnAConstantOfIntegerMaxValueElements() {
+    // notConsistency compared a size with getSize() + 1, which wrapped to Integer.MIN_VALUE for a
+    // set of 2^31 - 1 or more elements, so Not(AinS) and Not(SinA) returned before failing
+    IntDomain big = new IntervalDomain(1, Integer.MAX_VALUE);
+    Store store = new Store();
+    SetVar a = new SetVar(store, "a", 1, 2);
+    store.impose(new Not(new AinS(a, big)));
+    assertThat(store.consistency()).isFalse();
+
+    store = new Store();
+    SetVar g = new SetVar(store, "g", new BoundSetDomain(big, big));
+    store.impose(new Not(new SinA(new IntervalDomain(1, 2), g)));
+    assertThat(store.consistency()).isFalse();
+  }
+
+  @Test
+  void sumWeightedSetBoundsTheTotalByTheHeaviestElementsTheCardinalityAllows() {
+    // the upper bound of the total added the weight of the last required element, which belongs
+    // to the lower bound only: a in {}..{1,2,3} with card 2..3 and weights 1,2,3 gave 3..8
+    Store store = new Store();
+    SetVar a = new SetVar(store, "a", 1, 3);
+    store.impose(new CardA(a, 2, 3));
+    IntVar total = new IntVar(store, "total", 0, 100);
+    store.impose(new SumWeightedSet(a, new int[] {1, 2, 3}, new int[] {1, 2, 3}, total));
+    assertThat(store.consistency()).isTrue();
+    assertThat(total.min()).isEqualTo(3);
+    assertThat(total.max()).isEqualTo(6);
+  }
+
+  @Test
+  void sumWeightedSetFailsWhenTheRequiredWeightExceedsTheIntRange() {
+    // the lower bound of the total was clamped to Integer.MAX_VALUE by long2int, so required
+    // elements weighing 2 + 2147483646 accepted a total of Integer.MAX_VALUE
+    Store store = new Store();
+    SetVar a =
+        new SetVar(
+            store, "a", new BoundSetDomain(new IntervalDomain(1, 2), new IntervalDomain(1, 2)));
+    IntVar total = new IntVar(store, "total", 0, Integer.MAX_VALUE);
+    store.impose(
+        new SumWeightedSet(a, new int[] {1, 2}, new int[] {2, Integer.MAX_VALUE - 1}, total));
+    assertThat(store.consistency()).isFalse();
   }
 }

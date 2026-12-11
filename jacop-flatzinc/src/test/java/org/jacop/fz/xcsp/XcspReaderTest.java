@@ -1411,4 +1411,104 @@ class XcspReaderTest {
                 + "</matrix></allDifferent></constraints></instance>");
     assertTrue(out.contains("s UNSUPPORTED"), out);
   }
+
+  /**
+   * The XCSP3 solution checker evaluates the second operand of a binary or, and or imp only when
+   * the first does not decide the result, so a division or a modulo there is guarded by the first
+   * operand: it was posted at the top level, which removed the divisor 0 from every tuple. An n-ary
+   * or, an if and the first operand are evaluated in full (a division by zero rejects the tuple).
+   */
+  @Test
+  void aPartialOperationGuardedByTheFirstOperandOfABinaryOrAndImpKeepsTheOtherTuples()
+      throws IOException {
+    int[][] doms = {{0, 1, 2, 3}, {-1, 0, 1, 2}, {0, 1, 2}};
+    String vars = "<var id=\"x\"> 0..3 </var><var id=\"y\"> -1..2 </var><var id=\"z\"> 0..2 </var>";
+    check(
+        vars,
+        "<intension> or(eq(y,0),eq(mod(x,y),1)) </intension>",
+        doms,
+        t -> t[1] == 0 || t[0] % t[1] == 1);
+    check(
+        vars,
+        "<intension> imp(ne(y,0),eq(div(x,y),z)) </intension>",
+        doms,
+        t -> t[1] == 0 || t[0] / t[1] == t[2]);
+    check(
+        vars,
+        "<intension> or(and(ne(y,0),eq(div(x,y),1)),eq(z,0)) </intension>",
+        doms,
+        t -> t[1] != 0 && t[0] / t[1] == 1 || t[2] == 0);
+    check(
+        vars,
+        "<intension> not(and(ne(y,0),eq(add(div(x,y),mod(x,y)),z))) </intension>",
+        doms,
+        t -> !(t[1] != 0 && t[0] / t[1] + t[0] % t[1] == t[2]));
+    check(
+        vars,
+        "<intension> or(gt(z,1),imp(ne(y,0),eq(div(x,y),z))) </intension>",
+        doms,
+        t -> t[2] > 1 || t[1] == 0 || t[0] / t[1] == t[2]);
+    // the same partial operation guarded and unguarded in one model
+    check(
+        vars,
+        "<intension> or(eq(y,0),eq(div(x,y),z)) </intension>"
+            + "<intension> or(eq(z,2),eq(div(x,y),z)) </intension>",
+        doms,
+        t -> (t[1] == 0 || t[0] / t[1] == t[2]) && (t[2] == 2 || t[1] != 0 && t[0] / t[1] == t[2]));
+    // evaluated in full: the first operand, an n-ary or, an if
+    check(
+        vars,
+        "<intension> or(eq(mod(x,y),1),eq(y,0)) </intension>",
+        doms,
+        t -> t[1] != 0 && t[0] % t[1] == 1);
+    check(
+        vars,
+        "<intension> or(eq(y,0),eq(mod(x,y),1),eq(z,5)) </intension>",
+        doms,
+        t -> t[1] != 0 && t[0] % t[1] == 1);
+    check(
+        vars,
+        "<intension> eq(z,if(eq(y,0),0,div(x,y))) </intension>",
+        doms,
+        t -> t[1] != 0 && t[2] == t[0] / t[1]);
+  }
+
+  /**
+   * An integer that may lie outside 0..1 in a Boolean position is unsupported: it was read as true
+   * when not 0, while the XCSP3 checker compares it with 1 (a constraint x holds for x = 1 only) or
+   * with the other operands (iff(2,1) is false). An integer within 0..1 stays a Boolean.
+   */
+  @Test
+  void anIntegerOutsideZeroOneInABooleanPositionIsUnsupported() throws IOException {
+    String[] constraints = {
+      "<intension> iff(x[0],x[1]) </intension>",
+      "<intension> x[0] </intension>",
+      "<intension> or(x[0],eq(x[1],1)) </intension>",
+      "<intension> not(add(x[0],x[1])) </intension>",
+      "<intension> 2 </intension>",
+      "<intension> and(eq(x[0],1),3) </intension>",
+      "<intension> or(sub(x[0],x[1]),eq(x[0],1)) </intension>"
+    };
+    for (String c : constraints) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars(2, 0, 2)
+                  + "</variables><constraints>"
+                  + c
+                  + "</constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), c + ": " + out);
+    }
+    String within = "<var id=\"x\"> 0..1 </var><var id=\"y\"> 0 1 </var><var id=\"z\"> 1 </var>";
+    check(
+        within,
+        "<intension> iff(x,y) </intension><intension> or(z,x) </intension>",
+        new int[][] {{0, 1}, {0, 1}, {1}},
+        t -> t[0] == t[1]);
+    check(
+        within,
+        "<intension> or(mul(x,y),and(not(x),1)) </intension>",
+        new int[][] {{0, 1}, {0, 1}, {1}},
+        t -> t[0] * t[1] == 1 || t[0] == 0);
+  }
 }

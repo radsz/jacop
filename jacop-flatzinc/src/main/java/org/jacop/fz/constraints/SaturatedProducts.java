@@ -116,6 +116,7 @@ public final class SaturatedProducts {
     for (IntVar v : dictionary.narrowedVariables()) {
       if (v != objective
           && dictionary.clampedDeclaredBounds(v) != null
+          && narrowedToTheRange(v, dictionary.clampedDeclaredBounds(v))
           && !dictionary.isOutput(v)
           && !declaredEqual(dictionary, v)) {
         products.uses.put(v, new int[3]);
@@ -133,6 +134,15 @@ public final class SaturatedProducts {
           }
         });
     return found;
+  }
+
+  // the narrowed domain is the whole declared interval within the range, with the end of the range
+  // on each side that was cut: a domain declared as a list keeps only its values within the range
+  // and may hold neither the end to saturate to nor every product
+  private static boolean narrowedToTheRange(IntVar v, long[] declared) {
+    long low = Math.max(declared[0], IntDomain.MIN_INT);
+    long high = Math.min(declared[1], IntDomain.MAX_INT);
+    return v.min() == low && v.max() == high && v.getSize() == high - low + 1;
   }
 
   private static boolean declaredEqual(Tables dictionary, IntVar v) {

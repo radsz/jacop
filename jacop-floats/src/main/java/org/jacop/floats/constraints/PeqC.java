@@ -37,6 +37,7 @@ import org.jacop.api.Copyable;
 import org.jacop.api.VarMap;
 import org.jacop.core.IntDomain;
 import org.jacop.core.Store;
+import org.jacop.floats.core.FloatDomain;
 import org.jacop.floats.core.FloatVar;
 
 /**
@@ -61,7 +62,7 @@ public class PeqC extends AbstractPcompC implements Copyable<PeqC> {
 
     super(idNumber, p, c);
 
-    if (ASSERTS_ENABLED && (c < IntDomain.MIN_INT || c > IntDomain.MAX_INT)) {
+    if (ASSERTS_ENABLED && (c < FloatDomain.MIN_FLOAT || c > FloatDomain.MAX_FLOAT)) {
       throw new IllegalStateException(
           String.valueOf("Constant c " + c + " is not in the allowed range "));
     }

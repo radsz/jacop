@@ -216,12 +216,12 @@ class FloatComparisonConstraints implements ParserTreeConstants {
       v3.domain.in(store.level, v3, 0, 0);
       return null;
     }
-    if (v1.min() == i2 && v1.singleton()) {
+    if (v1.singleton(i2)) {
       v3.domain.in(store.level, v3, 1, 1);
       return null;
     }
     if (v3.max() == 0) {
-      v1.domain.inComplement(store.level, v1, i2);
+      removePoint(v1, i2);
       return null;
     }
     if (v3.min() == 1) {
@@ -236,7 +236,7 @@ class FloatComparisonConstraints implements ParserTreeConstants {
       v3.domain.in(store.level, v3, 1, 1);
       return null;
     }
-    if (v1.min() == i2 && v1.singleton()) {
+    if (v1.singleton(i2)) {
       v3.domain.in(store.level, v3, 0, 0);
       return null;
     }
@@ -245,7 +245,7 @@ class FloatComparisonConstraints implements ParserTreeConstants {
       return null;
     }
     if (v3.min() == 1) {
-      v1.domain.inComplement(store.level, v1, i2);
+      removePoint(v1, i2);
       return null;
     }
     return new PneqC(v1, i2);
@@ -292,12 +292,12 @@ class FloatComparisonConstraints implements ParserTreeConstants {
       v3.domain.in(store.level, v3, 0, 0);
       return null;
     }
-    if (v2.min() == i1 && v2.singleton()) {
+    if (v2.singleton(i1)) {
       v3.domain.in(store.level, v3, 1, 1);
       return null;
     }
     if (v3.max() == 0) {
-      v2.domain.inComplement(store.level, v2, i1);
+      removePoint(v2, i1);
       return null;
     }
     if (v3.min() == 1) {
@@ -312,7 +312,7 @@ class FloatComparisonConstraints implements ParserTreeConstants {
       v3.domain.in(store.level, v3, 1, 1);
       return null;
     }
-    if (v2.min() == i1 && v2.singleton()) {
+    if (v2.singleton(i1)) {
       v3.domain.in(store.level, v3, 0, 0);
       return null;
     }
@@ -406,7 +406,7 @@ class FloatComparisonConstraints implements ParserTreeConstants {
         }
         break;
       case Support.NE:
-        v2.domain.inComplement(store.level, v2, i1);
+        removePoint(v2, i1);
         break;
       case Support.LT:
         v2.domain.in(
@@ -432,7 +432,7 @@ class FloatComparisonConstraints implements ParserTreeConstants {
         }
         break;
       case Support.NE:
-        v1.domain.inComplement(store.level, v1, i2);
+        removePoint(v1, i2);
         break;
       case Support.LT:
         v1.domain.in(
@@ -467,5 +467,15 @@ class FloatComparisonConstraints implements ParserTreeConstants {
       default:
         throw new RuntimeException("Internal error in " + getClass().getName());
     }
+  }
+
+  // floats within the precision of each other are equal (PeqC.satisfied, PneqC.consistency): a
+  // domain within the precision of c is c, so removing the point c fails there instead of
+  // splitting the domain into two intervals around it
+  private void removePoint(FloatVar v, double c) {
+    if (v.singleton(c)) {
+      throw Store.failException;
+    }
+    v.domain.inComplement(store.level, v, c);
   }
 }

@@ -137,7 +137,7 @@ public class AinS extends PrimitiveConstraint {
   @Override
   public void notConsistency(Store store) {
 
-    if (a.domain.lub().getSize() > set.getSize() + 1) {
+    if (a.domain.lub().getSize() > set.getSize() + 1L) {
       return;
     }
 

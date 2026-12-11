@@ -50,6 +50,12 @@ final class ExprCompiler {
 
   private final FznModel m;
 
+  // the XCSP3 solution checker evaluates the second operand of a binary and, or and imp only
+  // when the first does not decide the result: the literals under which the operand being
+  // compiled is evaluated (empty at the top level), so that a division by 0 there is undefined
+  // only when they hold
+  private final List<Lit> guards = new ArrayList<>();
+
   ExprCompiler(FznModel m) {
     this.m = m;
   }
@@ -190,6 +196,43 @@ final class ExprCompiler {
     return r;
   }
 
+  /**
+   * The divisor of a division under guards: y where the guards hold, where y must not be 0, and 1
+   * elsewhere, where the checker does not evaluate the division.
+   */
+  private Lin guardedDivisor(Lin y) {
+    if (guards.isEmpty() || y.min() > 0 || y.max() < 0) {
+      return y;
+    }
+    Lit g = m.and(guards);
+    if (g.isTrue()) {
+      return y;
+    }
+    if (g.isFalse()) {
+      return Lin.constant(1);
+    }
+    m.clause(List.of(g.not(), m.lit("ne", y)));
+    String ag = m.boolAtom(g);
+    String ay = m.intAtom(y);
+    return Lin.of(
+        define(
+            "guardedDivisor:" + ag + "," + ay,
+            "jacop_if_then_else_int([" + ag + ",true],[" + ay + ",1],@R)",
+            Math.min(y.min(), 1),
+            Math.max(y.max(), 1),
+            null));
+  }
+
+  // compiles e as the second operand of a binary and, or or imp, evaluated where g holds
+  private Lit guardedLit(Lit g, Expr e, boolean clause) {
+    guards.add(g);
+    try {
+      return clause ? clauseLit(e) : lit(e);
+    } finally {
+      guards.remove(guards.size() - 1);
+    }
+  }
+
   // x * y
   FznVar times(Lin x, Lin y, Object target) {
     String ax = m.intAtom(x);
@@ -226,7 +269,7 @@ final class ExprCompiler {
         {
           arity(e, 2);
           Lin x = lin(a[0]);
-          Lin y = lin(a[1]);
+          Lin y = guardedDivisor(lin(a[1]));
           long[] b = e.op.equals("div") ? divBounds(x, y) : modBounds(x, y);
           String ax = m.intAtom(x);
           String ay = m.intAtom(y);
@@ -421,6 +464,10 @@ final class ExprCompiler {
 
   // the literals of a clause posted at the top level
   private List<Lit> clauseLits(Expr[] a) {
+    if (a.length == 2) {
+      Lit first = clauseLit(a[0]);
+      return List.of(first, guardedLit(first.not(), a[1], true));
+    }
     List<Lit> r = new ArrayList<>(a.length);
     for (Expr x : a) {
       r.add(clauseLit(x));
@@ -449,16 +496,16 @@ final class ExprCompiler {
     return lit(e);
   }
 
-  /** The literal of a Boolean expression (an integer one is true when not 0). */
+  /** The literal of a Boolean expression (an integer one within 0..1 is true when 1). */
   Lit lit(Expr e) {
     switch (e.kind) {
       case INT:
-        return Lit.of(e.value != 0);
+        return Lit.of(zeroOne(Lin.constant(e.value), e).c != 0);
       case VAR:
         if (e.var.bool) {
           return new Lit(e.var, false);
         }
-        return m.lit("ne", Lin.of(e.var));
+        return m.lit("ne", zeroOne(Lin.of(e.var), e));
       case OP:
         break;
       default:
@@ -511,12 +558,23 @@ final class ExprCompiler {
         arity(e, 1);
         return lit(a[0]).not();
       case "and":
+        if (a.length == 2) {
+          Lit first = lit(a[0]);
+          return m.and(List.of(first, guardedLit(first, a[1], false)));
+        }
         return m.and(lits(a));
       case "or":
+        if (a.length == 2) {
+          Lit first = lit(a[0]);
+          return m.or(List.of(first, guardedLit(first.not(), a[1], false)));
+        }
         return m.or(lits(a));
       case "imp":
-        arity(e, 2);
-        return m.or(List.of(lit(a[0]).not(), lit(a[1])));
+        {
+          arity(e, 2);
+          Lit first = lit(a[0]);
+          return m.or(List.of(first.not(), guardedLit(first, a[1], false)));
+        }
       case "iff":
         {
           if (a.length == 2) {
@@ -553,8 +611,19 @@ final class ExprCompiler {
           return m.or(List.of(m.and(List.of(c, x)), m.and(List.of(c.not(), y))));
         }
       default:
-        return m.lit("ne", lin(e));
+        return m.lit("ne", zeroOne(lin(e), e));
     }
+  }
+
+  /**
+   * An integer in a Boolean position: the XCSP3 checker compares it with 1 or with the other
+   * operands (iff(2,1) is false), so only one within 0..1 is read as a Boolean.
+   */
+  private static Lin zeroOne(Lin l, Expr e) {
+    if (l.min() < 0 || l.max() > 1) {
+      throw new XcspException("an integer that may be outside 0..1 as a Boolean: " + e);
+    }
+    return l;
   }
 
   private List<Lit> lits(Expr[] a) {
@@ -613,7 +682,7 @@ final class ExprCompiler {
   void post(Expr e) {
     switch (e.kind) {
       case INT:
-        if (e.value == 0) {
+        if (zeroOne(Lin.constant(e.value), e).c == 0) {
           m.fail();
         }
         return;
@@ -639,21 +708,26 @@ final class ExprCompiler {
         {
           arity(e, 2);
           Lit c = lit(a[0]).not();
-          if (a[1].isOp("and")) {
-            for (Expr x : a[1].args) {
-              m.clause(List.of(c, clauseLit(x)));
+          guards.add(c.not());
+          try {
+            if (a[1].isOp("and")) {
+              for (Expr x : a[1].args) {
+                m.clause(List.of(c, clauseLit(x)));
+              }
+              return;
             }
+            List<Lit> lits = new ArrayList<>();
+            lits.add(c);
+            if (a[1].isOp("or")) {
+              lits.addAll(clauseLits(a[1].args));
+            } else {
+              lits.add(clauseLit(a[1]));
+            }
+            m.clause(lits);
             return;
+          } finally {
+            guards.remove(guards.size() - 1);
           }
-          List<Lit> lits = new ArrayList<>();
-          lits.add(c);
-          if (a[1].isOp("or")) {
-            lits.addAll(clauseLits(a[1].args));
-          } else {
-            lits.add(clauseLit(a[1]));
-          }
-          m.clause(lits);
-          return;
         }
       case "not":
         arity(e, 1);

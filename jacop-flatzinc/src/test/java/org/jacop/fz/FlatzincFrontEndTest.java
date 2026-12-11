@@ -10462,25 +10462,6 @@ class FlatzincFrontEndTest {
   }
 
   @Test
-  void optionalCumulativeTakesALimitThatMayBeNegative() throws IOException {
-    // cumulative over optional tasks with var -1..1: b: without lazy clause generation the
-    // CumulativeOptional constructor rejected the limit ("Resource limit must be >= 0"), while
-    // jacop_cumulative reads a negative limit as max(b, 0), which holds while no task runs
-    String model =
-        "var 0..2: s :: output_var;\n"
-            + "var bool: o :: output_var;\n"
-            + "var -1..1: b :: output_var;\n"
-            + "constraint jacop_cumulative_optional([s],[1],[1],b,[o]);\n"
-            + "solve satisfy;\n";
-    for (String[] options : new String[][] {{"-a", "--lcg", "off"}, {"-a", "--lcg", "on"}}) {
-      String out = run(model, options)[0];
-      assertFalse(out.contains("Error"), out);
-      assertEquals(12, out.split("----------", -1).length - 1, out);
-      assertFalse(out.contains("o = true;\nb = 0;"), out);
-    }
-  }
-
-  @Test
   void tableLibraryDecidesATableOfNoVariableByItsRows() throws IOException {
     // array1d of a table with no column is empty whatever its number of rows, so
     // table([], array2d(1..2, 1..0, [])) reached jacop_table_int([], []), the empty table: the
@@ -15585,5 +15566,268 @@ class FlatzincFrontEndTest {
     String out = run(model, "-a")[0];
     assertTrue(out.contains("a = array1d(1..2, [1, 0]);"), out);
     assertEquals(1, out.split("----------", -1).length - 1, out);
+  }
+
+  @Test
+  void floatEqAndNeReifAcceptAConstantBeyondTheIntRange() throws IOException {
+    // PneqC and PeqC rejected a constant outside MIN_INT..MAX_INT, an int range applied to a
+    // float, so float_ne_reif and float_eq_reif with an open b and c = 1e9 threw
+    String[] posts = {
+      "float_ne_reif(x, 1000000000.0, b)", "float_ne_reif(1000000000.0, x, b)",
+      "float_eq_reif(x, 1000000000.0, b)", "float_eq_reif(1000000000.0, x, b)"
+    };
+    for (String post : posts) {
+      for (String fixed : new String[] {"true", "false"}) {
+        String model =
+            "var 0.0..2000000000.0: x :: output_var;\n"
+                + "var bool: b :: output_var;\n"
+                + "constraint "
+                + post
+                + ";\n"
+                + "constraint bool_eq(b, "
+                + fixed
+                + ");\n"
+                + "solve satisfy;\n";
+        String out = run(model)[0];
+        assertFalse(out.contains("problem detected"), model + out);
+        assertTrue(out.contains("b = " + fixed + ";"), model + out);
+      }
+    }
+  }
+
+  @Test
+  void floatPowerWithNegativeExponentKeepsABaseWhosePowerPassesTheDoubleRange() throws IOException {
+    // float_pow(x, -3.0, z) was posted as z * x^3 = 1 with x^3 bounded by Double.MAX_VALUE, which
+    // cut x to 5.6e102: x in 1e110..1e150 (z = x^-3, 0 within the precision) was UNSAT
+    for (String xs : new String[] {"1e110..1e150", "-1e150..-1e110", "1e90..1e100"}) {
+      String model =
+          "var "
+              + xs
+              + ": x :: output_var;\nvar -1.0..1.0: z :: output_var;\n"
+              + "constraint float_pow(x, -3.0, z);\nsolve satisfy;\n";
+      String out = run(model)[0];
+      assertTrue(out.contains("----------"), model + out);
+    }
+  }
+
+  @Test
+  void floatDisequalityToAConstantFailsOnADomainWithinThePrecisionWhateverItsSpelling()
+      throws IOException {
+    // float_ne and a float_ne_reif or float_eq_reif with b already fixed removed the point c once,
+    // which split a domain within the precision of c in two, while PneqC (b fixed later) fails
+    // there, as floats within the precision of each other are equal: the spellings disagreed
+    String[] posts = {
+      "constraint float_ne(x, 0.5);\n",
+      "constraint float_ne(0.5, x);\n",
+      "var bool: b;\nconstraint float_ne_reif(x, 0.5, b);\nconstraint bool_eq(b, true);\n",
+      "var bool: b;\nconstraint bool_eq(b, true);\nconstraint float_ne_reif(x, 0.5, b);\n",
+      "var bool: b;\nconstraint bool_eq(b, true);\nconstraint float_ne_reif(0.5, x, b);\n",
+      "var bool: b;\nconstraint bool_eq(b, false);\nconstraint float_eq_reif(x, 0.5, b);\n",
+      "var bool: b;\nconstraint float_eq_reif(x, 0.5, b);\nconstraint bool_eq(b, false);\n"
+    };
+    for (String post : posts) {
+      for (String domain :
+          new String[] {"0.4999999999999..0.5000000000001", "0.5..0.5000000000001"}) {
+        String model = "var " + domain + ": x :: output_var;\n" + post + "solve satisfy;\n";
+        String out = run(model)[0];
+        assertTrue(out.contains("=====UNSATISFIABLE====="), model + out);
+      }
+      // a domain wider than the precision keeps the other values
+      String model = "var 0.4999..0.5001: x :: output_var;\n" + post + "solve satisfy;\n";
+      String out = run(model)[0];
+      assertTrue(out.contains("----------"), model + out);
+    }
+  }
+
+  @Test
+  void optionalCumulativeOverATaskPrunesANegativeLimit() throws IOException {
+    // cumulative over optional tasks with var -1..1: b: without lazy clause generation the
+    // CumulativeOptional constructor rejected the limit ("Resource limit must be >= 0"); the
+    // limit is now pruned to b >= 0, as fzn_cumulative_opt's time decomposition of the MiniZinc
+    // standard library requires: 3 starts with b = 0..1 when absent, and with b = 1 when present
+    String model =
+        "var 0..2: s :: output_var;\n"
+            + "var bool: o :: output_var;\n"
+            + "var -1..1: b :: output_var;\n"
+            + "constraint jacop_cumulative_optional([s],[1],[1],b,[o]);\n"
+            + "solve satisfy;\n";
+    for (String[] options : new String[][] {{"-a", "--lcg", "off"}, {"-a", "--lcg", "on"}}) {
+      String out = run(model, options)[0];
+      assertFalse(out.contains("Error"), out);
+      assertEquals(9, out.split("----------", -1).length - 1, out);
+      assertFalse(out.contains("o = true;\nb = 0;"), out);
+      assertFalse(out.contains("b = -1;"), out);
+    }
+  }
+
+  @Test
+  void cumulativeOverATaskTakesANonNegativeLimit() throws IOException {
+    // fzn_cumulative of the MiniZinc standard library requires b >= 0 over a non-empty task array
+    // (the load is 0 at a time no task covers), while jacop_cumulative read a negative limit as
+    // max(b, 0): minimize b gave -1 on what MiniZinc emits for cumulative([s1,s2],[d1,d2],[1,1],b).
+    // Each model reaches one branch of the front end: two tasks, the unary branch, fixed lengths
+    // and uses (where every task runs, so b >= 1 anyway), one task, no task of positive use, and no
+    // task at all (b stays free)
+    String[][] models = {
+      {"0..1,0..1", "0..1,0..1", "1,1", "-1..2"},
+      {"0..2,0..2", "0..1,0..1", "1,1", "-1..1"},
+      {"0..2,0..2", "2,1", "1,2", "-1..3"},
+      {"0..2", "0..1", "1", "-1..1"},
+      {"0..1,0..1", "1,1", "0,0", "-1..1"},
+      {"", "", "", "-1..1"}
+    };
+    for (String[] m : models) {
+      int[][] s = ranges(m[0]);
+      int[][] d = ranges(m[1]);
+      int[][] r = ranges(m[2]);
+      int[] b = ranges(m[3])[0];
+      int n = s.length;
+      StringBuilder model = new StringBuilder();
+      String[] sv = new String[n];
+      String[] dv = new String[n];
+      String[] rv = new String[n];
+      for (int i = 0; i < n; i++) {
+        sv[i] = "s" + i;
+        dv[i] = "d" + i;
+        rv[i] = "r" + i;
+        model.append("var ").append(s[i][0]).append("..").append(s[i][1]).append(": s").append(i);
+        model.append(" :: output_var;\nvar ").append(d[i][0]).append("..").append(d[i][1]);
+        model.append(": d").append(i).append(" :: output_var;\nvar ").append(r[i][0]).append("..");
+        model.append(r[i][1]).append(": r").append(i).append(" :: output_var;\n");
+      }
+      model.append("var ").append(b[0]).append("..").append(b[1]).append(": b :: output_var;\n");
+      model.append("constraint jacop_cumulative([").append(String.join(",", sv)).append("],[");
+      model.append(String.join(",", dv)).append("],[").append(String.join(",", rv));
+      model.append("],b);\n");
+      // brute force of the time decomposition: b >= the load at every time, and b >= 0 when n > 0
+      int[][] box = new int[3 * n + 1][];
+      for (int i = 0; i < n; i++) {
+        box[3 * i] = s[i];
+        box[3 * i + 1] = d[i];
+        box[3 * i + 2] = r[i];
+      }
+      box[3 * n] = b;
+      int count = 0;
+      int best = Integer.MAX_VALUE;
+      int[] v = new int[box.length];
+      for (int k = 0; k < box.length; k++) {
+        v[k] = box[k][0];
+      }
+      while (true) {
+        int limit = v[3 * n];
+        boolean ok = n == 0 || limit >= 0;
+        for (int t = -2; t <= 8 && ok && n > 0; t++) {
+          int load = 0;
+          for (int i = 0; i < n; i++) {
+            if (v[3 * i] <= t && t < v[3 * i] + v[3 * i + 1]) {
+              load += v[3 * i + 2];
+            }
+          }
+          ok = load <= limit;
+        }
+        if (ok) {
+          count++;
+          best = Math.min(best, limit);
+        }
+        int k = 0;
+        while (k < box.length && v[k] == box[k][1]) {
+          v[k] = box[k][0];
+          k++;
+        }
+        if (k == box.length) {
+          break;
+        }
+        v[k]++;
+      }
+      for (String lcg : new String[] {"off", "on"}) {
+        String out = run(model + "solve satisfy;\n", "-a", "--lcg", lcg)[0];
+        assertEquals(count, out.split("----------", -1).length - 1, m[0] + " " + lcg + "\n" + out);
+        out = run(model + "solve minimize b;\n", "--lcg", lcg)[0];
+        assertTrue(out.contains("b = " + best + ";\n----------\n=========="), lcg + "\n" + out);
+      }
+    }
+  }
+
+  // "a..b,c,..." as ranges, a constant c as c..c
+  private static int[][] ranges(String text) {
+    if (text.isEmpty()) {
+      return new int[0][];
+    }
+    String[] parts = text.split(",");
+    int[][] result = new int[parts.length][];
+    for (int i = 0; i < parts.length; i++) {
+      int dots = parts[i].indexOf("..", 1);
+      result[i] =
+          dots < 0
+              ? new int[] {Integer.parseInt(parts[i]), Integer.parseInt(parts[i])}
+              : new int[] {
+                Integer.parseInt(parts[i].substring(0, dots)),
+                Integer.parseInt(parts[i].substring(dots + 2))
+              };
+    }
+    return result;
+  }
+
+  @Test
+  void listDomainNarrowedToTheRangeIsNotMovedToTheEndOfTheRange() throws IOException {
+    // narrowing {-2000000000, 3, 100} to JaCoP's range keeps {3, 100}, not the end of the range:
+    // the solution x = -2000000000 of 2 * x <= 5 was taken as movable to -536870910, which the
+    // narrowed domain does not hold, and the failure at translation was reported as UNSAT
+    String[] models = {
+      "var {-2000000000, 3, 100}: x :: output_var;\nconstraint int_lin_le([2], [x], 5);\n"
+          + "solve satisfy;\n",
+      "var {-2000000000, 3, 100}: x :: output_var;\nvar 0..5: y :: output_var;\n"
+          + "constraint int_lin_le([2, 1], [x, y], 5);\nsolve satisfy;\n",
+      "var {3, 100, 2000000000}: x :: output_var;\nvar 0..5: y :: output_var;\n"
+          + "constraint int_lin_le([-1, 1], [x, y], -200);\nsolve satisfy;\n",
+      "var {3, 100, 2000000000}: x :: output_var;\nvar 0..5: y :: output_var;\n"
+          + "constraint int_lin_le([-1, 1], [x, y], -101);\nsolve minimize y;\n",
+      // y = 2 with x = 100 is the best within the range, y = 5 with x = 2000000000 the optimum
+      "var {3, 100, 2000000000}: x :: output_var;\nvar 0..5: y :: output_var;\n"
+          + "constraint int_lin_le([-1, 1], [x, y], -98);\nsolve maximize y;\n"
+    };
+    for (String model : models) {
+      for (String lcg : new String[] {"on", "off"}) {
+        String out = run(model, "--lcg", lcg)[0];
+        assertFalse(out.contains("=====UNSATISFIABLE====="), model + out);
+        assertFalse(out.contains("=========="), model + out);
+      }
+    }
+    // an interval narrowed to the range holds the end of the range: the claim stands
+    String out =
+        run(
+            "var -2000000000..3: x :: output_var;\nvar 0..5: y :: output_var;\n"
+                + "constraint int_lin_le([2, 1], [x, y], 5);\nsolve minimize y;\n")[0];
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void productDeclaredAsAListIsNotPostedSaturated() throws IOException {
+    // z declared {1, 2116000000} (or with 3) is narrowed to {1} (or {1, 3}): it holds no end of the
+    // range to saturate to, and the list restricts the products. Posted as XmulYeqZSaturated over
+    // that domain, x = y = 46000 was lost: a wrong optimum and a wrong UNSAT
+    String product = "var {1, 46000}: x :: output_var;\nvar {1, 46000}: y :: output_var;\n";
+    String[] models = {
+      product
+          + "var {1, 2116000000}: z;\nconstraint int_times(x, y, z);\nconstraint int_ne(z, 2);\n"
+          + "solve maximize x;\n",
+      product
+          + "var {1, 3, 2116000000}: z;\nconstraint int_times(x, y, z);\n"
+          + "constraint int_ne(z, 1);\nsolve satisfy;\n"
+    };
+    for (String model : models) {
+      for (String lcg : new String[] {"on", "off"}) {
+        String out = run(model, "--lcg", lcg)[0];
+        assertFalse(out.contains("=====UNSATISFIABLE====="), model + out);
+        assertFalse(out.contains("=========="), model + out);
+      }
+    }
+    // declared as an interval, the product is saturated and the claim stands
+    String out =
+        run(
+            product
+                + "var 1..2116000000: z;\nconstraint int_times(x, y, z);\n"
+                + "constraint int_le(z, 100);\nsolve maximize x;\n")[0];
+    assertTrue(out.contains("x = 1;\ny = 1;\n----------\n=========="), out);
   }
 }
