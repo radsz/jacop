@@ -103,7 +103,9 @@ public class XinA extends PrimitiveConstraint implements Copyable<XinA>, Explain
   @Override
   public void consistency(Store store) {
 
-    x.domain.in(store.level, x, a.domain.lub());
+    // under lazy clause generation a large x takes only the bounds of a sparse lub: every value
+    // removed between them would be an atom
+    AtomicTrail.in(store, x, a.domain.lub());
 
     if (strict) {
       a.domain.inCardinality(store.level, a, 2, Integer.MAX_VALUE);

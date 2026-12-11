@@ -1756,4 +1756,30 @@ class SingleConstraintTest {
     store.impose(new SinA(big, b, true));
     assertThat(store.consistency()).isTrue();
   }
+
+  @Test
+  void reifiedXinAKeepsOnlyTheBoundsOfASparseLubInALargeVariableUnderLcg() {
+    // set_in_reif(x, a, b) with b = 1 in search restricted x to the lub {0, 500000} of a; under
+    // lazy clause generation every value removed between them was an atom
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -1_000_000, 1_000_000);
+    IntervalDomain lub = new IntervalDomain(0, 0);
+    lub.unionAdapt(500_000, 500_000);
+    SetVar a = new SetVar(store, "a", new BoundSetDomain(new IntervalDomain(), lub));
+    IntVar b = new IntVar(store, "b", 0, 1);
+    store.impose(new Reified(new XinA(x, a), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x.min()).isZero();
+    assertThat(x.max()).isEqualTo(500_000);
+    store.setLevel(store.level + 1);
+    // a value between the bounds that is no element of a fails
+    x.domain.in(store.level, x, 1, 499_999);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }
