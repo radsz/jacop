@@ -21651,4 +21651,32 @@ class SingleConstraintTest extends TestHelper {
     assertThat(z.singleton(1_000_007)).isTrue();
     trail.detach();
   }
+
+  @Test
+  void xplusCneqZNegationCopiesNoShiftedHolesIntoALargeVariableUnderLcg() {
+    // int_lin_ne_reif([1, -1], [x, z], -7, b): once b = 0 in search the negation made z = x + 7
+    // with x in {0, 1e6, 2e6}, and under lazy clause generation every value removed between them
+    // was an atom
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 0);
+    x.addDom(1_000_000, 1_000_000);
+    x.addDom(2_000_000, 2_000_000);
+    IntVar z = new IntVar(store, "z", 0, 2_000_007);
+    BooleanVar b = new BooleanVar(store, "b");
+    store.impose(new Reified(new XplusCneqZ(x, 7, z), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(z.min()).isEqualTo(7);
+    assertThat(z.max()).isEqualTo(2_000_007);
+    store.setLevel(store.level + 1);
+    z.domain.in(store.level, z, 8, 2_000_006);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.singleton(1_000_000)).isTrue();
+    assertThat(z.singleton(1_000_007)).isTrue();
+    trail.detach();
+  }
 }
