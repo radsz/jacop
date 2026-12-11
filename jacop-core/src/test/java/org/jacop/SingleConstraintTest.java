@@ -22422,4 +22422,51 @@ class SingleConstraintTest extends TestHelper {
       assertThat(store.consistency()).as("test %d", test).isEqualTo(test != 0);
     }
   }
+
+  /**
+   * LexOrder with one variable at the same position of both vectors: that position is always equal.
+   * Forcing x[i] < y[i] on it moved its bounds one value per call, so [a] <lex [a] over
+   * -500000000..500000000 was not refuted and the search walked the domain (out of memory under
+   * LCG). The order is now that of the vectors without the position.
+   */
+  @Test
+  void lexOrderWithOneVariableAtAPositionOfBothVectorsSkipsIt() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar a = new IntVar(store, "a", -500_000_000, 500_000_000);
+          store.impose(new LexOrder(new IntVar[] {a}, new IntVar[] {a}, true));
+          assertThat(store.consistency()).isFalse();
+
+          // [b, a] < [c, a] is b < c
+          store = new Store();
+          a = new IntVar(store, "a", -500_000_000, 500_000_000);
+          IntVar b = new IntVar(store, "b", 7, 7);
+          IntVar c = new IntVar(store, "c", 7, 7);
+          store.impose(new LexOrder(new IntVar[] {b, a}, new IntVar[] {c, a}, true));
+          assertThat(store.consistency()).isFalse();
+        });
+
+    Store store;
+    IntVar a;
+    IntVar b;
+    IntVar c;
+
+    // [a, b] <= [a, c, d] is [b] <= [c, d]; [a, b, d] <= [a, c] is [b, d] <= [c], so b < c
+    for (boolean longerY : new boolean[] {true, false}) {
+      store = new Store();
+      a = new IntVar(store, "a", 0, 2);
+      b = new IntVar(store, "b", 0, 2);
+      c = new IntVar(store, "c", 0, 2);
+      IntVar d = new IntVar(store, "d", 0, 2);
+      IntVar[] x = longerY ? new IntVar[] {a, b} : new IntVar[] {a, b, d};
+      IntVar[] y = longerY ? new IntVar[] {a, c, d} : new IntVar[] {a, c};
+      store.impose(new LexOrder(x, y, false));
+      // b <= c: 6 pairs, times a and d; b < c: 3 pairs
+      assertThat(countInOrder(store, a, b, c, d))
+          .as("longer y %b", longerY)
+          .isEqualTo(longerY ? 54 : 27);
+    }
+  }
 }
