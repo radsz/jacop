@@ -41,6 +41,7 @@ import org.jacop.core.BooleanVar;
 import org.jacop.core.DomainChangeRecorder;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 
@@ -220,6 +221,38 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
       x.domain.in(store.level, x, both.min(), both.max());
     } else {
       x.domain.in(store.level, x, d);
+    }
+  }
+
+  /**
+   * Intersects the domain of x with d shifted by shift, as {@code x.domain.inShift} does, but while
+   * a trail records the changes and x has more than {@link #HOLE_LIMIT} values only with the bounds
+   * of the intersection, as {@link #in} does.
+   *
+   * @param store the store
+   * @param x the variable
+   * @param d the domain whose shift x is restricted to
+   * @param shift the shift added to the values of d
+   */
+  public static void inShift(Store store, IntVar x, IntDomain d, int shift) {
+    if (store.domainChangeRecorder != null && x.getSize() > HOLE_LIMIT && !d.isEmpty()) {
+      IntervalDomain shifted = new IntervalDomain(d.noIntervals());
+      for (int i = 0, n = d.noIntervals(); i < n; i++) {
+        // in long: values shifted beyond the int range are no values of x
+        long lo = Math.max((long) d.leftElement(i) + shift, Integer.MIN_VALUE);
+        long hi = Math.min((long) d.rightElement(i) + shift, Integer.MAX_VALUE);
+        if (lo <= hi) {
+          shifted.unionAdapt((int) lo, (int) hi);
+        }
+      }
+      IntDomain both = x.domain.intersect(shifted);
+      if (both.isEmpty()) {
+        x.domain.inShift(store.level, x, d, shift);
+        return;
+      }
+      x.domain.in(store.level, x, both.min(), both.max());
+    } else {
+      x.domain.inShift(store.level, x, d, shift);
     }
   }
 
