@@ -22896,4 +22896,24 @@ class SingleConstraintTest extends TestHelper {
     assertThat(x.min()).isEqualTo(1_999_995);
     trail.detach();
   }
+
+  @Test
+  void cumulativeUnaryRechecksATaskWhoseDurationIsAStartItPruned() {
+    // s2 is the start of task 2 and the duration of tasks 1 and 3: task 3 may have no duration,
+    // so the call set it aside, and then fixed s2 = 3 from task 2; task 3 = [0, 3) overlaps
+    // task 0 = [2, 3), and the store accepted the schedule
+    for (boolean profile : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar s0 = new IntVar(store, "s0", 2, 2);
+      IntVar s1 = new IntVar(store, "s1", 0, 0);
+      IntVar s2 = new IntVar(store, "s2", 0, 3);
+      IntVar s3 = new IntVar(store, "s3", 0, 0);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar[] durations = {one, s2, new IntVar(store, 3, 3), s2};
+      IntVar[] uses = {one, new IntVar(store, 0, 0), one, one};
+      store.impose(
+          new CumulativeUnary(new IntVar[] {s0, s1, s2, s3}, durations, uses, one, profile));
+      assertThat(store.consistency()).as("profile " + profile).isFalse();
+    }
+  }
 }

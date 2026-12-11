@@ -31,8 +31,11 @@
 package org.jacop.constraints.cumulative;
 
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
@@ -103,6 +106,10 @@ public class CumulativeUnary extends Cumulative {
   private int activeCount;
   private boolean trailLeftOut;
   private boolean firstLoad;
+  // a start variable is also a duration or a resource use, or a duration is also a use: pruning a
+  // start inside a call changes a task the call has already set aside, so the call repeats
+  private final IntVar[] taskSizes;
+  private int[] taskSizeBounds;
 
   /**
    * It creates a cumulative constraint.
@@ -135,6 +142,8 @@ public class CumulativeUnary extends Cumulative {
       tvn[i] = new TaskNormalView(starts[i], durations[i], resources[i]);
       tvn[i].index = i;
     }
+
+    taskSizes = sharedTaskVars(starts, durations, resources);
 
     if (!doProfile && !doEdgeFind) {
       log.warn("CumulativeUnary has no effect (no propagators defined).");
@@ -252,8 +261,54 @@ public class CumulativeUnary extends Cumulative {
     }
   }
 
+  /**
+   * The durations and resource uses, when some variable is both a start and a duration or use, or
+   * both a duration and a use; null otherwise.
+   */
+  private static IntVar[] sharedTaskVars(IntVar[] starts, IntVar[] durations, IntVar[] resources) {
+    Set<IntVar> sizes = Collections.newSetFromMap(new IdentityHashMap<>());
+    sizes.addAll(Arrays.asList(durations));
+    boolean shared = Arrays.stream(resources).anyMatch(sizes::contains);
+    sizes.addAll(Arrays.asList(resources));
+    shared |= Arrays.stream(starts).anyMatch(sizes::contains);
+    if (!shared) {
+      return null;
+    }
+    IntVar[] result = new IntVar[durations.length + resources.length];
+    System.arraycopy(durations, 0, result, 0, durations.length);
+    System.arraycopy(resources, 0, result, durations.length, resources.length);
+    return result;
+  }
+
+  // records the bounds of the durations and uses; true if one changed since the last record
+  private boolean taskSizesChanged() {
+    if (taskSizeBounds == null) {
+      taskSizeBounds = new int[2 * taskSizes.length];
+    }
+    boolean changed = false;
+    for (int i = 0; i < taskSizes.length; i++) {
+      int min = taskSizes[i].min();
+      int max = taskSizes[i].max();
+      changed |= taskSizeBounds[2 * i] != min || taskSizeBounds[2 * i + 1] != max;
+      taskSizeBounds[2 * i] = min;
+      taskSizeBounds[2 * i + 1] = max;
+    }
+    return changed;
+  }
+
   @Override
   public void consistency(Store store) {
+    if (taskSizes == null) {
+      consistencyPass(store);
+      return;
+    }
+    taskSizesChanged();
+    do {
+      consistencyPass(store);
+    } while (taskSizesChanged());
+  }
+
+  private void consistencyPass(Store store) {
 
     sameStartPruning(store);
 
