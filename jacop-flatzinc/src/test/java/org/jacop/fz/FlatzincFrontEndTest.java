@@ -16127,4 +16127,89 @@ class FlatzincFrontEndTest {
     }
     return out[0];
   }
+
+  @Test
+  void elementsOfALargeArrayLoadInLinearTime() throws IOException, ParseException {
+    // each access y[i] resolved the aliases of the whole array y (twice), so the n constraints
+    // over the elements of an array of n variables loaded in quadratic time: here 37 s to load
+    // against 1 s
+    int n = 10_000;
+    StringBuilder model = new StringBuilder();
+    model.append("array [1..%d] of var bool: b :: output_array([1..%d]);\n".formatted(n, n));
+    model.append("array [1..%d] of var 0..2: y :: output_array([1..%d]);\n".formatted(n, n));
+    for (int i = 1; i <= n; i += 2) {
+      // y[i] is an alias of b[i] (bool2int), which the access must resolve
+      model.append("constraint bool2int(b[%d],y[%d]);\n".formatted(i, i));
+    }
+    for (int i = 1; i < n; i++) {
+      model.append("constraint int_ne(y[%d],y[%d]);\n".formatted(i, i + 1));
+    }
+    model.append("solve satisfy;\n");
+    Path fzn = tmp.resolve("large-array.fzn");
+    Files.writeString(fzn, model.toString(), StandardCharsets.UTF_8);
+    String out =
+        runInThisJvm(new Options(new String[] {"-s", "--lcg", "off", fzn.toString()}), fzn);
+    assertTrue(out.contains("----------"), out.substring(Math.max(0, out.length() - 2000)));
+    String stat = "%%%mzn-stat: initTime=";
+    int at = out.indexOf(stat);
+    assertTrue(at >= 0);
+    double init = Double.parseDouble(out.substring(at + stat.length(), out.indexOf('\n', at)));
+    assertTrue(init < 8, "the model took " + init + " s to load");
+  }
+
+  @Test
+  void variableArraysResolveTheirAliasesAsAPassOverTheWholeArray() {
+    // getVariableArray resolves only the elements given an alias since its last call: each call
+    // must leave the stored array as the pass a[i] = getAlias(a[i]) over every element would,
+    // with chains of aliases, repeated variables, and aliases made between the accesses
+    Random r = new Random(5);
+    for (int trial = 0; trial < 200; trial++) {
+      Store store = new Store();
+      Tables t = new Tables(store);
+      IntVar[] pool = new IntVar[2 + r.nextInt(30)];
+      for (int i = 0; i < pool.length; i++) {
+        pool[i] = new IntVar(store, "v" + i, 0, 1);
+      }
+      int arrays = 1 + r.nextInt(3);
+      IntVar[][] stored = new IntVar[arrays][];
+      IntVar[][] expected = new IntVar[arrays][];
+      for (int k = 0; k < arrays; k++) {
+        stored[k] = new IntVar[r.nextInt(40)];
+        for (int i = 0; i < stored[k].length; i++) {
+          stored[k][i] = pool[r.nextInt(pool.length)];
+        }
+        expected[k] = stored[k].clone();
+        t.addVariableArray("a" + k, stored[k]);
+      }
+      for (int step = 0; step < 100; step++) {
+        int op = r.nextInt(6);
+        IntVar v = pool[r.nextInt(pool.length)];
+        IntVar b = pool[r.nextInt(pool.length)];
+        if (op < 2) {
+          if (v != b && !t.aliasTable.containsKey(v)) {
+            t.addAlias(b, v);
+          }
+        } else if (op == 2) {
+          // v merged into b: the aliases of v become aliases of b
+          if (v != b && !t.aliasTable.containsKey(v)) {
+            List<IntVar> aliasesOfV = new ArrayList<>();
+            t.aliasTable.forEach(
+                (x, y) -> {
+                  if (y == v) {
+                    aliasesOfV.add(x);
+                  }
+                });
+            t.mergeAlias(b, v, aliasesOfV);
+          }
+        } else {
+          int k = r.nextInt(arrays);
+          for (int i = 0; i < expected[k].length; i++) {
+            expected[k][i] = t.getAlias(expected[k][i]);
+          }
+          assertSame(stored[k], t.getVariableArray("a" + k));
+          assertEquals(Arrays.asList(expected[k]), Arrays.asList(stored[k]), "trial " + trial);
+        }
+      }
+    }
+  }
 }

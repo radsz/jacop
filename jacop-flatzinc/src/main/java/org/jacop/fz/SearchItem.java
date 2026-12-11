@@ -1169,12 +1169,12 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
       Integer c = v == null ? dictionary.checkInt(node.getIdent()) : null;
       return c != null ? dictionary.getConstant(c) : v;
     } else if (node.getType() == 3) { // array access
-      if (node.getInt() >= dictionary.getVariableArray(node.getIdent()).length
-          || node.getInt() < 0) {
+      IntVar[] a = dictionary.getVariableArray(node.getIdent());
+      if (node.getInt() >= a.length || node.getInt() < 0) {
         throw new IllegalArgumentException(
             "Index out of bound for " + node.getIdent() + "[" + node.getInt() + "]");
       } else {
-        return dictionary.getVariableArray(node.getIdent())[node.getInt()];
+        return a[node.getInt()];
       }
     } else {
       throw new IllegalArgumentException("Wrong parameter " + node);
