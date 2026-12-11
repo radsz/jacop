@@ -74,6 +74,7 @@ import org.jacop.constraints.Alldifferent;
 import org.jacop.constraints.AlldifferentExcept;
 import org.jacop.constraints.AlldifferentExceptZero;
 import org.jacop.constraints.Alldistinct;
+import org.jacop.constraints.Alternative;
 import org.jacop.constraints.Among;
 import org.jacop.constraints.AmongSeq;
 import org.jacop.constraints.AmongVar;
@@ -21704,6 +21705,42 @@ class SingleConstraintTest extends TestHelper {
     assertThat(a.singleton(1_000_000)).isTrue();
     assertThat(c.singleton(1_000_000)).isTrue();
     assertThat(d.singleton(1_000_000)).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void alternativeUnifiesNoHolesIntoALargeMasterUnderLcg() {
+    // jacop_alternative(true, s0, 1, [p1, p2], [s1, s2], [1, 1]): once p1 = 1 in search the master
+    // start s0 in 0..2e6 took the domain of s1 in {0, 1e6, 2e6}, and under lazy clause generation
+    // every value removed between them was an atom
+    Store store = new Store();
+    IntVar p0 = new IntVar(store, "p0", 1, 1);
+    IntVar s0 = new IntVar(store, "s0", 0, 2_000_000);
+    IntVar d0 = new IntVar(store, "d0", 1, 1);
+    IntVar p1 = new IntVar(store, "p1", 0, 1);
+    IntVar p2 = new IntVar(store, "p2", 0, 1);
+    IntVar s1 = new IntVar(store, "s1", 0, 0);
+    s1.addDom(1_000_000, 1_000_000);
+    s1.addDom(2_000_000, 2_000_000);
+    IntVar s2 = new IntVar(store, "s2", 3, 3);
+    s2.addDom(1_999_997, 1_999_997);
+    IntVar one = new IntVar(store, "one", 1, 1);
+    store.impose(
+        new Alternative(
+            p0, s0, d0, new IntVar[] {p1, p2}, new IntVar[] {s1, s2}, new IntVar[] {one, one}));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    p1.domain.in(store.level, p1, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    assertThat(s0.min()).isEqualTo(0);
+    assertThat(s0.max()).isEqualTo(2_000_000);
+    store.setLevel(store.level + 1);
+    s0.domain.in(store.level, s0, 1, 1_999_999);
+    assertThat(store.consistency()).isTrue();
+    assertThat(s0.singleton(1_000_000)).isTrue();
+    assertThat(s1.singleton(1_000_000)).isTrue();
     trail.detach();
   }
 }
