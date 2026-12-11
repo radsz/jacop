@@ -22379,4 +22379,47 @@ class SingleConstraintTest extends TestHelper {
       default -> new DiffnK(origin, length, false);
     };
   }
+
+  /**
+   * Upper form of Cumulatives: tasks with the same start variable, present on the same machine and
+   * with positive durations, all run at that start. The sweep sees no compulsory part while the
+   * start is wide, so cumulatives([s, t, s], [5, 3, 5], [1, 1, 1], [0, 0, 0], [1]) was not found
+   * infeasible. It now fails at once, but not when the tasks are on different machines, when
+   * another task with a negative height may run there, or in the lower form.
+   */
+  @Test
+  void cumulativesTasksSharingAStartOnOneMachineFitUnderTheBound() {
+    for (int test = 0; test < 5; test++) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 100_000_005);
+      IntVar t = new IntVar(store, "t", 0, 536_870_000);
+      IntVar u = new IntVar(store, "u", 0, 536_870_000);
+      IntVar[] starts = {s, t, s, u};
+      IntVar[] durations = {
+        new IntVar(store, 5, 5),
+        new IntVar(store, 3, 3),
+        new IntVar(store, 5, 5),
+        new IntVar(store, 0, test == 3 ? 1_000_000 : 0)
+      };
+      IntVar[] heights = {
+        new IntVar(store, 1, 1),
+        new IntVar(store, 1, 1),
+        new IntVar(store, 1, 1),
+        new IntVar(store, -1, -1)
+      };
+      IntVar[] machines = {
+        new IntVar(store, 0, 0),
+        new IntVar(store, 0, 0),
+        test == 2 ? new IntVar(store, 1, 1) : new IntVar(store, 0, 0),
+        new IntVar(store, 0, 0)
+      };
+      IntVar[] bounds = {
+        new IntVar(store, test == 1 ? 2 : 1, test == 1 ? 2 : 1), new IntVar(store, 1, 1)
+      };
+      // test 0: two unit tasks on s over bound 1; 1: bound 2; 2: on two machines; 3: a task of
+      // height -1 may cover s; 4: the lower form
+      store.impose(new Cumulatives(starts, durations, heights, machines, bounds, test != 4, 0));
+      assertThat(store.consistency()).as("test %d", test).isEqualTo(test != 0);
+    }
+  }
 }

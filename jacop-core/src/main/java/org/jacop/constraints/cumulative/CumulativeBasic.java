@@ -212,7 +212,7 @@ public class CumulativeBasic extends Constraint
    * Returns the groups of indices of the tasks that share a start variable, or null when every task
    * has its own start variable.
    */
-  private static int[][] sameStartGroups(IntVar[] starts) {
+  static int[][] sameStartGroups(IntVar[] starts) {
     IdentityHashMap<IntVar, List<Integer>> byStart = new IdentityHashMap<>();
     for (int i = 0; i < starts.length; i++) {
       byStart.computeIfAbsent(starts[i], v -> new ArrayList<>(1)).add(i);

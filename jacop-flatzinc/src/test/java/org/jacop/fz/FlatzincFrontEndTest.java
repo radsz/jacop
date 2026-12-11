@@ -16255,6 +16255,13 @@ class FlatzincFrontEndTest {
         "jacop_diffn_k([s, y, t, y, s, y], [2, 2, 3, 2, 2, 2], 2, true)");
   }
 
+  @Test
+  void cumulativesWithARepeatedStartIsFoundUnsatisfiableAtOnce() throws IOException {
+    // two tasks on one machine with the same start variable overlap there (UNKNOWN before)
+    assertUnsatisfiableAtOnce(
+        "jacop_cumulatives([s, t, s], [5, 3, 5], [1, 1, 1], [1, 1, 1], [1], true, 1)");
+  }
+
   // a model over s, y and t with constraint c is found unsatisfiable, with and without LCG
   private void assertUnsatisfiableAtOnce(String... constraints) throws IOException {
     String vars =

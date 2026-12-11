@@ -88,6 +88,11 @@ public class Cumulatives extends Constraint
   private final int n;
   private final int m;
 
+  // the tasks that share a start variable, as groups of indices, or null when no start repeats;
+  // and whether each task counts in the group being checked
+  private final int[][] sameStart;
+  private boolean[] inGroup;
+
   // profile events of one machine: key is time << 32 | event, with load and count deltas per event
   private final long[] keys;
   private final long[] loadDelta;
@@ -193,6 +198,7 @@ public class Cumulatives extends Constraint
     this.firstMachine = firstMachine;
     this.present = present == null ? null : Arrays.copyOf(present, n);
     this.m = bounds.length;
+    this.sameStart = CumulativeBasic.sameStartGroups(this.starts);
 
     keys = new long[4 * n];
     loadDelta = new long[4 * n];
@@ -257,10 +263,58 @@ public class Cumulatives extends Constraint
         && starts[i].max() < starts[i].min() + durations[i].min();
   }
 
+  /**
+   * Upper form: tasks with the same start variable, present on the same machine and with positive
+   * durations all run at that start, so their smallest heights, with the negative heights of the
+   * other tasks that may run on the machine, must fit under the machine's largest bound. The sweep
+   * sees no compulsory part while the start is wide. It does nothing when no start repeats.
+   */
+  private void sameStartCheck() {
+    if (!upper || sameStart == null) {
+      return;
+    }
+    if (inGroup == null) {
+      inGroup = new boolean[n];
+    }
+    for (int[] group : sameStart) {
+      for (int k = 0; k < m; k++) {
+        int machine = firstMachine + k;
+        long least = 0;
+        boolean any = false;
+        for (int i : group) {
+          inGroup[i] = surelyPresent(i) && machines[i].singleton(machine) && durations[i].min() > 0;
+          if (inGroup[i]) {
+            least += heights[i].min();
+            any = true;
+          }
+        }
+        long b = bounds[k].max();
+        if (any && least > b) {
+          for (int i = 0; i < n && least > b; i++) {
+            if (!inGroup[i]
+                && heights[i].min() < 0
+                && possiblyPresent(i)
+                && durations[i].max() > 0
+                && machines[i].domain.contains(machine)) {
+              least += heights[i].min();
+            }
+          }
+        }
+        for (int i : group) {
+          inGroup[i] = false;
+        }
+        if (any && least > b) {
+          throw Store.failException;
+        }
+      }
+    }
+  }
+
   @Override
   public void consistency(Store store) {
     do {
       store.propagationHasOccurred = false;
+      sameStartCheck();
       for (int k = 0; k < m; k++) {
         sweep(store, k);
       }
