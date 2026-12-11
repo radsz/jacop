@@ -22642,4 +22642,30 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  /**
+   * Values removed the gaps between the ranges of values that keep the minimum number of values
+   * from the middle of a variable; under lazy clause generation every value removed was an atom
+   * (65,000 atoms for one node of nvalue(n, [x, y, z]) with x in 0..65000 once n = 2).
+   */
+  @Test
+  void valuesUnderLcgDoesNotRemoveAGapFromTheMiddleOfALargeVariable() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 65_000);
+    IntVar y = new IntVar(store, "y", 0, 10);
+    IntVar z = new IntVar(store, "z", 64_990, 65_000);
+    IntVar n = new IntVar(store, "n", 2, 3);
+    store.impose(new Values(new IntVar[] {x, y, z}, n));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    n.domain.in(store.level, n, 2, 2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    store.setLevel(store.level + 1);
+    // a value in the gap needs three values
+    x.domain.in(store.level, x, 30_000, 30_000);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }
