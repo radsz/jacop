@@ -75,6 +75,9 @@ public class IncreasingSum extends Constraint
   private final int n;
   private final int step;
 
+  // a variable occurs twice in x
+  private final boolean hasDuplicates;
+
   // bounds of y[i] = x[i] - i * step, and work arrays of the sweep
   private final long[] lo;
   private final long[] hi;
@@ -108,6 +111,7 @@ public class IncreasingSum extends Constraint
     this.strict = strict;
     this.n = x.length;
     this.step = strict ? 1 : 0;
+    this.hasDuplicates = Arrays.stream(x).distinct().count() < n;
     this.lo = new long[n];
     this.hi = new long[n];
     this.mirror = new long[n];
@@ -124,6 +128,11 @@ public class IncreasingSum extends Constraint
     // the order of the y's offset by sum(i * step)
     long offset = (long) step * n * (n - 1) / 2;
 
+    if (strict && hasDuplicates) {
+      // a variable at positions i < j would be below itself; the passes found that out by moving
+      // its bounds one value per pass (5 s over -10^8..10^8), as Increasing did
+      throw Store.failException;
+    }
     do {
       store.propagationHasOccurred = false;
 

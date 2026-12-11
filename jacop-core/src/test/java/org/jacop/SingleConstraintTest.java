@@ -22831,4 +22831,31 @@ class SingleConstraintTest extends TestHelper {
           assertThat(wide.consistency()).isFalse();
         });
   }
+
+  /**
+   * A variable at two positions of a strictly increasing sum would be below itself, but the bound
+   * passes found that out by moving its bounds one value per pass: increasing_sum([a, b, a], s)
+   * strict over -500000000..500000000 took 26 s to fail.
+   */
+  @Test
+  void strictIncreasingSumWithARepeatedVariableFailsAtOnce() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar a = new IntVar(store, "a", -500_000_000, 500_000_000);
+          IntVar b = new IntVar(store, "b", -500_000_000, 500_000_000);
+          IntVar s = new IntVar(store, "s", -536_870_000, 536_870_000);
+          store.impose(new IncreasingSum(new IntVar[] {a, b, a}, s, true));
+          assertThat(store.consistency()).isFalse();
+        });
+    // the non-strict order holds with a = b
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 9);
+    IntVar b = new IntVar(store, "b", 3, 20);
+    IntVar s = new IntVar(store, "s", 0, 100);
+    store.impose(new IncreasingSum(new IntVar[] {a, b, a}, s, false));
+    assertThat(store.consistency()).isTrue();
+    assertThat(new int[] {a.min(), a.max(), b.min(), b.max()}).containsExactly(3, 9, 3, 9);
+  }
 }
