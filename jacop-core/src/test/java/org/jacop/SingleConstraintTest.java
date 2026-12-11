@@ -22048,4 +22048,26 @@ class SingleConstraintTest extends TestHelper {
       trail.detach();
     }
   }
+
+  /**
+   * A cost network bound of a maximised objective whose upper bound is above the int range: the
+   * bound was cast to int and wrapped to a negative one, which emptied the objective's domain, so a
+   * model with solutions was reported unsatisfiable (-Dorg.jacop.cfn.gate=false on a weighted sum
+   * with weights of 10^8).
+   */
+  @Test
+  void costNetworkBoundAboveTheIntRangeDoesNotPruneAMaximisedObjective() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar z = new IntVar(store, "z", -10, 10);
+    CostNetwork network = new CostNetwork(new int[][] {{0, 1}});
+    // minus the objective costs at least -3 * 10^9, so z <= 3 * 10^9: no pruning
+    network.addUnary(0, 0, -3_000_000_000L);
+    network.addUnary(0, 1, -2_900_000_000L);
+    store.impose(new CostNetworkBound(z, true, new IntVar[] {x}, network));
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.max()).isEqualTo(10);
+    assertThat(z.min()).isEqualTo(-10);
+    assertThat(x.getSize()).isEqualTo(2);
+  }
 }
