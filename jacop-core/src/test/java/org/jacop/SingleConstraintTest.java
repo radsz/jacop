@@ -22469,4 +22469,91 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(longerY ? 54 : 27);
     }
   }
+
+  /**
+   * LexChain [p, a] < [q, d] < [r, a] with p = q = r: no two neighbours share a position, but the
+   * first and the last do, and the passes moved the bounds of a and d one value per pass (47 s over
+   * -500000000..500000000 before failing).
+   */
+  @Test
+  void lexChainWithAPositionSharedByVectorsFurtherApartDoesNotWalkTheDomain() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar p = new IntVar(store, "p", 0, 0);
+          IntVar q = new IntVar(store, "q", 0, 0);
+          IntVar r = new IntVar(store, "r", 0, 0);
+          IntVar a = new IntVar(store, "a", -500_000_000, 500_000_000);
+          IntVar d = new IntVar(store, "d", -500_000_000, 500_000_000);
+          store.impose(new LexChain(new IntVar[][] {{p, a}, {q, d}, {r, a}}, true));
+          assertThat(store.consistency()).isFalse();
+        });
+
+    // the same order as without the repetition: [b, a] <= [c, d] <= [e, a] over 0..1
+    for (boolean strict : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[5];
+      for (int i = 0; i < v.length; i++) {
+        v[i] = new IntVar(store, "v" + i, 0, 1);
+      }
+      IntVar a = v[0];
+      store.impose(new LexChain(new IntVar[][] {{v[1], a}, {v[2], v[3]}, {v[4], a}}, strict));
+      int expected = 0;
+      for (int t = 0; t < 32; t++) {
+        int[] x = {t & 1, t >> 1 & 1, t >> 2 & 1, t >> 3 & 1, t >> 4 & 1};
+        int first = Integer.compare(2 * x[1] + x[0], 2 * x[2] + x[3]);
+        int second = Integer.compare(2 * x[2] + x[3], 2 * x[4] + x[0]);
+        if (strict ? first < 0 && second < 0 : first <= 0 && second <= 0) {
+          expected++;
+        }
+      }
+      assertThat(countInOrder(store, v)).as("strict %b", strict).isEqualTo(expected);
+    }
+  }
+
+  /**
+   * LexChain with one vector twice in a strict chain, or two neighbours with one variable at one
+   * position. The passes, repeated while a repeated variable changed, moved its bounds one value
+   * per pass: [a, b] < [a, b] over -500000000..500000000 did not fail in reasonable time (out of
+   * memory under LCG), nor [a, b] < [c, d] < [a, b], nor [b, a] < [c, a] once b = c.
+   */
+  @Test
+  void lexChainWithARepeatedVectorOrASharedPositionDoesNotWalkTheDomain() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (int test = 0; test < 3; test++) {
+            Store store = new Store();
+            IntVar a = new IntVar(store, "a", -500_000_000, 500_000_000);
+            IntVar b = new IntVar(store, "b", -500_000_000, 500_000_000);
+            IntVar c =
+                new IntVar(store, "c", test == 2 ? 7 : -500_000_000, test == 2 ? 7 : 500_000_000);
+            IntVar d =
+                new IntVar(store, "d", test == 2 ? 7 : -500_000_000, test == 2 ? 7 : 500_000_000);
+            IntVar[][] x =
+                switch (test) {
+                  case 0 -> new IntVar[][] {{a, b}, {a, b}};
+                  case 1 -> new IntVar[][] {{a, b}, {c, d}, {a, b}};
+                  default -> new IntVar[][] {{c, a}, {d, a}};
+                };
+            store.impose(new LexChain(x, true));
+            assertThat(store.consistency()).as("test %d", test).isFalse();
+          }
+        });
+
+    // the same order as without the repetition: [a, b] <= [a, c] <= [d, c] over 0..2 is b <= c and
+    // a <= d, and b < c and a < d for the strict chain
+    for (boolean strict : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar a = new IntVar(store, "a", 0, 2);
+      IntVar b = new IntVar(store, "b", 0, 2);
+      IntVar c = new IntVar(store, "c", 0, 2);
+      IntVar d = new IntVar(store, "d", 0, 2);
+      store.impose(new LexChain(new IntVar[][] {{a, b}, {a, c}, {d, c}}, strict));
+      assertThat(countInOrder(store, a, b, c, d))
+          .as("strict %b", strict)
+          .isEqualTo(strict ? 9 : 36);
+    }
+  }
 }
