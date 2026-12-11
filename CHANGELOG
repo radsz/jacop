@@ -10026,6 +10026,30 @@ Version 5.0 (unreleased)
    61k edges proved in 4.7 s (was not proved in 120 s). Contributed by
    Krzysztof Kuchcinski.
 
+556. The impact variable selection of int_search and bool_search is now
+   Impact-Based Search (P. Refalo, "Impact-Based Search Strategies for
+   Constraint Programming", CP 2004, LNCS 3258). Before, impact chose the
+   most active variable (ActivityMax). The impact of a decision x = a is
+   the share of the search space it removes, 1 - P_after / P_before with
+   P the product of the domain sizes of the search variables (1 for a
+   decision that fails), averaged per value; the variable with the
+   smallest sum of 1 - I(x = a) over its domain, the greatest impact, is
+   chosen first, ties to the most constrained variable. Before search the
+   impacts are initialised by probing each value of small domains and
+   halves of larger domains (at most 16 probes per variable, at most 1 s,
+   -Dorg.jacop.search.impact.probeMillis); probing records nothing for
+   LCG and counts no failure. The impacts are learned from the decisions
+   under lazy clause generation, without it and under -f, and with
+   indomain_split decisions. New classes org.jacop.search.Impacts,
+   ImpactBased, ImpactSelect and IndomainImpact (the value with the
+   smallest impact) for the Java API; --search-statistics prints
+   impactProbes and impactObservations. No MiniZinc Challenge model uses
+   impact; on the 60 annotated instances of the wide-quick set with every
+   int_search/bool_search rewritten to impact, at 240 s: default (LCG)
+   41 solved instead of 39, total time 0.95; --lcg off 33 instead of 28,
+   total time 0.88. Magic squares of order 5 and 6 (--lcg off) take 92
+   and 658 failures instead of 5,994 and 152,095.
+
 Version 4.11
 =============
 
