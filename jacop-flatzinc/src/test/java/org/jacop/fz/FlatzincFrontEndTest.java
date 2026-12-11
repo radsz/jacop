@@ -16567,4 +16567,29 @@ class FlatzincFrontEndTest {
         "jacop_geost(2, [1, 1], [0, 0], [{1}], [s, y, t, y, s, y], [1, 1, 1])",
         "jacop_geost_bb(1, [2], [0], [{1}], [s, t, s], [1, 1, 1], [0], [100000010])");
   }
+
+  @Test
+  void elementsOfALargeUnboundedArrayLoadInLinearTime() throws IOException, ParseException {
+    // the checks of the domains narrowed to JaCoP's range (ClampedBounds, SaturatedProducts,
+    // ObjectiveScaling) took an element v[i] of a constraint as the whole array v, so n
+    // constraints over the elements of an array of n variables declared var int loaded in
+    // quadratic time: here 18 s to load (or out of memory) against 1 s
+    int n = 10_000;
+    StringBuilder model = new StringBuilder();
+    model.append("array [1..%d] of var int: v :: output_array([1..%d]);\n".formatted(n, n));
+    for (int i = 1; i < n; i++) {
+      model.append("constraint int_le(v[%d],v[%d]);\n".formatted(i, i + 1));
+    }
+    model.append("constraint int_le(0,v[1]);\nsolve satisfy;\n");
+    Path fzn = tmp.resolve("large-unbounded-array.fzn");
+    Files.writeString(fzn, model.toString(), StandardCharsets.UTF_8);
+    String out =
+        runInThisJvm(new Options(new String[] {"-s", "--lcg", "off", fzn.toString()}), fzn);
+    assertTrue(out.contains("----------"), out.substring(Math.max(0, out.length() - 2000)));
+    String stat = "%%%mzn-stat: initTime=";
+    int at = out.indexOf(stat);
+    assertTrue(at >= 0);
+    double init = Double.parseDouble(out.substring(at + stat.length(), out.indexOf('\n', at)));
+    assertTrue(init < 8, "the model took " + init + " s to load");
+  }
 }

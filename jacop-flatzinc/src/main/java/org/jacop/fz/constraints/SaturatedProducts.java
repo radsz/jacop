@@ -260,7 +260,12 @@ public final class SaturatedProducts {
   private void occurrences(Node node, Map<IntVar, Boolean> out) {
     if (node instanceof ASTScalarFlatExpr e && (e.getType() == 2 || e.getType() == 3)) {
       IntVar[] array = support.dictionary.getVariableArray(e.getIdent());
-      if (array != null) {
+      if (array != null && e.getType() == 3 && e.getInt() >= 0 && e.getInt() < array.length) {
+        // an element names itself only, as in ClampedBounds
+        if (uses.containsKey(array[e.getInt()])) {
+          out.put(array[e.getInt()], true);
+        }
+      } else if (array != null) {
         for (IntVar v : array) {
           if (uses.containsKey(v)) {
             out.put(v, true);
