@@ -542,7 +542,9 @@ public class Cumulatives extends Constraint
       int lo = (int) Math.max((long) forbiddenLo[f] - dmin + 1, Integer.MIN_VALUE);
       int hi = forbiddenHi[f] - 1;
       if (lo <= starts[i].max() && hi >= starts[i].min()) {
-        starts[i].domain.inComplement(store.level, starts[i], lo, hi);
+        // under lazy clause generation only at a bound: every value removed from the middle of a
+        // start would be an atom
+        TimetableSweep.removeStarts(store, starts[i], lo, hi);
       }
     }
   }

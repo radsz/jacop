@@ -22608,4 +22608,38 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  /**
+   * Cumulatives removed the starts of a task that meet a forbidden stretch of time from the middle
+   * of its domain; under lazy clause generation every value removed was an atom, so placing a long
+   * task on the machine in search ran out of memory at -Xmx1g (task of 9e7 over a start of 1e8). As
+   * in the single-resource sweep, the pruning now keeps to the bounds then.
+   */
+  @Test
+  void cumulativesUnderLcgDoesNotRemoveAStretchFromTheMiddleOfAWideStart() {
+    Store store = new Store();
+    IntVar sA = new IntVar(store, "sA", 100_000, 100_000);
+    IntVar sB = new IntVar(store, "sB", 0, 1_000_000);
+    IntVar mA = new IntVar(store, "mA", 0, 1);
+    IntVar one = new IntVar(store, 1, 1);
+    store.impose(
+        new Cumulatives(
+            new IntVar[] {sA, sB},
+            new IntVar[] {new IntVar(store, 500_000, 500_000), one},
+            new IntVar[] {one, one},
+            new IntVar[] {mA, new IntVar(store, 0, 0)},
+            new IntVar[] {one, one},
+            true,
+            0));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    mA.domain.in(store.level, mA, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    store.setLevel(store.level + 1);
+    sB.domain.in(store.level, sB, 300_000, 300_000);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }
