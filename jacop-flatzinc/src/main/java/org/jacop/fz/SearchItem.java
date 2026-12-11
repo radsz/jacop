@@ -731,10 +731,6 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
   }
 
   /**
-   * The impacts of the search variables, made at the first use (Refalo, CP 2004; see {@link
-   * Impacts}).
-   */
-  /**
    * Adds the impacts of this search and of the searches in its sequence that use the impact
    * heuristic.
    *
@@ -749,6 +745,10 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     }
   }
 
+  /**
+   * The impacts of the search variables, made at the first use (Refalo, CP 2004; see {@link
+   * Impacts}).
+   */
   private Impacts impacts() {
     if (impacts == null) {
       impacts = new Impacts(copyToIntVarArray());

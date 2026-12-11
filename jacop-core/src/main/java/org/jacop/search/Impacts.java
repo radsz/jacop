@@ -420,7 +420,7 @@ public final class Impacts {
       if (consistent) {
         after = logSize();
       }
-    } catch (FailException e) {
+    } catch (FailException _) {
       consistent = false;
     }
     store.removeLevel(level + 1);
@@ -452,8 +452,8 @@ public final class Impacts {
       return (hi - lo + 1) * (1.0d - average[i][from]);
     }
     // the partial buckets at both ends, the whole ones between
-    long firstEnd = (long) base[i] + (long) (from + 1) * w - 1;
-    long lastStart = (long) base[i] + (long) to * w;
+    long firstEnd = base[i] + (from + 1L) * w - 1;
+    long lastStart = base[i] + (long) to * w;
     double s = (firstEnd - lo + 1) * (1.0d - average[i][from]);
     s += (hi - lastStart + 1) * (1.0d - average[i][to]);
     if (to > from + 1) {
