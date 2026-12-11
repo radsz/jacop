@@ -16349,4 +16349,99 @@ class FlatzincFrontEndTest {
     assertFalse(out.contains("=====UNKNOWN====="), out);
     assertFalse(out.contains("TIME-OUT"), out);
   }
+
+  // minimize sum c[i] * x[i] subject to sum a[i] * x[i] >= r, 0 <= x[i] <= d, with the given
+  // exploration of the annotation (indomain_max, so the first dive finds x[i] = d)
+  private static String coverModel(int[] a, int[] c, int r, int d, String exploration) {
+    StringBuilder model = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    StringBuilder as = new StringBuilder();
+    StringBuilder cs = new StringBuilder();
+    int total = 0;
+    for (int i = 0; i < a.length; i++) {
+      model.append("var 0..").append(d).append(": x").append(i).append(" :: output_var;\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+      as.append(i == 0 ? "" : ",").append(-a[i]);
+      cs.append(c[i]).append(',');
+      total += c[i] * d;
+    }
+    model.append("var 0..").append(total).append(": obj :: output_var;\n");
+    model.append("constraint int_lin_le([").append(as).append("],[").append(xs).append("],");
+    model.append(-r).append(");\n");
+    model.append("constraint int_lin_eq([").append(cs).append("-1],[").append(xs);
+    model.append(",obj],0);\n");
+    model.append("solve :: int_search([").append(xs).append("],input_order,indomain_max,");
+    model.append(exploration).append(") minimize obj;\n");
+    return model.toString();
+  }
+
+  // the optimum of coverModel by dynamic programming over the covered amount
+  private static int coverOptimum(int[] a, int[] c, int r, int d) {
+    int[] f = new int[r + 1];
+    Arrays.fill(f, Integer.MAX_VALUE / 2);
+    f[0] = 0;
+    for (int i = 0; i < a.length; i++) {
+      int[] g = f.clone();
+      for (int need = 0; need <= r; need++) {
+        for (int k = 1; k <= d; k++) {
+          g[need] = Math.min(g[need], f[Math.max(0, need - k * a[i])] + k * c[i]);
+        }
+      }
+      f = g;
+    }
+    return f[r];
+  }
+
+  @Test
+  void annotationSearchWithLdsDoesNotDecideTheModelBeforeLcg() throws IOException {
+    // the annotation's search without learning before LCG (fixedSearchFirst) ended its LDS
+    // exploration within its slice and was taken to have decided the model: LCG never ran, and the
+    // run ended at obj = 1659 of the partial tree instead of the optimum 264
+    int[] a = {7, 21, 5, 11, 6, 18, 17, 18};
+    int[] c = {23, 15, 9, 6, 18, 3, 15, 16};
+    int opt = coverOptimum(a, c, 686, 20);
+    assertEquals(264, opt);
+    String out =
+        run(
+            coverModel(a, c, 686, 20, "lds(2)"),
+            "--lcg",
+            "on",
+            "-s",
+            "-t",
+            "60000",
+            "--free-config",
+            "fixed-first=0.5,fixed-first-max=1000")[0];
+    assertFalse(out.contains("fixedFirst=decided"), out);
+    assertTrue(out.contains("obj = " + opt + ";\n----------\n"), out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void annotationSearchWithLdsAfterLcgGaveWayClaimsNoOptimum() throws IOException {
+    // LCG gave way to the annotation's search without learning (fixedFirstUntilStall), whose LDS
+    // exploration under the best cost then ended: it was taken as a proof, and the run printed
+    // ========== after obj = 4717 while the optimum is 492
+    int[] a = {7, 21, 5, 11, 6, 18, 17, 18, 23, 15, 9, 6};
+    int[] c = {18, 3, 15, 16, 22, 3, 25, 17, 11, 10, 21, 6};
+    int opt = coverOptimum(a, c, 2080, 40);
+    assertEquals(492, opt);
+    String out =
+        run(
+            coverModel(a, c, 2080, 40, "lds(3)"),
+            "--lcg",
+            "on",
+            "-s",
+            "-t",
+            "60000",
+            "--free-config",
+            "fixed-first=0.5,fixed-first-max=60,fixed-first-lcg=0,fixed-first-lcg-min=1,"
+                + "fixed-first-rate=0")[0];
+    Matcher m = Pattern.compile("obj = (\\d+);").matcher(out);
+    int last = -1;
+    while (m.find()) {
+      last = Integer.parseInt(m.group(1));
+    }
+    assertEquals(opt, last, out);
+    assertTrue(out.contains("=========="), out);
+  }
 }

@@ -6586,6 +6586,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     store.setLevel(root + 1);
     Runnable giveBack = solver.lend();
     boolean complete;
+    boolean exhausted;
     try {
       for (IntVar[][] clause : this.sat.collectedClauses()) {
         store.impose(new BoolClause(clause[0], clause[1]));
@@ -6594,10 +6595,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         cost.domain.inMax(store.level, cost, best - 1);
       }
       executeNonRestartSearch(annotation, fixedSelect, cost, fixedSolveType);
-      complete = !labelTimedOut(annotation);
+      // an LDS or credit search that ended explored only a part of the tree under the best cost
+      exhausted = !labelTimedOut(annotation);
+      complete = exhausted && annotationExploresAll();
     } catch (FailException _) {
       // the clauses and the bound leave no better solution
       complete = true;
+      exhausted = true;
     } finally {
       for (int k = 0; k < previous.length; k++) {
         searches.get(k).setConsistencyListener(previous[k]);
@@ -6611,7 +6615,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       lcgStatus = CdclSolver.SAT;
       return true;
     }
-    if (!stalled[0] || options.getRemainingTimeOut() <= 0) {
+    if (!exhausted && (!stalled[0] || options.getRemainingTimeOut() <= 0)) {
       return true;
     }
     fixedFirstOutcome = 4;
@@ -6767,10 +6771,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       store.setLevel(root);
     }
     boolean stopped = labelTimedOut(label);
-    if (!stopped) {
+    if (!stopped && annotationExploresAll()) {
       fixedFirstOutcome = 1;
       return true;
     }
+    // an LDS or credit search that ended explored only a part of the tree: LCG goes on as after
+    // a slice stopped by its time limit
     resetLabelTimeOut(label);
     if (numberSolutions > before) {
       fixedFirstCost = bestPrintedCost.get();
@@ -6787,6 +6793,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               + (fixedFirstCost == Integer.MAX_VALUE ? "none" : fixedFirstCost));
     }
     return false;
+  }
+
+  /**
+   * Whether the annotation's search explores the whole tree when it ends before its time limit: not
+   * with the LDS or credit exploration of the search item or of one of its sub-searches.
+   */
+  private boolean annotationExploresAll() {
+    return (si.exploration() == null || COMPLETE.equals(si.exploration())) && !heuristicSeqSearch;
   }
 
   /** The nodes of the annotation's searches: the label, its child searches and the final ones. */
