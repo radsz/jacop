@@ -22668,4 +22668,68 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void unaryTransitionWithManyTasksOnOneStartIsBuiltInQuadraticTime() {
+    // the pairs of tasks sharing a start grew one pair at a time: 1000 optional tasks on one
+    // start (a FlatZinc constant is one shared variable) took 147 s to build
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          int n = 1000;
+          Store store = new Store();
+          IntVar start = new IntVar(store, "s", 0, 0);
+          IntVar zero = new IntVar(store, 0, 0);
+          IntVar[] starts = new IntVar[n];
+          IntVar[] durations = new IntVar[n];
+          IntVar[] optional = new IntVar[n];
+          for (int i = 0; i < n; i++) {
+            starts[i] = start;
+            durations[i] = zero;
+            optional[i] = new IntVar(store, 0, 1);
+          }
+          store.impose(
+              new UnaryTransition(starts, durations, new int[n], new int[][] {{0}}, optional));
+          assertThat(store.consistency()).isTrue();
+        });
+  }
+
+  /**
+   * UnaryTransition with two tasks on one start variable: one precedes the other only if its
+   * duration and the transition after it are 0. The pair rule reads only the bounds of the starts,
+   * so disjunctive_setup([s, t, s], [5, 3, 5], ...) over 0..100000000 was not refuted and the
+   * search walked the domain of s.
+   */
+  @Test
+  void unaryTransitionTasksSharingAStartNeedAZeroDuration() {
+    int[][] zero = {{0}};
+    Store store = new Store();
+    IntVar s = new IntVar(store, "s", 0, 100_000_000);
+    IntVar t = new IntVar(store, "t", 0, 100_000_000);
+    IntVar five = new IntVar(store, 5, 5);
+    store.impose(
+        new UnaryTransition(
+            new IntVar[] {s, t, s},
+            new IntVar[] {five, new IntVar(store, 3, 3), five},
+            new int[3],
+            zero));
+    assertThat(store.consistency()).isFalse();
+
+    // a duration that may be 0 is set to 0; an optional task is absent
+    store = new Store();
+    s = new IntVar(store, "s", 0, 100_000_000);
+    IntVar d = new IntVar(store, "d", 0, 4);
+    IntVar present = new IntVar(store, "p", 0, 1);
+    IntVar one = new IntVar(store, 1, 1);
+    store.impose(
+        new UnaryTransition(
+            new IntVar[] {s, s, s},
+            new IntVar[] {new IntVar(store, 2, 2), d, new IntVar(store, 2, 2)},
+            new int[3],
+            zero,
+            new IntVar[] {one, one, present}));
+    assertThat(store.consistency()).isTrue();
+    assertThat(d.max()).isZero();
+    assertThat(present.max()).isZero();
+  }
 }
