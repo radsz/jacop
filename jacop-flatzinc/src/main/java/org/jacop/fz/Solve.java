@@ -12666,10 +12666,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * alone, which LCG and free search do not use, so they read 0.
    */
   private long searchNodes() {
-    CdclSolver sat = lcgSat();
+    CdclSolver solver = lcgSat();
     long nodes = 0;
-    if (sat != null) {
-      nodes += sat.decisions;
+    if (solver != null) {
+      nodes += solver.decisions;
     } else if (slowLcg != null) {
       nodes += slowLcg.decisions();
     }
