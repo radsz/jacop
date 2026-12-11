@@ -44,6 +44,7 @@ import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
+import org.jacop.lcg.AtomicTrail;
 
 /**
  * Shared machinery of the Compact-Table propagators over tuples of values: the tuples that are
@@ -402,7 +403,9 @@ public abstract class CompactGroundTable extends Constraint implements UsesQueue
   void filterPositive(int i) {
     IntVar xi = x[i];
     if (!tableValues[i].contains(xi.dom())) {
-      xi.domain.in(store.level, xi, tableValues[i]);
+      // under lazy clause generation a large xi takes only the bounds of the values of its column:
+      // every value removed between them would be an atom
+      AtomicTrail.in(store, xi, tableValues[i]);
     }
     int[] l = live[i];
     int[] vs = values[i];

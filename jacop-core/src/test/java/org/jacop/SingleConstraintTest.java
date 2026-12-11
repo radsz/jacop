@@ -21930,4 +21930,37 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void tableReifiedKeepsOnlyTheBoundsOfAColumnInALargeVariableUnderLcg() {
+    // jacop_table_int_reif with b = 1 in search restricted each variable to the values of its
+    // column; under lazy clause generation every value removed between them was an atom
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", -1_000_000, 1_000_000);
+    IntVar x2 = new IntVar(store, "x2", -1_000_000, 1_000_000);
+    IntVar b = new IntVar(store, "b", 0, 1);
+    int[][] tuples = {{0, 500_000}, {500_000, 0}, {1_000_000, 1_000_000}};
+    store.impose(new TableReified(new IntVar[] {x1, x2}, tuples, b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x1.min()).isZero();
+    assertThat(x1.max()).isEqualTo(1_000_000);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    // x2 may keep values of no tuple between its bounds, so the constraint stays and rejects them
+    int level = store.level;
+    store.setLevel(level + 1);
+    x2.domain.in(store.level, x2, 7, 7);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(level + 1);
+    store.setLevel(level + 1);
+    x2.domain.in(store.level, x2, 500_000, 500_000);
+    assertThat(store.consistency()).isTrue();
+    trail.detach();
+  }
 }
