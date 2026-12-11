@@ -23010,4 +23010,20 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void knapsackDpWithLimitZeroChecksFixedQuantities() {
+    // with a limit of 0 table cells the dynamic program never ran, not even for fixed quantities:
+    // q = 0 with profit 16 was accepted although its profit is 0
+    for (boolean adaptive : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar q = new IntVar(store, "q", 0, 0);
+      IntVar capacity = new IntVar(store, "c", 0, 0);
+      IntVar profit = new IntVar(store, "p", 16, 16);
+      store.impose(
+          new KnapsackDP(new int[] {2}, new int[] {2}, new IntVar[] {q}, capacity, profit, 0)
+              .adaptive(adaptive));
+      assertThat(store.consistency()).as("adaptive " + adaptive).isFalse();
+    }
+  }
 }
