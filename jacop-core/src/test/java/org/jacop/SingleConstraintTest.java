@@ -21679,4 +21679,31 @@ class SingleConstraintTest extends TestHelper {
     assertThat(z.singleton(1_000_007)).isTrue();
     trail.detach();
   }
+
+  @Test
+  void reifiedAllEqualCopiesNoHolesIntoALargeVariableUnderLcg() {
+    // jacop_all_equal_int_reif([a, c, d], b): once b = 1 in search a and d took the domain of c in
+    // {0, 1e6, 2e6}, and under lazy clause generation every value removed between them was an atom
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 2_000_000);
+    IntVar c = new IntVar(store, "c", 0, 0);
+    c.addDom(1_000_000, 1_000_000);
+    c.addDom(2_000_000, 2_000_000);
+    IntVar d = new IntVar(store, "d", 0, 2_000_000);
+    BooleanVar b = new BooleanVar(store, "b");
+    store.impose(new Reified(new AllEqual(new IntVar[] {a, c, d}), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    d.domain.in(store.level, d, 1, 1_999_999);
+    assertThat(store.consistency()).isTrue();
+    assertThat(a.singleton(1_000_000)).isTrue();
+    assertThat(c.singleton(1_000_000)).isTrue();
+    assertThat(d.singleton(1_000_000)).isTrue();
+    trail.detach();
+  }
 }
