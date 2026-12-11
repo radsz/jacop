@@ -21800,4 +21800,41 @@ class SingleConstraintTest extends TestHelper {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  @Test
+  void networkFlowCopiesNoShiftedHolesThroughANodeOfDegreeTwoUnderLcg() {
+    // node b has arcs a->b (f1 in {0, 1e6, 2e6}), b->c (f2) and b->c (f3); once f3 = 0 in search
+    // b has degree two and f2 took the domain of f1, and under lazy clause generation every value
+    // removed between them was an atom
+    Store store = new Store();
+    IntVar f1 = new IntVar(store, "f1", 0, 0);
+    f1.addDom(1_000_000, 1_000_000);
+    f1.addDom(2_000_000, 2_000_000);
+    IntVar f2 = new IntVar(store, "f2", 0, 2_000_000);
+    IntVar f3 = new IntVar(store, "f3", 0, 2_000_000);
+    IntVar f4 = new IntVar(store, "f4", 0, 2_000_000);
+    NetworkBuilder net = new NetworkBuilder();
+    Node a = net.addNode("a", 2_000_000);
+    Node b = net.addNode("b", 0);
+    Node c = net.addNode("c", -2_000_000);
+    net.addArc(a, b, 1, f1);
+    net.addArc(b, c, 1, f2);
+    net.addArc(b, c, 1, f3);
+    net.addArc(a, c, 1, f4);
+    net.setCostVariable(new IntVar(store, "cost", 0, 100_000_000));
+    store.impose(new NetworkFlow(net));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    f3.domain.in(store.level, f3, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(10);
+    store.setLevel(store.level + 1);
+    f2.domain.in(store.level, f2, 1, 1_999_999);
+    assertThat(store.consistency()).isTrue();
+    assertThat(f1.singleton(1_000_000)).isTrue();
+    assertThat(f2.singleton(1_000_000)).isTrue();
+    assertThat(f4.singleton(1_000_000)).isTrue();
+    trail.detach();
+  }
 }
