@@ -22732,4 +22732,76 @@ class SingleConstraintTest extends TestHelper {
     assertThat(d.max()).isZero();
     assertThat(present.max()).isZero();
   }
+
+  @Test
+  void cumulativesTakesAMachineVariableSharedByTasksOnOneStartOnce() {
+    // the machine rule took the shared variable at each of its tasks, and each time scanned the
+    // group and all tasks for each machine: 4000 tasks on one start and one machine variable took
+    // about 10 s for 20 calls
+    int n = 4000;
+    int m = 20;
+    for (boolean fits : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar start = new IntVar(store, "s", 0, 0);
+      IntVar machine = new IntVar(store, "m", 1, m);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar[] starts = new IntVar[n];
+      IntVar[] ones = new IntVar[n];
+      IntVar[] machines = new IntVar[n];
+      Arrays.fill(starts, start);
+      Arrays.fill(ones, one);
+      Arrays.fill(machines, machine);
+      IntVar[] bounds = new IntVar[m];
+      for (int k = 0; k < m; k++) {
+        // all tasks fit on every machine, or on the last one only
+        int bound = fits || k == m - 1 ? n : n - 1;
+        bounds[k] = new IntVar(store, bound, bound);
+      }
+      store.impose(new Cumulatives(starts, ones, ones, machines, bounds, true, 1));
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(5),
+          () -> {
+            assertThat(store.consistency()).isTrue();
+            for (int k = 1; fits && k < m; k++) {
+              store.setLevel(store.level + 1);
+              store.impose(new XneqC(machine, k));
+              assertThat(store.consistency()).isTrue();
+            }
+          });
+      assertThat(machine.value()).isEqualTo(m);
+    }
+  }
+
+  /**
+   * Cumulatives tasks with one start variable and one machine variable are on one machine whatever
+   * its value; the same-start rule needed the machine fixed, so cumulatives([s, t, s], ..., [m, m,
+   * m], [1, 1]) with m in 0..1 walked the domain of s when the search did not fix m first. A
+   * machine the tasks overload is now no value of the machine variable.
+   */
+  @Test
+  void cumulativesTasksSharingAStartAndAMachineVariableFitUnderItsBound() {
+    for (int test = 0; test < 2; test++) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 100_000_000);
+      IntVar t = new IntVar(store, "t", 0, 100_000_000);
+      IntVar m = new IntVar(store, "m", 0, 1);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar five = new IntVar(store, 5, 5);
+      // test 0: bounds 1 and 1, no machine fits; 1: machine 1 has bound 2
+      IntVar[] bounds = {one, new IntVar(store, test + 1, test + 1)};
+      store.impose(
+          new Cumulatives(
+              new IntVar[] {s, t, s},
+              new IntVar[] {five, new IntVar(store, 3, 3), five},
+              new IntVar[] {one, one, one},
+              new IntVar[] {m, m, m},
+              bounds,
+              true,
+              0));
+      assertThat(store.consistency()).as("test %d", test).isEqualTo(test == 1);
+      if (test == 1) {
+        assertThat(m.value()).isEqualTo(1);
+      }
+    }
+  }
 }

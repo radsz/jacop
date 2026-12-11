@@ -31,6 +31,8 @@
 package org.jacop.constraints.cumulative;
 
 import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.jacop.api.Copyable;
@@ -269,7 +271,7 @@ public class Cumulatives extends Constraint
    * other tasks that may run on the machine, must fit under the machine's largest bound. The sweep
    * sees no compulsory part while the start is wide. It does nothing when no start repeats.
    */
-  private void sameStartCheck() {
+  private void sameStartCheck(Store store) {
     if (!upper || sameStart == null) {
       return;
     }
@@ -278,43 +280,76 @@ public class Cumulatives extends Constraint
     }
     for (int[] group : sameStart) {
       for (int k = 0; k < m; k++) {
-        int machine = firstMachine + k;
-        long least = 0;
-        boolean any = false;
-        for (int i : group) {
-          inGroup[i] = surelyPresent(i) && machines[i].singleton(machine) && durations[i].min() > 0;
-          if (inGroup[i]) {
-            least += heights[i].min();
-            any = true;
-          }
-        }
-        long b = bounds[k].max();
-        if (any && least > b) {
-          for (int i = 0; i < n && least > b; i++) {
-            if (!inGroup[i]
-                && heights[i].min() < 0
-                && possiblyPresent(i)
-                && durations[i].max() > 0
-                && machines[i].domain.contains(machine)) {
-              least += heights[i].min();
-            }
-          }
-        }
-        for (int i : group) {
-          inGroup[i] = false;
-        }
-        if (any && least > b) {
+        if (overloaded(group, firstMachine + k, null)) {
           throw Store.failException;
         }
       }
+      // tasks with one machine variable are on one machine whatever its value: a machine they
+      // overload is no value of it. Each shared variable once: taking it at each of its tasks
+      // made a call quadratic in the tasks of the group
+      Map<IntVar, Boolean> seen = new IdentityHashMap<>();
+      for (int i : group) {
+        IntVar v = machines[i];
+        if (v.singleton()) {
+          continue;
+        }
+        // absent at its first task, false at its second, when it is taken, true after
+        Boolean taken = seen.get(v);
+        seen.put(v, taken != null);
+        if (taken == null || taken) {
+          continue;
+        }
+        for (int k = 0; k < m; k++) {
+          int machine = firstMachine + k;
+          if (v.domain.contains(machine) && overloaded(group, machine, v)) {
+            v.domain.inComplement(store.level, v, machine);
+          }
+        }
+      }
     }
+  }
+
+  /**
+   * Whether the tasks of a group (one start) that are surely on the machine, or have the machine
+   * variable shared when it takes that machine, exceed its bound with every negative height that
+   * may cover the start.
+   */
+  private boolean overloaded(int[] group, int machine, IntVar shared) {
+    long least = 0;
+    boolean any = false;
+    for (int i : group) {
+      inGroup[i] =
+          surelyPresent(i)
+              && (machines[i].singleton(machine) || machines[i] == shared)
+              && durations[i].min() > 0;
+      if (inGroup[i]) {
+        least += heights[i].min();
+        any = true;
+      }
+    }
+    long b = bounds[machine - firstMachine].max();
+    if (any && least > b) {
+      for (int i = 0; i < n && least > b; i++) {
+        if (!inGroup[i]
+            && heights[i].min() < 0
+            && possiblyPresent(i)
+            && durations[i].max() > 0
+            && machines[i].domain.contains(machine)) {
+          least += heights[i].min();
+        }
+      }
+    }
+    for (int i : group) {
+      inGroup[i] = false;
+    }
+    return any && least > b;
   }
 
   @Override
   public void consistency(Store store) {
     do {
       store.propagationHasOccurred = false;
-      sameStartCheck();
+      sameStartCheck(store);
       for (int k = 0; k < m; k++) {
         sweep(store, k);
       }
