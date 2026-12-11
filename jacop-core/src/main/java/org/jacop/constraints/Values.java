@@ -172,7 +172,9 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
     numberId = idNumber.incrementAndGet();
 
     this.count = count;
-    this.list = Arrays.copyOf(list, list.length);
+    // a repeated variable adds no value; counted at each position, it was taken for up to as many
+    // values, so nvalue(3, [a, a, b]) failed only once a and b were fixed
+    this.list = Arrays.stream(list).distinct().toArray(IntVar[]::new);
 
     setScope(Stream.concat(Arrays.stream(list), Stream.of(count)));
   }

@@ -22556,4 +22556,27 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(strict ? 9 : 36);
     }
   }
+
+  /**
+   * Values (nvalue) with a repeated variable: the variable was counted at each of its positions, so
+   * nvalue(3, [a, a, b]) over 0..100000000 was not refuted and the search walked the domains.
+   */
+  @Test
+  void valuesCountsARepeatedVariableOnce() {
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 100_000_000);
+    IntVar b = new IntVar(store, "b", 0, 100_000_000);
+    store.impose(new Values(new IntVar[] {a, a, b}, new IntVar(store, "n", 3, 3)));
+    assertThat(store.consistency()).isFalse();
+
+    // n = 1 when a = b, else 2: 3 + 6 solutions over 1..3
+    store = new Store();
+    a = new IntVar(store, "a", 1, 3);
+    b = new IntVar(store, "b", 1, 3);
+    IntVar n = new IntVar(store, "n", 1, 3);
+    store.impose(new Values(new IntVar[] {a, b, a}, n));
+    assertThat(store.consistency()).isTrue();
+    assertThat(n.max()).isEqualTo(2);
+    assertThat(countInOrder(store, a, b, n)).isEqualTo(9);
+  }
 }
