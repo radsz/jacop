@@ -10482,6 +10482,32 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void cliqueDecompositionConstrainsEveryNodeOfC() throws IOException {
+    // the decomposition took its nodes from the smallest and largest edge ends, so a node of c
+    // outside them (an isolated last node) got no non-edge clause and joined any clique
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/graph/fzn_clique_decomposed.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("set of int: nodes = index_set(c)"), text);
+    assertTrue(text.contains("forall (i in nodes, j in nodes where i < j)"), text);
+    assertFalse(text.contains("lb_array(a)"), text);
+    // the FlatZinc it emits for clique([|1,2|2,3|], c) with c over nodes 1..4, maximising |c|
+    String model =
+        "array [1..4] of var bool: c :: output_array([1..4]);\n"
+            + "var 0..4: n :: output_var;\n"
+            + "constraint bool_clause([],[c[1],c[3]]);\n"
+            + "constraint bool_clause([],[c[1],c[4]]);\n"
+            + "constraint bool_clause([],[c[2],c[4]]);\n"
+            + "constraint bool_clause([],[c[3],c[4]]);\n"
+            + "constraint bool_lin_eq([1,1,1,1],c,n);\n"
+            + "solve maximize n;\n";
+    String out = run(model)[0];
+    assertTrue(out.contains("n = 2;"), out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
   void nvalueReifOfAnEmptyArrayCountsZeroValues() throws IOException {
     // fzn_nvalue_reif declared its count t as var 1..card(index_set(x)), which is empty for an
     // empty x: nvalue(n, []) \/ c had no solution at all instead of n = 0 or c
