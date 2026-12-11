@@ -11433,16 +11433,20 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
 
     if (freeSearch != null) {
+      // under -f the annotation's search after free search first (fixedSearchFirst) may have
+      // decided the model that free search left at its time limit
+      boolean decided = fixedFirstOutcome == 1;
       boolean complete =
-          freeSearchStatus == FreeSearch.Status.OPTIMAL
+          decided
+              || freeSearchStatus == FreeSearch.Status.OPTIMAL
               || freeSearchStatus == FreeSearch.Status.UNSATISFIABLE;
       // a solution of local search or of LCG counts: free search then only looked for a better one
       printResultStatus(
           interrupted,
           freeSearch.getSolutions() > 0
               || localSearch != null && localSearch.getSolutions() > 0
-              || slowLcg != null && numberSolutions > 0,
-          freeSearch.limitReached(),
+              || (slowLcg != null || decided) && numberSolutions > 0,
+          freeSearch.limitReached() && !decided,
           complete && !interrupted);
       if (options.getStatistics()) {
         printStatisticsOutput(

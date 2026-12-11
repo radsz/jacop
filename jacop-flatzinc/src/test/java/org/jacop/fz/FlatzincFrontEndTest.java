@@ -16275,4 +16275,52 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  @Test
+  void annotationSearchThatDecidesAfterFreeSearchFirstClaimsTheOptimum() throws IOException {
+    // under -f with a balancing objective (squares), free search first stopped at its time limit
+    // of 1 ms without a solution, and the annotation's search after it (fixedSearchFirst) found
+    // obj = 24 and proved it optimal; the status came from free search alone, which printed
+    // =====UNKNOWN===== and a time-out after the solution instead of ==========
+    int[] a = {7, 21, 5, 11, 6, 18, 17, 18, 23, 15, 9, 6};
+    StringBuilder model = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    StringBuilder ss = new StringBuilder();
+    StringBuilder cs = new StringBuilder();
+    StringBuilder ones = new StringBuilder();
+    for (int i = 0; i < a.length; i++) {
+      model.append("var 0..9: x").append(i).append(" :: output_var;\n");
+      model.append("var 0..81: s").append(i).append(";\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+      ss.append('s').append(i).append(',');
+      cs.append(i == 0 ? "" : ",").append(a[i]);
+      ones.append("1,");
+    }
+    model.append("var 0..972: obj :: output_var;\n");
+    for (int i = 0; i < a.length; i++) {
+      model.append("constraint int_times(x").append(i).append(",x").append(i);
+      model.append(",s").append(i).append(");\n");
+    }
+    model.append("constraint int_lin_eq([").append(cs).append("],[").append(xs).append("],235);\n");
+    model.append("constraint int_lin_eq([").append(ones).append("-1],[").append(ss);
+    model.append("obj],0);\n");
+    model.append("solve :: int_search([").append(xs);
+    model.append("],input_order,indomain_min,complete) minimize obj;\n");
+    String out =
+        run(
+            model.toString(),
+            "-f",
+            "--lcg",
+            "on",
+            "-s",
+            "-t",
+            "600000",
+            "--free-config",
+            "free-first=0.000001,fixed-first=0.1,fixed-first-max=600000")[0];
+    assertTrue(out.contains("fixedFirst=decided"), out);
+    assertTrue(out.contains("obj = 24;\n----------\n"), out);
+    assertTrue(out.contains("=========="), out);
+    assertFalse(out.contains("=====UNKNOWN====="), out);
+    assertFalse(out.contains("TIME-OUT"), out);
+  }
 }
