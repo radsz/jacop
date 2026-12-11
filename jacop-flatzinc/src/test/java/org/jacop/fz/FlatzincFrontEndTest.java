@@ -15877,4 +15877,22 @@ class FlatzincFrontEndTest {
       assertFalse(out.contains("=========="), out);
     }
   }
+
+  @Test
+  void productOfAnUnboundedFactorIsNotSaturatedBeyondItsDeclaredDomain() throws IOException {
+    // x is declared without bounds: the corners of int_times(x, y, z) were computed as plain long
+    // products of +-INF (2^61 - 1) and wrapped (INF * 8 = -8), so z, declared
+    // -600000000..600000000,
+    // seemed to contain every product and was posted saturated; x = 100000000, y = 8 (z = 8 * 10^8)
+    // was printed as a solution, while 8 * x <= 6 * 10^8 and x >= 10^8 have none (unsatisfiable)
+    String model =
+        "var int: x :: output_var;\nvar {8, 16}: y :: output_var;\n"
+            + "var -600000000..600000000: z;\nconstraint int_times(x, y, z);\n"
+            + "constraint int_le(100000000, x);\nsolve satisfy;\n";
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(model, "--lcg", lcg)[0];
+      assertFalse(out.contains("----------"), out);
+      assertFalse(out.contains("x = "), out);
+    }
+  }
 }
