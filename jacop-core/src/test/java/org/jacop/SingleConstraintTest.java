@@ -22916,4 +22916,47 @@ class SingleConstraintTest extends TestHelper {
       assertThat(store.consistency()).as("profile " + profile).isFalse();
     }
   }
+
+  @Test
+  void nonStrictDiffnKIsImposedInLinearTime() {
+    // the pruning event of each argument scanned all lengths: 40000 boxes took about 18 s to impose
+    // non-strict against 0.4 s strict
+    int n = 40_000;
+    Store store = new Store();
+    IntVar[][] origins = new IntVar[n][];
+    IntVar[][] lengths = new IntVar[n][];
+    for (int i = 0; i < n; i++) {
+      origins[i] = new IntVar[] {new IntVar(store, 3 * i, 3 * i), new IntVar(store, 0, 0)};
+      lengths[i] = new IntVar[] {new IntVar(store, 0, 2), new IntVar(store, 1, 2)};
+    }
+    DiffnK diffn = new DiffnK(origins, lengths, false);
+    assertTimeoutPreemptively(Duration.ofSeconds(5), () -> store.impose(diffn));
+    assertThat(diffn.getConsistencyPruningEvent(lengths[n - 1][1])).isEqualTo(IntDomain.ANY);
+    assertThat(diffn.getConsistencyPruningEvent(origins[n - 1][0])).isEqualTo(IntDomain.BOUND);
+  }
+
+  @Test
+  void nonStrictDiffnKWakesUpWhenALengthLosesAValueAboveZero() {
+    // box 2 of length {0, 2} in x has no room next to boxes 0 and 1, so it must be empty; the
+    // removal of 1 from {0..2} raised its smallest positive length without a bound event
+    Store store = new Store();
+    IntVar[][] origin = {
+      {new IntVar(store, 1, 1), new IntVar(store, 2, 2)},
+      {new IntVar(store, 0, 1), new IntVar(store, 1, 1)},
+      {new IntVar(store, 0, 0), new IntVar(store, 1, 2)}
+    };
+    IntVar l20 = new IntVar(store, "l20", 0, 2);
+    IntVar[][] length = {
+      {new IntVar(store, 2, 2), new IntVar(store, 0, 2)},
+      {new IntVar(store, 1, 2), new IntVar(store, 2, 2)},
+      {l20, new IntVar(store, 1, 2)}
+    };
+    store.impose(new DiffnK(origin, length, false));
+    assertThat(store.consistency()).isTrue();
+    assertThat(l20.max()).isEqualTo(2);
+    store.setLevel(store.level + 1);
+    l20.domain.inComplement(store.level, l20, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(l20.singleton(0)).isTrue();
+  }
 }

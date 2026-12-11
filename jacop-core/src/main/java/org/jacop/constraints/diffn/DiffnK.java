@@ -27,6 +27,9 @@ package org.jacop.constraints.diffn;
 
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.jacop.api.Copyable;
@@ -93,6 +96,9 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
   final int k;
 
   final boolean strict;
+
+  /** The length variables of the boxes, for the pruning events of a non-strict constraint. */
+  private Set<Var> lengthVars;
 
   /** Presence handle of each box, or null. Used only by the non-strict constraint. */
   IntVar[] handle;
@@ -269,6 +275,31 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
   @Override
   public int getDefaultConsistencyPruningEvent() {
     return IntDomain.BOUND;
+  }
+
+  /**
+   * Non-strict, a length that may be 0 counts with its smallest positive value, which a removed
+   * value above 0 raises without changing a bound, so lengths wake the constraint on any change.
+   */
+  @Override
+  public int getConsistencyPruningEvent(Var var) {
+    Integer event = getConsistencyPruningEventFromMap(var);
+    if (event != null) {
+      return event;
+    }
+    if (!strict) {
+      if (lengthVars == null) {
+        // built once: a scan of all lengths for each argument made impose quadratic
+        lengthVars = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Box b : box) {
+          lengthVars.addAll(Arrays.asList(b.length));
+        }
+      }
+      if (lengthVars.contains(var)) {
+        return IntDomain.ANY;
+      }
+    }
+    return getDefaultConsistencyPruningEvent();
   }
 
   @Override
