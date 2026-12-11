@@ -16592,4 +16592,16 @@ class FlatzincFrontEndTest {
     double init = Double.parseDouble(out.substring(at + stat.length(), out.indexOf('\n', at)));
     assertTrue(init < 8, "the model took " + init + " s to load");
   }
+
+  @Test
+  void tasksAndBoxesWhoseStartsAreTiedByAnEqualityAreFoundUnsatisfiableAtOnce() throws IOException {
+    // two starts tied by int_eq were not aliased, as both occur in the cumulative or diffn, so the
+    // rules for tasks or boxes on one start variable did not see them and the search walked the
+    // width of the starts (UNKNOWN after the time-out, default and --lcg off)
+    assertUnsatisfiableAtOnce(
+        "int_eq(s, t);\nconstraint jacop_cumulative([s, y, t], [5, 3, 5], [1, 1, 1], 1)",
+        "int_lin_eq([1, -1], [s, t], 0);\nconstraint jacop_diff2_strict([s, y, t], [y, s, y], "
+            + "[2, 3, 2], [2, 2, 2])",
+        "int_eq(t, s);\nconstraint jacop_diffn_k([s, y, y, s, t, y], [2, 2, 3, 2, 2, 2], 2, false)");
+  }
 }
