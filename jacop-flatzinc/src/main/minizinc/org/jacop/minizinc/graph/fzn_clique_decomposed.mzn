@@ -9,5 +9,6 @@ predicate fzn_clique_decomposed(array[int,int] of int: a, array[int] of var bool
    } in
    assert(e_max - e_min = 1,
           "wrong specification of the graph",
-          forall (i in n_min..n_max, j in n_min..n_max where i != j) (if not(j in e[i]) then c[i] != true \/ c[j] != true else true endif)
+          forall (i in n_min..n_max, j in n_min..n_max where i != j) (if not(j in e[i])
+              then not(c[i] /\ c[j]) else true endif)
    );
