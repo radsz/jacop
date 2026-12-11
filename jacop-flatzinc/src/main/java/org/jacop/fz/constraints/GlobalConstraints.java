@@ -4488,6 +4488,9 @@ class GlobalConstraints implements ParserTreeConstants {
         kk,
         withBoundingBox ? support.getIntArray((SimpleNode) node.jjtGetChild(6)) : null,
         withBoundingBox ? support.getIntArray((SimpleNode) node.jjtGetChild(7)) : null);
+    if (dim > 0) {
+      sameOriginObjects(dim, x, kk, shape, rectSize, rectOffset);
+    }
 
     ArrayList<Shape> shapes = new ArrayList<>();
 
@@ -4577,6 +4580,65 @@ class GlobalConstraints implements ParserTreeConstants {
     }
 
     support.pose(new Geost(objects, constraints, shapes));
+  }
+
+  /**
+   * Fails when two objects of geost have the same coordinate variables and overlap whatever their
+   * kinds: for every pair of kinds of their domains some box of one shape meets some box of the
+   * other at the same origin. Geost gets copies of a repeated variable tied by equalities
+   * (removeDuplicates), and its sweep read their bounds only, so the search walked the domains of
+   * the coordinates. Shapes with different offsets, empty shapes and boxes of size 0 at the border
+   * of another box do not overlap, so the rule leaves those to Geost.
+   */
+  private static void sameOriginObjects(
+      int dim, IntVar[] x, IntVar[] kind, IntDomain[] shape, int[] rectSize, int[] rectOffset) {
+    for (int i = 0; i < kind.length; i++) {
+      for (int j = i + 1; j < kind.length; j++) {
+        if (Arrays.equals(
+                x, i * dim, i * dim + dim, x, j * dim, j * dim + dim, (a, b) -> a == b ? 0 : 1)
+            && alwaysOverlap(dim, kind[i], kind[j], shape, rectSize, rectOffset)) {
+          throw Store.failException;
+        }
+      }
+    }
+  }
+
+  // whether every kind s of ki and t of kj has a box of shape s that meets a box of shape t when
+  // both shapes are placed at one origin (as the MiniZinc decomposition reads non-overlap)
+  private static boolean alwaysOverlap(
+      int dim, IntVar ki, IntVar kj, IntDomain[] shape, int[] rectSize, int[] rectOffset) {
+    if (ki.min() < 1 || ki.max() > shape.length || kj.min() < 1 || kj.max() > shape.length) {
+      return false;
+    }
+    for (ValueEnumeration es = ki.dom().valueEnumeration(); es.hasMoreElements(); ) {
+      IntDomain s = shape[es.nextElement() - 1];
+      for (ValueEnumeration et = kj.dom().valueEnumeration(); et.hasMoreElements(); ) {
+        if (!shapesMeet(dim, s, shape[et.nextElement() - 1], rectSize, rectOffset)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private static boolean shapesMeet(
+      int dim, IntDomain s, IntDomain t, int[] rectSize, int[] rectOffset) {
+    for (ValueEnumeration ep = s.valueEnumeration(); ep.hasMoreElements(); ) {
+      int p = ep.nextElement() - 1;
+      for (ValueEnumeration eq = t.valueEnumeration(); eq.hasMoreElements(); ) {
+        int q = eq.nextElement() - 1;
+        boolean meet = true;
+        for (int k = 0; k < dim && meet; k++) {
+          long op = rectOffset[p * dim + k];
+          long oq = rectOffset[q * dim + k];
+          meet = op < oq + rectSize[q * dim + k] && oq < op + rectSize[p * dim + k];
+        }
+        if (meet) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**

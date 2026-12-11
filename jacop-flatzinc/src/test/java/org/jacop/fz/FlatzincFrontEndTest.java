@@ -16518,4 +16518,53 @@ class FlatzincFrontEndTest {
     assertEquals(opt, last, out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void geostObjectsOnOneOriginWhoseShapesDoNotMeetKeepTheirSolutions()
+      throws IOException, ParseException {
+    // the rule that fails two objects on the same coordinate variables compared the variables
+    // only: shapes with different offsets, kinds that may pick such shapes, and boxes of size 0
+    // (separated by the MiniZinc decomposition) do not overlap, and the models were UNSAT
+    String header =
+        "predicate jacop_geost(int: k, array [int] of int: rs, array [int] of int: ro,"
+            + " array [int] of set of int: sh, array [int] of var int: x,"
+            + " array [int] of var int: kind);\n"
+            + "var 0..3: a :: output_var;\nvar 0..3: b :: output_var;\n";
+    assertEquals(
+        16,
+        allSolutions(
+            header
+                + "constraint jacop_geost(2, [1,1, 1,1], [0,0, 5,5], [{1},{2}], [a,b, a,b], [1,2]);\n"
+                + "solve satisfy;\n"));
+    assertEquals(
+        32,
+        allSolutions(
+            header
+                + "var 1..2: k1 :: output_var;\nvar 1..2: k2 :: output_var;\n"
+                + "constraint jacop_geost(2, [1,1, 1,1], [0,0, 5,5], [{1},{2}], [a,b, a,b], [k1,k2]);\n"
+                + "solve satisfy;\n"));
+    assertEquals(
+        16,
+        allSolutions(
+            header
+                + "constraint jacop_geost(2, [0,0, 1,1, 1,1], [0,0, 0,0, 5,5], [{1,3},{2}], [a,b, a,b], [1,2]);\n"
+                + "solve satisfy;\n"));
+    // the same objects on shapes that meet still fail at once
+    assertEquals(
+        0,
+        allSolutions(
+            header
+                + "constraint jacop_geost(2, [1,1, 2,2], [0,0, -1,0], [{1},{2}], [a,b, a,b], [1,2]);\n"
+                + "solve satisfy;\n"));
+  }
+
+  @Test
+  void geostWithTwoObjectsOnOneOriginIsFoundUnsatisfiableAtOnce() throws IOException {
+    // two objects with the same coordinate variables overlap, as every box has a positive size,
+    // but Geost got the repeated variables as copies tied by equalities and the search walked their
+    // width (UNKNOWN)
+    assertUnsatisfiableAtOnce(
+        "jacop_geost(2, [1, 1], [0, 0], [{1}], [s, y, t, y, s, y], [1, 1, 1])",
+        "jacop_geost_bb(1, [2], [0], [{1}], [s, t, s], [1, 1, 1], [0], [100000010])");
+  }
 }
