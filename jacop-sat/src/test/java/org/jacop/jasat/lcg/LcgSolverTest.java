@@ -8538,4 +8538,44 @@ class LcgSolverTest {
                         Integer.MAX_VALUE - 4,
                         false)));
   }
+
+  @Test
+  void anErrorInARootProbeIsNotHiddenByReleasingItsLiterals() {
+    // LcgSolver.probe backtracked the store and released the probe's transient literals in a
+    // finally block even when the SAT solver's probe threw: the solver still held them assigned,
+    // so an OutOfMemoryError of a propagator became IllegalStateException "variable 3 is assigned
+    // or in a binary clause"
+    Store store = new Store();
+    IntVar x0 = new IntVar(store, "x0", 0, 100);
+    IntVar x = new IntVar(store, "x", 0, 100);
+    BooleanVar b = new BooleanVar(store, "b");
+    store.impose(new XplusCeqZ(x0, 3, x));
+    store.impose(new Reified(new XeqC(x0, 37), b));
+    store.impose(
+        new XneqC(x, -1) {
+          @Override
+          public void consistency(Store s) {
+            if (x.singleton()) {
+              throw new OutOfMemoryError("simulated");
+            }
+            super.consistency(s);
+          }
+
+          @Override
+          public int getDefaultConsistencyPruningEvent() {
+            return IntDomain.ANY;
+          }
+
+          @Override
+          public void removeConstraint() {
+            // stays to see x fixed
+          }
+        });
+    LcgSolver solver = new LcgSolver(store);
+    // the store returns after each pruning, so the atoms of x are pushed before x is seen fixed
+    solver.setFullFixpoint(false);
+    assertThatThrownBy(() -> solver.probeRoot(Long.MAX_VALUE))
+        .isInstanceOf(OutOfMemoryError.class)
+        .hasMessage("simulated");
+  }
 }
