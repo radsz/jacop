@@ -10654,18 +10654,11 @@ class FlatzincFrontEndTest {
 
   @Test
   void aSearchDeeperThanTheStackEndsUnknown() throws IOException {
-    // the annotation refutes the values of u1 one by one above a completion that always fails
-    // (h2 <-> h2 = h1 with h1 false), one Java frame per refuted value: the stack overflow ended
-    // the run with no status line and exit status 1, as if the model were rejected
-    String model =
-        "var bool: b0;\nvar bool: b1;\nvar bool: b2 :: output_var;\nvar 1..3: x0 :: output_var;\n"
-            + "var bool: h0;\nvar bool: h1;\nvar bool: h2;\nvar 0..0: u0 :: output_var;\n"
-            + "var 1..400000000: u1 :: output_var;\n"
-            + "constraint bool_eq_reif(h1,h2,h2);\nconstraint bool_eq(h1,false);\n"
-            + "constraint int_le_reif(x0,3,b1);\nconstraint bool_clause([h0],[h0,b0]);\n"
-            + "constraint bool_lin_eq([1,1],[b2,h0],2);\n"
-            + "solve :: int_search([u0,u1,x0], smallest, indomain_min, complete) satisfy;\n";
-    String out = run(model, "--lcg", "off", "-t", "10000")[0];
+    // every decision of the search succeeds and takes the search one recursion deeper, more than
+    // the small stack of the thread holds: the stack overflow ended the run with no status line
+    // and exit status 1, as if the model were rejected
+    String out =
+        runOnSmallStack(deepSearchModel(DEEP_SEARCH_VARIABLES), "--lcg", "off", "-t", "10000")[0];
     assertTrue(out.contains("%% Stack overflow exception error"), out);
     assertTrue(out.endsWith("=====UNKNOWN=====\n"), out);
     assertEquals(0, lastStatus);
@@ -13313,18 +13306,20 @@ class FlatzincFrontEndTest {
    * one thread prints the stack overflow line before it.
    */
   @Test
-  void aPortfolioWhoseThreadsOverflowTheirStacksPrintsTheStackOverflowLine() throws IOException {
-    String model =
-        "var bool: b0;\nvar bool: b1;\nvar bool: b2 :: output_var;\nvar 1..3: x0 :: output_var;\n"
-            + "var bool: h0;\nvar bool: h1;\nvar bool: h2;\nvar 0..0: u0 :: output_var;\n"
-            + "var 1..400000000: u1 :: output_var;\n"
-            + "constraint bool_eq_reif(h1,h2,h2);\nconstraint bool_eq(h1,false);\n"
-            + "constraint int_le_reif(x0,3,b1);\nconstraint bool_clause([h0],[h0,b0]);\n"
-            + "constraint bool_lin_eq([1,1],[b2,h0],2);\n"
-            + "solve :: int_search([u0,u1,x0], smallest, indomain_min, complete) satisfy;\n";
-    String out =
-        run(
-            model,
+  void aPortfolioWhoseThreadsOverflowTheirStacksPrintsTheStackOverflowLine()
+      throws IOException, InterruptedException {
+    // the threads of the portfolio take the stack size of the JVM, so it runs in a JVM of its own
+    // with a small one, deeper than which every decision of the search takes it
+    Path fzn = tmp.resolve("deep.fzn");
+    Files.writeString(fzn, deepSearchModel(DEEP_SEARCH_VARIABLES), StandardCharsets.UTF_8);
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+            java.toString(),
+            "-Xss" + (SMALL_STACK >> 10) + "k",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.Fz2jacop",
             "--lcg",
             "off",
             "-t",
@@ -13332,10 +13327,20 @@ class FlatzincFrontEndTest {
             "-p",
             "2",
             "--free-config",
-            "portfolio-dfs-split=2")[0];
+            "portfolio-dfs-split=2",
+            fzn.toString());
+    pb.redirectError(tmp.resolve("deep.err").toFile());
+    Process p = pb.start();
+    String out =
+        new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
+    boolean ended = p.waitFor(120, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
     assertTrue(out.contains("%% Stack overflow exception error"), out);
     assertTrue(out.endsWith("=====UNKNOWN=====\n"), out);
-    assertEquals(0, lastStatus);
+    assertEquals(0, p.exitValue(), out);
   }
 
   /**
@@ -15979,5 +15984,147 @@ class FlatzincFrontEndTest {
         assertFalse(out.contains("=========="), out);
       }
     }
+  }
+
+  @Test
+  void minimizingFromTheLargestValueOfALargeDomainDoesNotOverflowTheStack() throws IOException {
+    // each refuted value (x != v) was a recursive call of the depth-first search, so improving x
+    // from its largest value one value at a time took a few frames per value: the stack overflowed
+    // after a few thousand values (about 300,000 with the -Xss100M of fzn-jacop) and the run
+    // ended with the best solution so far and no optimality line
+    String model =
+        "var 1..100000: x :: output_var;\n"
+            + "solve :: int_search([x], input_order, indomain_max, complete) minimize x;\n";
+    String out = runOnSmallStack(model, "--lcg", "off")[0];
+    assertTrue(out.endsWith("x = 1;\n----------\n==========\n"), out);
+  }
+
+  @Test
+  void theSearchWithoutLearningBeforeLcgDoesNotOverflowTheStackOnALargeObjective()
+      throws IOException {
+    // under a time-out the default search first runs without learning for a slice of it, and
+    // refuted the values of z in 29996828..530000000 one recursion each: the stack overflow ended
+    // the run with UNKNOWN, while lazy clause generation alone proves z = 30000000 optimal
+    String model =
+        """
+        var 2..5: x0 :: output_var;
+        var 4..5: x1 :: output_var;
+        var {0,2,3}: x2 :: output_var;
+        var bool: b0 :: output_var;
+        var bool: b1 :: output_var;
+        var bool: l1;
+        var bool: t2;
+        var 0..1: i3;
+        var bool: l4;
+        var bool: l5;
+        var bool: l6;
+        var bool: t7;
+        var 0..1: i8;
+        var 0..1: i9;
+        var bool: t10;
+        var 0..1: i11;
+        var bool: l12;
+        var bool: l13;
+        var bool: t14;
+        var 0..1: i15;
+        var bool: n16;
+        var bool: t17;
+        var 0..1: i18;
+        var -2..536870000: z :: output_var;
+        constraint int_lin_le([-1,1,1],[x0,x1,x2],6);
+        constraint int_eq_reif(x0,4,l1);
+        constraint array_bool_and([l1],t2);
+        constraint bool2int(t2,i3);
+        constraint int_ne_reif(x2,0,l4);
+        constraint int_ne_reif(x0,5,l5);
+        constraint int_eq_reif(x1,5,l6);
+        constraint array_bool_and([l4,l5,l6],t7);
+        constraint bool2int(t7,i8);
+        constraint bool2int(b0,i9);
+        constraint array_bool_and([b0],t10);
+        constraint bool2int(t10,i11);
+        constraint int_eq_reif(x0,5,l12);
+        constraint int_ne_reif(x0,5,l13);
+        constraint array_bool_and([l12,l13],t14);
+        constraint bool2int(t14,i15);
+        constraint bool_not(b0,n16);
+        constraint array_bool_and([n16],t17);
+        constraint bool2int(t17,i18);
+        constraint int_lin_eq([1,-20000000,-150000000,-200000000,-100000000,-200000000,-30000000],
+                              [z,i3,i8,i9,i11,i15,i18],0);
+        solve minimize z;
+        """;
+    String lcg = System.clearProperty("jacop.lcg");
+    try {
+      String out = runOnSmallStack(model, "-t", "10000")[0];
+      assertTrue(out.endsWith("z = 30000000;\n----------\n==========\n"), out);
+    } finally {
+      restoreProperty("jacop.lcg", lcg);
+    }
+  }
+
+  // the stack of the threads of the tests that need a stack overflow, or must do without one
+  private static final long SMALL_STACK = 256 << 10;
+
+  // several times the decisions a search can stack up on SMALL_STACK: cold, about 2,000; once the
+  // compiler has inlined the recursion, 5,000 were not enough after the other tests of the class
+  private static final int DEEP_SEARCH_VARIABLES = 30_000;
+
+  /**
+   * A model whose search makes n decisions that all succeed, one recursion deeper each, whatever
+   * the values tried: each decision leaves two values to the next variable.
+   */
+  private static String deepSearchModel(int n) {
+    StringBuilder model = new StringBuilder();
+    StringJoiner y = new StringJoiner(",");
+    for (int i = 1; i <= n; i++) {
+      model.append("var 1..3: y").append(i).append(";\n");
+      y.add("y" + i);
+    }
+    // not an array: y[i] in a constraint looks up the whole array again each time
+    for (int i = 1; i < n; i++) {
+      model.append("constraint int_ne(y").append(i).append(",y").append(i + 1).append(");\n");
+    }
+    model
+        .append("solve :: int_search([")
+        .append(y)
+        .append("], input_order, indomain_min, complete)");
+    model.append(" satisfy;\n");
+    return model.toString();
+  }
+
+  /** Runs {@link #run} on a thread with SMALL_STACK, where the build gives threads 100 MB. */
+  private String[] runOnSmallStack(String model, String... options) throws IOException {
+    String[][] out = new String[1][];
+    Throwable[] error = new Throwable[1];
+    Thread solver =
+        new Thread(
+            null,
+            () -> {
+              try {
+                out[0] = run(model, options);
+              } catch (IOException | RuntimeException | Error e) {
+                error[0] = e;
+              }
+            },
+            "small-stack",
+            SMALL_STACK);
+    solver.start();
+    try {
+      solver.join();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(e);
+    }
+    if (error[0] instanceof IOException e) {
+      throw e;
+    }
+    if (error[0] instanceof RuntimeException e) {
+      throw e;
+    }
+    if (error[0] instanceof Error e) {
+      throw e;
+    }
+    return out[0];
   }
 }

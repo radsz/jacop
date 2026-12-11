@@ -22163,4 +22163,56 @@ class SingleConstraintTest extends TestHelper {
           }
         });
   }
+
+  @Test
+  void depthFirstSearchExploresALongChainOfRightBranchesWithoutOverflowingTheStack()
+      throws InterruptedException {
+    // every right branch (x != v) was a recursive call of label, so trying the values of one
+    // variable one after the other took a few frames per value: minimizing x in 1..100000 with the
+    // largest value first, or all solutions of x, threw StackOverflowError after a few thousand
+    // values (about 300,000 with the -Xss100M of fzn-jacop). Run on a thread with a 512 KB stack.
+    int n = 100_000;
+    long[] result = new long[3];
+    Throwable[] error = new Throwable[1];
+    Thread thread =
+        new Thread(
+            null,
+            () -> {
+              try {
+                Store store = new Store();
+                IntVar x = new IntVar(store, "x", 1, n);
+                DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+                search.setPrintInfo(false);
+                boolean found =
+                    search.labeling(
+                        store,
+                        new InputOrderSelect<>(store, new IntVar[] {x}, new IndomainMax<>()),
+                        x);
+                result[0] = found ? search.getCostValue() : -1;
+
+                store = new Store();
+                x = new IntVar(store, "x", 1, n);
+                search = new DepthFirstSearch<>();
+                search.setPrintInfo(false);
+                search.getSolutionListener().searchAll(true);
+                search.getSolutionListener().recordSolutions(false);
+                found =
+                    search.labeling(
+                        store,
+                        new InputOrderSelect<>(store, new IntVar[] {x}, new IndomainMin<>()));
+                result[1] = found ? 1 : 0;
+                result[2] = search.getSolutionListener().solutionsNo();
+              } catch (Throwable t) {
+                error[0] = t;
+              }
+            },
+            "small-stack",
+            512 * 1024);
+    thread.start();
+    thread.join();
+    assertThat(error[0]).isNull();
+    assertThat(result[0]).isEqualTo(1);
+    assertThat(result[1]).isEqualTo(1);
+    assertThat(result[2]).isEqualTo(n);
+  }
 }
