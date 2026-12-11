@@ -22326,4 +22326,57 @@ class SingleConstraintTest extends TestHelper {
       default -> new CumulativeUnaryOptional(s, d, r, limit, present, true, true);
     };
   }
+
+  /**
+   * Two rectangles or boxes with the same origin variables and positive lengths overlap at that
+   * origin. The rules read the origins' bounds and see no overlap while the origins are wide, so
+   * diffn([x, t, x], [y, y, y], [2, 3, 2], [2, 2, 2]) was not found infeasible and the search
+   * walked the width of x and y (FlatZinc: UNKNOWN). Nooverlap, Diffn and DiffnK now fail at once,
+   * set to 0 the only length that may be 0 of a box sharing the origin of a box with positive
+   * lengths, and leave boxes that share only some origins alone. Nooverlap.pairwiseOnly, which a
+   * proof uses, keeps the rules on bounds only (see VeriPbProofTest).
+   */
+  @Test
+  void rectanglesSharingTheirOriginsDoNotBothHavePositiveLengths() {
+    for (int kind = 0; kind < 6; kind++) {
+      for (int test = 0; test < 3; test++) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", 0, 100_000_005);
+        IntVar y = new IntVar(store, "y", 0, 100_000_005);
+        IntVar t = new IntVar(store, "t", 0, 536_870_000);
+        IntVar h = new IntVar(store, "h", 0, 3);
+        IntVar two = new IntVar(store, 2, 2);
+        // test 0: rectangles 0 and 2 share both origins; 1: their y length may be 0; 2: they share
+        // only x
+        IntVar[][] rect = {
+          {x, y, two, two},
+          {t, y, new IntVar(store, 3, 3), two},
+          {x, test == 2 ? t : y, two, test == 1 ? h : two}
+        };
+        store.impose(rectanglesOfKind(kind, rect));
+        boolean consistent = store.consistency();
+        assertThat(consistent).as("kind %d, test %d", kind, test).isEqualTo(test != 0);
+        if (test == 1) {
+          assertThat(h.max()).as("kind %d", kind).isEqualTo(0);
+        }
+      }
+    }
+  }
+
+  private static Constraint rectanglesOfKind(int kind, IntVar[][] rect) {
+    IntVar[][] origin = new IntVar[rect.length][];
+    IntVar[][] length = new IntVar[rect.length][];
+    for (int i = 0; i < rect.length; i++) {
+      origin[i] = new IntVar[] {rect[i][0], rect[i][1]};
+      length[i] = new IntVar[] {rect[i][2], rect[i][3]};
+    }
+    return switch (kind) {
+      case 0 -> new Nooverlap(rect, true);
+      case 1 -> new Nooverlap(rect, false);
+      case 2 -> new Diffn(rect, true);
+      case 3 -> new Diffn(rect, false);
+      case 4 -> new DiffnK(origin, length, true);
+      default -> new DiffnK(origin, length, false);
+    };
+  }
 }

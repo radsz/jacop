@@ -85,6 +85,11 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
 
   final Box[] box;
 
+  // the boxes that share their origin vector (see SameOrigin) and the lengths of all boxes; null
+  // when no origin vector repeats
+  private int[][] sameOrigin;
+  private IntVar[][] lengths;
+
   final int k;
 
   final boolean strict;
@@ -275,6 +280,18 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
     prunedOnce = false;
     super.impose(store);
 
+    IntVar[][] origins = new IntVar[box.length][];
+    for (int i = 0; i < box.length; i++) {
+      origins[i] = box[i].origin;
+    }
+    sameOrigin = SameOrigin.groups(origins);
+    if (sameOrigin != null) {
+      lengths = new IntVar[box.length][];
+      for (int i = 0; i < box.length; i++) {
+        lengths[i] = box[i].length;
+      }
+    }
+
     candidates = new TimeStamp[box.length];
     for (int i = 0; i < box.length; i++) {
       BitSet bs = new BitSet(box.length);
@@ -321,6 +338,9 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
   @Override
   public void consistency(Store store) {
     this.store = store;
+    if (sameOrigin != null) {
+      SameOrigin.prune(store, sameOrigin, lengths);
+    }
     do {
       store.propagationHasOccurred = false;
       pruning();
@@ -803,6 +823,21 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
    */
   @Override
   public boolean explain(AtomicTrail trail, int entry, EntryList out) {
+    if (EXPLAIN && sameOrigin != null) {
+      int mark = out.size();
+      if (SameOrigin.explain(
+          trail,
+          entry,
+          trail.variable(entry),
+          trail.kind(entry),
+          trail.value(entry),
+          sameOrigin,
+          lengths,
+          out)) {
+        return true;
+      }
+      out.truncate(mark);
+    }
     return EXPLAIN && DiffnKExplanation.explain(trail, this, entry, out);
   }
 
@@ -812,6 +847,13 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
    */
   @Override
   public boolean explainFailure(AtomicTrail trail, EntryList out) {
+    if (EXPLAIN && sameOrigin != null) {
+      int mark = out.size();
+      if (SameOrigin.explain(trail, trail.size(), null, 0, 0, sameOrigin, lengths, out)) {
+        return true;
+      }
+      out.truncate(mark);
+    }
     return EXPLAIN && DiffnKExplanation.explainFailure(trail, this, out);
   }
 

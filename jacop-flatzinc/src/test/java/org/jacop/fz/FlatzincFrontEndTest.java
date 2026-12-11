@@ -16246,6 +16246,15 @@ class FlatzincFrontEndTest {
         "jacop_cumulative([s, t, s, s], [5, 3, 5, 4], [1, 1, 1, 1], 2)");
   }
 
+  @Test
+  void diffnWithARepeatedOriginIsFoundUnsatisfiableAtOnce() throws IOException {
+    // two rectangles with the same origin variables and positive lengths overlap there, but the
+    // rules read the origins' bounds and the search walked their width (UNKNOWN)
+    assertUnsatisfiableAtOnce(
+        "jacop_diff2_strict([s, t, s], [y, y, y], [2, 3, 2], [2, 2, 2])",
+        "jacop_diffn_k([s, y, t, y, s, y], [2, 2, 3, 2, 2, 2], 2, true)");
+  }
+
   // a model over s, y and t with constraint c is found unsatisfiable, with and without LCG
   private void assertUnsatisfiableAtOnce(String... constraints) throws IOException {
     String vars =

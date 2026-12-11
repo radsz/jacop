@@ -2984,4 +2984,41 @@ class VeriPbProofTest {
           });
     }
   }
+
+  // rectangles 0 and 2 share both origin variables: Nooverlap's rule that two such rectangles
+  // with positive lengths overlap is no rup step over the pairwise encoding (it needs a case split
+  // on the origins), so pairwiseOnly, which proofs use, leaves it out and the search splits
+  @Test
+  void rectanglesSharingTheirOriginsUnderThePairwiseRulesHaveARupProof() {
+    for (int variant = 0; variant < 4; variant++) {
+      model.reset();
+      proof.reset();
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 3);
+      IntVar y = new IntVar(store, "y", 0, 3);
+      IntVar t = new IntVar(store, "t", 0, 5);
+      IntVar w0 = new IntVar(store, "w0", 1, 2);
+      IntVar h0 = new IntVar(store, "h0", 1, 2);
+      IntVar w2 = new IntVar(store, "w2", 0, 2);
+      IntVar h2 = new IntVar(store, "h2", 0, 2);
+      IntVar two = new IntVar(store, "two", 2, 2);
+      IntVar obj = new IntVar(store, "obj", -10, 10);
+      AtomicTrail rootTrail = variant % 2 == 1 ? new AtomicTrail(store) : null;
+      store.impose(
+          new LinearInt(
+              new IntVar[] {w0, h0, w2, h2, obj}, new int[] {-1, -1, -1, -1, -1}, "==", 0));
+      store.impose(
+          new Nooverlap(
+                  new IntVar[][] {{x, y, w0, h0}, {t, y, two, two}, {x, y, w2, h2}}, variant >= 2)
+              .pairwiseOnly());
+      LcgSolver lcg = rootTrail == null ? withProof(store) : withProof(store, rootTrail);
+      assertThat(lcg.minimize(obj)).isEqualTo(CdclSolver.SAT);
+      RupChecker checker = new RupChecker();
+      assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII)))
+          .as("variant %d", variant)
+          .isNull();
+      // rectangle 2 has a length 0 at the origin of rectangle 0
+      assertThat(checker.conclusion).as("variant %d", variant).isEqualTo("BOUNDS -6 -6");
+    }
+  }
 }
