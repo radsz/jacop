@@ -125,7 +125,14 @@ public class MultivariateIntervalNewton {
       xInit[i] = (x[i].max() + x[i].min()) / 2.0;
     }
 
-    b = values();
+    try {
+      b = values();
+    } catch (FailException e) {
+      // a function has no value at the middle of the box (a quotient by 0), which says nothing
+      // about the roots in the box: no Newton step
+      eval.clear();
+      return null;
+    }
 
     if (DEBUG) {
       log.info("Middle values for x");
@@ -231,10 +238,17 @@ public class MultivariateIntervalNewton {
   private FloatIntervalDomain computeValueForConstraint(FloatVar f, Constraint c) {
     switch (c) {
       case PdivQeqR qeqR2 -> {
+        // PdivQeqR(p, q, r) is r * q = p: its field p is the quotient and its field r the
+        // numerator
         if (f.equals(qeqR2.r)) {
           FloatIntervalDomain p = value(qeqR2.p);
           FloatIntervalDomain q = value(qeqR2.q);
-          return FloatDomain.divBounds(p.min(), p.max(), q.min(), q.max());
+          return FloatDomain.mulBounds(p.min(), p.max(), q.min(), q.max());
+        }
+        if (f.equals(qeqR2.p)) {
+          FloatIntervalDomain r = value(qeqR2.r);
+          FloatIntervalDomain q = value(qeqR2.q);
+          return FloatDomain.divBounds(r.min(), r.max(), q.min(), q.max());
         }
         throw valueError(f, c);
       }

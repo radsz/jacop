@@ -2441,4 +2441,51 @@ class SingleConstraintTest {
           .isInstanceOf(IllegalArgumentException.class);
     }
   }
+
+  @Test
+  void equationSystemEvaluatesTheNumeratorAndTheQuotientOfADivision() {
+    // PdivQeqR(p, q, r) keeps the quotient r in its field p and the numerator p in its field r;
+    // the middle value of the numerator was computed as quotient / divisor, a wrong failure, and
+    // the quotient had no middle value, so the system was rejected
+    for (double[] box : new double[][] {{1, 4}, {1.5, 2.2}, {1.9, 2.6}, {0.5, 8}}) {
+      // u / x = 3, f = u - 6 = 3x - 6, root x = 2
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", box[0], box[1]);
+      FloatVar three = new FloatVar(store, "three", 3, 3);
+      FloatVar u = new FloatVar(store, "u", -1e150, 1e150);
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      store.impose(new PdivQeqR(u, x, three));
+      store.impose(new LinearFloat(new FloatVar[] {u, f}, new double[] {1, -1}, "==", 6));
+      store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+      assertThat(store.consistency()).as("numerator, x in " + box[0] + ".." + box[1]).isTrue();
+      assertThat(x.min()).isLessThanOrEqualTo(2.0);
+      assertThat(x.max()).isGreaterThanOrEqualTo(2.0);
+    }
+    // the middle of [-1, 1] divides by 0: no Newton step there
+    for (double[] box : new double[][] {{0.25, 1}, {-1, 1}, {0.1, 3}, {1, 3}}) {
+      // g = 1 / x, f = g - 2, root x = 0.5
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", box[0], box[1]);
+      FloatVar one = new FloatVar(store, "one", 1, 1);
+      FloatVar g = new FloatVar(store, "g", -1e150, 1e150);
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      store.impose(new PdivQeqR(one, x, g));
+      store.impose(new LinearFloat(new FloatVar[] {g, f}, new double[] {1, -1}, "==", 2));
+      boolean consistent;
+      try {
+        store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+        consistent = store.consistency();
+      } catch (FailException e) {
+        consistent = false;
+      }
+
+      boolean root = box[0] <= 0.5 && 0.5 <= box[1];
+      assertThat(consistent).as("quotient, x in " + box[0] + ".." + box[1]).isEqualTo(root);
+      if (root) {
+        assertThat(x.min()).isLessThanOrEqualTo(0.5);
+        assertThat(x.max()).isGreaterThanOrEqualTo(0.5);
+      }
+    }
+  }
 }
