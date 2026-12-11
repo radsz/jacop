@@ -2788,6 +2788,7 @@ class ConsistencyChecker {
         new Case("SymmetricGCC", Level.NONE, ConsistencyChecker::symmetricGcc),
         new Case("CostGCC", Level.NONE, ConsistencyChecker::costGcc),
         new Case("Reservoir", Level.NONE, ConsistencyChecker::reservoir),
+        new Case("Reservoir(precedences)", Level.NONE, ConsistencyChecker::reservoirPrecedences),
         new Case("GlobalCardinality", Level.NONE, (s, r) -> globalCardinality(s, r, true)),
         new Case("GlobalCardinalityBounds", Level.DOMAIN, (s, r) -> globalCardinality(s, r, false)),
         new Case("Alldifferent", Level.NONE, ConsistencyChecker::alldifferent),
@@ -4798,6 +4799,52 @@ class ConsistencyChecker {
             }
           }
           return 0 >= min && 0 <= max;
+        },
+        times);
+  }
+
+  /** Reservoir with an initial level and precedences between the times of its events. */
+  private static Model reservoirPrecedences(Store store, Random random) {
+    int n = 2 + random.nextInt(3);
+    IntVar[] times = vars(store, "t", n, 0, 3, random);
+    int[] changes = random.ints(n, -2, 3).toArray();
+    int initial = random.nextInt(3) - 1;
+    int min = -random.nextInt(3);
+    int max = random.nextInt(4);
+    int k = 1 + random.nextInt(3);
+    IntVar[] from = new IntVar[k];
+    IntVar[] to = new IntVar[k];
+    int[] lag = new int[k];
+    int[][] arcs = new int[k][3];
+    for (int i = 0; i < k; i++) {
+      arcs[i][0] = random.nextInt(n);
+      arcs[i][1] = random.nextInt(n);
+      arcs[i][2] = random.nextInt(4) - 1;
+      from[i] = times[arcs[i][0]];
+      to[i] = times[arcs[i][1]];
+      lag[i] = arcs[i][2];
+    }
+    return new Model(
+        new org.jacop.constraints.cumulative.Reservoir(
+            times, changes, initial, min, max, from, to, lag),
+        t -> {
+          for (int[] a : arcs) {
+            if (t[a[1]] < t[a[0]] + a[2]) {
+              return false;
+            }
+          }
+          for (int i = 0; i < n; i++) {
+            int level = initial;
+            for (int j = 0; j < n; j++) {
+              if (t[j] <= t[i]) {
+                level += changes[j];
+              }
+            }
+            if (level < min || level > max) {
+              return false;
+            }
+          }
+          return initial >= min && initial <= max;
         },
         times);
   }
