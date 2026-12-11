@@ -335,7 +335,7 @@ public class Shape {
         Dbox.dispatchBox(hole);
       }
 
-      if (ASSERTS_ENABLED && boundingBox.volume() - holeArea <= 0) {
+      if (ASSERTS_ENABLED && boundingBox.volume() - holeArea < 0) {
         throw new IllegalStateException(String.valueOf("negative area"));
       }
 

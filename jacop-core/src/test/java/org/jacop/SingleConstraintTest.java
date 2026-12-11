@@ -23076,4 +23076,35 @@ class SingleConstraintTest extends TestHelper {
       assertThat(store.consistency()).as("limit 0.." + max).isEqualTo(max == 4);
     }
   }
+
+  @Test
+  void geostWithAShapeOfOnlyZeroSizeBoxesHasAnAreaOfZero() {
+    // the internal check of Shape.area took an area of 0 for a negative one and threw under
+    // jacop.asserts.enabled; a box of size 0 overlaps nothing, so all 9 * 9 placements hold
+    Store store = new Store();
+    List<Shape> shapes =
+        List.of(
+            new Shape(0, new int[] {0, 0}, new int[] {0, 0}),
+            new Shape(1, new int[] {0, 0}, new int[] {1, 1}));
+    IntVar[] x = new IntVar[4];
+    List<GeostObject> objects = new ArrayList<>();
+    for (int i = 0; i < 2; i++) {
+      x[2 * i] = new IntVar(store, "x" + i, 0, 2);
+      x[2 * i + 1] = new IntVar(store, "y" + i, 0, 2);
+      objects.add(
+          new GeostObject(
+              i,
+              new IntVar[] {x[2 * i], x[2 * i + 1]},
+              new IntVar(store, i, i),
+              new IntVar(store, 0, 0),
+              new IntVar(store, 1, 1),
+              new IntVar(store, 1, 1)));
+    }
+    store.impose(
+        new Geost(objects, List.of(new NonOverlapping(objects, new int[] {0, 1})), shapes));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(shapes.get(0).area()).isZero();
+    assertThat(noOfAllSolutions(store, x)).isEqualTo(81);
+  }
 }
