@@ -1739,4 +1739,21 @@ class SingleConstraintTest {
         new SumWeightedSet(a, new int[] {1, 2}, new int[] {2, Integer.MAX_VALUE - 1}, total));
     assertThat(store.consistency()).isFalse();
   }
+
+  @Test
+  void strictSinAFailsOnASetVariableEqualToAConstantOfIntegerMaxValueElements() {
+    // consistency bounded the cardinality of a from below by getSize() + 1, which wrapped to
+    // Integer.MIN_VALUE for a set of 2^31 - 1 elements, so a equal to the set was accepted
+    IntDomain big = new IntervalDomain(1, Integer.MAX_VALUE);
+    Store store = new Store();
+    SetVar a = new SetVar(store, "a", new BoundSetDomain(big, big));
+    store.impose(new SinA(big, a, true));
+    assertThat(store.consistency()).isFalse();
+
+    store = new Store();
+    SetVar b =
+        new SetVar(store, "b", new BoundSetDomain(big, new IntervalDomain(0, Integer.MAX_VALUE)));
+    store.impose(new SinA(big, b, true));
+    assertThat(store.consistency()).isTrue();
+  }
 }

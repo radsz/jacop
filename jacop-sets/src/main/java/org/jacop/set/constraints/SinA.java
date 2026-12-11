@@ -94,7 +94,12 @@ public class SinA extends PrimitiveConstraint {
     a.domain.inGlb(store.level, a, set);
 
     if (strict) {
-      a.domain.inCardinality(store.level, a, set.getSize() + 1, Integer.MAX_VALUE);
+      if (set.getSize() < Integer.MAX_VALUE) {
+        a.domain.inCardinality(store.level, a, set.getSize() + 1, Integer.MAX_VALUE);
+      } else if (a.domain.lub().eq(set)) {
+        // a saturated size has no successor to bound the cardinality with: a holds no more than set
+        throw Store.failException;
+      }
     }
   }
 
