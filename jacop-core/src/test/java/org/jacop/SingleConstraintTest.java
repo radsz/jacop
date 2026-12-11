@@ -23056,4 +23056,24 @@ class SingleConstraintTest extends TestHelper {
       assertThat(l.singleton(0)).as("disjoint " + disjoint + ": " + l).isTrue();
     }
   }
+
+  @Test
+  void multiCumulativeWithARepeatedStartFailsAtOnce() {
+    // tasks that last on one start variable run together at that start, but the time table sees
+    // no compulsory part while the start is wide and the search walked its width; on the second
+    // resource the two tasks on s use 2 + 2 > 3
+    for (int max : new int[] {3, 4}) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 1_000_000);
+      IntVar t = new IntVar(store, "t", 0, 1_000_000);
+      IntVar limit = new IntVar(store, "limit", 0, max);
+      store.impose(
+          new MultiCumulative(
+              new IntVar[] {s, t, s},
+              new int[] {5, 3, 5},
+              new int[][] {{1, 1, 1}, {2, 1, 2}},
+              new IntVar[] {new IntVar(store, 2, 2), limit}));
+      assertThat(store.consistency()).as("limit 0.." + max).isEqualTo(max == 4);
+    }
+  }
 }
