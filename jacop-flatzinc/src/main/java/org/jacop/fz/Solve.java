@@ -4889,13 +4889,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * statistics need it.
    *
    * @param conflicts the conflicts of LCG search
+   * @param decisions the decisions of LCG search, its nodes in the statistics
    * @param deadline the deadline of LCG search, a time of its clock
    * @param clock the clock of LCG search, still running
    */
-  record SlowLcg(long conflicts, long deadline, LongSupplier clock) {
+  record SlowLcg(long conflicts, long decisions, long deadline, LongSupplier clock) {
     static SlowLcg of(LcgSolver solver) {
       return new SlowLcg(
-          solver.sat().conflicts, solver.sat().deadline(), solver.sat().stoppedClock());
+          solver.sat().conflicts,
+          solver.sat().decisions,
+          solver.sat().deadline(),
+          solver.sat().stoppedClock());
     }
 
     // read like the SAT solver it stands for, so the code that read the solver stays as it was
@@ -7670,10 +7674,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         interrupted, numberSolutions > 0, !complete && !limitReached, complete && !interrupted);
     if (options.getStatistics()) {
       printStatisticsOutput(
-          (int) lcgSat().decisions,
-          (int) lcgSat().conflicts,
-          lcgSat().peakSearchDepth,
-          numberSolutions);
+          searchNodes(), (int) lcgSat().conflicts, lcgSat().peakSearchDepth, numberSolutions);
       if (numberSolutions > 0 && costVariable instanceof IntVar) {
         // the cost variable is the negated objective under maximisation
         int value = lcgLastCost;
@@ -11445,7 +11446,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           complete && !interrupted);
       if (options.getStatistics()) {
         printStatisticsOutput(
-            (int) freeSearch.getNodes(),
+            searchNodes(),
             (int) freeSearch.getFailures(),
             freeSearch.getMaxDepth(),
             (int) freeSearch.getSolutions());
@@ -11476,7 +11477,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       // the searches below the first one count the solutions of their own and of each other
       // (with a completion of hidden floats below that of hidden integers, 2 for one solution), so
       // count the solutions that were reported instead
-      printStatisticsOutput(stats[0], stats[1], stats[2], numberSolutions);
+      printStatisticsOutput(searchNodes(), stats[1], stats[2], numberSolutions);
     }
   }
 
@@ -12619,7 +12620,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       int[] stats = gatherSequenceSearchStats();
       // each search of the sequence counts the solutions of its own phase, so count the
       // solutions that were reported instead
-      printStatisticsOutput(stats[0], stats[1], stats[2], numberSolutions);
+      printStatisticsOutput(searchNodes(), stats[1], stats[2], numberSolutions);
     }
   }
 
@@ -12656,7 +12657,34 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return lcgSat() != null ? calls + lcgSat().propagations : calls;
   }
 
-  private void printStatisticsOutput(int nodes, int wrong, int depth, int solutions) {
+  /**
+   * The nodes of the search so far, over every engine that searched: the decisions of LCG (or of
+   * the SAT solver of a model of clauses), or of LCG before it gave way to search without learning,
+   * the nodes of free search (its slices between runs of LCG included) and those of the searches of
+   * the annotation (fixed search, or its slice before LCG). The statistics after each solution (-v)
+   * and at the end both report it: the ones after each solution counted the annotation's searches
+   * alone, which LCG and free search do not use, so they read 0.
+   */
+  private long searchNodes() {
+    CdclSolver solver = lcgSat();
+    long nodes = 0;
+    if (solver != null) {
+      nodes += solver.decisions;
+    } else if (slowLcg != null) {
+      nodes += slowLcg.decisions();
+    }
+    if (freeSearch != null) {
+      nodes += freeSearch.getNodes();
+    }
+    if (singleSearch && label != null && finalSearch != null) {
+      nodes += gatherSingleSearchStats()[0];
+    } else if (listSeqSearches != null) {
+      nodes += gatherSequenceSearchStats()[0];
+    }
+    return nodes;
+  }
+
+  private void printStatisticsOutput(long nodes, int wrong, int depth, int solutions) {
     long restarts = rs != null ? rs.restarts() : 0;
     if (freeSearch != null) {
       restarts = freeSearch.getRestarts();
@@ -13282,17 +13310,6 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
   }
 
-  private int countNodesFromLabel() {
-    int nodes = 0;
-    @SuppressWarnings("unchecked")
-    DepthFirstSearch<T> dfs = label;
-    while (dfs != null) {
-      nodes += dfs.getNodes();
-      dfs = dfs.childSearches == null ? null : (DepthFirstSearch<T>) dfs.childSearches[0];
-    }
-    return nodes;
-  }
-
   // the value of the model's objective for a value of its variable, which may hold the objective
   // divided by a scale (ObjectiveScaling)
   private long objectiveValue(long value) {
@@ -13326,7 +13343,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   private void appendVerboseStatsToBuffer(StringBuffer printBuffer) {
-    int nodes = countNodesFromLabel();
+    long nodes = searchNodes();
     appendCostLineToBuffer(printBuffer);
     double cpuTime = getSearchTime_ms();
     printBuffer.append("%%%mzn-stat: nodes=").append(nf.format(nodes)).append("\n");

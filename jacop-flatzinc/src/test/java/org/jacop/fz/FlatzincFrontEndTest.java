@@ -4027,6 +4027,52 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void verboseSolutionStatisticsCountTheNodesOfEveryEngine() throws IOException {
+    // -v prints the statistics after each solution: their nodes counted the searches of the
+    // annotation alone, 0 under LCG and free search (reported by Krzysztof Kuchcinski for -f) and
+    // under the default search with --lcg off; they now count what the final statistics count
+    String model =
+        """
+        var 0..9: a :: output_var;
+        var 0..9: b :: output_var;
+        var 0..9: c :: output_var;
+        var 0..9: d :: output_var;
+        var 0..9: e :: output_var;
+        var 0..9: f :: output_var;
+        var 0..300: obj :: output_var;
+        constraint int_lin_le([3, 5, 7, 4, 6, 2], [a, b, c, d, e, f], 40);
+        constraint int_lin_eq([4, 7, 9, 5, 8, 3, -1], [a, b, c, d, e, f, obj], 0);
+        constraint int_ne(a, b);
+        constraint int_ne(c, d);
+        constraint int_ne(e, f);
+        constraint int_ne(a, f);
+        solve maximize obj;
+        """;
+    Pattern nodes = Pattern.compile("^%%%mzn-stat: nodes=(\\d+)$", Pattern.MULTILINE);
+    for (String[] flags :
+        List.of(
+            new String[] {"-s", "-v", "-f"},
+            new String[] {"-s", "-v"},
+            new String[] {"-s", "-v", "--lcg", "off", "-f"},
+            new String[] {"-s", "-v", "--lcg", "off"})) {
+      String out = run(model, flags)[0];
+      List<Long> counts = new ArrayList<>();
+      Matcher m = nodes.matcher(out);
+      while (m.find()) {
+        counts.add(Long.parseLong(m.group(1)));
+      }
+      String what = String.join(" ", flags) + "\n" + out;
+      // the block of each solution, then the final statistics
+      assertTrue(counts.size() >= 2, what);
+      long last = counts.get(counts.size() - 2);
+      long total = counts.get(counts.size() - 1);
+      assertTrue(last > 0, what);
+      assertTrue(last <= total, what);
+      assertTrue(out.contains("objective=57"), what);
+    }
+  }
+
+  @Test
   void lcgSplitsLongLinearConstraintsAndKeepsTheOptimum() throws IOException {
     // --lcg splits a linear constraint of more than 20 terms into sums of blocks of about
     // sqrt(n) terms: the optimum stays that of the flat constraints and of the CP solver, and the
