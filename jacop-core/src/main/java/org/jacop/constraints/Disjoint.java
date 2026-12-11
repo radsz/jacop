@@ -258,6 +258,11 @@ public class Disjoint extends AbstractDiff {
   }
 
   @Override
+  boolean sameOriginRule() {
+    return true;
+  }
+
+  @Override
   void narrowRectangles(Set<IntVar> fdvQueue) {
     narrowRectanglesEval(evalRects, fdvQueue, true, true);
   }

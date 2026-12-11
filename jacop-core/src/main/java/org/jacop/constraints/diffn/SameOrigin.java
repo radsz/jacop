@@ -38,10 +38,11 @@ import org.jacop.lcg.EntryList;
  * Boxes with the same origin variable in every dimension: two of them with positive lengths in all
  * dimensions overlap at that origin, whatever its value, so at most one of them has all its lengths
  * positive, and once one has, each other one has a length 0. The rules that read the origins'
- * bounds see no overlap while the origins are wide, so {@link Nooverlap}, {@link Diffn} and {@link
- * DiffnK} apply this rule when an origin vector repeats.
+ * bounds see no overlap while the origins are wide, so {@link Nooverlap}, {@link Diffn}, {@link
+ * DiffnK}, {@link org.jacop.constraints.Diff2} and {@link org.jacop.constraints.Disjoint} apply
+ * this rule when an origin vector repeats.
  */
-final class SameOrigin {
+public final class SameOrigin {
 
   private SameOrigin() {}
 
@@ -52,7 +53,7 @@ final class SameOrigin {
    * @param origin origin[i] is the origin vector of box i (variables compared by identity).
    * @return the groups, or null.
    */
-  static int[][] groups(IntVar[][] origin) {
+  public static int[][] groups(IntVar[][] origin) {
     Map<Identity, List<Integer>> byOrigin = new HashMap<>();
     boolean repeat = false;
     for (int i = 0; i < origin.length; i++) {
@@ -77,7 +78,7 @@ final class SameOrigin {
    * @param groups the groups of {@link #groups}.
    * @param length length[i] is the length vector of box i.
    */
-  static void prune(Store store, int[][] groups, IntVar[][] length) {
+  public static void prune(Store store, int[][] groups, IntVar[][] length) {
     for (int[] group : groups) {
       int solid = -1;
       for (int i : group) {

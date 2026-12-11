@@ -42,6 +42,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.jacop.api.SatisfiedPresent;
 import org.jacop.api.Stateful;
 import org.jacop.api.UsesQueueVariable;
+import org.jacop.constraints.diffn.SameOrigin;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Interval;
@@ -79,6 +80,11 @@ abstract class AbstractDiff extends Constraint
 
   /** It specifies if the constraint should compute and use the profile. */
   boolean doProfile = true;
+
+  // the rectangles that share their origin variables and the lengths of all rectangles; null when
+  // no origin vector repeats or the rule does not hold
+  private int[][] sameOrigin;
+  private IntVar[][] sameOriginLengths;
 
   private int minPosition;
   // use to collect information on possible length of rectangles for pruning
@@ -119,6 +125,26 @@ abstract class AbstractDiff extends Constraint
       }
     }
     super.impose(store);
+    if (sameOriginRule()) {
+      IntVar[][] origins = new IntVar[rectangles.length][];
+      IntVar[][] lengths = new IntVar[rectangles.length][];
+      for (int i = 0; i < rectangles.length; i++) {
+        origins[i] = rectangles[i].origin;
+        lengths[i] = rectangles[i].length;
+      }
+      sameOrigin = SameOrigin.groups(origins);
+      sameOriginLengths = lengths;
+    }
+  }
+
+  /**
+   * Tells whether every two rectangles must not overlap, so that two rectangles with the same
+   * origin variables do not both have positive lengths (see {@link SameOrigin}).
+   *
+   * @return true when the rule on rectangles sharing their origin variables holds.
+   */
+  boolean sameOriginRule() {
+    return false;
   }
 
   @Override
@@ -134,6 +160,12 @@ abstract class AbstractDiff extends Constraint
     do {
 
       store.propagationHasOccurred = false;
+
+      if (sameOrigin != null) {
+        // the forbidden regions read the origins' bounds and see no overlap of two rectangles at
+        // one wide origin
+        SameOrigin.prune(store, sameOrigin, sameOriginLengths);
+      }
 
       Set<IntVar> fdvs = variableQueue;
       variableQueue = new HashSet<>();

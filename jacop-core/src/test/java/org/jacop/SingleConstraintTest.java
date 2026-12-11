@@ -23026,4 +23026,34 @@ class SingleConstraintTest extends TestHelper {
       assertThat(store.consistency()).as("adaptive " + adaptive).isFalse();
     }
   }
+
+  @Test
+  void diff2AndDisjointWithARepeatedOriginFailAtOnce() {
+    // two rectangles on the same origin variables with positive lengths overlap there, but the
+    // forbidden regions read the origins' bounds and the search walked their width (10^12 nodes)
+    for (int k = 0; k < 4; k++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 1_000_000);
+      IntVar y = new IntVar(store, "y", 0, 1_000_000);
+      IntVar t = new IntVar(store, "t", 0, 1_000_000);
+      IntVar two = new IntVar(store, 2, 2);
+      IntVar three = new IntVar(store, 3, 3);
+      IntVar[][] rects = {{x, y, two, two}, {t, y, three, two}, {x, y, two, two}};
+      store.impose(k < 2 ? new Diff2(rects, k == 0) : new Disjoint(rects, k == 2));
+      assertThat(store.consistency()).as("case " + k).isFalse();
+    }
+    // with one rectangle of positive lengths, another one on its origin gets its only length that
+    // may be 0 set to 0
+    for (boolean disjoint : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 1_000_000);
+      IntVar y = new IntVar(store, "y", 0, 1_000_000);
+      IntVar l = new IntVar(store, "l", 0, 2);
+      IntVar two = new IntVar(store, 2, 2);
+      IntVar[][] rects = {{x, y, l, two}, {x, y, two, two}};
+      store.impose(disjoint ? new Disjoint(rects) : new Diff2(rects));
+      assertThat(store.consistency()).isTrue();
+      assertThat(l.singleton(0)).as("disjoint " + disjoint + ": " + l).isTrue();
+    }
+  }
 }
