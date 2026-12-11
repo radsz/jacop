@@ -16235,4 +16235,28 @@ class FlatzincFrontEndTest {
     double init = Double.parseDouble(out.substring(at + stat.length(), out.indexOf('\n', at)));
     assertTrue(init < 8, "the model took " + init + " s to load");
   }
+
+  @Test
+  void cumulativeWithARepeatedStartIsFoundUnsatisfiableAtOnce() throws IOException {
+    // MiniZinc aliasing can give two tasks the same start variable: tasks of positive durations on
+    // one start overlap there, but no compulsory part shows while the start is wide, and the
+    // search walked its width (UNKNOWN or out of memory after 30 s, default and --lcg on)
+    assertUnsatisfiableAtOnce(
+        "jacop_cumulative([s, t, s], [5, 3, 5], [1, 1, 1], 1)",
+        "jacop_cumulative([s, t, s, s], [5, 3, 5, 4], [1, 1, 1, 1], 2)");
+  }
+
+  // a model over s, y and t with constraint c is found unsatisfiable, with and without LCG
+  private void assertUnsatisfiableAtOnce(String... constraints) throws IOException {
+    String vars =
+        "var 0..100000005: s :: output_var;\nvar 0..100000005: y :: output_var;\n"
+            + "var 0..536870000: t :: output_var;\n";
+    for (String c : constraints) {
+      String model = vars + "constraint " + c + ";\nsolve satisfy;\n";
+      for (String lcg : new String[] {"on", "off"}) {
+        String out = run(model, "--lcg", lcg, "-t", "20000")[0];
+        assertTrue(out.contains("=====UNSATISFIABLE====="), c + "\n" + out);
+      }
+    }
+  }
 }

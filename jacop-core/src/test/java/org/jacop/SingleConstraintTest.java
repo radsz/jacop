@@ -22215,4 +22215,115 @@ class SingleConstraintTest extends TestHelper {
     assertThat(result[1]).isEqualTo(1);
     assertThat(result[2]).isEqualTo(n);
   }
+
+  /**
+   * Tasks with the same start variable and positive durations overlap at that start, so their
+   * resource uses together must fit under the limit. The time table sees no compulsory part while
+   * the start is wide, so cumulative([s, t, s], [5, 3, 5], [1, 1, 1], 1) was not found infeasible
+   * and the search walked the width of s (FlatZinc: UNKNOWN after 30 s). Each cumulative now fails
+   * at once, bounds the limit and the resource uses by the load of the tasks sharing a start, and
+   * leaves a task that may have no duration free.
+   */
+  @Test
+  void cumulativeTasksSharingAStartFitUnderTheLimitTogether() {
+    for (int kind = 0; kind < 5; kind++) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 100_000_005);
+      IntVar t = new IntVar(store, "t", 0, 536_870_000);
+      IntVar[] starts = {s, t, s};
+      IntVar[] durations = {
+        new IntVar(store, 5, 5), new IntVar(store, 3, 3), new IntVar(store, 5, 5)
+      };
+      IntVar[] uses = {new IntVar(store, 1, 1), new IntVar(store, 1, 1), new IntVar(store, 1, 1)};
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar[] present = {one, one, one};
+      IntVar limit = new IntVar(store, "limit", 0, 1);
+      store.impose(cumulativeOfKind(kind, starts, durations, uses, limit, present));
+      assertThat(store.consistency()).as("kind %d", kind).isFalse();
+    }
+
+    // limit 2: two tasks on s fit, three do not (not unary)
+    for (int kind : new int[] {0, 1, 3}) {
+      for (int n = 2; n <= 3; n++) {
+        Store store = new Store();
+        IntVar s = new IntVar(store, "s", 0, 100_000_005);
+        IntVar t = new IntVar(store, "t", 0, 536_870_000);
+        IntVar[] starts = n == 2 ? new IntVar[] {s, t, s} : new IntVar[] {s, t, s, s};
+        IntVar[] durations = new IntVar[starts.length];
+        IntVar[] uses = new IntVar[starts.length];
+        IntVar[] present = new IntVar[starts.length];
+        for (int i = 0; i < starts.length; i++) {
+          durations[i] = new IntVar(store, 4, 4);
+          uses[i] = new IntVar(store, 1, 1);
+          present[i] = new IntVar(store, 1, 1);
+        }
+        durations[1] = new IntVar(store, 3, 3);
+        IntVar limit = new IntVar(store, "limit", 0, 2);
+        store.impose(cumulativeOfKind(kind, starts, durations, uses, limit, present));
+        assertThat(store.consistency()).as("kind %d, %d tasks on s", kind, n).isEqualTo(n == 2);
+        if (n == 2) {
+          assertThat(limit.min()).isEqualTo(2);
+        }
+      }
+    }
+
+    // variable tasks: the uses of the tasks on s are bounded by what the others leave
+    for (int kind : new int[] {0, 1, 3}) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 100_000_005);
+      IntVar t = new IntVar(store, "t", 0, 536_870_000);
+      IntVar d = new IntVar(store, "d", 1, 5);
+      IntVar r = new IntVar(store, "r", 1, 4);
+      IntVar u = new IntVar(store, "u", 2, 6);
+      IntVar e = new IntVar(store, "e", 0, 4);
+      IntVar w = new IntVar(store, "w", 3, 3);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar limit = new IntVar(store, "limit", 0, 5);
+      store.impose(
+          cumulativeOfKind(
+              kind,
+              new IntVar[] {s, t, s, s},
+              new IntVar[] {d, new IntVar(store, 3, 3), new IntVar(store, 6, 6), e},
+              new IntVar[] {r, new IntVar(store, 1, 1), u, w},
+              limit,
+              new IntVar[] {one, one, one, one}));
+      assertThat(store.consistency()).as("kind %d", kind).isTrue();
+      assertThat(limit.min()).as("kind %d", kind).isEqualTo(3);
+      assertThat(r.max()).as("kind %d", kind).isEqualTo(3);
+      assertThat(u.max()).as("kind %d", kind).isEqualTo(4);
+      // the third task on s would need 3 more: it has no duration
+      assertThat(e.max()).as("kind %d", kind).isEqualTo(0);
+    }
+
+    // a task that may have no duration does not overlap
+    for (int kind = 0; kind < 5; kind++) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 100_000_005);
+      IntVar t = new IntVar(store, "t", 0, 536_870_000);
+      IntVar d = new IntVar(store, "d", 0, 5);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar limit = new IntVar(store, "limit", 0, 1);
+      store.impose(
+          cumulativeOfKind(
+              kind,
+              new IntVar[] {s, t, s},
+              new IntVar[] {d, new IntVar(store, 3, 3), new IntVar(store, 5, 5)},
+              new IntVar[] {one, one, one},
+              limit,
+              new IntVar[] {one, one, one}));
+      assertThat(store.consistency()).as("kind %d", kind).isTrue();
+      assertThat(d.max()).as("kind %d", kind).isEqualTo(0);
+    }
+  }
+
+  private static Constraint cumulativeOfKind(
+      int kind, IntVar[] s, IntVar[] d, IntVar[] r, IntVar limit, IntVar[] present) {
+    return switch (kind) {
+      case 0 -> new CumulativeBasic(s, d, r, limit);
+      case 1 -> new Cumulative(s, d, r, limit);
+      case 2 -> new CumulativeUnary(s, d, r, limit, true);
+      case 3 -> new CumulativeOptional(s, d, r, limit, present);
+      default -> new CumulativeUnaryOptional(s, d, r, limit, present, true, true);
+    };
+  }
 }

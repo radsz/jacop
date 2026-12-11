@@ -164,6 +164,14 @@ class VeriPbProofTest {
     return lcg;
   }
 
+  // with the trail of the root propagation, attached before the constraints were imposed
+  private LcgSolver withProof(Store store, AtomicTrail rootTrail) {
+    LcgSolver lcg = new LcgSolver(store);
+    lcg.setRootTrail(rootTrail);
+    lcg.setProof(model, proof);
+    return lcg;
+  }
+
   /**
    * The OPB model; with the system property {@code veripb.dump} set to a directory, the model and
    * the proof are also written there, named after the test, for a check by VeriPB itself.
@@ -617,7 +625,9 @@ class VeriPbProofTest {
   @Test
   void energyOfTasksSharingAStartIsRefuted() {
     // two tasks start at x0, so under x0 in 1..2 they and the task at x3 in 1..2 need energy 6 in
-    // 1..3, but the energy step gave up on a start in two places (fuzz seed 40273238)
+    // 1..3, but the energy step gave up on a start in two places (fuzz seed 40273238). The two
+    // tasks at x0 overlap whatever x0 is, so the root propagation fails, and the proof derives it
+    // from the root trail, as under FlatZinc's --proof
     Store store = new Store();
     IntVar x0 = new IntVar(store, "x0", 0, 3);
     IntVar x3 = values(store, "x3", 0, 1, 2, 4);
@@ -625,6 +635,7 @@ class VeriPbProofTest {
     IntVar x5 = new IntVar(store, "x5", 1, 2);
     IntVar one = new IntVar(store, "one", 1, 1);
     IntVar two = new IntVar(store, "two", 2, 2);
+    AtomicTrail rootTrail = new AtomicTrail(store);
     store.impose(new AbsXeqY(x5, x3));
     store.impose(
         new Cumulative(
@@ -632,7 +643,7 @@ class VeriPbProofTest {
             new IntVar[] {one, one, one},
             new IntVar[] {two, two, two},
             two));
-    LcgSolver lcg = withProof(store);
+    LcgSolver lcg = withProof(store, rootTrail);
     assertThat(lcg.minimize(x4)).isEqualTo(CdclSolver.UNSAT);
     RupChecker checker = new RupChecker();
     assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
@@ -643,7 +654,8 @@ class VeriPbProofTest {
   void tasksSharingAStartBeyondTheLimitAreRefuted() {
     // two tasks of use 2 start at x4 under a limit of 2: they overlap at x4 whatever it is, but no
     // window of the time table is overloaded by energy, so the failure needs a step per value of
-    // x4 (proof fuzz seed 75817982)
+    // x4 (proof fuzz seed 75817982); the root propagation now finds that overlap, and the proof
+    // derives it from the root trail, with a step per value of x4
     Store store = new Store();
     IntVar x0 = values(store, "x0", 1, 3);
     IntVar x1 = values(store, "x1", 1, 3);
@@ -653,6 +665,7 @@ class VeriPbProofTest {
     IntVar x6 = values(store, "x6", 0, 1, 3);
     IntVar one = new IntVar(store, "one", 1, 1);
     IntVar two = new IntVar(store, "two", 2, 2);
+    AtomicTrail rootTrail = new AtomicTrail(store);
     store.impose(new AlldifferentExceptZero(new IntVar[] {x2, x0, x6}));
     store.impose(
         new Cumulative(
@@ -662,7 +675,7 @@ class VeriPbProofTest {
             two));
     store.impose(new Max(new IntVar[] {x4, x3, x3}, x0));
     store.impose(new CountBounds(new IntVar[] {x1, x0}, 2, 0, 1));
-    LcgSolver lcg = withProof(store);
+    LcgSolver lcg = withProof(store, rootTrail);
     assertThat(lcg.minimize(x1)).isEqualTo(CdclSolver.UNSAT);
     RupChecker checker = new RupChecker();
     assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();

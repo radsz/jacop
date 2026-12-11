@@ -253,6 +253,7 @@ public class Cumulative extends CumulativeBasic {
     do {
 
       store.propagationHasOccurred = false;
+      sameStartPruning(store);
 
       if (doTimeTable) {
         profileProp(store);

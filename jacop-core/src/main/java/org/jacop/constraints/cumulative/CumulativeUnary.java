@@ -255,6 +255,8 @@ public class CumulativeUnary extends Cumulative {
   @Override
   public void consistency(Store store) {
 
+    sameStartPruning(store);
+
     if (!doProfile) {
       // the profile bounds the resource use by the limit; edge finding assumes each task fits
       fitTasksInLimit(store);
