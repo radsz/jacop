@@ -16444,4 +16444,78 @@ class FlatzincFrontEndTest {
     assertEquals(opt, last, out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void tasteOfAnLdsSearchWithoutLearningProvesNoUnsatisfiability() throws IOException {
+    // the taste of fixed satisfaction search (lcg-fixed-at) ran the annotation's search without
+    // learning; its LDS exploration of 0 discrepancies ended without a solution and was taken as
+    // the whole tree: =====UNSATISFIABLE===== for a graph with a planted 3-colouring
+    Random random = new Random(1);
+    int n = 40;
+    int[] colour = new int[n];
+    for (int i = 0; i < n; i++) {
+      colour[i] = 1 + random.nextInt(3);
+    }
+    StringBuilder model = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      model.append("var 1..3: x").append(i).append(" :: output_var;\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+    }
+    Set<String> edges = new TreeSet<>();
+    while (edges.size() < 92) {
+      int a = random.nextInt(n);
+      int b = random.nextInt(n);
+      if (colour[a] != colour[b]) {
+        edges.add("constraint int_ne(x" + Math.min(a, b) + ",x" + Math.max(a, b) + ");\n");
+      }
+    }
+    edges.forEach(model::append);
+    model.append("solve :: int_search([").append(xs);
+    model.append("],input_order,indomain_min,lds(0)) satisfy;\n");
+    String out =
+        run(
+            model.toString(),
+            "--lcg",
+            "on",
+            "-s",
+            "-t",
+            "60000",
+            "--free-config",
+            "lcg-fixed-at=0,lcg-fixed-ratio=-1")[0];
+    assertFalse(out.contains("=====UNSATISFIABLE====="), out);
+    assertTrue(out.contains("----------"), out);
+  }
+
+  @Test
+  void tasteOfAnLdsSearchWithoutLearningProvesNoOptimum() throws IOException {
+    // the taste of fixed optimisation without a solution (lcg-fixed-at) ran the annotation's
+    // search without learning; its LDS exploration of 1 discrepancy found obj = 4248 and ended, and
+    // was taken as the whole tree: ========== while the optimum is 1404
+    int[] a = {
+      7, 21, 5, 11, 6, 18, 17, 18, 23, 15, 9, 6, 18, 3, 15, 16, 22, 3, 25, 17, 11, 10, 21, 6, 13
+    };
+    int[] c = {
+      3, 3, 3, 23, 20, 3, 15, 24, 9, 16, 3, 19, 10, 17, 18, 20, 10, 14, 10, 24, 10, 17, 12, 3, 16
+    };
+    int opt = coverOptimum(a, c, 4480, 40);
+    assertEquals(1404, opt);
+    String out =
+        run(
+            coverModel(a, c, 4480, 40, "lds(1)").replace("indomain_max", "indomain_min"),
+            "--lcg",
+            "on",
+            "-s",
+            "-t",
+            "60000",
+            "--free-config",
+            "fixed-first=0,lcg-fixed-at=0,lcg-fixed-ratio=-1")[0];
+    Matcher m = Pattern.compile("obj = (\\d+);").matcher(out);
+    int last = -1;
+    while (m.find()) {
+      last = Integer.parseInt(m.group(1));
+    }
+    assertEquals(opt, last, out);
+    assertTrue(out.contains("=========="), out);
+  }
 }

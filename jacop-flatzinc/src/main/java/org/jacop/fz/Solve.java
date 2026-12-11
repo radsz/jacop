@@ -5325,22 +5325,35 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               + fixedTasteCpProgress
               + (fixedTasteOutcome == 2 ? ": kept" : ": LCG goes on"));
     }
+    boolean exhausted = !label.timeOutOccured;
+    // an LDS or credit search that ended explored only a part of the tree: LCG goes on
+    boolean explored = exhausted && annotationExploresAll();
     if (found || numberSolutions > 0) {
-      // under an objective the search without learning proves the optimum only at its end
-      lcgStatus = costVar != null && label.timeOutOccured ? CdclSolver.UNKNOWN : CdclSolver.SAT;
-      return true;
-    }
-    if (!label.timeOutOccured) {
+      if (costVar == null || explored) {
+        lcgStatus = CdclSolver.SAT;
+        return true;
+      }
+      if (!exhausted || options.getRemainingTimeOut() <= 0) {
+        // under an objective the search without learning proves the optimum only at its end
+        lcgStatus = CdclSolver.UNKNOWN;
+        return true;
+      }
+    } else if (explored) {
       // the search without learning explored the whole tree
       lcgStatus = CdclSolver.UNSAT;
       return false;
-    }
-    if (fixedTasteOutcome == 2 || options.getRemainingTimeOut() <= 0) {
+    } else if (!exhausted && fixedTasteOutcome == 2 || options.getRemainingTimeOut() <= 0) {
       lcgStatus = CdclSolver.UNKNOWN;
       return false;
     }
     label.timeOutOccured = false;
-    lcgStatus = costVar == null ? lcg.solve() : lcg.minimize((IntVar) costVar);
+    if (costVar == null) {
+      lcgStatus = lcg.solve();
+    } else {
+      int status = lcg.minimize((IntVar) costVar);
+      // after solutions of the search without learning, no better one proves the best optimal
+      lcgStatus = numberSolutions > 0 && status != CdclSolver.UNKNOWN ? CdclSolver.SAT : status;
+    }
     return numberSolutions > 0;
   }
 
