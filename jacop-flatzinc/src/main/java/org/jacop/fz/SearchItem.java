@@ -58,6 +58,9 @@ import org.jacop.search.AfcMaxDeg;
 import org.jacop.search.AfcMin;
 import org.jacop.search.AfcMinDeg;
 import org.jacop.search.ComparatorVariable;
+import org.jacop.search.ImpactBased;
+import org.jacop.search.ImpactSelect;
+import org.jacop.search.Impacts;
 import org.jacop.search.Indomain;
 import org.jacop.search.IndomainDefaultValue;
 import org.jacop.search.IndomainMax;
@@ -131,6 +134,9 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
   boolean prioritySearch;
 
   Map<IntVar, Integer> preferedValues;
+
+  /** The impacts of the variables of an int or bool search with the impact heuristic. */
+  private Impacts impacts;
 
   // Exploration and search type literals
   private static final String COMPLETE = "complete";
@@ -717,6 +723,40 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
    * @return the select choice point for integer variables
    */
   SelectChoicePoint<IntVar> getIntSelect() {
+    SelectChoicePoint<IntVar> select = intSelect();
+    // impact learns from the decisions of the selection that orders by it
+    return impacts != null && IMPACT.equals(varSelectionHeuristic)
+        ? new ImpactSelect<>(impacts, select)
+        : select;
+  }
+
+  /**
+   * The impacts of the search variables, made at the first use (Refalo, CP 2004; see {@link
+   * Impacts}).
+   */
+  /**
+   * Adds the impacts of this search and of the searches in its sequence that use the impact
+   * heuristic.
+   *
+   * @param into the list the impacts are added to
+   */
+  void collectImpacts(List<Impacts> into) {
+    if (impacts != null) {
+      into.add(impacts);
+    }
+    for (SearchItem<T> s : searchSeq) {
+      s.collectImpacts(into);
+    }
+  }
+
+  private Impacts impacts() {
+    if (impacts == null) {
+      impacts = new Impacts(copyToIntVarArray());
+    }
+    return impacts;
+  }
+
+  private SelectChoicePoint<IntVar> intSelect() {
 
     if (RANDOM.equals(varSelectionHeuristic)) {
       Indomain<IntVar> indom = getIndomain(indomain);
@@ -993,7 +1033,9 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case LARGEST -> new ComparatorsVar<>(new LargestMax<>());
         case "max_regret" -> new ComparatorsVar<>(new MaxRegret<>());
         case IMPACT ->
-            new ComparatorsVar<>(new ActivityMax<>(store), new MostConstrainedStatic<>());
+            // Impact-Based Search (Refalo, CP 2004): the impacts are learned by the ImpactSelect
+            // that getIntSelect wraps around the selection
+            new ComparatorsVar<>(new ImpactBased<>(impacts()), new MostConstrainedStatic<>());
         case DOM_W_DEG -> new ComparatorsVar<>(new WeightedDegree<>(store));
         case "smallest_max" -> new ComparatorsVar<>(new SmallestMax<>(), new SmallestDomain<>());
         case "smallest_most_constrained" ->

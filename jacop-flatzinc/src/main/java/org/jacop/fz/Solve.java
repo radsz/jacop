@@ -143,6 +143,7 @@ import org.jacop.search.CreditCalculator;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.ExitListener;
 import org.jacop.search.FailConstraintsStatistics;
+import org.jacop.search.Impacts;
 import org.jacop.search.Indomain;
 import org.jacop.search.IndomainMax;
 import org.jacop.search.IndomainMiddle;
@@ -12754,7 +12755,38 @@ public class Solve<T extends Var> implements ParserTreeConstants {
             : "")
         + lnsStatistics(freeLns)
         + localSearchStatistics()
+        + impactStatistics()
         + (distinctOutputs != null && !printsDistinct ? distinctOutputs.statistics() : "");
+  }
+
+  /** The probes and observations of the searches with the impact heuristic, if any. */
+  private String impactStatistics() {
+    if (annotatedSearch == null) {
+      return "";
+    }
+    List<Impacts> all = new ArrayList<>();
+    annotatedSearch.collectImpacts(all);
+    if (all.isEmpty()) {
+      return "";
+    }
+    long probes = 0;
+    long failed = 0;
+    long observations = 0;
+    long time = 0;
+    for (Impacts i : all) {
+      probes += i.probes;
+      failed += i.failedProbes;
+      observations += i.observations;
+      time += i.probeTime;
+    }
+    return "\n%%%mzn-stat: impactProbes="
+        + nf.format(probes)
+        + "\n%%%mzn-stat: impactProbesFailed="
+        + nf.format(failed)
+        + "\n%%%mzn-stat: impactProbeTime="
+        + nf.format(time / 1e9)
+        + "\n%%%mzn-stat: impactObservations="
+        + nf.format(observations);
   }
 
   /**
