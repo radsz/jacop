@@ -22579,4 +22579,33 @@ class SingleConstraintTest extends TestHelper {
     assertThat(n.max()).isEqualTo(2);
     assertThat(countInOrder(store, a, b, n)).isEqualTo(9);
   }
+
+  /**
+   * int_lin_eq_reif([1, 1], [x, y], 0, b) with b = 1 in search made x the mirror image of a sparse
+   * y by intersecting the domains; under lazy clause generation every value removed between them
+   * was an atom (the model of that one constraint ran out of memory at -Xmx1g).
+   */
+  @Test
+  void reifiedXplusYeqCCopiesOnlyTheBoundsOfASparseMirrorIntoALargeVariableUnderLcg() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -1_000_000, 1_000_000);
+    IntVar y = new IntVar(store, "y", -700_000, -700_000);
+    y.addDom(3, 3);
+    y.addDom(7, 7);
+    y.addDom(300_000, 300_000);
+    IntVar b = new IntVar(store, "b", 0, 1);
+    store.impose(new Reified(new XplusYeqC(x, y, 0), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x.min()).isEqualTo(-300_000);
+    assertThat(x.max()).isEqualTo(700_000);
+    store.setLevel(store.level + 1);
+    x.domain.in(store.level, x, -2, 699_999);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
 }

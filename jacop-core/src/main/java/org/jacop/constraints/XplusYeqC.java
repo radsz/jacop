@@ -115,7 +115,9 @@ public class XplusYeqC extends AbstractConstraintXandY
       }
     }
 
-    target.domain.in(store.level, target, targetDomIn);
+    // under lazy clause generation a large target keeps only the bounds (AtomicTrail): every value
+    // removed from its middle would be an atom
+    AtomicTrail.in(store, target, targetDomIn);
   }
 
   @Override
