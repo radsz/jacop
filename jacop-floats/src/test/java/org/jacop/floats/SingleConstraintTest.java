@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.offset;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -2277,5 +2278,167 @@ class SingleConstraintTest {
     assertThat(store.consistency()).isTrue();
     assertThat(x.min()).isLessThanOrEqualTo(-0.5);
     assertThat(x.max()).isGreaterThanOrEqualTo(0.5);
+  }
+
+  @Test
+  void equationSystemKeepsTheRootOfAFunctionWeightedOtherThanMinusOneOnAWideBox() {
+    // the derivative of a linear function weighted w was built with the quotients weight / -w
+    // rounded to nearest, a point beside the exact derivative, and the Newton step over a wide
+    // box missed a root that is not a double
+    double e = -2.5517634385841284;
+    double root = e / 1.625;
+    double[][] cases = {
+      {-3, -50000, 100000}, {3, -50000, 100000}, {7, -100000, 26000}, {0.1, -9.5e7, 1e8}
+    };
+    for (double[] c : cases) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", c[1], c[2]);
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      store.impose(new LinearFloat(new FloatVar[] {x, f}, new double[] {1.625, c[0]}, "==", e));
+      store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+      assertThat(store.consistency()).as("weight " + c[0]).isTrue();
+      assertThat(x.min()).as("weight " + c[0]).isLessThanOrEqualTo(root);
+      assertThat(x.max()).as("weight " + c[0]).isGreaterThanOrEqualTo(root);
+    }
+  }
+
+  @Test
+  void equationSystemEnclosesCosNearMinusHalfPi() throws ReflectiveOperationException {
+    // cos was evaluated as sin(p + Math.PI / 2) with the sum rounded outwards by an ulp, but
+    // Math.PI / 2 lies 6.1e-17 below pi/2 and near -pi/2 the ulp of the sum is smaller than that
+    Method cosBounds =
+        Class.forName("org.jacop.floats.constraints.MultivariateIntervalNewton")
+            .getDeclaredMethod("cosBounds", double.class, double.class);
+    cosBounds.setAccessible(true);
+    Random random = new Random(7);
+    for (int i = 0; i < 2000; i++) {
+      double p =
+          i == 0
+              ? -Math.PI / 2
+              : i % 2 == 0
+                  ? -Math.PI / 2 + (random.nextDouble() - 0.5) * Math.pow(10, -random.nextInt(16))
+                  : (random.nextDouble() - 0.5) * 20;
+      // Math.cos is within an ulp of cos
+      double cos = Math.cos(p);
+      FloatIntervalDomain d = (FloatIntervalDomain) cosBounds.invoke(null, p, p);
+      assertThat(d.max()).as("cos(" + p + ")").isGreaterThanOrEqualTo(Math.nextDown(cos));
+      assertThat(d.min()).as("cos(" + p + ")").isLessThanOrEqualTo(Math.nextUp(cos));
+    }
+  }
+
+  @Test
+  void equationSystemTakesTheSinCosOrExpOfAResultUsedWithWeightMinusOneInAnotherRow() {
+    // g = h(x) used as x - g - f2 = c (weight -1 of g) was resolved to that row instead of to
+    // h, and the system was rejected: "0 constraints define a function for variable f2"
+    for (int k = 0; k < 3; k++) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 0, 2);
+      FloatVar y = new FloatVar(store, "y", -10, 10);
+      FloatVar g = new FloatVar(store, "g", -1e150, 1e150);
+      FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+      FloatVar f2 = new FloatVar(store, "f2", -1e150, 1e150);
+      DoubleUnaryOperator h;
+      DoubleUnaryOperator dh;
+      double c;
+      switch (k) {
+        case 0 -> {
+          store.impose(new SinPeqR(x, g));
+          h = Math::sin;
+          dh = Math::cos;
+          c = 0.1;
+        }
+        case 1 -> {
+          store.impose(new CosPeqR(x, g));
+          h = Math::cos;
+          dh = v -> -Math.sin(v);
+          c = 0.5;
+        }
+        default -> {
+          store.impose(new ExpPeqR(x, g));
+          h = Math::exp;
+          dh = Math::exp;
+          c = -2;
+        }
+      }
+      // f1 = y - h(x), f2 = x - h(x) - c
+      store.impose(new LinearFloat(new FloatVar[] {y, g, f1}, new double[] {1, -1, -1}, "==", 0));
+      store.impose(new LinearFloat(new FloatVar[] {x, g, f2}, new double[] {1, -1, -1}, "==", c));
+      double root = 1;
+      for (int i = 0; i < 100; i++) {
+        root -= (root - h.applyAsDouble(root) - c) / (1 - dh.applyAsDouble(root));
+      }
+
+      store.impose(new EquationSystem(store, new FloatVar[] {f1, f2}, new FloatVar[] {x, y}));
+
+      assertThat(store.consistency()).as("case " + k).isTrue();
+      assertThat(x.min()).as("case " + k).isLessThanOrEqualTo(root + 1e-9);
+      assertThat(x.max()).as("case " + k).isGreaterThanOrEqualTo(root - 1e-9);
+      assertThat(y.min()).as("case " + k).isLessThanOrEqualTo(h.applyAsDouble(root) + 1e-9);
+      assertThat(y.max()).as("case " + k).isGreaterThanOrEqualTo(h.applyAsDouble(root) - 1e-9);
+    }
+  }
+
+  @Test
+  void equationSystemComputesSinCosExpAndAnyWeightOfItsFunction() {
+    // the middle values of sin, cos and exp and a function weighted other than -1 in its
+    // defining row threw a RuntimeException at the first consistency
+    double[] weights = {-1, 2, 0.1};
+    for (int k = 0; k < 4; k++) {
+      for (double weight : weights) {
+        Store store = new Store();
+        FloatVar x = new FloatVar(store, "x", 0, 1);
+        FloatVar g = new FloatVar(store, "g", -1e150, 1e150);
+        double root;
+        switch (k) {
+          case 0 -> {
+            store.impose(new SinPeqR(x, g));
+            root = Math.asin(0.25);
+          }
+          case 1 -> {
+            store.impose(new CosPeqR(x, g));
+            root = Math.acos(0.75);
+          }
+          case 2 -> {
+            store.impose(new ExpPeqR(x, g));
+            root = Math.log(1.25);
+          }
+          default -> {
+            store.impose(new PmulQeqR(x, x, g));
+            root = 0.5;
+          }
+        }
+        double c = k == 1 ? 0.75 : k == 2 ? 1.25 : 0.25;
+        FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+        store.impose(new LinearFloat(new FloatVar[] {g, f}, new double[] {1, weight}, "==", c));
+
+        store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+        assertThat(store.consistency()).as("case " + k + ", weight " + weight).isTrue();
+        assertThat(x.min()).as("case " + k + ", weight " + weight).isLessThanOrEqualTo(root);
+        assertThat(x.max()).as("case " + k + ", weight " + weight).isGreaterThanOrEqualTo(root);
+      }
+    }
+  }
+
+  @Test
+  void equationSystemRejectsAFunctionItCannotEvaluateWhenBuilt() {
+    // a square root or a power has a derivative but no middle value: a RuntimeException at the
+    // first consistency; an absolute value has no derivative: UnsupportedOperationException
+    for (int k = 0; k < 3; k++) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 0, 1);
+      FloatVar g = new FloatVar(store, "g", -1e150, 1e150);
+      switch (k) {
+        case 0 -> store.impose(new SqrtPeqR(x, g));
+        case 1 -> store.impose(new PowPeqR(x, 3, g));
+        default -> store.impose(new AbsPeqR(x, g));
+      }
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      store.impose(new LinearFloat(new FloatVar[] {g, f}, new double[] {1, -1}, "==", 0.25));
+      assertThatThrownBy(() -> new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}))
+          .as("case " + k)
+          .isInstanceOf(IllegalArgumentException.class);
+    }
   }
 }

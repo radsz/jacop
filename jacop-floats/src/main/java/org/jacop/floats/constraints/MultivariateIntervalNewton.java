@@ -39,6 +39,7 @@ import java.util.Set;
 import java.util.Stack;
 import lombok.extern.slf4j.Slf4j;
 import org.jacop.constraints.Constraint;
+import org.jacop.core.FailException;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.floats.core.FloatDomain;
@@ -167,6 +168,26 @@ public class MultivariateIntervalNewton {
     return result;
   }
 
+  /**
+   * Evaluates the functions once at the middle of the box, so that a function defined by a
+   * constraint whose value the method does not compute is reported when the system is built.
+   *
+   * @throws IllegalArgumentException when a function uses a constraint the method does not support
+   */
+  void checkFunctions() {
+    xInit = new double[x.length];
+    for (int i = 0; i < x.length; i++) {
+      xInit[i] = (x[i].max() + x[i].min()) / 2.0;
+    }
+    try {
+      values();
+    } catch (FailException e) {
+      // an empty value is no error of the functions
+    } finally {
+      eval.clear();
+    }
+  }
+
   // computes -f(xInit), RHS of equation for Gauss-Seidler method, as intervals that hold the
   // exact values: a value rounded to nearest may move the roots off the box
   FloatInterval[] values() {
@@ -258,14 +279,62 @@ public class MultivariateIntervalNewton {
       case LinearFloat float1 -> {
         return computeLinearFloatValue(f, float1);
       }
+      case SinPeqR sin when f.equals(sin.q) -> {
+        FloatIntervalDomain p = value(sin.p);
+        return sinBounds(p.min(), p.max());
+      }
+      case CosPeqR cos when f.equals(cos.q) -> {
+        FloatIntervalDomain p = value(cos.p);
+        return cosBounds(p.min(), p.max());
+      }
+      case ExpPeqR exp when f.equals(exp.q) -> {
+        FloatIntervalDomain p = value(exp.p);
+        return new FloatIntervalDomain(
+            Math.max(0, Math.nextDown(Math.nextDown(Math.exp(p.min())))),
+            Math.nextUp(Math.nextUp(Math.exp(p.max()))));
+      }
       case null, default ->
-          throw new RuntimeException(
+          throw new IllegalArgumentException(
               "!!! Constraint " + c + " is not yet supported in Newtoen method\n");
     }
   }
 
-  private static RuntimeException valueError(FloatVar f, Constraint c) {
-    return new RuntimeException(
+  // an enclosure of sin over [lo, hi]: the values at the ends rounded outwards, and 1 or -1 when
+  // a maximum pi/2 + 2k pi or a minimum -pi/2 + 2k pi may lie within
+  static FloatIntervalDomain sinBounds(double lo, double hi) {
+    if (!(hi - lo < 2 * Math.PI) || Double.isInfinite(lo) || Double.isInfinite(hi)) {
+      return new FloatIntervalDomain(-1, 1);
+    }
+    double a = Math.sin(lo);
+    double b = Math.sin(hi);
+    double min = Math.max(-1, Math.nextDown(Math.nextDown(Math.min(a, b))));
+    double max = Math.min(1, Math.nextUp(Math.nextUp(Math.max(a, b))));
+    // the slack covers the rounding of k and of the multiples of pi
+    double slack = 1e-9 * (1 + Math.abs(lo) + Math.abs(hi));
+    if (holdsPoint(lo - slack, hi + slack, Math.PI / 2)) {
+      max = 1;
+    }
+    if (holdsPoint(lo - slack, hi + slack, -Math.PI / 2)) {
+      min = -1;
+    }
+    return new FloatIntervalDomain(min, max);
+  }
+
+  // an enclosure of cos over [lo, hi] as sin(p + pi/2): Math.PI / 2 lies 6.1e-17 below pi/2, so
+  // the upper shift adds the double above it; near -pi/2 the sum is small and one ulp of it did not
+  // cover that gap
+  static FloatIntervalDomain cosBounds(double lo, double hi) {
+    return sinBounds(Math.nextDown(lo + Math.PI / 2), Math.nextUp(hi + Math.nextUp(Math.PI / 2)));
+  }
+
+  // whether [lo, hi] holds a point offset + 2k pi
+  private static boolean holdsPoint(double lo, double hi, double offset) {
+    double k = Math.ceil((lo - offset) / (2 * Math.PI));
+    return offset + 2 * Math.PI * k <= hi;
+  }
+
+  private static IllegalArgumentException valueError(FloatVar f, Constraint c) {
+    return new IllegalArgumentException(
         "!!! Anable to compute middle value for "
             + f
             + "; + Constraint "

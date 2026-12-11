@@ -183,9 +183,28 @@ public class Derivative {
 
     List<Constraint> resolved = new ArrayList<>();
     if (c == null) {
+      List<Constraint> unary = new ArrayList<>();
       for (Constraint cc : cs) {
         if (constraintDefinesF(f, cc)) {
           resolved.add(cc);
+        } else if (unaryResult(f, cc)) {
+          unary.add(cc);
+        }
+      }
+      // f = sin(p), cos(p) or exp(p) is defined by that constraint also when f has weight -1 in a
+      // linear row, which then defines another function (x - f - f2 = c); a product or a sum
+      // with such a row still defines f twice
+      if (!unary.isEmpty()
+          && resolved.stream().noneMatch(cc -> constraintDefinesBinaryResult(f, cc))) {
+        resolved = unary;
+      }
+      // then f = (sum - other terms) / w in a linear equation with a weight w != -1 of f, when no
+      // constraint before defines f
+      if (resolved.isEmpty()) {
+        for (Constraint cc : cs) {
+          if (linearWithWeightOf(f, cc)) {
+            resolved.add(cc);
+          }
         }
       }
     }
@@ -197,8 +216,25 @@ public class Derivative {
     return c;
   }
 
+  private static boolean unaryResult(FloatVar f, Constraint cc) {
+    return cc instanceof SinPeqR sin && f.equals(sin.q)
+        || cc instanceof CosPeqR cos && f.equals(cos.q)
+        || cc instanceof ExpPeqR exp && f.equals(exp.q);
+  }
+
   private static boolean constraintDefinesF(FloatVar f, Constraint cc) {
     return constraintDefinesBinaryResult(f, cc) || constraintDefinesLinearResult(f, cc);
+  }
+
+  private static boolean linearWithWeightOf(FloatVar f, Constraint cc) {
+    if (cc instanceof LinearFloat float1 && float1.relationType == Linear.EQ) {
+      for (int i = 0; i < float1.list.length; i++) {
+        if (f.equals(float1.list[i]) && float1.weights[i] != 0) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static boolean constraintDefinesBinaryResult(FloatVar f, Constraint cc) {
