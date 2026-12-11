@@ -16604,4 +16604,96 @@ class FlatzincFrontEndTest {
             + "[2, 3, 2], [2, 2, 2])",
         "int_eq(t, s);\nconstraint jacop_diffn_k([s, y, y, s, t, y], [2, 2, 3, 2, 2, 2], 2, false)");
   }
+
+  @Test
+  void mddByEdgesKeepsOnlyTheValuesOfOpenEdges() throws IOException {
+    // posted by its edges, jacop_mdd tied a value to an edge only once the search tried it: the
+    // two open edges {0, 50000000} and {5, 99999995} made the search walk every value of y between
+    // them (out of memory or time-out under -a)
+    String model =
+        "var 0..1: b :: output_var;\nvar 0..100000000: y :: output_var;\n"
+            + "constraint jacop_mdd([b, y], [1, 2, 2], [1, 1, 2, 3, 3], [{0}, {1}, 0..100000000, "
+            + "{0, 50000000}, {5, 99999995}], [2, 3, 0, 0, 0]);\n"
+            + "constraint int_le(1, b);\n";
+    for (String solve :
+        new String[] {
+          "solve satisfy;\n",
+          "solve :: int_search([b, y], input_order, indomain_min, complete) satisfy;\n"
+        }) {
+      for (String lcg : new String[] {"off", "on"}) {
+        String out = run(model + solve, "--lcg", lcg, "-a", "-t", "5000")[0];
+        assertEquals(
+            "b = 1;\ny = 0;\n----------\nb = 1;\ny = 5;\n----------\nb = 1;\ny = 50000000;\n"
+                + "----------\nb = 1;\ny = 99999995;\n----------\n==========\n",
+            out,
+            solve + lcg);
+      }
+    }
+  }
+
+  @Test
+  void mddByEdgesReadsItsThresholdForEachModelAndCopiesNoRepeatedVariable() throws IOException {
+    // the threshold was read once when the class was loaded, and a repeated variable was copied
+    // for the layered graph (a variable tied by XeqY) also when the diagram was posted by its edges
+    String model =
+        "var 0..3: a :: output_var;\nvar 0..3: c :: output_var;\n"
+            + "constraint jacop_mdd([a, c, a], [1, 2, 3], [1, 2, 3], [0..2, {1, 3}, 1..2], "
+            + "[2, 3, 0]);\nsolve satisfy;\n";
+    String out = run(model, "-a", "-s")[0];
+    assertMddSolutions(out);
+    assertTrue(out.contains("%%%mzn-stat: variables=3\n"), out);
+    String old = System.getProperty("org.jacop.fz.mddWideLabels");
+    System.setProperty("org.jacop.fz.mddWideLabels", "-1000");
+    try {
+      for (String lcg : new String[] {"off", "on"}) {
+        out = run(model, "--lcg", lcg, "-a", "-s")[0];
+        assertMddSolutions(out);
+        assertTrue(out.contains("%%%mzn-stat: variables=2\n"), out);
+      }
+    } finally {
+      if (old == null) {
+        System.clearProperty("org.jacop.fz.mddWideLabels");
+      } else {
+        System.setProperty("org.jacop.fz.mddWideLabels", old);
+      }
+    }
+  }
+
+  private static void assertMddSolutions(String out) {
+    assertEquals(4, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+    for (String solution :
+        new String[] {"a = 1;\nc = 1;", "a = 1;\nc = 3;", "a = 2;\nc = 1;", "a = 2;\nc = 3;"}) {
+      assertTrue(out.contains(solution + "\n----------"), out);
+    }
+  }
+
+  @Test
+  void mddWithWideLabelsIsSolved() throws IOException {
+    // the layered graph of jacop_mdd has an edge for each value of a label: labels of two million
+    // values overflowed the edge counts of a node ("too many edges per node") and a label 0..10^8
+    // ran out of memory
+    String model =
+        "array [1..3] of var -1000000..1000000: x :: output_array([1..3]);\n"
+            + "constraint jacop_mdd(x, [1, 2, 3], [1, 2, 3], [-1000000..1000000, {0, 5}, "
+            + "-1000000..1000000], [2, 3, 0]);\n"
+            + "constraint int_lin_eq([1, 1], [x[1], x[3]], 7);\n"
+            + "constraint int_le(x[2], 4);\nconstraint int_le(999999, x[1]);\n"
+            + "solve satisfy;\n";
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(model, "--lcg", lcg, "-a", "-t", "20000")[0];
+      assertTrue(out.contains("=========="), out);
+      assertEquals(2, out.split("----------", -1).length - 1, out);
+      assertTrue(out.contains("x = array1d(1..3, [1000000, 0, -999993]);"), out);
+    }
+    String wide =
+        "var 0..1: b :: output_var;\nvar 0..100000000: y :: output_var;\n"
+            + "constraint jacop_mdd([b, y], [1, 2, 2], [1, 1, 2, 3], [{0}, {1}, 0..100000000, "
+            + "{5, 99999995}], [2, 3, 0, 0]);\n"
+            + "constraint int_le(1, b);\nconstraint int_le(y, 6);\nsolve satisfy;\n";
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(wide, "--lcg", lcg, "-a", "-t", "20000")[0];
+      assertTrue(out.contains("b = 1;\ny = 5;\n----------\n=========="), out);
+    }
+  }
 }
