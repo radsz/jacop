@@ -267,7 +267,7 @@ final class DivModPowBounds {
   static boolean mod(long[] b, int limit) {
     Hull h = new Hull(b);
     long m = Math.max(Math.abs(b[0]), Math.abs(b[1]));
-    if (!enumerate(h, m, DivModPowBounds::modFixed, limit)) {
+    if (!enumerate(h, m, DivModPowBounds::modFixed, limit, DivModPowBounds::nextModDivisor)) {
       modCoarse(h);
     }
     // divisors beyond |x|: the remainder is x
@@ -356,6 +356,92 @@ final class DivModPowBounds {
       return new long[] {first, last, p, q};
     }
     return new long[] {first, last, r1, r2};
+  }
+
+  /**
+   * The first divisor from v on, in the direction of step (1 or -1), that {@link #modFixed} can
+   * support: 0 when the sign of v has none left in that direction, a divisor beyond the range when
+   * there is none. The search of the bounds of a wide y then jumps over the divisors without a
+   * solution instead of trying them one by one, which took seconds for a y up to 2^29.
+   */
+  private static long nextModDivisor(long[] b, long v, int step) {
+    if (v == 0) {
+      return 0;
+    }
+    long m = Math.abs(v);
+    long sign = v > 0 ? 1 : -1;
+    if ((v > 0) == (step > 0)) {
+      long next =
+          Math.min(
+              nextModulus(Math.max(b[0], 0), b[1], Math.max(b[4], 0), b[5], m),
+              nextModulus(Math.max(-b[1], 1), -b[0], Math.max(-b[5], 0), -b[4], m));
+      return next == Long.MAX_VALUE ? sign * (Long.MAX_VALUE / 4) : sign * next;
+    }
+    long previous =
+        Math.max(
+            previousModulus(Math.max(b[0], 0), b[1], Math.max(b[4], 0), b[5], m),
+            previousModulus(Math.max(-b[1], 1), -b[0], Math.max(-b[5], 0), -b[4], m));
+    return sign * previous;
+  }
+
+  /*
+   * Some x in [a, c] (a >= 0) has its remainder by m in [p, min(q, m - 1)] exactly when x = k m + r
+   * for some k >= 0, that is when k = (c - p) / m gives k m >= a - min(q, m - 1). Over the m with
+   * the same k this holds from some m on, so the blocks of equal k are passed over at once; there
+   * are about 2 sqrt(c) of them.
+   */
+
+  // the least m' >= m (m >= 1) whose remainders are as above, Long.MAX_VALUE if none
+  static long nextModulus(long a, long c, long p, long q, long m) {
+    long bound = c - p;
+    if (a > c || p > q || bound < 0) {
+      return Long.MAX_VALUE;
+    }
+    m = Math.max(m, p + 1);
+    while (true) {
+      long k = bound / m;
+      long end;
+      long least;
+      if (m <= q) {
+        // remainders up to m - 1: (k + 1) m > a
+        end = k == 0 ? q : Math.min(q, bound / k);
+        least = a / (k + 1) + 1;
+      } else if (k == 0) {
+        return a <= q ? m : Long.MAX_VALUE;
+      } else {
+        // remainders up to q: k m >= a - q
+        end = bound / k;
+        least = a - q <= 0 ? m : Math.ceilDiv(a - q, k);
+      }
+      if (Math.max(m, least) <= end) {
+        return Math.max(m, least);
+      }
+      m = end + 1;
+    }
+  }
+
+  // the largest m' <= m whose remainders are as above, 0 if none
+  static long previousModulus(long a, long c, long p, long q, long m) {
+    long bound = c - p;
+    if (a > c || p > q || bound < 0) {
+      return 0;
+    }
+    while (m > p) {
+      long k = bound / m;
+      long start = Math.max(p + 1, bound / (k + 1) + 1);
+      boolean holds;
+      if (m <= q) {
+        holds = m > a / (k + 1);
+      } else {
+        start = Math.max(start, q + 1);
+        holds = k == 0 ? a <= q : a - q <= 0 || k * m >= a - q;
+      }
+      if (holds) {
+        return m;
+      }
+      m = start - 1;
+    }
+    return 0;
   }
 
   // interval rules for x and z when the divisors are too many to enumerate
@@ -539,6 +625,17 @@ final class DivModPowBounds {
    * to bound x and z itself.
    */
   private static boolean enumerate(Hull h, long m, Fixed f, int limit) {
+    return enumerate(h, m, f, limit, (b, v, step) -> v);
+  }
+
+  /** The first divisor from v on, in the direction of step, that is worth a test. */
+  @FunctionalInterface
+  private interface Skip {
+    long next(long[] b, long v, int step);
+  }
+
+  // as above, with the divisors that skip passes over left out of the search of the bounds of y
+  private static boolean enumerate(Hull h, long m, Fixed f, int limit, Skip skip) {
     long lo = Math.max(h.b[2], -m);
     long hi = Math.min(h.b[3], m);
     if (lo > hi) {
@@ -553,8 +650,8 @@ final class DivModPowBounds {
       return true;
     }
     // the smallest and the largest supported divisors; past the limit the bound is kept
-    long v = lo;
-    for (int k = 0; v <= hi && (v == 0 || !f.solve(h, v)); v++, k++) {
+    long v = skip.next(h.b, lo, 1);
+    for (int k = 0; v <= hi && (v == 0 || !f.solve(h, v)); v = skip.next(h.b, v + 1, 1), k++) {
       if (k == limit) {
         h.addY(v);
         break;
@@ -563,8 +660,8 @@ final class DivModPowBounds {
     if (v <= hi) {
       h.addY(v);
     }
-    v = hi;
-    for (int k = 0; v >= lo && (v == 0 || !f.solve(h, v)); v--, k++) {
+    v = skip.next(h.b, hi, -1);
+    for (int k = 0; v >= lo && (v == 0 || !f.solve(h, v)); v = skip.next(h.b, v - 1, -1), k++) {
       if (k == limit) {
         h.addY(v);
         break;

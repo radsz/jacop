@@ -22070,4 +22070,46 @@ class SingleConstraintTest extends TestHelper {
     assertThat(z.min()).isEqualTo(-10);
     assertThat(x.getSize()).isEqualTo(2);
   }
+
+  /**
+   * int_mod with a wide divisor: the bounds of y were searched 128 divisors per narrowing and the
+   * narrowing repeated to its fixpoint, so a propagation took time in proportion to the width of y
+   * (about 3 s for x = 536870909, a prime, with remainder 0). The search now jumps to the next
+   * divisor that leaves a remainder in z.
+   */
+  @Test
+  void remainderFindsTheBoundsOfAWideDivisorWithoutTryingEachDivisor() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(3),
+        () -> {
+          for (int prime : new int[] {536_870_909, 536_870_879, 536_870_869, 536_870_849}) {
+            Store store = new Store();
+            IntVar x = new IntVar(store, "x", prime, prime);
+            IntVar y = new IntVar(store, "y", 2, prime - 1);
+            IntVar z = new IntVar(store, "z", 0, 0);
+            store.impose(new XmodYeqZ(x, y, z));
+            assertThat(store.consistency()).isFalse();
+          }
+        });
+    // 96402060 mod y >= 84009327 needs y > 96402060 (then the remainder is x): from y >= -4 the
+    // search stopped 128 divisors short of it
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 96_402_060, 96_402_060);
+    IntVar y = new IntVar(store, "y", -4, 536_870_000);
+    IntVar z = new IntVar(store, "z", 84_009_327, 536_870_000);
+    store.impose(new XmodYeqZ(x, y, z));
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isEqualTo(96_402_061);
+    assertThat(z.singleton(96_402_060)).isTrue();
+    // 536870000 = 2^4 5^4 53687 mod y = 0 with |y| in 2..536869999: the largest divisor below it is
+    // 268435000 and the smallest is 2
+    store = new Store();
+    x = new IntVar(store, "x", 536_870_000, 536_870_000);
+    y = new IntVar(store, "y", -536_869_999, 536_869_999);
+    z = new IntVar(store, "z", 0, 0);
+    store.impose(new XmodYeqZ(x, y, z));
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isEqualTo(-268_435_000);
+    assertThat(y.max()).isEqualTo(268_435_000);
+  }
 }
