@@ -15895,4 +15895,23 @@ class FlatzincFrontEndTest {
       assertFalse(out.contains("x = "), out);
     }
   }
+
+  @Test
+  void objectiveEqualToAnArrayElementDeclaredAsAListIsNotScaledOverItsNarrowedBounds()
+      throws IOException {
+    // obj = a[1] with a[1] in {-2000000000, 0, 1}, and obj = 2 * w: the optimum is obj =
+    // -2000000000 (w = -1000000000), beyond JaCoP's range. The element of the array was not seen
+    // as declared with a list, so its narrowed bounds 0..1 were taken as declared, the scaled
+    // objective was fixed to 0 and obj = 0 was claimed optimal
+    String model =
+        "array [1..1] of var {-2000000000, 0, 1}: a;\n"
+            + "var -6000000000..6000000000: obj :: output_var = a[1];\n"
+            + "var -3000000000..3000000000: w :: output_var;\n"
+            + "constraint int_lin_eq([1, -2], [obj, w], 0);\nsolve minimize obj;\n";
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(model, "--lcg", lcg)[0];
+      assertTrue(out.contains("obj = 0;\nw = 0;\n----------\n"), out);
+      assertFalse(out.contains("=========="), out);
+    }
+  }
 }

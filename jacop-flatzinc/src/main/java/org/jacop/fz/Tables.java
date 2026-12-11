@@ -479,16 +479,29 @@ public class Tables {
   }
 
   /**
-   * Tells whether a variable narrowed to JaCoP's range was declared with a list of values, so that
-   * its declared bounds do not tell which values beyond the range it may take.
+   * Tells whether a variable narrowed to JaCoP's range was declared with a list of values, also as
+   * an element of an array, so that its declared bounds do not tell which values beyond the range
+   * it may take.
    *
    * @param v the variable
    * @return true if its declared domain is a list that was narrowed
    */
   public boolean clampedDeclaredAsList(IntVar v) {
     for (ClampedDomain d : clampedDomains) {
-      if (d.list() && variableTable.get(d.ident()) == v) {
+      if (!d.list()) {
+        continue;
+      }
+      if (variableTable.get(d.ident()) == v) {
         return true;
+      }
+      // an element of an array of variables declared with the list
+      IntVar[] a = variableArrayTable.get(d.ident());
+      if (a != null) {
+        for (IntVar x : a) {
+          if (x == v || getAlias(x) == v) {
+            return true;
+          }
+        }
       }
     }
     return false;
