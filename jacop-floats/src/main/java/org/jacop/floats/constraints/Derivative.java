@@ -313,6 +313,15 @@ public class Derivative {
           && resolved.stream().noneMatch(cc -> constraintDefinesBinaryResult(f, cc))) {
         resolved = unary;
       }
+      // then f = d + b as the minuend of f - b = d, when no constraint before defines f
+      if (resolved.isEmpty()) {
+        for (Constraint cc : cs) {
+          if (cc instanceof PminusQeqR minus && f.equals(minus.r)
+              || cc instanceof PminusCeqR minus2 && f.equals(minus2.r)) {
+            resolved.add(cc);
+          }
+        }
+      }
       // then f = (sum - other terms) / w in a linear equation with a weight w != -1 of f, when no
       // constraint before defines f
       if (resolved.isEmpty()) {
@@ -353,6 +362,14 @@ public class Derivative {
   }
 
   private static boolean constraintDefinesBinaryResult(FloatVar f, Constraint cc) {
+    // PminusQeqR(a, b, f) and PminusCeqR(a, c, f) are f + b = a and f + c = a: they define their
+    // difference, the field p
+    if (cc instanceof PminusQeqR minus) {
+      return f.equals(minus.p);
+    }
+    if (cc instanceof PminusCeqR minus) {
+      return f.equals(minus.p);
+    }
     if (cc instanceof PmulQeqR qeqR && f.equals(qeqR.r)) {
       return true;
     }

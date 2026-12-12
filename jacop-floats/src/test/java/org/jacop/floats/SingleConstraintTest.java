@@ -85,6 +85,7 @@ import org.jacop.floats.constraints.PltC;
 import org.jacop.floats.constraints.PltQ;
 import org.jacop.floats.constraints.PlteqC;
 import org.jacop.floats.constraints.PlteqQ;
+import org.jacop.floats.constraints.PminusCeqR;
 import org.jacop.floats.constraints.PminusQeqR;
 import org.jacop.floats.constraints.PmulCeqR;
 import org.jacop.floats.constraints.PmulQeqR;
@@ -2670,5 +2671,31 @@ class SingleConstraintTest {
     assertThat(store.consistency()).isTrue();
     assertThat(x.min()).isLessThanOrEqualTo(Math.sqrt(2));
     assertThat(x.max()).isGreaterThanOrEqualTo(Math.sqrt(2));
+  }
+
+  /**
+   * PminusQeqR(sq, two, f) and PminusCeqR(sq, 2, f) define their difference f = sq - 2 for an
+   * equation system: Derivative did not take them for a definition of f, and the system threw
+   * IllegalArgumentException ("does not define a function").
+   */
+  @Test
+  void equationSystemTakesADifferenceForTheDefinitionOfItsResult() {
+    for (int k = 0; k < 2; k++) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 1, 2);
+      FloatVar sq = new FloatVar(store, "sq", -1e150, 1e150);
+      store.impose(new PmulQeqR(x, x, sq));
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      if (k == 0) {
+        store.impose(new PminusQeqR(sq, new FloatVar(store, "two", 2, 2), f));
+      } else {
+        store.impose(new PminusCeqR(sq, 2, f));
+      }
+      store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.min()).isLessThanOrEqualTo(Math.sqrt(2));
+      assertThat(x.max()).isGreaterThanOrEqualTo(Math.sqrt(2));
+      assertThat(x.max() - x.min()).isLessThan(1e-6);
+    }
   }
 }

@@ -272,6 +272,13 @@ public class MultivariateIntervalNewton {
         }
         throw valueError(f, c);
       }
+      case PminusQeqR minus when f.equals(minus.p) -> {
+        // PminusQeqR(a, b, f) is f + b = a: its field p is the difference f (its minuend a, the
+        // field r, is the sum of the case of PplusQeqR)
+        FloatIntervalDomain r = value(minus.r);
+        FloatIntervalDomain q = value(minus.q);
+        return FloatDomain.subBounds(r.min(), r.max(), q.min(), q.max());
+      }
       case PplusQeqR qeqR1 -> {
         if (f.equals(qeqR1.r)) {
           FloatIntervalDomain p = value(qeqR1.p);
@@ -279,6 +286,11 @@ public class MultivariateIntervalNewton {
           return FloatDomain.addBounds(p.min(), p.max(), q.min(), q.max());
         }
         throw valueError(f, c);
+      }
+      case PminusCeqR minus when f.equals(minus.p) -> {
+        // PminusCeqR(a, c, f) is f + c = a: its field p is the difference f
+        FloatIntervalDomain r = value(minus.r);
+        return FloatDomain.subBounds(r.min(), r.max(), minus.c, minus.c);
       }
       case PplusCeqR ceqR -> {
         if (f.equals(ceqR.r)) {
