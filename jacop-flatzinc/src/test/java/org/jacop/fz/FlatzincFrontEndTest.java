@@ -17513,4 +17513,25 @@ class FlatzincFrontEndTest {
       assertEquals("[] =====UNSATISFIABLE=====", normalised(out[0], false), out[1]);
     }
   }
+
+  @Test
+  void enumerationHandedOverByLcgPrintsEachOutputOnce() throws IOException {
+    // -a under LCG: after 1000 solutions with fewer conflicts, the annotation's search without
+    // learning enumerates the rest; it labels the hidden h, so without distinctOutputs it printed
+    // outputs twice (once with h = false, once with h = true)
+    StringBuilder model = new StringBuilder("var bool: h;\n");
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < 11; i++) {
+      model.append("var bool: x").append(i).append(" :: output_var;\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+    }
+    model.append("constraint bool_clause([x0,h],[]);\n");
+    model.append("solve :: bool_search([h,").append(xs);
+    model.append("], input_order, indomain_min, complete) satisfy;\n");
+    String out = run(model.toString(), "--lcg", "on", "-a")[0];
+    String[] solutions = out.split("----------", -1);
+    assertEquals(2049, solutions.length, tail(out));
+    assertEquals(2048, new HashSet<>(Arrays.asList(solutions).subList(0, 2048)).size(), tail(out));
+    assertTrue(out.contains("=========="), tail(out));
+  }
 }
