@@ -1802,4 +1802,39 @@ class XcspReaderTest {
       }
     }
   }
+
+  /**
+   * A binPacking with limits or loads leaves an item free to go to a bin outside 0..k-1: the XCSP3
+   * solution checker reads both as the conditions (le,c) or (eq,l) on the bins 0..k-1, which leave
+   * the other bins free; the items were restricted to 0..k-1, so x in 2..3 with limits 3 3 was
+   * reported unsatisfiable.
+   */
+  @Test
+  void binPackingLimitsAndLoadsLeaveTheOtherBinsFree() throws IOException {
+    int[] sizes = {2, 2};
+    String list = "<list> x[] </list><sizes> 2 2 </sizes>";
+    check(
+        vars(2, 2, 3),
+        "<binPacking>" + list + "<limits> 3 3 </limits></binPacking>",
+        2,
+        2,
+        3,
+        t -> true);
+    check(
+        vars(2, 0, 2),
+        "<binPacking>" + list + "<limits> 3 3 </limits></binPacking>",
+        2,
+        0,
+        2,
+        t -> binLoads(t, sizes, 0, 1)[0] <= 3 && binLoads(t, sizes, 0, 1)[1] <= 3);
+    int[][] doms = {{0, 1, 2}, {0, 1, 2}, {0, 1, 2, 3, 4}, {0, 1, 2, 3, 4}};
+    check(
+        vars(2, 0, 2) + "<array id=\"l\" size=\"[2]\"> 0..4 </array>",
+        "<binPacking>" + list + "<loads> l[] </loads></binPacking>",
+        doms,
+        t -> {
+          int[] load = binLoads(t, sizes, 0, 1);
+          return load[0] == t[2] && load[1] == t[3];
+        });
+  }
 }

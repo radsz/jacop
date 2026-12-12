@@ -2556,11 +2556,10 @@ public final class XcspReader {
       total += s;
       negative |= s < 0;
     }
+    // XCSP3-core (SolutionChecker): limits and loads are conditions on the bins 0..k-1, and an
+    // item may go to any other bin of its domain, which no condition constrains
     if (loads != null) {
-      for (Expr x : xs) {
-        m.restrict(ec.var(x), Dom.range(0, loads.size() - 1L));
-      }
-      if (negative) {
+      if (negative || lo < 0 || hi > loads.size() - 1L) {
         for (int b = 0; b < loads.size(); b++) {
           m.post("eq", ExprCompiler.diff(binLoad(xs, sizes, b), ec.lin(loads.get(b))));
         }
@@ -2598,10 +2597,7 @@ public final class XcspReader {
       return;
     }
     if (limits != null) {
-      for (Expr x : xs) {
-        m.restrict(ec.var(x), Dom.range(0, limits.size() - 1L));
-      }
-      if (negative) {
+      if (negative || lo < 0 || hi > limits.size() - 1L) {
         for (int b = 0; b < limits.size(); b++) {
           m.post("le", ExprCompiler.diff(binLoad(xs, sizes, b), ec.lin(limits.get(b))));
         }
