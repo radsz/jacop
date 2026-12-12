@@ -17770,4 +17770,36 @@ class FlatzincFrontEndTest {
     assertEquals(2, out.split("----------", -1).length, out);
     assertTrue(out.contains("t1 = 3;") && out.contains("=========="), out);
   }
+
+  @Test
+  void deviationAndSpreadAcceptANegativeMultiplierWithMinValue() throws IOException {
+    // a < 0 was mapped to -a and -b, which an int cannot hold for a or b = -2^31, so these stopped
+    // with "Balancing constraint needs a positive multiplier a"; brute force over -1..6 with
+    // x1 + x2 = s: one solution each (|-4e8 * 5 + 2^31| = 147483648), none for the last case
+    String[][] cases = {
+      {"jacop_deviation", "-400000000", "-2147483648", "10", "x1 = 5;", "d = 294967296;"},
+      {"jacop_spread", "-2147483647", "-2147483648", "2", "x1 = 1;", "d = 2;"},
+      {"jacop_deviation", "-2147483648", "-2147483648", "2", "x1 = 1;", "d = 0;"},
+      {"jacop_spread", "-2147483648", "5", "0", "x1 = 0;", "d = 50;"},
+      {"jacop_deviation", "-2147483648", "5", "1", "", ""}
+    };
+    for (String[] c : cases) {
+      String model =
+          "predicate "
+              + c[0]
+              + "(array [int] of var int: x, int: a, int: b, int: s, var int: d);\n"
+              + "var -1..6: x1 :: output_var;\nvar -1..6: x2 :: output_var;\n"
+              + "var 0..536870909: d :: output_var;\nconstraint "
+              + String.format(
+                  "%s([x1, x2], %s, %s, %s, d);\nsolve satisfy;\n", c[0], c[1], c[2], c[3]);
+      String out = run(model, "-a")[0];
+      String what = String.join(" ", c) + "\n" + out;
+      if (c[4].isEmpty()) {
+        assertTrue(out.contains("=====UNSATISFIABLE====="), what);
+      } else {
+        assertEquals(2, out.split("----------", -1).length, what);
+        assertTrue(out.contains(c[4]) && out.contains(c[5]) && out.contains("=========="), what);
+      }
+    }
+  }
 }

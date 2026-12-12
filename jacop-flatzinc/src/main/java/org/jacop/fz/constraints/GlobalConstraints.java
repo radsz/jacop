@@ -127,6 +127,7 @@ import org.jacop.constraints.XlteqY;
 import org.jacop.constraints.XmulCeqZ;
 import org.jacop.constraints.XmulYeqZ;
 import org.jacop.constraints.XneqY;
+import org.jacop.constraints.XplusCeqZ;
 import org.jacop.constraints.XplusClteqZ;
 import org.jacop.constraints.XplusYeqC;
 import org.jacop.constraints.XplusYeqZ;
@@ -4194,13 +4195,64 @@ class GlobalConstraints implements ParserTreeConstants {
       support.pose(new XeqC(d, (int) cost));
       return;
     }
-    if (a < 0 && a != Integer.MIN_VALUE && b != Integer.MIN_VALUE) {
+    if (a == Integer.MIN_VALUE) {
+      balanceOfMultiplierMinValue(x, b, s, d, squares);
+      return;
+    }
+    if (a < 0 && b == Integer.MIN_VALUE) {
+      // g(a * v - b) = g(-a * v - 2^31) is above MAX_INT for v <= 0; with y = x - 1 >= 0 it is
+      // g(-a * y - (2^31 + a)), whose constant fits an int
+      long sum = (long) s - x.length;
+      if (sum < 0) {
+        throw Store.failException;
+      }
+      IntVar[] y = new IntVar[x.length];
+      for (int i = 0; i < x.length; i++) {
+        if (x[i].max() < 1) {
+          throw Store.failException;
+        }
+        y[i] = new IntVar(store, Math.max(0, x[i].min() - 1), x[i].max() - 1);
+        support.pose(new XplusCeqZ(y[i], 1, x[i]));
+      }
+      int shifted = (int) (-(long) Integer.MIN_VALUE + a);
+      support.pose(
+          squares
+              ? new Spread(y, -a, shifted, (int) sum, d)
+              : new Deviation(y, -a, shifted, (int) sum, d));
+      return;
+    }
+    if (a < 0) {
       // g(a * v - b) = g(-a * v + b), since g is |.| or the square
       a = -a;
       b = -b;
     }
     // repeated variables and constants are treated as independent, which stays correct
     support.pose(squares ? new Spread(x, a, b, s, d) : new Deviation(x, a, b, s, d));
+  }
+
+  // a = -2^31: g(a * v - b) stays within MAX_INT for at most one value v, which every x takes
+  private void balanceOfMultiplierMinValue(IntVar[] x, int b, int s, IntVar d, boolean squares) {
+    long multiplier = -(long) Integer.MIN_VALUE;
+    long target = -(long) b;
+    long n = x.length;
+    for (long v = Math.floorDiv(target, multiplier);
+        v <= Math.floorDiv(target, multiplier) + 1;
+        v++) {
+      long diff = Math.abs(multiplier * v - target);
+      if (diff > IntDomain.MAX_INT || n * v != s) {
+        continue;
+      }
+      long cost = n * (squares ? diff * diff : diff);
+      if (cost > IntDomain.MAX_INT) {
+        break;
+      }
+      for (IntVar xi : x) {
+        support.pose(new XeqC(xi, (int) v));
+      }
+      support.pose(new XeqC(d, (int) cost));
+      return;
+    }
+    throw Store.failException;
   }
 
   void gen_jacop_stretch(SimpleNode node) {
