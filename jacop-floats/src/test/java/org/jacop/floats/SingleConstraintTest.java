@@ -2751,4 +2751,43 @@ class SingleConstraintTest {
       assertThat(y.max()).as("case " + k).isGreaterThanOrEqualTo(k == 1 ? 0 : -1);
     }
   }
+
+  /**
+   * A subtraction defines its minuend when its difference has a fallback definition that is needed
+   * for nothing else (an addend or a subtrahend over variables of the system or defined otherwise):
+   * t + x = y, f0 = t - 1, f1 - y = t was rejected with "0 constraints define a function for
+   * variable f1", as was t defined by sin(x) - t = y.
+   */
+  @Test
+  void equationSystemTakesTheMinuendOfASubtractionWhoseDifferenceHasAFreeFallbackDefinition() {
+    for (int k = 0; k < 2; k++) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", k == 0 ? -3 : -1, k == 0 ? 0 : 0.5);
+      FloatVar y = new FloatVar(store, "y", k == 0 ? -2 : -0.5, 1);
+      FloatVar t = new FloatVar(store, "t", -1e150, 1e150);
+      FloatVar f0 = new FloatVar(store, "f0", -1e150, 1e150);
+      FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+      if (k == 0) {
+        // t = y - x, f0 = y - x - 1, f1 = 2y - x: root x = -2, y = -1
+        store.impose(new PplusQeqR(t, x, y));
+        store.impose(new PminusCeqR(t, 1, f0));
+        store.impose(new PminusQeqR(f1, y, t));
+      } else {
+        // t = sin(x) - y, f0 = t, f1 = t + x: root x = 0, y = 0
+        FloatVar s = new FloatVar(store, "s", -1e150, 1e150);
+        store.impose(new SinPeqR(x, s));
+        store.impose(new PminusQeqR(s, t, y));
+        store.impose(new PminusCeqR(t, 0, f0));
+        store.impose(new PminusQeqR(f1, x, t));
+      }
+      store.impose(new EquationSystem(store, new FloatVar[] {f0, f1}, new FloatVar[] {x, y}));
+      assertThat(store.consistency()).as("case " + k).isTrue();
+      double rx = k == 0 ? -2 : 0;
+      double ry = k == 0 ? -1 : 0;
+      assertThat(x.min()).as("case " + k).isLessThanOrEqualTo(rx);
+      assertThat(x.max()).as("case " + k).isGreaterThanOrEqualTo(rx);
+      assertThat(y.min()).as("case " + k).isLessThanOrEqualTo(ry);
+      assertThat(y.max()).as("case " + k).isGreaterThanOrEqualTo(ry);
+    }
+  }
 }

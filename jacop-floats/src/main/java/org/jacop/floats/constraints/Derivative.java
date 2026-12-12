@@ -33,6 +33,7 @@ package org.jacop.floats.constraints;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
@@ -316,6 +317,24 @@ public class Derivative {
               .noneMatch(cc -> constraintDefinesBinaryResult(f, cc, vars, init, directions))) {
         resolved = unary;
       }
+      // then a fallback whose other variables are variables of the system, constants or defined
+      // otherwise (f an addend, a subtrahend or a linear term), when it is the only one and no
+      // other linear equation has a weight of f
+      if (resolved.isEmpty()) {
+        for (Constraint cc : cs) {
+          if (isFreeFallback(f, cc, vars, init, directions)) {
+            resolved.add(cc);
+          }
+        }
+        for (Constraint cc : cs) {
+          if (resolved.size() == 1 && cc != resolved.getFirst() && linearWithWeightOf(f, cc)) {
+            resolved.clear();
+          }
+        }
+        if (resolved.size() > 1) {
+          resolved.clear();
+        }
+      }
       // then f as the minuend or the difference of a subtraction that defines the other one, when
       // no constraint before defines f
       if (resolved.isEmpty()) {
@@ -437,8 +456,110 @@ public class Derivative {
         break;
       }
     }
+    // d with a free fallback definition (an addend, a subtrahend or a linear term, see
+    // isFreeFallback) and a without one: the subtraction defines its minuend, unless another
+    // constraint does
+    if (!other
+        && freeFallback(d, minus, vars, init, directions)
+        && !freeFallback(a, minus, vars, init, directions)) {
+      other = true;
+      for (Constraint o : modelConstraintsOf(a, init)) {
+        if (o != minus && (constraintDefinesF(a, o, vars, init, directions) || unaryResult(a, o))) {
+          other = false;
+          break;
+        }
+      }
+    }
     directions.put(minus, !other);
     return !other;
+  }
+
+  // whether a constraint other than minus is a free fallback definition of d
+  private static boolean freeFallback(
+      FloatVar d,
+      Constraint minus,
+      Set<FloatVar> vars,
+      long init,
+      Map<Constraint, Boolean> directions) {
+    for (Constraint o : modelConstraintsOf(d, init)) {
+      if (o != minus && isFreeFallback(d, o, vars, init, directions)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // whether o can define d as a fallback (d an addend, a subtrahend or a linear term) with all its
+  // other variables of the system, constants or defined by other constraints, so that it is
+  // needed for no other definition
+  private static boolean isFreeFallback(
+      FloatVar d,
+      Constraint o,
+      Set<FloatVar> vars,
+      long init,
+      Map<Constraint, Boolean> directions) {
+    boolean fallback =
+        o instanceof PplusQeqR plus && (d.equals(plus.p) || d.equals(plus.q))
+            || o instanceof PplusCeqR plus2 && d.equals(plus2.p)
+            || linearWithWeightOf(d, o);
+    if (!fallback) {
+      return false;
+    }
+    for (Var v : o.arguments()) {
+      if (v != d
+          && !(v instanceof FloatVar fv && definedOtherwise(fv, o, vars, init, directions))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // whether a variable takes two places of a sum or a linear equation (t + u = u defines t as 0
+  // and u by nothing)
+  private static boolean repeatsAVariable(Constraint o) {
+    if (o instanceof PplusQeqR plus) {
+      return plus.p == plus.q || plus.p == plus.r || plus.q == plus.r;
+    }
+    if (o instanceof PplusCeqR plus) {
+      return plus.p == plus.r;
+    }
+    if (o instanceof LinearFloat linear) {
+      return new HashSet<>(Arrays.asList(linear.list)).size() < linear.list.length;
+    }
+    return false;
+  }
+
+  // whether v is a variable of the system, a constant or defined by a constraint other than o
+  // that is no subtraction
+  private static boolean definedOtherwise(
+      FloatVar v,
+      Constraint o,
+      Set<FloatVar> vars,
+      long init,
+      Map<Constraint, Boolean> directions) {
+    if (vars.contains(v)) {
+      return true;
+    }
+    // a product, a sum, a unary function or a -1 linear weight: the direction of a subtraction
+    // may still change
+    for (Constraint c : modelConstraintsOf(v, init)) {
+      if (c != o
+          && !(c instanceof PminusQeqR || c instanceof PminusCeqR)
+          && !repeatsAVariable(c)
+          && (constraintDefinesF(v, c, vars, init, directions) || unaryResult(v, c))) {
+        return true;
+      }
+    }
+    if (!v.singleton()) {
+      return false;
+    }
+    // a constant: fixed and defined by no constraint (a function of the system is fixed to 0)
+    for (Constraint c : modelConstraintsOf(v, init)) {
+      if (constraintDefinesF(v, c, vars, init, directions) || unaryResult(v, c)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // the model constraints of v after the init numbered init of its store
