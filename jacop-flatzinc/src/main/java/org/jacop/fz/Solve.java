@@ -5878,6 +5878,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private volatile boolean lcgCopSliceDue;
   // the slices of free search without learning that an optimisation search alternated with LCG
   private int lcgCopSlices;
+  // set while the free search of the slices of alternateOptimisationWithoutLearning is built
+  private boolean copSlicing;
 
   /**
    * Turns the hand-over of a slow LCG search that has a solution into slices (lcg-cop-slices=1):
@@ -5953,10 +5955,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       hintFrom(solver);
     }
     freeSearchBuildOnly = true;
+    copSlicing = true;
     try {
       executeFreeSearch(cost);
     } finally {
       freeSearchBuildOnly = false;
+      copSlicing = false;
     }
     FreeSearch sliceSearch = freeSearch;
     solver.setSharedBound(bestPrintedCost::get);
@@ -9691,7 +9695,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           Double.parseDouble(options.freeConfig("probe", "0.05")),
           Long.parseLong(options.freeConfig("probe-fails", "100")));
     }
-    if (costVar != null && ((slowLcg != null && numberSolutions > 0) || localSearchFound())) {
+    if (costVar != null && copSlicing && numberSolutions > 0) {
+      // the slices improve on the best solution printed, by LCG before and between them
+      builder.sharedBound(bestPrintedCost::get);
+    } else if (costVar != null
+        && ((slowLcg != null && numberSolutions > 0) || localSearchFound())) {
       // free search improves on the best solution printed, by LCG before it gave way or by local
       // search, which may run after LCG gave way and do better than it
       int best = bestPrintedCost.get();
