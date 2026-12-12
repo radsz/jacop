@@ -1511,4 +1511,36 @@ class XcspReaderTest {
         new int[][] {{0, 1}, {0, 1}, {1}},
         t -> t[0] * t[1] == 1 || t[0] == 0);
   }
+
+  /**
+   * An infinite bound and a star of a unary table leave every value beyond JaCoP's range possible:
+   * they were read as the ends of that range, so x = 600000000 in 0..+infinity was unsatisfiable,
+   * an unbounded maximum was optimal, and a star narrowed a declared range beyond JaCoP's to it.
+   */
+  @Test
+  void infiniteBoundsAndUnaryStarsKeepValuesBeyondJacopsRange() throws IOException {
+    String[] instances = {
+      "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0..+infinity </var>"
+          + "</variables><constraints><intension> eq(x,600000000) </intension></constraints>"
+          + "</instance>",
+      "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> -infinity..0 </var>"
+          + "<var id=\"y\"> 0..3 </var></variables><constraints>"
+          + "<intension> lt(x,sub(-536870900,mul(y,5))) </intension><intension> eq(y,3) </intension>"
+          + "</constraints></instance>",
+      "<instance format=\"XCSP3\" type=\"COP\"><variables><var id=\"x\"> 0..+infinity </var>"
+          + "<var id=\"y\"> 0..3 </var></variables><constraints>"
+          + "<intension> ge(x,mul(y,2)) </intension></constraints>"
+          + "<objectives><maximize> x </maximize></objectives></instance>",
+      "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0..10000000000 </var>"
+          + "<var id=\"y\"> 0..3 </var></variables><constraints>"
+          + "<extension><list> x </list><supports> (*)(3) </supports></extension>"
+          + "<intension> gt(x,add(536870900,mul(y,5))) </intension><intension> eq(y,3) </intension>"
+          + "</constraints></instance>"
+    };
+    for (String xml : instances) {
+      String out = competitionOutput(xml);
+      assertTrue(
+          !out.contains("s UNSATISFIABLE") && !out.contains("s OPTIMUM FOUND"), xml + "\n" + out);
+    }
+  }
 }

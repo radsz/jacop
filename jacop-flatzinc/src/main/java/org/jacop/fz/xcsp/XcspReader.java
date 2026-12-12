@@ -392,8 +392,9 @@ public final class XcspReader {
 
   private static long bound(String t) {
     return switch (t) {
-      case "-infinity", "-inf" -> FznModel.MIN;
-      case "+infinity", "+inf", "infinity", "inf" -> FznModel.MAX;
+      // unbounded: written as it is, so a solution beyond JaCoP's range is never ruled out
+      case "-infinity", "-inf" -> Long.MIN_VALUE;
+      case "+infinity", "+inf", "infinity", "inf" -> Long.MAX_VALUE;
       default -> {
         try {
           yield Long.parseLong(t.startsWith("+") ? t.substring(1) : t);
@@ -1187,7 +1188,7 @@ public final class XcspReader {
     long[] v = new long[t.size];
     for (int i = 0; i < t.size; i++) {
       if (t.cells[i] == Table.STAR) {
-        return Dom.range(FznModel.MIN, FznModel.MAX);
+        return Dom.range(Long.MIN_VALUE, Long.MAX_VALUE);
       }
       v[i] = t.cells[i];
     }
