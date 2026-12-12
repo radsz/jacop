@@ -17681,4 +17681,32 @@ class FlatzincFrontEndTest {
       assertTrue(out.contains("=========="), out);
     }
   }
+
+  @Test
+  void valueBasedSoftGccCostsASoftCounterAboveTheNumberOfVariables() throws IOException {
+    // soft_global_cardinality_int(x, values, hc, sc, cost) with one variable x and a soft counter
+    // that may be 2: the flow network sent back at most n per counted value from the sink, and
+    // the decomposition of a repeated value bounded each cost by n, so the assignments with
+    // sc = 2 and cost |count - 2| = 2 were lost; brute force: 12 solutions each
+    String head =
+        "predicate jacop_softgcc(array [int] of var int: x, array [int] of int: values,"
+            + " array [int] of var int: hc, array [int] of var int: sc, var int: cost);\n"
+            + "var 0..3: x :: output_var;\nvar 0..1: h1 :: output_var;\n"
+            + "var 0..1: h2 :: output_var;\nvar 0..2: s1 :: output_var;\n"
+            + "var 0..2: s2 :: output_var;\nvar 0..9: cost :: output_var;\n"
+            + "constraint int_eq(h1, h2);\nconstraint int_eq(s1, s2);\n";
+    String out =
+        run(head + "constraint jacop_softgcc([x], [2], [h1], [s1], cost);\nsolve satisfy;\n", "-a")[
+            0];
+    assertEquals(13, out.split("----------", -1).length, out);
+    assertTrue(out.contains("=========="), out);
+    out =
+        run(
+            head
+                + "constraint jacop_softgcc([x], [2, 2], [h1, h2], [s1, s2], cost);\n"
+                + "solve satisfy;\n",
+            "-a")[0];
+    assertEquals(13, out.split("----------", -1).length, out);
+    assertTrue(out.contains("cost = 4;") && out.contains("=========="), out);
+  }
 }

@@ -428,6 +428,7 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
             : hardCounters[i];
     target.add(new Count(xvars, hardCounter, countedValue[i]));
     List<int[]> tuples = new ArrayList<>();
+    int maxCost = xvars.length;
     for (ValueEnumeration hard = hardCounter.domain.valueEnumeration(); hard.hasMoreElements(); ) {
       int hardElement = hard.nextElement();
       for (ValueEnumeration soft = softCounters[i].domain.valueEnumeration();
@@ -436,9 +437,11 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
         int cost =
             hardElement > softElement ? hardElement - softElement : softElement - hardElement;
         tuples.add(new int[] {hardElement, softElement, cost});
+        maxCost = Math.max(maxCost, cost);
       }
     }
-    IntVar v = new IntVar(store, 0, xvars.length);
+    // a soft counter above the number of variables costs more than xvars.length
+    IntVar v = new IntVar(store, 0, maxCost);
     costs.add(v);
     target.add(
         new ExtensionalSupportVa(
@@ -644,7 +647,13 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
       }
       Node s = addNode("source", 0);
       Node t = addNode("sink", -n);
-      addArc(t, s, 0, 0, n * countedValue.length);
+      // the sink sends back every unit of shortage, at most the sum of the shortage capacities,
+      // which a soft counter above n makes larger than n per value
+      long shortage = 0;
+      for (int i = 0; i < m; i++) {
+        shortage += softLowerBound != null ? softLowerBound[i] : Math.max(0, softCounters[i].max());
+      }
+      addArc(t, s, 0, 0, (int) Math.min(IntDomain.MAX_INT, Math.max(shortage, (long) n * m)));
       addValueBasedXArcs(all, doms, n, m, xNodes, valueNodes, t);
       addValueBasedCountArcs(n, s, t, countNodes, valueNodes);
     }
