@@ -17114,4 +17114,38 @@ class FlatzincFrontEndTest {
     assertEquals(1, out.split("b = true;", -1).length - 1, out);
     assertTrue(out.contains("x1 = 2;\nx2 = 2;\nb = true;"), out);
   }
+
+  @Test
+  void argMaxAndArgMinLibraryHaveAReification() throws IOException {
+    // jacop_maximum_arg_int and the other arg extrema had no reified version: b -> maximum_arg(x,
+    // i) and b <-> maximum_arg(x, i), which the standard library flattens, aborted flattening
+    String[][] files = {
+      {"fzn_arg_max_int.mzn", "fzn_maximum_arg_int_reif", "jacop_maximum_arg_int"},
+      {"fzn_arg_max_bool.mzn", "fzn_maximum_arg_bool_reif", "jacop_maximum_arg_bool"},
+      {"fzn_arg_min_int.mzn", "fzn_minimum_arg_int_reif", "jacop_minimum_arg_int"},
+      {"fzn_arg_min_bool.mzn", "fzn_minimum_arg_bool_reif", "jacop_minimum_arg_bool"}
+    };
+    for (String[] f : files) {
+      String text =
+          Files.readString(
+              Path.of("src/main/minizinc/org/jacop/minizinc/" + f[0]), StandardCharsets.UTF_8);
+      assertTrue(text.contains("predicate " + f[1] + "("), f[0] + "\n" + text);
+      assertTrue(
+          text.contains("constraint " + f[2] + "(x, j, min(index_set(x)));"), f[0] + "\n" + text);
+      assertTrue(text.contains("} in (b <-> i = j)"), f[0] + "\n" + text);
+    }
+    // the FlatZinc of that library for b <-> maximum_arg([x1, x2], i)
+    String model =
+        "predicate jacop_maximum_arg_int(array [int] of var int: x, var int: i, int: offset);\n"
+            + "var 0..1: x1 :: output_var;\nvar 0..1: x2 :: output_var;\n"
+            + "var 1..2: i :: output_var;\nvar bool: b :: output_var;\nvar 1..2: j;\n"
+            + "constraint jacop_maximum_arg_int([x1, x2], j, 1);\n"
+            + "constraint int_eq_reif(i, j, b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(8, out.split("----------", -1).length - 1, out);
+    assertEquals(4, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 0;\nx2 = 1;\ni = 2;\nb = true;"), out);
+    assertTrue(out.contains("x1 = 1;\nx2 = 1;\ni = 1;\nb = true;"), out);
+  }
 }
