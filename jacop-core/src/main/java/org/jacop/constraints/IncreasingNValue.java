@@ -31,6 +31,8 @@
 package org.jacop.constraints;
 
 import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.jacop.api.Copyable;
@@ -57,8 +59,8 @@ import org.jacop.lcg.Explainable;
  * reached, so v is supported when the interval of counts of whole sequences through x[i] = v meets
  * the domain of count. This is domain consistency in time linear in the total size of the domains
  * of x. When the domains together hold more than {@link #VALUE_LIMIT} values, only the order and
- * the bounds 1..n of count are propagated until they shrink. A variable occurring twice is filtered
- * at each occurrence, up to a fixpoint, which is not domain consistency.
+ * the bounds 1..n of count are propagated until they shrink. A variable occurring at positions i
+ * &lt; j makes x[i..j] equal, so the counts step from x[k] to x[k+1] only by the same value there.
  *
  * @author Krzysztof Kuchcinski and Radoslaw Szymanek
  * @version 5.0
@@ -83,6 +85,10 @@ public class IncreasingNValue extends Constraint
 
   // true when a variable occurs twice among x and count
   private final boolean repeated;
+
+  // tied[i] when x[i] = x[i+1] is forced: both lie between two occurrences of one variable; null
+  // when no variable of x repeats
+  private final boolean[] tied;
 
   // best counts over the values of a neighbour above (or below) a position
   private int[] bestMin = new int[0];
@@ -117,10 +123,27 @@ public class IncreasingNValue extends Constraint
     this.preMax = new int[n][];
     this.size = new int[n];
     this.repeated = Stream.concat(Arrays.stream(x), Stream.of(count)).distinct().count() < n + 1;
+    this.tied = ties(this.x);
 
     this.queueIndex = 1;
 
     setScope(Stream.concat(Arrays.stream(x), Stream.of(count)));
+  }
+
+  // x[k..l] between the first and the last occurrence of a variable are all equal to it
+  private static boolean[] ties(IntVar[] x) {
+    Map<IntVar, Integer> firstAt = new IdentityHashMap<>();
+    boolean[] tied = null;
+    for (int l = 0; l < x.length; l++) {
+      Integer k = firstAt.putIfAbsent(x[l], l);
+      if (k != null) {
+        if (tied == null) {
+          tied = new boolean[x.length];
+        }
+        Arrays.fill(tied, k, l, true);
+      }
+    }
+    return tied;
   }
 
   @Override
@@ -187,6 +210,13 @@ public class IncreasingNValue extends Constraint
           j++;
         }
         boolean same = j < m && next[j] == v;
+        if (tied != null && tied[i]) {
+          // x[i + 1] = x[i]: a value of x[i] that x[i + 1] lacks has no sequence; without this
+          // the two places of a variable were filtered apart, one value of it per pass
+          sufMin[i][k] = same ? sufMin[i + 1][j] : NONE;
+          sufMax[i][k] = same ? sufMax[i + 1][j] : -NONE;
+          continue;
+        }
         int above = same ? j + 1 : j;
         int lo = bestMin[above] + 1;
         int hi = bestMax[above] + 1;
@@ -218,6 +248,12 @@ public class IncreasingNValue extends Constraint
         int v = values[i][k];
         while (j < m && prev[j] < v) {
           j++;
+        }
+        if (tied != null && tied[i - 1]) {
+          boolean same = j < m && prev[j] == v;
+          preMin[i][k] = same ? preMin[i - 1][j] : NONE;
+          preMax[i][k] = same ? preMax[i - 1][j] : -NONE;
+          continue;
         }
         int lo = bestMin[j] + 1;
         int hi = bestMax[j] + 1;

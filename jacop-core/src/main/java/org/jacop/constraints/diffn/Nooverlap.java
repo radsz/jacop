@@ -78,6 +78,13 @@ public class Nooverlap extends Constraint
   /** It specifies the list of rectangles which are of interest for this diff constraint. */
   Rectangle[] rectangle;
 
+  // the rectangles that share both origin variables (see SameOrigin) and the lengths of all
+  // rectangles; null when no origin pair repeats
+  private int[][] sameOrigin;
+  // whether the rule on rectangles sharing their origins runs (off with pairwiseOnly)
+  private boolean sameOriginRule = true;
+  private IntVar[][] lengths;
+
   /** Defines first position of the variable that is not ground to 1. */
   TimeStamp<BitSet>[] overlapping;
 
@@ -313,14 +320,17 @@ public class Nooverlap extends Constraint
   }
 
   /**
-   * Turns off the failures on the area and the count of the rectangles that may overlap one, so
-   * that every failure and pruning follows from a pair of rectangles. A proof of the pairwise
-   * encoding then follows each step by unit propagation.
+   * Turns off the failures on the area and the count of the rectangles that may overlap one, and
+   * the rule on rectangles that share both origin variables, so that every failure and pruning
+   * follows from a pair of rectangles by their bounds. A proof of the pairwise encoding then
+   * follows each step by unit propagation; two rectangles at one origin overlap whatever its value,
+   * which unit propagation does not see without a case split on the origin.
    *
    * @return this constraint
    */
   public Nooverlap pairwiseOnly() {
     energyCheck = false;
+    sameOriginRule = false;
     return this;
   }
 
@@ -342,6 +352,10 @@ public class Nooverlap extends Constraint
    * and applies energy-based reasoning to detect infeasibility.
    */
   void pruning() {
+
+    if (sameOrigin != null) {
+      SameOrigin.prune(store, sameOrigin, lengths);
+    }
 
     startPass(PRUNING_PASS);
     invalidateBounds();
@@ -705,6 +719,18 @@ public class Nooverlap extends Constraint
 
     super.impose(store);
 
+    IntVar[][] origins = new IntVar[rectangle.length][];
+    for (int i = 0; i < rectangle.length; i++) {
+      origins[i] = rectangle[i].origin;
+    }
+    sameOrigin = sameOriginRule ? SameOrigin.groups(origins) : null;
+    if (sameOrigin != null) {
+      lengths = new IntVar[rectangle.length][];
+      for (int i = 0; i < rectangle.length; i++) {
+        lengths[i] = rectangle[i].length;
+      }
+    }
+
     overlapping = new TimeStamp[rectangle.length];
     rectanglesSlot = new VarIntMap(4 * rectangle.length);
     rectanglesOf = new int[4 * rectangle.length][];
@@ -817,6 +843,21 @@ public class Nooverlap extends Constraint
     if (!explainable()) {
       return false;
     }
+    if (sameOrigin != null) {
+      int mark = out.size();
+      if (SameOrigin.explain(
+          trail,
+          entry,
+          trail.variable(entry),
+          trail.kind(entry),
+          trail.value(entry),
+          sameOrigin,
+          lengths,
+          out)) {
+        return true;
+      }
+      out.truncate(mark);
+    }
     if (!DiffnExplanation.explain(trail, entry, rectangle, out)) {
       DiffnExplanation.bounds(trail, entry, rectangle, out);
       // a rule removes values up to a bound it computed, and the domain moves past the holes
@@ -834,6 +875,13 @@ public class Nooverlap extends Constraint
   public boolean explainFailure(AtomicTrail trail, EntryList out) {
     if (!explainable()) {
       return false;
+    }
+    if (sameOrigin != null) {
+      int mark = out.size();
+      if (SameOrigin.explain(trail, trail.size(), null, 0, 0, sameOrigin, lengths, out)) {
+        return true;
+      }
+      out.truncate(mark);
     }
     if (!DiffnExplanation.explainFailure(trail, rectangle, out)) {
       DiffnExplanation.bounds(trail, trail.size(), rectangle, out);
@@ -931,6 +979,7 @@ public class Nooverlap extends Constraint
   public Nooverlap copy(VarMap map) {
     Nooverlap c = new Nooverlap(rectangleVariables(map), strict);
     c.energyCheck = energyCheck;
+    c.sameOriginRule = sameOriginRule;
     return c;
   }
 

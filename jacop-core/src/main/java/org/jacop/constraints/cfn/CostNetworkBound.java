@@ -795,8 +795,9 @@ public final class CostNetworkBound extends Constraint
       if (lb > -(long) objective.min()) {
         throw Store.failException;
       }
-      if (-lb > Integer.MIN_VALUE) {
-        objective.domain.inMax(store.level, objective, (int) Math.max(-lb, Integer.MIN_VALUE));
+      // an upper bound above the int range is no bound (the cast would wrap it to a negative one)
+      if (-lb < Integer.MAX_VALUE) {
+        objective.domain.inMax(store.level, objective, (int) -lb);
       }
     } else {
       if (lb > objective.max()) {

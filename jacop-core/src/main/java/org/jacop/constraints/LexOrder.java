@@ -80,6 +80,12 @@ public class LexOrder extends Constraint
   private final IntVar[] x;
 
   private final IntVar[] y;
+
+  /** The vectors as given, for toString and copy. */
+  private final IntVar[] listX;
+
+  private final IntVar[] listY;
+
   private final boolean originalLexLt;
 
   /** Size of the longest vector. */
@@ -152,8 +158,41 @@ public class LexOrder extends Constraint
     lexLt = lt;
     originalLexLt = lt;
 
-    this.x = Arrays.copyOf(x, x.length);
-    this.y = Arrays.copyOf(y, y.length);
+    this.listX = Arrays.copyOf(x, x.length);
+    this.listY = Arrays.copyOf(y, y.length);
+    setScope(Stream.concat(Arrays.stream(x), Arrays.stream(y)));
+
+    // a position holding one variable in both vectors is always equal, so the order is that of
+    // the vectors without it; kept, forcing x[i] < y[i] on it moved its bounds one value per call
+    int shared = 0;
+    for (int i = 0; i < Math.min(x.length, y.length); i++) {
+      if (x[i] == y[i]) {
+        shared++;
+      }
+    }
+    if (shared == 0) {
+      x = listX;
+      y = listY;
+    } else {
+      IntVar[] rx = new IntVar[x.length - shared];
+      IntVar[] ry = new IntVar[y.length - shared];
+      int k = 0;
+      for (int i = 0; i < x.length; i++) {
+        if (i >= y.length || x[i] != y[i]) {
+          rx[k++] = x[i];
+        }
+      }
+      k = 0;
+      for (int i = 0; i < y.length; i++) {
+        if (i >= x.length || x[i] != y[i]) {
+          ry[k++] = y[i];
+        }
+      }
+      x = rx;
+      y = ry;
+    }
+    this.x = x;
+    this.y = y;
 
     n = Math.min(x.length, y.length);
 
@@ -176,7 +215,6 @@ public class LexOrder extends Constraint
       // x is shorter therefore y must be always lexicographically greater or equal
 
     }
-    setScope(Stream.concat(Arrays.stream(x), Arrays.stream(y)));
   }
 
   @Override
@@ -335,18 +373,18 @@ public class LexOrder extends Constraint
 
     result.append("[");
 
-    for (int i = 0; i < x.length; i++) {
-      result.append(x[i]);
-      if (i < x.length - 1) {
+    for (int i = 0; i < listX.length; i++) {
+      result.append(listX[i]);
+      if (i < listX.length - 1) {
         result.append(", ");
       }
     }
 
     result.append("], [");
 
-    for (int i = 0; i < y.length; i++) {
-      result.append(y[i]);
-      if (i < y.length - 1) {
+    for (int i = 0; i < listY.length; i++) {
+      result.append(listY[i]);
+      if (i < listY.length - 1) {
         result.append(", ");
       }
     }
@@ -665,6 +703,6 @@ public class LexOrder extends Constraint
 
   @Override
   public LexOrder copy(VarMap map) {
-    return new LexOrder(map.get(x), map.get(y), originalLexLt);
+    return new LexOrder(map.get(listX), map.get(listY), originalLexLt);
   }
 }

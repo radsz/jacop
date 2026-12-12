@@ -44,8 +44,11 @@ public class SmallDenseDomain extends IntDomain {
 
   /**
    * It is an empty domain returned by default when empty domain becomes a result of any function.
+   * It is shared by the whole JVM, so it cannot be changed: an operation that would add a value to
+   * it throws UnsupportedOperationException, and a variable created with it gets a fresh empty
+   * domain.
    */
-  public static final SmallDenseDomain emptyDomain = new SmallDenseDomain(1, 0L);
+  public static final SmallDenseDomain emptyDomain = new SharedEmpty();
 
   private static final String DOMAIN_UPDATE_INCORRECT = "Domain update incorrect.";
   private static final String INCORRECT_IN_OPERATION = "Incorrect in operation";
@@ -2373,5 +2376,50 @@ public class SmallDenseDomain extends IntDomain {
     result.size = noIntervals;
 
     return result;
+  }
+
+  /** The shared empty domain: operations that would add values to it are refused. */
+  private static final class SharedEmpty extends SmallDenseDomain {
+
+    SharedEmpty() {
+      super(1, 0L);
+    }
+
+    private static UnsupportedOperationException refused() {
+      return new UnsupportedOperationException(
+          "The shared empty domain SmallDenseDomain.emptyDomain can not be changed; copy it first");
+    }
+
+    @Override
+    public boolean isSharedConstant() {
+      return true;
+    }
+
+    @Override
+    public void unionAdapt(int min, int max) {
+      throw refused();
+    }
+
+    @Override
+    public void setDomain(IntDomain domain) {
+      if (!domain.isEmpty()) {
+        throw refused();
+      }
+    }
+
+    @Override
+    public void setDomain(int min, int max) {
+      throw refused();
+    }
+
+    @Override
+    public void shift(int shift) {
+      // an empty domain shifted is the same empty domain
+    }
+
+    @Override
+    public void clear() {
+      // it is empty already
+    }
   }
 }

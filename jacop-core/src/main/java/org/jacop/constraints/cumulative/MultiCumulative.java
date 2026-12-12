@@ -34,6 +34,7 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -85,7 +86,7 @@ public class MultiCumulative extends Constraint implements Copyable<MultiCumulat
   private final int[][] usedHeights;
   // per task, the resources it uses as a bit mask (all bits with more than 64 resources)
   private final long[] resourceMask;
-  // per resource, the largest use by a task that lasts
+  // per resource, the largest use by a task that lasts, or by tasks that last on one start variable
   private final int[] maxHeight;
 
   /** The start that lost all its values when the last sweep failed, or null. */
@@ -187,11 +188,16 @@ public class MultiCumulative extends Constraint implements Copyable<MultiCumulat
       }
     }
 
+    // tasks that last and share a start variable run together at that start, whatever its value,
+    // so their uses add up; the time table sees no compulsory part of them while the start is wide
     maxHeight = new int[heights.length];
-    for (int r = 0; r < heights.length; r++) {
-      for (int i = 0; i < n; i++) {
-        if (dur[i] > 0) {
-          maxHeight[r] = Math.max(maxHeight[r], heights[r][i]);
+    Map<IntVar, long[]> loadOfStart = new IdentityHashMap<>();
+    for (int i = 0; i < n; i++) {
+      if (dur[i] > 0) {
+        long[] load = loadOfStart.computeIfAbsent(starts[i], s -> new long[heights.length]);
+        for (int r = 0; r < heights.length; r++) {
+          load[r] += heights[r][i];
+          maxHeight[r] = (int) Math.min(Integer.MAX_VALUE, Math.max(maxHeight[r], load[r]));
         }
       }
     }
@@ -309,7 +315,8 @@ public class MultiCumulative extends Constraint implements Copyable<MultiCumulat
 
     noStartLeft = null;
     for (int r = 0; r < limits.length; r++) {
-      // a task that lasts must fit under the limit wherever it starts
+      // a task that lasts, and tasks that last on one start variable, fit under the limit wherever
+      // they start
       if (maxHeight[r] > limits[r].max()) {
         throw Store.failException;
       }

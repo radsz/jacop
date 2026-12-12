@@ -109,15 +109,9 @@ public class XneqY extends AbstractConstraintXandY implements Copyable<XneqY>, L
   @Override
   public void notConsistency(final Store store) {
 
-    do {
-
-      x.domain.in(store.level, x, y.domain);
-
-      store.propagationHasOccurred = false;
-
-      y.domain.in(store.level, y, x.domain);
-
-    } while (store.propagationHasOccurred);
+    // under lazy clause generation a large variable takes only the bounds of a sparse one, as in
+    // XeqY: every value removed between them would be an atom
+    AtomicTrail.equate(store, x, y);
   }
 
   @Override

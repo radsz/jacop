@@ -249,10 +249,12 @@ public class Pruning extends Network {
       statistics.Svars.arcsExamined++;
       sizeBefore = sVar.domain.getSize();
     }
+    // under lazy clause generation a large variable takes only the bounds of the values of its
+    // arcs: every value removed between them would be an atom
     if (in) {
-      sVar.domain.in(store.level, sVar, domain);
+      AtomicTrail.in(store, sVar, (IntDomain) domain);
     } else {
-      sVar.domain.inComplement(store.level, sVar, (IntDomain) domain);
+      AtomicTrail.inComplement(store, sVar, (IntDomain) domain);
     }
     if (DO_INSTRUMENTATION) {
       int sizeAfter = sVar.domain.getSize();

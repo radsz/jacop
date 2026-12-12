@@ -94,9 +94,9 @@ public class SqrtPeqR extends PmulQeqR {
       // f' = d(p)*2*p
       FloatVar v1 = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       FloatVar v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
-      Derivative.poseDerivativeConstraint(new PmulCeqR(p, 2.0, v1));
+      Derivative.poseDerivativeConstraint(store, new PmulCeqR(p, 2.0, v1));
       Derivative.poseDerivativeConstraint(
-          new PmulQeqR(Derivative.getDerivative(store, p, vars, x), v1, v));
+          store, new PmulQeqR(Derivative.getDerivative(store, p, vars, x), v1, v));
       return v;
 
     } else if (f.equals(p)) {
@@ -105,10 +105,11 @@ public class SqrtPeqR extends PmulQeqR {
       FloatVar v1 = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       FloatVar v2 = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       FloatVar v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
-      Derivative.poseDerivativeConstraint(new PmulCeqR(p, 2.0, v1));
-      Derivative.poseDerivativeConstraint(new PdivQeqR(new FloatVar(store, 1.0, 1.0), v1, v2));
+      Derivative.poseDerivativeConstraint(store, new PmulCeqR(p, 2.0, v1));
       Derivative.poseDerivativeConstraint(
-          new PmulQeqR(Derivative.getDerivative(store, r, vars, x), v2, v));
+          store, new PdivQeqR(new FloatVar(store, 1.0, 1.0), v1, v2));
+      Derivative.poseDerivativeConstraint(
+          store, new PmulQeqR(Derivative.getDerivative(store, r, vars, x), v2, v));
       return v;
     }
 

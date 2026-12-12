@@ -30,9 +30,12 @@
 
 package org.jacop.constraints;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jacop.api.Copyable;
@@ -105,6 +108,9 @@ public class LexChain extends Constraint
    * pruning of one changes the other.
    */
   private boolean hasDuplicates;
+
+  /** True for a strict chain in which one vector occurs twice, so it has no solution. */
+  private boolean selfBelow;
 
   /** Smallest feasible tuple of each vector. */
   private final int[][] lower;
@@ -247,7 +253,62 @@ public class LexChain extends Constraint
       hasDuplicates =
           repeats(Arrays.stream(x).flatMap(Arrays::stream).toArray(IntVar[]::new), true);
     }
+    if (hasDuplicates) {
+      // a vector strictly below itself, which the passes found by moving bounds one value a pass
+      selfBelow = strict && repeatedVector();
+      List<int[]> shared = selfBelow ? List.of() : sharedPositions(store.level == 0);
+      if (!shared.isEmpty()) {
+        // two vectors with one variable at one position: the chain needs it strictly above itself
+        // whenever the positions before it are equal, and its passes moved its bounds one value
+        // per pass. The pairs of neighbours drop that position (LexOrder) and give the same order;
+        // vectors i < k further apart get the implied pair x[i] < x[k] too, which drops it as well
+        for (int i = 0; i + 1 < m; i++) {
+          store.impose(new LexOrder(x[i], x[i + 1], strict));
+        }
+        for (int[] pair : shared) {
+          if (pair[1] > pair[0] + 1) {
+            store.impose(new LexOrder(x[pair[0]], x[pair[1]], strict));
+          }
+        }
+        return;
+      }
+    }
     super.impose(store);
+  }
+
+  /** Whether two vectors hold the same variables. */
+  private boolean repeatedVector() {
+    for (int i = 0; i < m; i++) {
+      for (int k = i + 1; k < m; k++) {
+        if (Arrays.equals(x[i], x[k], (a, b) -> a == b ? 0 : 1)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The pairs of vectors i &lt; k that hold one variable at one position, with no vector between
+   * them holding it there; with skipFixed, not a fixed one.
+   */
+  private List<int[]> sharedPositions(boolean skipFixed) {
+    List<int[]> pairs = new ArrayList<>();
+    Map<IntVar, Integer> last = new IdentityHashMap<>();
+    for (int j = 0; j < n; j++) {
+      last.clear();
+      for (int i = 0; i < m; i++) {
+        IntVar v = x[i][j];
+        if (skipFixed && v.singleton()) {
+          continue;
+        }
+        Integer before = last.put(v, i);
+        if (before != null) {
+          pairs.add(new int[] {before, i});
+        }
+      }
+    }
+    return pairs;
   }
 
   /**
@@ -290,8 +351,8 @@ public class LexChain extends Constraint
     if (m < 2) {
       return;
     }
-    if (n == 0) {
-      // all vectors are the empty vector
+    if (n == 0 || selfBelow) {
+      // all vectors are the empty vector, or a vector occurs twice in a strict chain
       if (strict) {
         throw Store.failException;
       }

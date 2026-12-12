@@ -262,10 +262,10 @@ public class PmulQeqR extends Constraint
       FloatVar v2 = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       FloatVar v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       Derivative.poseDerivativeConstraint(
-          new PmulQeqR(Derivative.getDerivative(store, p, vars, x), q, v1));
+          store, new PmulQeqR(Derivative.getDerivative(store, p, vars, x), q, v1));
       Derivative.poseDerivativeConstraint(
-          new PmulQeqR(Derivative.getDerivative(store, q, vars, x), p, v2));
-      Derivative.poseDerivativeConstraint(new PplusQeqR(v1, v2, v));
+          store, new PmulQeqR(Derivative.getDerivative(store, q, vars, x), p, v2));
+      Derivative.poseDerivativeConstraint(store, new PplusQeqR(v1, v2, v));
       return v;
 
     } else if (f.equals(p)) {
@@ -275,12 +275,12 @@ public class PmulQeqR extends Constraint
       FloatVar v2 = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       FloatVar v3 = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       FloatVar v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
-      Derivative.poseDerivativeConstraint(new PdivQeqR(r, q, v1));
+      Derivative.poseDerivativeConstraint(store, new PdivQeqR(r, q, v1));
       Derivative.poseDerivativeConstraint(
-          new PmulQeqR(v1, Derivative.getDerivative(store, q, vars, x), v2));
+          store, new PmulQeqR(v1, Derivative.getDerivative(store, q, vars, x), v2));
       Derivative.poseDerivativeConstraint(
-          new PminusQeqR(Derivative.getDerivative(store, r, vars, x), v2, v3));
-      Derivative.poseDerivativeConstraint(new PdivQeqR(v3, q, v));
+          store, new PminusQeqR(Derivative.getDerivative(store, r, vars, x), v2, v3));
+      Derivative.poseDerivativeConstraint(store, new PdivQeqR(v3, q, v));
       return v;
     } else if (f.equals(q)) {
       // f = r / p
@@ -289,12 +289,12 @@ public class PmulQeqR extends Constraint
       FloatVar v2 = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       FloatVar v3 = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       FloatVar v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
-      Derivative.poseDerivativeConstraint(new PdivQeqR(r, p, v1));
+      Derivative.poseDerivativeConstraint(store, new PdivQeqR(r, p, v1));
       Derivative.poseDerivativeConstraint(
-          new PmulQeqR(v1, Derivative.getDerivative(store, p, vars, x), v2));
+          store, new PmulQeqR(v1, Derivative.getDerivative(store, p, vars, x), v2));
       Derivative.poseDerivativeConstraint(
-          new PminusQeqR(Derivative.getDerivative(store, r, vars, x), v2, v3));
-      Derivative.poseDerivativeConstraint(new PdivQeqR(v3, p, v));
+          store, new PminusQeqR(Derivative.getDerivative(store, r, vars, x), v2, v3));
+      Derivative.poseDerivativeConstraint(store, new PdivQeqR(v3, p, v));
       return v;
     }
 

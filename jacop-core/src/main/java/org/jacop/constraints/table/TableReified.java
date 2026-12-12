@@ -139,13 +139,18 @@ public class TableReified extends CompactGroundTable
           throw Store.failException;
         }
         int notGround = 0;
+        // a variable that kept only the bounds of its column (AtomicTrail.in) may still take a
+        // value
+        // of no tuple, so the constraint stays
+        boolean inColumns = true;
         for (int i = 0; i < arity; i++) {
           filterPositive(i);
           if (!x[i].singleton()) {
             notGround++;
+            inColumns &= tableValues[i].contains(x[i].dom());
           }
         }
-        if (notGround <= 1) {
+        if (notGround <= 1 && inColumns) {
           removeConstraint();
         }
       } else if (implication) {

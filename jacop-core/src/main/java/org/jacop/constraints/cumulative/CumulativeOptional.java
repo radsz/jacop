@@ -120,6 +120,7 @@ public class CumulativeOptional extends Cumulative {
     do {
 
       store.propagationHasOccurred = false;
+      sameStartPruning(store);
 
       fitTasksInLimit(store);
 

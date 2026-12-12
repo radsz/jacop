@@ -27,6 +27,9 @@ package org.jacop.constraints.diffn;
 
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.jacop.api.Copyable;
@@ -35,6 +38,7 @@ import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.TimeStamp;
 import org.jacop.core.Var;
@@ -84,9 +88,17 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
 
   final Box[] box;
 
+  // the boxes that share their origin vector (see SameOrigin) and the lengths of all boxes; null
+  // when no origin vector repeats
+  private int[][] sameOrigin;
+  private IntVar[][] lengths;
+
   final int k;
 
   final boolean strict;
+
+  /** The length variables of the boxes, for the pruning events of a non-strict constraint. */
+  private Set<Var> lengthVars;
 
   /** Presence handle of each box, or null. Used only by the non-strict constraint. */
   IntVar[] handle;
@@ -265,6 +277,31 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
     return IntDomain.BOUND;
   }
 
+  /**
+   * Non-strict, a length that may be 0 counts with its smallest positive value, which a removed
+   * value above 0 raises without changing a bound, so lengths wake the constraint on any change.
+   */
+  @Override
+  public int getConsistencyPruningEvent(Var var) {
+    Integer event = getConsistencyPruningEventFromMap(var);
+    if (event != null) {
+      return event;
+    }
+    if (!strict) {
+      if (lengthVars == null) {
+        // built once: a scan of all lengths for each argument made impose quadratic
+        lengthVars = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Box b : box) {
+          lengthVars.addAll(Arrays.asList(b.length));
+        }
+      }
+      if (lengthVars.contains(var)) {
+        return IntDomain.ANY;
+      }
+    }
+    return getDefaultConsistencyPruningEvent();
+  }
+
   @Override
   @SuppressWarnings("unchecked")
   public void impose(Store store) {
@@ -273,6 +310,18 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
     // imposed again after a removal, the boxes fixed while it was detached were never checked
     prunedOnce = false;
     super.impose(store);
+
+    IntVar[][] origins = new IntVar[box.length][];
+    for (int i = 0; i < box.length; i++) {
+      origins[i] = box[i].origin;
+    }
+    sameOrigin = SameOrigin.groups(origins);
+    if (sameOrigin != null) {
+      lengths = new IntVar[box.length][];
+      for (int i = 0; i < box.length; i++) {
+        lengths[i] = box[i].length;
+      }
+    }
 
     candidates = new TimeStamp[box.length];
     for (int i = 0; i < box.length; i++) {
@@ -320,6 +369,9 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
   @Override
   public void consistency(Store store) {
     this.store = store;
+    if (sameOrigin != null) {
+      SameOrigin.prune(store, sameOrigin, lengths);
+    }
     do {
       store.propagationHasOccurred = false;
       pruning();
@@ -671,7 +723,9 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
     long from = Math.max(bLst - a.length[d].min() + 1, x.min());
     long to = Math.min(bEct - 1, x.max());
     if (from <= to) {
-      x.domain.inComplement(store.level, x, (int) from, (int) to);
+      // under lazy clause generation a large origin loses only its ends in the overlapping
+      // origins (AtomicTrail): every value removed from its middle would be an atom
+      AtomicTrail.inComplement(store, x, new IntervalDomain((int) from, (int) to));
     }
   }
 
@@ -800,6 +854,21 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
    */
   @Override
   public boolean explain(AtomicTrail trail, int entry, EntryList out) {
+    if (EXPLAIN && sameOrigin != null) {
+      int mark = out.size();
+      if (SameOrigin.explain(
+          trail,
+          entry,
+          trail.variable(entry),
+          trail.kind(entry),
+          trail.value(entry),
+          sameOrigin,
+          lengths,
+          out)) {
+        return true;
+      }
+      out.truncate(mark);
+    }
     return EXPLAIN && DiffnKExplanation.explain(trail, this, entry, out);
   }
 
@@ -809,6 +878,13 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
    */
   @Override
   public boolean explainFailure(AtomicTrail trail, EntryList out) {
+    if (EXPLAIN && sameOrigin != null) {
+      int mark = out.size();
+      if (SameOrigin.explain(trail, trail.size(), null, 0, 0, sameOrigin, lengths, out)) {
+        return true;
+      }
+      out.truncate(mark);
+    }
     return EXPLAIN && DiffnKExplanation.explainFailure(trail, this, out);
   }
 

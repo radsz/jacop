@@ -36,6 +36,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.offset;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -2256,5 +2258,397 @@ class SingleConstraintTest {
     } finally {
       FloatDomain.setMinReduction(ratio);
     }
+  }
+
+  /**
+   * x * x - f = 0.25 with x in -1..1 has the roots -0.5 and 0.5. An equation system of one equation
+   * inverted its 1 by 1 Jacobian when the derivative 2x held 0, and the cofactor of a 1 by 1 matrix
+   * took the determinant of an empty minor, which threw ArrayIndexOutOfBoundsException.
+   */
+  @Test
+  void equationSystemOfOneEquationKeepsItsRoots() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -1, 1);
+    FloatVar square = new FloatVar(store, -1e150, 1e150);
+    store.impose(new PmulQeqR(x, x, square));
+    FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+    store.impose(new LinearFloat(new FloatVar[] {square, f}, new double[] {1, -1}, "==", 0.25));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(-0.5);
+    assertThat(x.max()).isGreaterThanOrEqualTo(0.5);
+  }
+
+  @Test
+  void equationSystemKeepsTheRootOfAFunctionWeightedOtherThanMinusOneOnAWideBox() {
+    // the derivative of a linear function weighted w was built with the quotients weight / -w
+    // rounded to nearest, a point beside the exact derivative, and the Newton step over a wide
+    // box missed a root that is not a double
+    double e = -2.5517634385841284;
+    double root = e / 1.625;
+    double[][] cases = {
+      {-3, -50000, 100000}, {3, -50000, 100000}, {7, -100000, 26000}, {0.1, -9.5e7, 1e8}
+    };
+    for (double[] c : cases) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", c[1], c[2]);
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      store.impose(new LinearFloat(new FloatVar[] {x, f}, new double[] {1.625, c[0]}, "==", e));
+      store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+      assertThat(store.consistency()).as("weight " + c[0]).isTrue();
+      assertThat(x.min()).as("weight " + c[0]).isLessThanOrEqualTo(root);
+      assertThat(x.max()).as("weight " + c[0]).isGreaterThanOrEqualTo(root);
+    }
+  }
+
+  @Test
+  void equationSystemEnclosesCosNearMinusHalfPi() throws ReflectiveOperationException {
+    // cos was evaluated as sin(p + Math.PI / 2) with the sum rounded outwards by an ulp, but
+    // Math.PI / 2 lies 6.1e-17 below pi/2 and near -pi/2 the ulp of the sum is smaller than that
+    Method cosBounds =
+        Class.forName("org.jacop.floats.constraints.MultivariateIntervalNewton")
+            .getDeclaredMethod("cosBounds", double.class, double.class);
+    cosBounds.setAccessible(true);
+    Random random = new Random(7);
+    for (int i = 0; i < 2000; i++) {
+      double p =
+          i == 0
+              ? -Math.PI / 2
+              : i % 2 == 0
+                  ? -Math.PI / 2 + (random.nextDouble() - 0.5) * Math.pow(10, -random.nextInt(16))
+                  : (random.nextDouble() - 0.5) * 20;
+      // Math.cos is within an ulp of cos
+      double cos = Math.cos(p);
+      FloatIntervalDomain d = (FloatIntervalDomain) cosBounds.invoke(null, p, p);
+      assertThat(d.max()).as("cos(" + p + ")").isGreaterThanOrEqualTo(Math.nextDown(cos));
+      assertThat(d.min()).as("cos(" + p + ")").isLessThanOrEqualTo(Math.nextUp(cos));
+    }
+  }
+
+  @Test
+  void equationSystemTakesTheSinCosOrExpOfAResultUsedWithWeightMinusOneInAnotherRow() {
+    // g = h(x) used as x - g - f2 = c (weight -1 of g) was resolved to that row instead of to
+    // h, and the system was rejected: "0 constraints define a function for variable f2"
+    for (int k = 0; k < 3; k++) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 0, 2);
+      FloatVar y = new FloatVar(store, "y", -10, 10);
+      FloatVar g = new FloatVar(store, "g", -1e150, 1e150);
+      FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+      FloatVar f2 = new FloatVar(store, "f2", -1e150, 1e150);
+      DoubleUnaryOperator h;
+      DoubleUnaryOperator dh;
+      double c;
+      switch (k) {
+        case 0 -> {
+          store.impose(new SinPeqR(x, g));
+          h = Math::sin;
+          dh = Math::cos;
+          c = 0.1;
+        }
+        case 1 -> {
+          store.impose(new CosPeqR(x, g));
+          h = Math::cos;
+          dh = v -> -Math.sin(v);
+          c = 0.5;
+        }
+        default -> {
+          store.impose(new ExpPeqR(x, g));
+          h = Math::exp;
+          dh = Math::exp;
+          c = -2;
+        }
+      }
+      // f1 = y - h(x), f2 = x - h(x) - c
+      store.impose(new LinearFloat(new FloatVar[] {y, g, f1}, new double[] {1, -1, -1}, "==", 0));
+      store.impose(new LinearFloat(new FloatVar[] {x, g, f2}, new double[] {1, -1, -1}, "==", c));
+      double root = 1;
+      for (int i = 0; i < 100; i++) {
+        root -= (root - h.applyAsDouble(root) - c) / (1 - dh.applyAsDouble(root));
+      }
+
+      store.impose(new EquationSystem(store, new FloatVar[] {f1, f2}, new FloatVar[] {x, y}));
+
+      assertThat(store.consistency()).as("case " + k).isTrue();
+      assertThat(x.min()).as("case " + k).isLessThanOrEqualTo(root + 1e-9);
+      assertThat(x.max()).as("case " + k).isGreaterThanOrEqualTo(root - 1e-9);
+      assertThat(y.min()).as("case " + k).isLessThanOrEqualTo(h.applyAsDouble(root) + 1e-9);
+      assertThat(y.max()).as("case " + k).isGreaterThanOrEqualTo(h.applyAsDouble(root) - 1e-9);
+    }
+  }
+
+  @Test
+  void equationSystemComputesSinCosExpAndAnyWeightOfItsFunction() {
+    // the middle values of sin, cos and exp and a function weighted other than -1 in its
+    // defining row threw a RuntimeException at the first consistency
+    double[] weights = {-1, 2, 0.1};
+    for (int k = 0; k < 4; k++) {
+      for (double weight : weights) {
+        Store store = new Store();
+        FloatVar x = new FloatVar(store, "x", 0, 1);
+        FloatVar g = new FloatVar(store, "g", -1e150, 1e150);
+        double root;
+        switch (k) {
+          case 0 -> {
+            store.impose(new SinPeqR(x, g));
+            root = Math.asin(0.25);
+          }
+          case 1 -> {
+            store.impose(new CosPeqR(x, g));
+            root = Math.acos(0.75);
+          }
+          case 2 -> {
+            store.impose(new ExpPeqR(x, g));
+            root = Math.log(1.25);
+          }
+          default -> {
+            store.impose(new PmulQeqR(x, x, g));
+            root = 0.5;
+          }
+        }
+        double c = k == 1 ? 0.75 : k == 2 ? 1.25 : 0.25;
+        FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+        store.impose(new LinearFloat(new FloatVar[] {g, f}, new double[] {1, weight}, "==", c));
+
+        store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+        assertThat(store.consistency()).as("case " + k + ", weight " + weight).isTrue();
+        assertThat(x.min()).as("case " + k + ", weight " + weight).isLessThanOrEqualTo(root);
+        assertThat(x.max()).as("case " + k + ", weight " + weight).isGreaterThanOrEqualTo(root);
+      }
+    }
+  }
+
+  @Test
+  void equationSystemRejectsAFunctionItCannotEvaluateWhenBuilt() {
+    // a square root or a power has a derivative but no middle value: a RuntimeException at the
+    // first consistency; an absolute value has no derivative: UnsupportedOperationException
+    for (int k = 0; k < 3; k++) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 0, 1);
+      FloatVar g = new FloatVar(store, "g", -1e150, 1e150);
+      switch (k) {
+        case 0 -> store.impose(new SqrtPeqR(x, g));
+        case 1 -> store.impose(new PowPeqR(x, 3, g));
+        default -> store.impose(new AbsPeqR(x, g));
+      }
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      store.impose(new LinearFloat(new FloatVar[] {g, f}, new double[] {1, -1}, "==", 0.25));
+      assertThatThrownBy(() -> new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}))
+          .as("case " + k)
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+  }
+
+  @Test
+  void equationSystemEvaluatesTheNumeratorAndTheQuotientOfADivision() {
+    // PdivQeqR(p, q, r) keeps the quotient r in its field p and the numerator p in its field r;
+    // the middle value of the numerator was computed as quotient / divisor, a wrong failure, and
+    // the quotient had no middle value, so the system was rejected
+    for (double[] box : new double[][] {{1, 4}, {1.5, 2.2}, {1.9, 2.6}, {0.5, 8}}) {
+      // u / x = 3, f = u - 6 = 3x - 6, root x = 2
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", box[0], box[1]);
+      FloatVar three = new FloatVar(store, "three", 3, 3);
+      FloatVar u = new FloatVar(store, "u", -1e150, 1e150);
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      store.impose(new PdivQeqR(u, x, three));
+      store.impose(new LinearFloat(new FloatVar[] {u, f}, new double[] {1, -1}, "==", 6));
+      store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+      assertThat(store.consistency()).as("numerator, x in " + box[0] + ".." + box[1]).isTrue();
+      assertThat(x.min()).isLessThanOrEqualTo(2.0);
+      assertThat(x.max()).isGreaterThanOrEqualTo(2.0);
+    }
+    // the middle of [-1, 1] divides by 0: no Newton step there
+    for (double[] box : new double[][] {{0.25, 1}, {-1, 1}, {0.1, 3}, {1, 3}}) {
+      // g = 1 / x, f = g - 2, root x = 0.5
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", box[0], box[1]);
+      FloatVar one = new FloatVar(store, "one", 1, 1);
+      FloatVar g = new FloatVar(store, "g", -1e150, 1e150);
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      store.impose(new PdivQeqR(one, x, g));
+      store.impose(new LinearFloat(new FloatVar[] {g, f}, new double[] {1, -1}, "==", 2));
+      boolean consistent;
+      try {
+        store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+        consistent = store.consistency();
+      } catch (FailException e) {
+        consistent = false;
+      }
+
+      boolean root = box[0] <= 0.5 && 0.5 <= box[1];
+      assertThat(consistent).as("quotient, x in " + box[0] + ".." + box[1]).isEqualTo(root);
+      if (root) {
+        assertThat(x.min()).isLessThanOrEqualTo(0.5);
+        assertThat(x.max()).isGreaterThanOrEqualTo(0.5);
+      }
+    }
+  }
+
+  /**
+   * FloatIntervalDomain.emptyDomain, returned by subtract, intersect and recentDomainPruning, is
+   * shared by the whole JVM: unionAdapt on such a result, or a float variable created with
+   * FloatIntervalDomain.EMPTY and given values by addDom, changed it for every later caller.
+   */
+  @Test
+  void sharedEmptyFloatDomainStaysEmpty() {
+    FloatDomain empty = new FloatIntervalDomain(1, 3).intersect(new FloatIntervalDomain());
+    try {
+      assertThat(empty.isEmpty()).isTrue();
+      assertThatThrownBy(() -> empty.unionAdapt(7, 8))
+          .isInstanceOf(UnsupportedOperationException.class);
+      assertThatThrownBy(() -> empty.addDom(new FloatIntervalDomain(7, 8)))
+          .isInstanceOf(UnsupportedOperationException.class);
+
+      Store store = new Store();
+      FloatVar v = new FloatVar(store, "v", FloatIntervalDomain.EMPTY);
+      v.addDom(1, 3);
+      assertThat(v.min()).isEqualTo(1.0);
+      assertThat(v.max()).isEqualTo(3.0);
+
+      assertThat(FloatIntervalDomain.EMPTY.isEmpty()).isTrue();
+      assertThat(new FloatIntervalDomain(1, 3).intersect(new FloatIntervalDomain()).isEmpty())
+          .isTrue();
+    } finally {
+      // without the protection, leave the shared domain empty for the other tests
+      FloatIntervalDomain.emptyDomain.clear();
+    }
+  }
+
+  // the equation system of x * x / x - 2 = 0 and z - 3 = 0, whose first function is a quotient
+  private static EquationSystem quotientSystem(Store store, FloatVar x) {
+    FloatVar sq = new FloatVar(store, "sq", -1e150, 1e150);
+    store.impose(new PmulQeqR(x, x, sq));
+    FloatVar q = new FloatVar(store, "q", -1e150, 1e150);
+    store.impose(new PdivQeqR(sq, x, q));
+    FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+    store.impose(new PplusCeqR(q, -2, f));
+    FloatVar z = new FloatVar(store, "z", 0, 5);
+    FloatVar g = new FloatVar(store, "g", -1e150, 1e150);
+    store.impose(new PplusCeqR(z, -3, g));
+    return new EquationSystem(store, new FloatVar[] {f, g}, new FloatVar[] {x, z});
+  }
+
+  /**
+   * Derivative.init empties the derivative constraints of its store, so that a derivative variable
+   * is defined by the constraints of its derivative and can itself be differentiated: d(3u^2)/du =
+   * 6u. With the derivative constraints of every init kept, the second derivative was ambiguous.
+   */
+  @Test
+  void derivativeVariableIsDifferentiatedAgainAfterInit() {
+    Store store = new Store();
+    FloatVar u = new FloatVar(store, "u", 1, 2);
+    FloatVar uu = new FloatVar(store, "uu", -1e150, 1e150);
+    store.impose(new PmulQeqR(u, u, uu));
+    FloatVar uuu = new FloatVar(store, "uuu", -1e150, 1e150);
+    store.impose(new PmulQeqR(uu, u, uuu));
+    Derivative.init(store);
+    FloatVar d1 = Derivative.getDerivative(store, uuu, Set.of(u), u);
+    Derivative.init(store);
+    FloatVar d2 = Derivative.getDerivative(store, d1, Set.of(u), u);
+    assertThat(store.consistency()).isTrue();
+    assertThat(d1.min()).isCloseTo(3.0, offset(1e-9));
+    assertThat(d1.max()).isCloseTo(12.0, offset(1e-9));
+    assertThat(d2.min()).isCloseTo(6.0, offset(1e-9));
+    assertThat(d2.max()).isCloseTo(12.0, offset(1e-9));
+
+    // the init of a second system on the same functions makes the derivative constraints of the
+    // first define only its derivative variables, not the variables of the model they read
+    Store one = new Store();
+    FloatVar x = new FloatVar(one, "x", 1.5, 3);
+    FloatVar sq = new FloatVar(one, "sq", -1e150, 1e150);
+    one.impose(new PmulQeqR(x, x, sq));
+    FloatVar q = new FloatVar(one, "q", -1e150, 1e150);
+    one.impose(new PdivQeqR(sq, x, q));
+    FloatVar f = new FloatVar(one, "f", -1e150, 1e150);
+    one.impose(new PplusCeqR(q, -2, f));
+    FloatVar z = new FloatVar(one, "z", 0, 5);
+    FloatVar g = new FloatVar(one, "g", -1e150, 1e150);
+    one.impose(new PplusCeqR(z, -3, g));
+    FloatVar h = new FloatVar(one, "h", -1e150, 1e150);
+    one.impose(new PmulQeqR(sq, z, h));
+    FloatVar[] functions = {f, g};
+    FloatVar[] variables = {x, z};
+    EquationSystem first = new EquationSystem(one, functions, variables);
+    EquationSystem second = new EquationSystem(one, functions, variables);
+    one.impose(first);
+    one.impose(second);
+    assertThat(one.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(2.0);
+    assertThat(x.max()).isGreaterThanOrEqualTo(2.0);
+  }
+
+  /**
+   * A constraint given by Derivative.defineConstraint defines its variable until the next init of
+   * its store, also when nothing else holds it; it was held weakly and lost at a garbage
+   * collection, and an init did not forget it.
+   */
+  @Test
+  void definitionOfAVariableLastsUntilTheNextInitOfItsStore() {
+    Store store = new Store();
+    FloatVar p = new FloatVar(store, "p", 2, 4);
+    FloatVar r = new FloatVar(store, "r", -1e150, 1e150);
+    store.impose(new PmulQeqR(p, p, r));
+    // p * p = 3 * p, so p = 3
+    store.impose(new PmulCeqR(p, 3, r));
+    Derivative.init(store);
+    // not imposed: only the definition holds it
+    Derivative.defineConstraint(r, new PmulCeqR(p, 5, r));
+    // an init of another store keeps the definition
+    Derivative.init(new Store());
+    WeakReference<Object> canary = new WeakReference<>(new Object());
+    for (int i = 0; i < 20 && canary.get() != null; i++) {
+      System.gc();
+    }
+    FloatVar d = Derivative.getDerivative(store, r, Set.of(p), p);
+    assertThat(store.consistency()).isTrue();
+    assertThat(d.min()).isEqualTo(5.0);
+    assertThat(d.max()).isEqualTo(5.0);
+
+    Derivative.init(store);
+    assertThatThrownBy(() -> Derivative.getDerivative(store, r, Set.of(p), p))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("ambiguous");
+  }
+
+  /**
+   * Derivative kept the store of its last init and the derivative constraints posted since then in
+   * statics. An equation system built in a second store made the first one take its own derivative
+   * constraints for model constraints, so the quotient of quotientSystem had two definitions and
+   * the Newton method threw; getDerivative posted to the store of the last init, not to its own.
+   */
+  @Test
+  void derivativesOfTwoStoresStayInTheirStores() {
+    Store first = new Store();
+    FloatVar x = new FloatVar(first, "x", 1.5, 3);
+    EquationSystem system = quotientSystem(first, x);
+    Store second = new Store();
+    FloatVar y = new FloatVar(second, "y", 1.5, 3);
+    second.impose(quotientSystem(second, y));
+    assertThat(second.consistency()).isTrue();
+    first.impose(system);
+    assertThat(first.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(2.0);
+    assertThat(x.max()).isGreaterThanOrEqualTo(2.0);
+
+    Store one = new Store();
+    FloatVar u = new FloatVar(one, "u", 1, 2);
+    FloatVar uu = new FloatVar(one, "uu", -1e150, 1e150);
+    one.impose(new PmulQeqR(u, u, uu));
+    Store other = new Store();
+    Derivative.init(one);
+    Derivative.init(other);
+    int constraints = other.numberConstraints();
+    FloatVar d = Derivative.getDerivative(one, uu, Set.of(u), u);
+    assertThat(other.numberConstraints()).isEqualTo(constraints);
+    assertThat(one.consistency()).isTrue();
+    // d = 2u in 2..4
+    assertThat(d.min()).isCloseTo(2.0, offset(1e-9));
+    assertThat(d.max()).isCloseTo(4.0, offset(1e-9));
   }
 }

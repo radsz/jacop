@@ -179,6 +179,12 @@ final class ArgExtremumExplanation {
   // whether position j cannot be the first extremum by one other variable
   private boolean notFirst(int j, EntryList out) {
     long best = high(list[j]);
+    for (int i = 0; i < j; i++) {
+      if (list[i] == list[j]) {
+        // the same variable before j is first whatever its value
+        return true;
+      }
+    }
     for (int i = 0; i < list.length; i++) {
       if (i != j && (i < j ? low(list[i]) >= best : low(list[i]) > best)) {
         addLow(list[i], out);

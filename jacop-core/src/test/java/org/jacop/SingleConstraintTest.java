@@ -21860,4 +21860,1251 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void softGccKeepsOnlyTheBoundsOfTheCountedValuesInALargeVariableUnderLcg() {
+    // once both hard counters are 1 in search the arcs of the values that are not counted are
+    // closed and x1, x2 were restricted to {0, 500000}; under lazy clause generation every value
+    // removed between them was an atom
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", -1_000_000, 1_000_000);
+    IntVar x2 = new IntVar(store, "x2", -1_000_000, 1_000_000);
+    IntVar h1 = new IntVar(store, "h1", 0, 1);
+    IntVar h2 = new IntVar(store, "h2", 0, 1);
+    IntVar s1 = new IntVar(store, "s1", 0, 2);
+    IntVar s2 = new IntVar(store, "s2", 0, 2);
+    IntVar cost = new IntVar(store, "cost", 0, 10);
+    store.imposeDecomposition(
+        new SoftGCC(
+            new IntVar[] {x1, x2},
+            new IntVar[] {h1, h2},
+            new int[] {0, 500_000},
+            new IntVar[] {s1, s2},
+            cost,
+            ViolationMeasure.VALUE_BASED));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    h1.domain.in(store.level, h1, 1, 1);
+    h2.domain.in(store.level, h2, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x1.min()).isZero();
+    assertThat(x1.max()).isEqualTo(500_000);
+    int level = store.level;
+    store.setLevel(level + 1);
+    x1.domain.in(store.level, x1, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x2.singleton(500_000)).isTrue();
+    store.removeLevel(store.level);
+    store.setLevel(level + 1);
+    // a value that is not counted, left between the bounds, has no flow
+    x1.domain.in(store.level, x1, 1, 499_999);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void reifiedXneqYCopiesOnlyTheBoundsOfASparseVariableIntoALargeOneUnderLcg() {
+    // int_ne_reif(x, y, b) with b = 0 in search made x equal to y {-700000, 3, 7, 300000} by
+    // intersecting the domains; under lazy clause generation every value removed between them was
+    // an atom (a model of one int_ne_reif ran out of memory at -Xmx1g under free search)
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -1_000_000, 1_000_000);
+    IntVar y = new IntVar(store, "y", -700_000, -700_000);
+    y.addDom(3, 3);
+    y.addDom(7, 7);
+    y.addDom(300_000, 300_000);
+    IntVar b = new IntVar(store, "b", 0, 1);
+    store.impose(new Reified(new XneqY(x, y), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x.min()).isEqualTo(-700_000);
+    assertThat(x.max()).isEqualTo(300_000);
+    store.setLevel(store.level + 1);
+    x.domain.in(store.level, x, 8, 299_999);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void tableReifiedKeepsOnlyTheBoundsOfAColumnInALargeVariableUnderLcg() {
+    // jacop_table_int_reif with b = 1 in search restricted each variable to the values of its
+    // column; under lazy clause generation every value removed between them was an atom
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", -1_000_000, 1_000_000);
+    IntVar x2 = new IntVar(store, "x2", -1_000_000, 1_000_000);
+    IntVar b = new IntVar(store, "b", 0, 1);
+    int[][] tuples = {{0, 500_000}, {500_000, 0}, {1_000_000, 1_000_000}};
+    store.impose(new TableReified(new IntVar[] {x1, x2}, tuples, b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x1.min()).isZero();
+    assertThat(x1.max()).isEqualTo(1_000_000);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    // x2 may keep values of no tuple between its bounds, so the constraint stays and rejects them
+    int level = store.level;
+    store.setLevel(level + 1);
+    x2.domain.in(store.level, x2, 7, 7);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(level + 1);
+    store.setLevel(level + 1);
+    x2.domain.in(store.level, x2, 500_000, 500_000);
+    assertThat(store.consistency()).isTrue();
+    trail.detach();
+  }
+
+  @Test
+  void diffnRemovesAWideForbiddenRegionFromALargeOriginByItsBoundsOnlyUnderLcg() {
+    // once the wide rectangle r1 is placed in search, the sweep removed the origins of r2 that
+    // overlap it, 100000 values from the middle of a large domain: under lazy clause generation
+    // every one was an atom
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 0, 1_000_000);
+    IntVar x2 = new IntVar(store, "x2", 0, 1_000_000);
+    IntVar y1 = new IntVar(store, "y1", 0, 0);
+    IntVar y2 = new IntVar(store, "y2", 0, 0);
+    IntVar lx1 = new IntVar(store, "lx1", 100_000, 100_000);
+    IntVar lx2 = new IntVar(store, "lx2", 10, 10);
+    IntVar ly = new IntVar(store, "ly", 10, 10);
+    store.impose(
+        new Diffn(
+            new IntVar[] {x1, x2},
+            new IntVar[] {y1, y2},
+            new IntVar[] {lx1, lx2},
+            new IntVar[] {ly, ly}));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, 500_000, 500_000);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(1000);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, 550_000, 550_000);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void diffnKRemovesAWideOverlapFromALargeOriginByItsBoundsOnlyUnderLcg() {
+    // as for Diffn: once box a is placed in search, the origins of b that overlap its compulsory
+    // part were removed from the middle of a large domain, one atom each under lazy clause
+    // generation
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 0, 1_000_000);
+    IntVar x2 = new IntVar(store, "x2", 0, 1_000_000);
+    IntVar y = new IntVar(store, "y", 0, 0);
+    IntVar lx1 = new IntVar(store, "lx1", 100_000, 100_000);
+    IntVar lx2 = new IntVar(store, "lx2", 10, 10);
+    IntVar ly = new IntVar(store, "ly", 10, 10);
+    store.impose(
+        new DiffnK(new IntVar[][] {{x1, y}, {x2, y}}, new IntVar[][] {{lx1, ly}, {lx2, ly}}));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    x1.domain.in(store.level, x1, 500_000, 500_000);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(1000);
+    store.setLevel(store.level + 1);
+    x2.domain.in(store.level, x2, 550_000, 550_000);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void argExtremumNeverIndexesARepeatedVariable() {
+    // arg_max([x, x]): the second x is never the first maximum. Left to the bounds, the index fixed
+    // to it lowered x one value per pass, 24 s to fail over 10^9 values and one atom per value
+    // under lazy clause generation (out of memory in a FlatZinc arg_max with -f)
+    for (int kind = 0; kind < 3; kind++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", -500_000_000, 500_000_000);
+      IntVar y = new IntVar(store, "y", 0, 10);
+      IntVar index = new IntVar(store, "index", 1, 3);
+      IntVar[] list = {x, y, x};
+      store.impose(
+          switch (kind) {
+            case 0 -> new ArgMax(list, index, 0);
+            case 1 -> new ArgMin(list, index, 0);
+            default -> new ArgMaxMonotone(list, new int[3][], new int[3], index, 0);
+          });
+      assertThat(store.consistency()).isTrue();
+      assertThat(index.dom().toString()).isEqualTo("{1..2}");
+      AtomicTrail trail = new AtomicTrail(store);
+      store.setLevel(store.level + 1);
+      index.domain.in(store.level, index, 1, 1);
+      assertThat(store.consistency()).isTrue();
+      assertThat(trail.size()).isLessThan(1000);
+      trail.detach();
+    }
+  }
+
+  /**
+   * A cost network bound of a maximised objective whose upper bound is above the int range: the
+   * bound was cast to int and wrapped to a negative one, which emptied the objective's domain, so a
+   * model with solutions was reported unsatisfiable (-Dorg.jacop.cfn.gate=false on a weighted sum
+   * with weights of 10^8).
+   */
+  @Test
+  void costNetworkBoundAboveTheIntRangeDoesNotPruneAMaximisedObjective() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar z = new IntVar(store, "z", -10, 10);
+    CostNetwork network = new CostNetwork(new int[][] {{0, 1}});
+    // minus the objective costs at least -3 * 10^9, so z <= 3 * 10^9: no pruning
+    network.addUnary(0, 0, -3_000_000_000L);
+    network.addUnary(0, 1, -2_900_000_000L);
+    store.impose(new CostNetworkBound(z, true, new IntVar[] {x}, network));
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.max()).isEqualTo(10);
+    assertThat(z.min()).isEqualTo(-10);
+    assertThat(x.getSize()).isEqualTo(2);
+  }
+
+  /**
+   * int_mod with a wide divisor: the bounds of y were searched 128 divisors per narrowing and the
+   * narrowing repeated to its fixpoint, so a propagation took time in proportion to the width of y
+   * (about 3 s for x = 536870909, a prime, with remainder 0). The search now jumps to the next
+   * divisor that leaves a remainder in z.
+   */
+  @Test
+  void remainderFindsTheBoundsOfAWideDivisorWithoutTryingEachDivisor() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(3),
+        () -> {
+          for (int prime : new int[] {536_870_909, 536_870_879, 536_870_869, 536_870_849}) {
+            Store store = new Store();
+            IntVar x = new IntVar(store, "x", prime, prime);
+            IntVar y = new IntVar(store, "y", 2, prime - 1);
+            IntVar z = new IntVar(store, "z", 0, 0);
+            store.impose(new XmodYeqZ(x, y, z));
+            assertThat(store.consistency()).isFalse();
+          }
+        });
+    // 96402060 mod y >= 84009327 needs y > 96402060 (then the remainder is x): from y >= -4 the
+    // search stopped 128 divisors short of it
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 96_402_060, 96_402_060);
+    IntVar y = new IntVar(store, "y", -4, 536_870_000);
+    IntVar z = new IntVar(store, "z", 84_009_327, 536_870_000);
+    store.impose(new XmodYeqZ(x, y, z));
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isEqualTo(96_402_061);
+    assertThat(z.singleton(96_402_060)).isTrue();
+    // 536870000 = 2^4 5^4 53687 mod y = 0 with |y| in 2..536869999: the largest divisor below it is
+    // 268435000 and the smallest is 2
+    store = new Store();
+    x = new IntVar(store, "x", 536_870_000, 536_870_000);
+    y = new IntVar(store, "y", -536_869_999, 536_869_999);
+    z = new IntVar(store, "z", 0, 0);
+    store.impose(new XmodYeqZ(x, y, z));
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isEqualTo(-268_435_000);
+    assertThat(y.max()).isEqualTo(268_435_000);
+  }
+
+  /**
+   * A strictly increasing list with a variable at two positions has no solution: the bound passes
+   * found that out by moving the bounds of the variable one value per pass, so
+   * strictly_increasing([a, a]) over a wide a took 16 s to fail.
+   */
+  @Test
+  void strictlyIncreasingWithARepeatedVariableFailsAtOnce() {
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", -536_870_000, 536_870_000);
+    IntVar b = new IntVar(store, "b", -536_870_000, 536_870_000);
+    store.impose(new Increasing(new IntVar[] {a, b, a}, true));
+    long changes = store.domainChanges();
+    assertThat(store.consistency()).isFalse();
+    assertThat(store.domainChanges() - changes).isLessThan(100);
+
+    // non-strict: every variable between the two positions equals the repeated one
+    store = new Store();
+    a = new IntVar(store, "a", -536_870_000, 536_870_000);
+    b = new IntVar(store, "b", 3, 10);
+    store.impose(new Increasing(new IntVar[] {a, b, a}, false));
+    assertThat(store.consistency()).isTrue();
+    assertThat(a.min()).isEqualTo(3);
+    assertThat(a.max()).isEqualTo(10);
+  }
+
+  /**
+   * x ^ 1 = z: the propagation for a fixed exponent kept the values of x whose power is in z by a
+   * pass over every value of x, so with a wide x one propagation took seconds (3 s for x and z in
+   * -536870000..536870000 once y = 1). The values in common are now taken by intersection.
+   */
+  @Test
+  void powerWithExponentOneIntersectsTheDomainsWithoutAPassOverEachValue() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(3),
+        () -> {
+          for (int k = 0; k < 4; k++) {
+            Store store = new Store();
+            IntVar x = new IntVar(store, "x", -536_870_000, 536_870_000 - k);
+            IntVar y = new IntVar(store, "y", 1, 1);
+            IntVar z = new IntVar(store, "z", -536_870_000 + k, 536_870_000);
+            z.domain.inComplement(store.level, z, 7);
+            store.impose(new XexpYeqZ(x, y, z));
+            assertThat(store.consistency()).isTrue();
+            assertThat(x.min()).isEqualTo(-536_870_000 + k);
+            assertThat(z.max()).isEqualTo(536_870_000 - k);
+            assertThat(x.domain.contains(7)).isFalse();
+            assertThat(x.getSize()).isEqualTo(z.getSize());
+          }
+        });
+  }
+
+  @Test
+  void depthFirstSearchExploresALongChainOfRightBranchesWithoutOverflowingTheStack()
+      throws InterruptedException {
+    // every right branch (x != v) was a recursive call of label, so trying the values of one
+    // variable one after the other took a few frames per value: minimizing x in 1..100000 with the
+    // largest value first, or all solutions of x, threw StackOverflowError after a few thousand
+    // values (about 300,000 with the -Xss100M of fzn-jacop). Run on a thread with a 512 KB stack.
+    int n = 100_000;
+    long[] result = new long[3];
+    Throwable[] error = new Throwable[1];
+    Thread thread =
+        new Thread(
+            null,
+            () -> {
+              try {
+                Store store = new Store();
+                IntVar x = new IntVar(store, "x", 1, n);
+                DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+                search.setPrintInfo(false);
+                boolean found =
+                    search.labeling(
+                        store,
+                        new InputOrderSelect<>(store, new IntVar[] {x}, new IndomainMax<>()),
+                        x);
+                result[0] = found ? search.getCostValue() : -1;
+
+                store = new Store();
+                x = new IntVar(store, "x", 1, n);
+                search = new DepthFirstSearch<>();
+                search.setPrintInfo(false);
+                search.getSolutionListener().searchAll(true);
+                search.getSolutionListener().recordSolutions(false);
+                found =
+                    search.labeling(
+                        store,
+                        new InputOrderSelect<>(store, new IntVar[] {x}, new IndomainMin<>()));
+                result[1] = found ? 1 : 0;
+                result[2] = search.getSolutionListener().solutionsNo();
+              } catch (Throwable t) {
+                error[0] = t;
+              }
+            },
+            "small-stack",
+            512 * 1024);
+    thread.start();
+    thread.join();
+    assertThat(error[0]).isNull();
+    assertThat(result[0]).isEqualTo(1);
+    assertThat(result[1]).isEqualTo(1);
+    assertThat(result[2]).isEqualTo(n);
+  }
+
+  /**
+   * Tasks with the same start variable and positive durations overlap at that start, so their
+   * resource uses together must fit under the limit. The time table sees no compulsory part while
+   * the start is wide, so cumulative([s, t, s], [5, 3, 5], [1, 1, 1], 1) was not found infeasible
+   * and the search walked the width of s (FlatZinc: UNKNOWN after 30 s). Each cumulative now fails
+   * at once, bounds the limit and the resource uses by the load of the tasks sharing a start, and
+   * leaves a task that may have no duration free.
+   */
+  @Test
+  void cumulativeTasksSharingAStartFitUnderTheLimitTogether() {
+    for (int kind = 0; kind < 5; kind++) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 100_000_005);
+      IntVar t = new IntVar(store, "t", 0, 536_870_000);
+      IntVar[] starts = {s, t, s};
+      IntVar[] durations = {
+        new IntVar(store, 5, 5), new IntVar(store, 3, 3), new IntVar(store, 5, 5)
+      };
+      IntVar[] uses = {new IntVar(store, 1, 1), new IntVar(store, 1, 1), new IntVar(store, 1, 1)};
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar[] present = {one, one, one};
+      IntVar limit = new IntVar(store, "limit", 0, 1);
+      store.impose(cumulativeOfKind(kind, starts, durations, uses, limit, present));
+      assertThat(store.consistency()).as("kind %d", kind).isFalse();
+    }
+
+    // limit 2: two tasks on s fit, three do not (not unary)
+    for (int kind : new int[] {0, 1, 3}) {
+      for (int n = 2; n <= 3; n++) {
+        Store store = new Store();
+        IntVar s = new IntVar(store, "s", 0, 100_000_005);
+        IntVar t = new IntVar(store, "t", 0, 536_870_000);
+        IntVar[] starts = n == 2 ? new IntVar[] {s, t, s} : new IntVar[] {s, t, s, s};
+        IntVar[] durations = new IntVar[starts.length];
+        IntVar[] uses = new IntVar[starts.length];
+        IntVar[] present = new IntVar[starts.length];
+        for (int i = 0; i < starts.length; i++) {
+          durations[i] = new IntVar(store, 4, 4);
+          uses[i] = new IntVar(store, 1, 1);
+          present[i] = new IntVar(store, 1, 1);
+        }
+        durations[1] = new IntVar(store, 3, 3);
+        IntVar limit = new IntVar(store, "limit", 0, 2);
+        store.impose(cumulativeOfKind(kind, starts, durations, uses, limit, present));
+        assertThat(store.consistency()).as("kind %d, %d tasks on s", kind, n).isEqualTo(n == 2);
+        if (n == 2) {
+          assertThat(limit.min()).isEqualTo(2);
+        }
+      }
+    }
+
+    // variable tasks: the uses of the tasks on s are bounded by what the others leave
+    for (int kind : new int[] {0, 1, 3}) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 100_000_005);
+      IntVar t = new IntVar(store, "t", 0, 536_870_000);
+      IntVar d = new IntVar(store, "d", 1, 5);
+      IntVar r = new IntVar(store, "r", 1, 4);
+      IntVar u = new IntVar(store, "u", 2, 6);
+      IntVar e = new IntVar(store, "e", 0, 4);
+      IntVar w = new IntVar(store, "w", 3, 3);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar limit = new IntVar(store, "limit", 0, 5);
+      store.impose(
+          cumulativeOfKind(
+              kind,
+              new IntVar[] {s, t, s, s},
+              new IntVar[] {d, new IntVar(store, 3, 3), new IntVar(store, 6, 6), e},
+              new IntVar[] {r, new IntVar(store, 1, 1), u, w},
+              limit,
+              new IntVar[] {one, one, one, one}));
+      assertThat(store.consistency()).as("kind %d", kind).isTrue();
+      assertThat(limit.min()).as("kind %d", kind).isEqualTo(3);
+      assertThat(r.max()).as("kind %d", kind).isEqualTo(3);
+      assertThat(u.max()).as("kind %d", kind).isEqualTo(4);
+      // the third task on s would need 3 more: it has no duration
+      assertThat(e.max()).as("kind %d", kind).isEqualTo(0);
+    }
+
+    // a task that may have no duration does not overlap
+    for (int kind = 0; kind < 5; kind++) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 100_000_005);
+      IntVar t = new IntVar(store, "t", 0, 536_870_000);
+      IntVar d = new IntVar(store, "d", 0, 5);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar limit = new IntVar(store, "limit", 0, 1);
+      store.impose(
+          cumulativeOfKind(
+              kind,
+              new IntVar[] {s, t, s},
+              new IntVar[] {d, new IntVar(store, 3, 3), new IntVar(store, 5, 5)},
+              new IntVar[] {one, one, one},
+              limit,
+              new IntVar[] {one, one, one}));
+      assertThat(store.consistency()).as("kind %d", kind).isTrue();
+      assertThat(d.max()).as("kind %d", kind).isEqualTo(0);
+    }
+  }
+
+  private static Constraint cumulativeOfKind(
+      int kind, IntVar[] s, IntVar[] d, IntVar[] r, IntVar limit, IntVar[] present) {
+    return switch (kind) {
+      case 0 -> new CumulativeBasic(s, d, r, limit);
+      case 1 -> new Cumulative(s, d, r, limit);
+      case 2 -> new CumulativeUnary(s, d, r, limit, true);
+      case 3 -> new CumulativeOptional(s, d, r, limit, present);
+      default -> new CumulativeUnaryOptional(s, d, r, limit, present, true, true);
+    };
+  }
+
+  /**
+   * Two rectangles or boxes with the same origin variables and positive lengths overlap at that
+   * origin. The rules read the origins' bounds and see no overlap while the origins are wide, so
+   * diffn([x, t, x], [y, y, y], [2, 3, 2], [2, 2, 2]) was not found infeasible and the search
+   * walked the width of x and y (FlatZinc: UNKNOWN). Nooverlap, Diffn and DiffnK now fail at once,
+   * set to 0 the only length that may be 0 of a box sharing the origin of a box with positive
+   * lengths, and leave boxes that share only some origins alone. Nooverlap.pairwiseOnly, which a
+   * proof uses, keeps the rules on bounds only (see VeriPbProofTest).
+   */
+  @Test
+  void rectanglesSharingTheirOriginsDoNotBothHavePositiveLengths() {
+    for (int kind = 0; kind < 6; kind++) {
+      for (int test = 0; test < 3; test++) {
+        Store store = new Store();
+        IntVar x = new IntVar(store, "x", 0, 100_000_005);
+        IntVar y = new IntVar(store, "y", 0, 100_000_005);
+        IntVar t = new IntVar(store, "t", 0, 536_870_000);
+        IntVar h = new IntVar(store, "h", 0, 3);
+        IntVar two = new IntVar(store, 2, 2);
+        // test 0: rectangles 0 and 2 share both origins; 1: their y length may be 0; 2: they share
+        // only x
+        IntVar[][] rect = {
+          {x, y, two, two},
+          {t, y, new IntVar(store, 3, 3), two},
+          {x, test == 2 ? t : y, two, test == 1 ? h : two}
+        };
+        store.impose(rectanglesOfKind(kind, rect));
+        boolean consistent = store.consistency();
+        assertThat(consistent).as("kind %d, test %d", kind, test).isEqualTo(test != 0);
+        if (test == 1) {
+          assertThat(h.max()).as("kind %d", kind).isEqualTo(0);
+        }
+      }
+    }
+  }
+
+  private static Constraint rectanglesOfKind(int kind, IntVar[][] rect) {
+    IntVar[][] origin = new IntVar[rect.length][];
+    IntVar[][] length = new IntVar[rect.length][];
+    for (int i = 0; i < rect.length; i++) {
+      origin[i] = new IntVar[] {rect[i][0], rect[i][1]};
+      length[i] = new IntVar[] {rect[i][2], rect[i][3]};
+    }
+    return switch (kind) {
+      case 0 -> new Nooverlap(rect, true);
+      case 1 -> new Nooverlap(rect, false);
+      case 2 -> new Diffn(rect, true);
+      case 3 -> new Diffn(rect, false);
+      case 4 -> new DiffnK(origin, length, true);
+      default -> new DiffnK(origin, length, false);
+    };
+  }
+
+  /**
+   * Upper form of Cumulatives: tasks with the same start variable, present on the same machine and
+   * with positive durations, all run at that start. The sweep sees no compulsory part while the
+   * start is wide, so cumulatives([s, t, s], [5, 3, 5], [1, 1, 1], [0, 0, 0], [1]) was not found
+   * infeasible. It now fails at once, but not when the tasks are on different machines, when
+   * another task with a negative height may run there, or in the lower form.
+   */
+  @Test
+  void cumulativesTasksSharingAStartOnOneMachineFitUnderTheBound() {
+    for (int test = 0; test < 5; test++) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 100_000_005);
+      IntVar t = new IntVar(store, "t", 0, 536_870_000);
+      IntVar u = new IntVar(store, "u", 0, 536_870_000);
+      IntVar[] starts = {s, t, s, u};
+      IntVar[] durations = {
+        new IntVar(store, 5, 5),
+        new IntVar(store, 3, 3),
+        new IntVar(store, 5, 5),
+        new IntVar(store, 0, test == 3 ? 1_000_000 : 0)
+      };
+      IntVar[] heights = {
+        new IntVar(store, 1, 1),
+        new IntVar(store, 1, 1),
+        new IntVar(store, 1, 1),
+        new IntVar(store, -1, -1)
+      };
+      IntVar[] machines = {
+        new IntVar(store, 0, 0),
+        new IntVar(store, 0, 0),
+        test == 2 ? new IntVar(store, 1, 1) : new IntVar(store, 0, 0),
+        new IntVar(store, 0, 0)
+      };
+      IntVar[] bounds = {
+        new IntVar(store, test == 1 ? 2 : 1, test == 1 ? 2 : 1), new IntVar(store, 1, 1)
+      };
+      // test 0: two unit tasks on s over bound 1; 1: bound 2; 2: on two machines; 3: a task of
+      // height -1 may cover s; 4: the lower form
+      store.impose(new Cumulatives(starts, durations, heights, machines, bounds, test != 4, 0));
+      assertThat(store.consistency()).as("test %d", test).isEqualTo(test != 0);
+    }
+  }
+
+  /**
+   * LexOrder with one variable at the same position of both vectors: that position is always equal.
+   * Forcing x[i] < y[i] on it moved its bounds one value per call, so [a] <lex [a] over
+   * -500000000..500000000 was not refuted and the search walked the domain (out of memory under
+   * LCG). The order is now that of the vectors without the position.
+   */
+  @Test
+  void lexOrderWithOneVariableAtAPositionOfBothVectorsSkipsIt() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar a = new IntVar(store, "a", -500_000_000, 500_000_000);
+          store.impose(new LexOrder(new IntVar[] {a}, new IntVar[] {a}, true));
+          assertThat(store.consistency()).isFalse();
+
+          // [b, a] < [c, a] is b < c
+          store = new Store();
+          a = new IntVar(store, "a", -500_000_000, 500_000_000);
+          IntVar b = new IntVar(store, "b", 7, 7);
+          IntVar c = new IntVar(store, "c", 7, 7);
+          store.impose(new LexOrder(new IntVar[] {b, a}, new IntVar[] {c, a}, true));
+          assertThat(store.consistency()).isFalse();
+        });
+
+    Store store;
+    IntVar a;
+    IntVar b;
+    IntVar c;
+
+    // [a, b] <= [a, c, d] is [b] <= [c, d]; [a, b, d] <= [a, c] is [b, d] <= [c], so b < c
+    for (boolean longerY : new boolean[] {true, false}) {
+      store = new Store();
+      a = new IntVar(store, "a", 0, 2);
+      b = new IntVar(store, "b", 0, 2);
+      c = new IntVar(store, "c", 0, 2);
+      IntVar d = new IntVar(store, "d", 0, 2);
+      IntVar[] x = longerY ? new IntVar[] {a, b} : new IntVar[] {a, b, d};
+      IntVar[] y = longerY ? new IntVar[] {a, c, d} : new IntVar[] {a, c};
+      store.impose(new LexOrder(x, y, false));
+      // b <= c: 6 pairs, times a and d; b < c: 3 pairs
+      assertThat(countInOrder(store, a, b, c, d))
+          .as("longer y %b", longerY)
+          .isEqualTo(longerY ? 54 : 27);
+    }
+  }
+
+  /**
+   * LexChain [p, a] < [q, d] < [r, a] with p = q = r: no two neighbours share a position, but the
+   * first and the last do, and the passes moved the bounds of a and d one value per pass (47 s over
+   * -500000000..500000000 before failing).
+   */
+  @Test
+  void lexChainWithAPositionSharedByVectorsFurtherApartDoesNotWalkTheDomain() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar p = new IntVar(store, "p", 0, 0);
+          IntVar q = new IntVar(store, "q", 0, 0);
+          IntVar r = new IntVar(store, "r", 0, 0);
+          IntVar a = new IntVar(store, "a", -500_000_000, 500_000_000);
+          IntVar d = new IntVar(store, "d", -500_000_000, 500_000_000);
+          store.impose(new LexChain(new IntVar[][] {{p, a}, {q, d}, {r, a}}, true));
+          assertThat(store.consistency()).isFalse();
+        });
+
+    // the same order as without the repetition: [b, a] <= [c, d] <= [e, a] over 0..1
+    for (boolean strict : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[5];
+      for (int i = 0; i < v.length; i++) {
+        v[i] = new IntVar(store, "v" + i, 0, 1);
+      }
+      IntVar a = v[0];
+      store.impose(new LexChain(new IntVar[][] {{v[1], a}, {v[2], v[3]}, {v[4], a}}, strict));
+      int expected = 0;
+      for (int t = 0; t < 32; t++) {
+        int[] x = {t & 1, t >> 1 & 1, t >> 2 & 1, t >> 3 & 1, t >> 4 & 1};
+        int first = Integer.compare(2 * x[1] + x[0], 2 * x[2] + x[3]);
+        int second = Integer.compare(2 * x[2] + x[3], 2 * x[4] + x[0]);
+        if (strict ? first < 0 && second < 0 : first <= 0 && second <= 0) {
+          expected++;
+        }
+      }
+      assertThat(countInOrder(store, v)).as("strict %b", strict).isEqualTo(expected);
+    }
+  }
+
+  /**
+   * LexChain with one vector twice in a strict chain, or two neighbours with one variable at one
+   * position. The passes, repeated while a repeated variable changed, moved its bounds one value
+   * per pass: [a, b] < [a, b] over -500000000..500000000 did not fail in reasonable time (out of
+   * memory under LCG), nor [a, b] < [c, d] < [a, b], nor [b, a] < [c, a] once b = c.
+   */
+  @Test
+  void lexChainWithARepeatedVectorOrASharedPositionDoesNotWalkTheDomain() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          for (int test = 0; test < 3; test++) {
+            Store store = new Store();
+            IntVar a = new IntVar(store, "a", -500_000_000, 500_000_000);
+            IntVar b = new IntVar(store, "b", -500_000_000, 500_000_000);
+            IntVar c =
+                new IntVar(store, "c", test == 2 ? 7 : -500_000_000, test == 2 ? 7 : 500_000_000);
+            IntVar d =
+                new IntVar(store, "d", test == 2 ? 7 : -500_000_000, test == 2 ? 7 : 500_000_000);
+            IntVar[][] x =
+                switch (test) {
+                  case 0 -> new IntVar[][] {{a, b}, {a, b}};
+                  case 1 -> new IntVar[][] {{a, b}, {c, d}, {a, b}};
+                  default -> new IntVar[][] {{c, a}, {d, a}};
+                };
+            store.impose(new LexChain(x, true));
+            assertThat(store.consistency()).as("test %d", test).isFalse();
+          }
+        });
+
+    // the same order as without the repetition: [a, b] <= [a, c] <= [d, c] over 0..2 is b <= c and
+    // a <= d, and b < c and a < d for the strict chain
+    for (boolean strict : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar a = new IntVar(store, "a", 0, 2);
+      IntVar b = new IntVar(store, "b", 0, 2);
+      IntVar c = new IntVar(store, "c", 0, 2);
+      IntVar d = new IntVar(store, "d", 0, 2);
+      store.impose(new LexChain(new IntVar[][] {{a, b}, {a, c}, {d, c}}, strict));
+      assertThat(countInOrder(store, a, b, c, d))
+          .as("strict %b", strict)
+          .isEqualTo(strict ? 9 : 36);
+    }
+  }
+
+  /**
+   * Values (nvalue) with a repeated variable: the variable was counted at each of its positions, so
+   * nvalue(3, [a, a, b]) over 0..100000000 was not refuted and the search walked the domains.
+   */
+  @Test
+  void valuesCountsARepeatedVariableOnce() {
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 100_000_000);
+    IntVar b = new IntVar(store, "b", 0, 100_000_000);
+    store.impose(new Values(new IntVar[] {a, a, b}, new IntVar(store, "n", 3, 3)));
+    assertThat(store.consistency()).isFalse();
+
+    // n = 1 when a = b, else 2: 3 + 6 solutions over 1..3
+    store = new Store();
+    a = new IntVar(store, "a", 1, 3);
+    b = new IntVar(store, "b", 1, 3);
+    IntVar n = new IntVar(store, "n", 1, 3);
+    store.impose(new Values(new IntVar[] {a, b, a}, n));
+    assertThat(store.consistency()).isTrue();
+    assertThat(n.max()).isEqualTo(2);
+    assertThat(countInOrder(store, a, b, n)).isEqualTo(9);
+  }
+
+  /**
+   * int_lin_eq_reif([1, 1], [x, y], 0, b) with b = 1 in search made x the mirror image of a sparse
+   * y by intersecting the domains; under lazy clause generation every value removed between them
+   * was an atom (the model of that one constraint ran out of memory at -Xmx1g).
+   */
+  @Test
+  void reifiedXplusYeqCCopiesOnlyTheBoundsOfASparseMirrorIntoALargeVariableUnderLcg() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -1_000_000, 1_000_000);
+    IntVar y = new IntVar(store, "y", -700_000, -700_000);
+    y.addDom(3, 3);
+    y.addDom(7, 7);
+    y.addDom(300_000, 300_000);
+    IntVar b = new IntVar(store, "b", 0, 1);
+    store.impose(new Reified(new XplusYeqC(x, y, 0), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x.min()).isEqualTo(-300_000);
+    assertThat(x.max()).isEqualTo(700_000);
+    store.setLevel(store.level + 1);
+    x.domain.in(store.level, x, -2, 699_999);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  /**
+   * Cumulatives removed the starts of a task that meet a forbidden stretch of time from the middle
+   * of its domain; under lazy clause generation every value removed was an atom, so placing a long
+   * task on the machine in search ran out of memory at -Xmx1g (task of 9e7 over a start of 1e8). As
+   * in the single-resource sweep, the pruning now keeps to the bounds then.
+   */
+  @Test
+  void cumulativesUnderLcgDoesNotRemoveAStretchFromTheMiddleOfAWideStart() {
+    Store store = new Store();
+    IntVar sA = new IntVar(store, "sA", 100_000, 100_000);
+    IntVar sB = new IntVar(store, "sB", 0, 1_000_000);
+    IntVar mA = new IntVar(store, "mA", 0, 1);
+    IntVar one = new IntVar(store, 1, 1);
+    store.impose(
+        new Cumulatives(
+            new IntVar[] {sA, sB},
+            new IntVar[] {new IntVar(store, 500_000, 500_000), one},
+            new IntVar[] {one, one},
+            new IntVar[] {mA, new IntVar(store, 0, 0)},
+            new IntVar[] {one, one},
+            true,
+            0));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    mA.domain.in(store.level, mA, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    store.setLevel(store.level + 1);
+    sB.domain.in(store.level, sB, 300_000, 300_000);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  /**
+   * Values removed the gaps between the ranges of values that keep the minimum number of values
+   * from the middle of a variable; under lazy clause generation every value removed was an atom
+   * (65,000 atoms for one node of nvalue(n, [x, y, z]) with x in 0..65000 once n = 2).
+   */
+  @Test
+  void valuesUnderLcgDoesNotRemoveAGapFromTheMiddleOfALargeVariable() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 65_000);
+    IntVar y = new IntVar(store, "y", 0, 10);
+    IntVar z = new IntVar(store, "z", 64_990, 65_000);
+    IntVar n = new IntVar(store, "n", 2, 3);
+    store.impose(new Values(new IntVar[] {x, y, z}, n));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    n.domain.in(store.level, n, 2, 2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    store.setLevel(store.level + 1);
+    // a value in the gap needs three values
+    x.domain.in(store.level, x, 30_000, 30_000);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void unaryTransitionWithManyTasksOnOneStartIsBuiltInQuadraticTime() {
+    // the pairs of tasks sharing a start grew one pair at a time: 1000 optional tasks on one
+    // start (a FlatZinc constant is one shared variable) took 147 s to build
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          int n = 1000;
+          Store store = new Store();
+          IntVar start = new IntVar(store, "s", 0, 0);
+          IntVar zero = new IntVar(store, 0, 0);
+          IntVar[] starts = new IntVar[n];
+          IntVar[] durations = new IntVar[n];
+          IntVar[] optional = new IntVar[n];
+          for (int i = 0; i < n; i++) {
+            starts[i] = start;
+            durations[i] = zero;
+            optional[i] = new IntVar(store, 0, 1);
+          }
+          store.impose(
+              new UnaryTransition(starts, durations, new int[n], new int[][] {{0}}, optional));
+          assertThat(store.consistency()).isTrue();
+        });
+  }
+
+  /**
+   * UnaryTransition with two tasks on one start variable: one precedes the other only if its
+   * duration and the transition after it are 0. The pair rule reads only the bounds of the starts,
+   * so disjunctive_setup([s, t, s], [5, 3, 5], ...) over 0..100000000 was not refuted and the
+   * search walked the domain of s.
+   */
+  @Test
+  void unaryTransitionTasksSharingAStartNeedAZeroDuration() {
+    int[][] zero = {{0}};
+    Store store = new Store();
+    IntVar s = new IntVar(store, "s", 0, 100_000_000);
+    IntVar t = new IntVar(store, "t", 0, 100_000_000);
+    IntVar five = new IntVar(store, 5, 5);
+    store.impose(
+        new UnaryTransition(
+            new IntVar[] {s, t, s},
+            new IntVar[] {five, new IntVar(store, 3, 3), five},
+            new int[3],
+            zero));
+    assertThat(store.consistency()).isFalse();
+
+    // a duration that may be 0 is set to 0; an optional task is absent
+    store = new Store();
+    s = new IntVar(store, "s", 0, 100_000_000);
+    IntVar d = new IntVar(store, "d", 0, 4);
+    IntVar present = new IntVar(store, "p", 0, 1);
+    IntVar one = new IntVar(store, 1, 1);
+    store.impose(
+        new UnaryTransition(
+            new IntVar[] {s, s, s},
+            new IntVar[] {new IntVar(store, 2, 2), d, new IntVar(store, 2, 2)},
+            new int[3],
+            zero,
+            new IntVar[] {one, one, present}));
+    assertThat(store.consistency()).isTrue();
+    assertThat(d.max()).isZero();
+    assertThat(present.max()).isZero();
+  }
+
+  @Test
+  void cumulativesTakesAMachineVariableSharedByTasksOnOneStartOnce() {
+    // the machine rule took the shared variable at each of its tasks, and each time scanned the
+    // group and all tasks for each machine: 4000 tasks on one start and one machine variable took
+    // about 10 s for 20 calls
+    int n = 4000;
+    int m = 20;
+    for (boolean fits : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar start = new IntVar(store, "s", 0, 0);
+      IntVar machine = new IntVar(store, "m", 1, m);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar[] starts = new IntVar[n];
+      IntVar[] ones = new IntVar[n];
+      IntVar[] machines = new IntVar[n];
+      Arrays.fill(starts, start);
+      Arrays.fill(ones, one);
+      Arrays.fill(machines, machine);
+      IntVar[] bounds = new IntVar[m];
+      for (int k = 0; k < m; k++) {
+        // all tasks fit on every machine, or on the last one only
+        int bound = fits || k == m - 1 ? n : n - 1;
+        bounds[k] = new IntVar(store, bound, bound);
+      }
+      store.impose(new Cumulatives(starts, ones, ones, machines, bounds, true, 1));
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(5),
+          () -> {
+            assertThat(store.consistency()).isTrue();
+            for (int k = 1; fits && k < m; k++) {
+              store.setLevel(store.level + 1);
+              store.impose(new XneqC(machine, k));
+              assertThat(store.consistency()).isTrue();
+            }
+          });
+      assertThat(machine.value()).isEqualTo(m);
+    }
+  }
+
+  /**
+   * Cumulatives tasks with one start variable and one machine variable are on one machine whatever
+   * its value; the same-start rule needed the machine fixed, so cumulatives([s, t, s], ..., [m, m,
+   * m], [1, 1]) with m in 0..1 walked the domain of s when the search did not fix m first. A
+   * machine the tasks overload is now no value of the machine variable.
+   */
+  @Test
+  void cumulativesTasksSharingAStartAndAMachineVariableFitUnderItsBound() {
+    for (int test = 0; test < 2; test++) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 100_000_000);
+      IntVar t = new IntVar(store, "t", 0, 100_000_000);
+      IntVar m = new IntVar(store, "m", 0, 1);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar five = new IntVar(store, 5, 5);
+      // test 0: bounds 1 and 1, no machine fits; 1: machine 1 has bound 2
+      IntVar[] bounds = {one, new IntVar(store, test + 1, test + 1)};
+      store.impose(
+          new Cumulatives(
+              new IntVar[] {s, t, s},
+              new IntVar[] {five, new IntVar(store, 3, 3), five},
+              new IntVar[] {one, one, one},
+              new IntVar[] {m, m, m},
+              bounds,
+              true,
+              0));
+      assertThat(store.consistency()).as("test %d", test).isEqualTo(test == 1);
+      if (test == 1) {
+        assertThat(m.value()).isEqualTo(1);
+      }
+    }
+  }
+
+  /**
+   * A variable at positions i &lt; j of IncreasingNValue makes x[i..j] equal, but each place was
+   * filtered as a variable of its own, up to a fixpoint that removed one value per pass:
+   * increasing_nvalue(2, [a, a]) over 0..400000 ran for minutes before it failed, and [a, b, a]
+   * kept two distinct values possible.
+   */
+  @Test
+  void increasingNValueWithARepeatedVariableTiesThePlacesBetween() {
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 5);
+    IntVar b = new IntVar(store, "b", 2, 9);
+    IntVar count = new IntVar(store, "count", 1, 3);
+    store.impose(new IncreasingNValue(new IntVar[] {a, b, a}, count));
+    assertThat(store.consistency()).isTrue();
+    assertThat(new int[] {a.min(), a.max(), b.min(), b.max()}).containsExactly(2, 5, 2, 5);
+    assertThat(count.singleton(1)).as("count %s", count).isTrue();
+
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          Store wide = new Store();
+          IntVar x = new IntVar(wide, "x", 0, 400_000);
+          wide.impose(new IncreasingNValue(new IntVar[] {x, x}, new IntVar(wide, 2, 2)));
+          assertThat(wide.consistency()).isFalse();
+        });
+  }
+
+  /**
+   * A variable at two positions of a strictly increasing sum would be below itself, but the bound
+   * passes found that out by moving its bounds one value per pass: increasing_sum([a, b, a], s)
+   * strict over -500000000..500000000 took 26 s to fail.
+   */
+  @Test
+  void strictIncreasingSumWithARepeatedVariableFailsAtOnce() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> {
+          Store store = new Store();
+          IntVar a = new IntVar(store, "a", -500_000_000, 500_000_000);
+          IntVar b = new IntVar(store, "b", -500_000_000, 500_000_000);
+          IntVar s = new IntVar(store, "s", -536_870_000, 536_870_000);
+          store.impose(new IncreasingSum(new IntVar[] {a, b, a}, s, true));
+          assertThat(store.consistency()).isFalse();
+        });
+    // the non-strict order holds with a = b
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 9);
+    IntVar b = new IntVar(store, "b", 3, 20);
+    IntVar s = new IntVar(store, "s", 0, 100);
+    store.impose(new IncreasingSum(new IntVar[] {a, b, a}, s, false));
+    assertThat(store.consistency()).isTrue();
+    assertThat(new int[] {a.min(), a.max(), b.min(), b.max()}).containsExactly(3, 9, 3, 9);
+  }
+
+  @Test
+  void hybridTableKeepsItselfWhileALargeVariableHoldsUnsupportedValuesUnderLcg() {
+    // jacop_short_table_int([b, x], [0, *, 1, 5, 1, 1999995]): b = 1 under lazy clause generation
+    // removed the classes between 5 and 1999995 from x, an atom for every value; removed by the
+    // bounds only, they stay in x, and the table must stay until x has left them
+    Store store = new Store();
+    IntVar b = new IntVar(store, "b", 0, 1);
+    IntVar x = new IntVar(store, "x", 0, 2_000_000);
+    Restriction[][] rows = {
+      {Restriction.eq(0), Restriction.any()},
+      {Restriction.eq(1), Restriction.le(5)},
+      {Restriction.eq(1), Restriction.ge(1_999_995)}
+    };
+    store.impose(new HybridTable(new IntVar[] {b, x}, rows));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x.min()).isZero();
+    assertThat(x.max()).isEqualTo(2_000_000);
+    int level = store.level;
+    store.setLevel(level + 1);
+    x.domain.in(store.level, x, 7, 7);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(level + 1);
+    store.setLevel(level + 1);
+    x.domain.in(store.level, x, 6, 1_999_994);
+    assertThat(store.consistency()).isFalse();
+    store.removeLevel(level + 1);
+    store.setLevel(level + 1);
+    x.domain.in(store.level, x, 1_999_990, 2_000_000);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(1_999_995);
+    trail.detach();
+  }
+
+  @Test
+  void cumulativeUnaryRechecksATaskWhoseDurationIsAStartItPruned() {
+    // s2 is the start of task 2 and the duration of tasks 1 and 3: task 3 may have no duration,
+    // so the call set it aside, and then fixed s2 = 3 from task 2; task 3 = [0, 3) overlaps
+    // task 0 = [2, 3), and the store accepted the schedule
+    for (boolean profile : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar s0 = new IntVar(store, "s0", 2, 2);
+      IntVar s1 = new IntVar(store, "s1", 0, 0);
+      IntVar s2 = new IntVar(store, "s2", 0, 3);
+      IntVar s3 = new IntVar(store, "s3", 0, 0);
+      IntVar one = new IntVar(store, 1, 1);
+      IntVar[] durations = {one, s2, new IntVar(store, 3, 3), s2};
+      IntVar[] uses = {one, new IntVar(store, 0, 0), one, one};
+      store.impose(
+          new CumulativeUnary(new IntVar[] {s0, s1, s2, s3}, durations, uses, one, profile));
+      assertThat(store.consistency()).as("profile " + profile).isFalse();
+    }
+  }
+
+  @Test
+  void nonStrictDiffnKIsImposedInLinearTime() {
+    // the pruning event of each argument scanned all lengths: 40000 boxes took about 18 s to impose
+    // non-strict against 0.4 s strict
+    int n = 40_000;
+    Store store = new Store();
+    IntVar[][] origins = new IntVar[n][];
+    IntVar[][] lengths = new IntVar[n][];
+    for (int i = 0; i < n; i++) {
+      origins[i] = new IntVar[] {new IntVar(store, 3 * i, 3 * i), new IntVar(store, 0, 0)};
+      lengths[i] = new IntVar[] {new IntVar(store, 0, 2), new IntVar(store, 1, 2)};
+    }
+    DiffnK diffn = new DiffnK(origins, lengths, false);
+    assertTimeoutPreemptively(Duration.ofSeconds(5), () -> store.impose(diffn));
+    assertThat(diffn.getConsistencyPruningEvent(lengths[n - 1][1])).isEqualTo(IntDomain.ANY);
+    assertThat(diffn.getConsistencyPruningEvent(origins[n - 1][0])).isEqualTo(IntDomain.BOUND);
+  }
+
+  @Test
+  void nonStrictDiffnKWakesUpWhenALengthLosesAValueAboveZero() {
+    // box 2 of length {0, 2} in x has no room next to boxes 0 and 1, so it must be empty; the
+    // removal of 1 from {0..2} raised its smallest positive length without a bound event
+    Store store = new Store();
+    IntVar[][] origin = {
+      {new IntVar(store, 1, 1), new IntVar(store, 2, 2)},
+      {new IntVar(store, 0, 1), new IntVar(store, 1, 1)},
+      {new IntVar(store, 0, 0), new IntVar(store, 1, 2)}
+    };
+    IntVar l20 = new IntVar(store, "l20", 0, 2);
+    IntVar[][] length = {
+      {new IntVar(store, 2, 2), new IntVar(store, 0, 2)},
+      {new IntVar(store, 1, 2), new IntVar(store, 2, 2)},
+      {l20, new IntVar(store, 1, 2)}
+    };
+    store.impose(new DiffnK(origin, length, false));
+    assertThat(store.consistency()).isTrue();
+    assertThat(l20.max()).isEqualTo(2);
+    store.setLevel(store.level + 1);
+    l20.domain.inComplement(store.level, l20, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(l20.singleton(0)).isTrue();
+  }
+
+  @Test
+  void cumulativeUnaryRechecksTheUsesWhenTheLimitIsAStartItPruned() {
+    // l is the limit and the start of task a: the edge finding put a before b and fixed l = 3
+    // after the call had compared the uses with the limit 4, and b using 4 > 3 was accepted
+    for (boolean optional : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar l = new IntVar(store, "l", 3, 4);
+      IntVar[] starts = {l, new IntVar(store, "sb", 4, 4)};
+      IntVar[] durations = {new IntVar(store, 1, 1), new IntVar(store, 2, 2)};
+      IntVar[] uses = {new IntVar(store, 3, 3), new IntVar(store, 4, 4)};
+      IntVar present = new IntVar(store, 1, 1);
+      store.impose(
+          optional
+              ? new CumulativeUnaryOptional(
+                  starts, durations, uses, l, new IntVar[] {present, present})
+              : new CumulativeUnary(starts, durations, uses, l));
+      // l = 4: [4, 5) using 3 and [4, 6) using 4 exceed 4; l = 3: b alone exceeds 3
+      boolean consistent = store.consistency();
+      assertThat(consistent && l.singleton()).as("optional " + optional).isFalse();
+    }
+  }
+
+  @Test
+  void cumulativeUnaryOptionalRechecksATaskWhosePresenceIsAStartItPruned() {
+    // s2 is the start of task 2 and the presence of task 0; without profile and edge finding the
+    // optional overload made task 0 absent, which fixed s2 = 0, and the present tasks 1 = [0, 1)
+    // and 2 = [0, 2) were accepted though they overlap
+    for (boolean profile : new boolean[] {false, true}) {
+      for (boolean edgeFind : new boolean[] {false, true}) {
+        Store store = new Store();
+        IntVar s0 = new IntVar(store, "s0", 0, 0);
+        IntVar s1 = new IntVar(store, "s1", 0, 0);
+        IntVar s2 = new IntVar(store, "s2", 0, 1);
+        IntVar one = new IntVar(store, 1, 1);
+        IntVar[] durations = {one, one, new IntVar(store, 2, 2)};
+        store.impose(
+            new CumulativeUnaryOptional(
+                new IntVar[] {s0, s1, s2},
+                durations,
+                new IntVar[] {one, one, one},
+                one,
+                new IntVar[] {s2, one, one},
+                profile,
+                edgeFind));
+        assertThat(store.consistency())
+            .as("profile " + profile + ", edge finding " + edgeFind)
+            .isFalse();
+      }
+    }
+  }
+
+  @Test
+  void knapsackDpWithLimitZeroChecksFixedQuantities() {
+    // with a limit of 0 table cells the dynamic program never ran, not even for fixed quantities:
+    // q = 0 with profit 16 was accepted although its profit is 0
+    for (boolean adaptive : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar q = new IntVar(store, "q", 0, 0);
+      IntVar capacity = new IntVar(store, "c", 0, 0);
+      IntVar profit = new IntVar(store, "p", 16, 16);
+      store.impose(
+          new KnapsackDP(new int[] {2}, new int[] {2}, new IntVar[] {q}, capacity, profit, 0)
+              .adaptive(adaptive));
+      assertThat(store.consistency()).as("adaptive " + adaptive).isFalse();
+    }
+  }
+
+  @Test
+  void diff2AndDisjointWithARepeatedOriginFailAtOnce() {
+    // two rectangles on the same origin variables with positive lengths overlap there, but the
+    // forbidden regions read the origins' bounds and the search walked their width (10^12 nodes)
+    for (int k = 0; k < 4; k++) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 1_000_000);
+      IntVar y = new IntVar(store, "y", 0, 1_000_000);
+      IntVar t = new IntVar(store, "t", 0, 1_000_000);
+      IntVar two = new IntVar(store, 2, 2);
+      IntVar three = new IntVar(store, 3, 3);
+      IntVar[][] rects = {{x, y, two, two}, {t, y, three, two}, {x, y, two, two}};
+      store.impose(k < 2 ? new Diff2(rects, k == 0) : new Disjoint(rects, k == 2));
+      assertThat(store.consistency()).as("case " + k).isFalse();
+    }
+    // with one rectangle of positive lengths, another one on its origin gets its only length that
+    // may be 0 set to 0
+    for (boolean disjoint : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 1_000_000);
+      IntVar y = new IntVar(store, "y", 0, 1_000_000);
+      IntVar l = new IntVar(store, "l", 0, 2);
+      IntVar two = new IntVar(store, 2, 2);
+      IntVar[][] rects = {{x, y, l, two}, {x, y, two, two}};
+      store.impose(disjoint ? new Disjoint(rects) : new Diff2(rects));
+      assertThat(store.consistency()).isTrue();
+      assertThat(l.singleton(0)).as("disjoint " + disjoint + ": " + l).isTrue();
+    }
+  }
+
+  @Test
+  void multiCumulativeWithARepeatedStartFailsAtOnce() {
+    // tasks that last on one start variable run together at that start, but the time table sees
+    // no compulsory part while the start is wide and the search walked its width; on the second
+    // resource the two tasks on s use 2 + 2 > 3
+    for (int max : new int[] {3, 4}) {
+      Store store = new Store();
+      IntVar s = new IntVar(store, "s", 0, 1_000_000);
+      IntVar t = new IntVar(store, "t", 0, 1_000_000);
+      IntVar limit = new IntVar(store, "limit", 0, max);
+      store.impose(
+          new MultiCumulative(
+              new IntVar[] {s, t, s},
+              new int[] {5, 3, 5},
+              new int[][] {{1, 1, 1}, {2, 1, 2}},
+              new IntVar[] {new IntVar(store, 2, 2), limit}));
+      assertThat(store.consistency()).as("limit 0.." + max).isEqualTo(max == 4);
+    }
+  }
+
+  @Test
+  void geostWithAShapeOfOnlyZeroSizeBoxesHasAnAreaOfZero() {
+    // the internal check of Shape.area took an area of 0 for a negative one and threw under
+    // jacop.asserts.enabled; a box of size 0 overlaps nothing, so all 9 * 9 placements hold
+    Store store = new Store();
+    List<Shape> shapes =
+        List.of(
+            new Shape(0, new int[] {0, 0}, new int[] {0, 0}),
+            new Shape(1, new int[] {0, 0}, new int[] {1, 1}));
+    IntVar[] x = new IntVar[4];
+    List<GeostObject> objects = new ArrayList<>();
+    for (int i = 0; i < 2; i++) {
+      x[2 * i] = new IntVar(store, "x" + i, 0, 2);
+      x[2 * i + 1] = new IntVar(store, "y" + i, 0, 2);
+      objects.add(
+          new GeostObject(
+              i,
+              new IntVar[] {x[2 * i], x[2 * i + 1]},
+              new IntVar(store, i, i),
+              new IntVar(store, 0, 0),
+              new IntVar(store, 1, 1),
+              new IntVar(store, 1, 1)));
+    }
+    store.impose(
+        new Geost(objects, List.of(new NonOverlapping(objects, new int[] {0, 1})), shapes));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(shapes.get(0).area()).isZero();
+    assertThat(noOfAllSolutions(store, x)).isEqualTo(81);
+  }
 }

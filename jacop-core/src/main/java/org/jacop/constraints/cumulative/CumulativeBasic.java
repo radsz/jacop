@@ -95,6 +95,11 @@ public class CumulativeBasic extends Constraint
 
   CumulativePrimary cumulativeForConstants;
 
+  // the tasks that share a start variable, as groups of their indices in the order of the
+  // constructor, and the tasks in that order; null when no start variable repeats
+  private final int[][] sameStart;
+  private final TaskView[] taskInOrder;
+
   /**
    * It creates a cumulative constraint.
    *
@@ -142,6 +147,9 @@ public class CumulativeBasic extends Constraint
         possibleZeroTasks = true;
       }
     }
+
+    sameStart = sameStartGroups(starts);
+    taskInOrder = sameStart == null ? null : taskNormal.clone();
 
     if (grounded(durations) && grounded(resources)) {
       int[] durInt = new int[durations.length];
@@ -200,12 +208,85 @@ public class CumulativeBasic extends Constraint
     super.impose(store);
   }
 
+  /**
+   * Returns the groups of indices of the tasks that share a start variable, or null when every task
+   * has its own start variable.
+   */
+  static int[][] sameStartGroups(IntVar[] starts) {
+    IdentityHashMap<IntVar, List<Integer>> byStart = new IdentityHashMap<>();
+    for (int i = 0; i < starts.length; i++) {
+      byStart.computeIfAbsent(starts[i], v -> new ArrayList<>(1)).add(i);
+    }
+    int[][] groups =
+        byStart.values().stream()
+            .filter(g -> g.size() > 1)
+            .map(g -> g.stream().mapToInt(Integer::intValue).toArray())
+            .toArray(int[][]::new);
+    return groups.length == 0 ? null : groups;
+  }
+
+  /**
+   * Tasks with the same start variable and positive durations all run at that start, so the sum of
+   * their resource uses must fit under the limit: it fails when their smallest uses exceed the
+   * limit's maximum, raises the limit's minimum to that sum and lowers the use of each of these
+   * tasks to what the others leave; a task that may have no duration and whose use does not fit
+   * with them gets duration 0. Optional tasks count once they are present. It does nothing when no
+   * start variable repeats.
+   *
+   * @param store the constraint store.
+   */
+  final void sameStartPruning(Store store) {
+    if (sameStart == null) {
+      return;
+    }
+    for (int[] group : sameStart) {
+      long load = 0;
+      for (int i : group) {
+        TaskView t = taskInOrder[i];
+        if (t.dur.min() > 0 && presentNow(i)) {
+          load += t.res.min();
+        }
+      }
+      if (load == 0) {
+        continue;
+      }
+      int limitMax = limit.max();
+      if (load > limitMax) {
+        throw Store.failException;
+      }
+      if (load > limit.min()) {
+        limit.domain.inMin(store.level, limit, (int) load);
+      }
+      long room = limitMax - load;
+      for (int i : group) {
+        TaskView t = taskInOrder[i];
+        if (!presentNow(i)) {
+          continue;
+        }
+        if (t.dur.min() > 0) {
+          if (t.res.max() > t.res.min() + room) {
+            t.res.domain.inMax(store.level, t.res, (int) (t.res.min() + room));
+          }
+        } else if (t.res.min() > room && t.dur.max() > 0) {
+          t.dur.domain.inMax(store.level, t.dur, 0);
+        }
+      }
+    }
+  }
+
+  // whether task i (in the order of the constructor) is present now; always without presences
+  private boolean presentNow(int i) {
+    IntVar p = presence(i);
+    return p == null || p.min() >= 1;
+  }
+
   @Override
   public void consistency(Store store) {
 
     do {
 
       store.propagationHasOccurred = false;
+      sameStartPruning(store);
       profileProp(store);
 
     } while (store.propagationHasOccurred);
@@ -589,6 +670,13 @@ public class CumulativeBasic extends Constraint
     }
     snapshot(trail, entry);
     IntVar y = trail.variable(entry);
+    if (sameStart != null) {
+      int mark = out.size();
+      if (explainSameStart(trail, entry, y, kind, trail.value(entry), out)) {
+        return true;
+      }
+      out.truncate(mark);
+    }
     int j = -1;
     for (int i = 0; i < taskNormal.length; i++) {
       if (taskNormal[i].start == y) {
@@ -701,6 +789,13 @@ public class CumulativeBasic extends Constraint
     }
     int position = trail.size();
     snapshot(trail, position);
+    if (sameStart != null) {
+      int mark = out.size();
+      if (explainSameStart(trail, position, null, AtomicTrail.NE, 0, out)) {
+        return true;
+      }
+      out.truncate(mark);
+    }
     int room = limitMax;
     // the load rises only where a compulsory part begins, so an overload shows at such a point;
     // the first such task in the order of taskNormal gives the reason
@@ -721,6 +816,83 @@ public class CumulativeBasic extends Constraint
       return true;
     }
     return false;
+  }
+
+  /**
+   * Explains, by a group of tasks sharing a start variable (see {@link #sameStartPruning}), a lower
+   * bound of the limit, an upper bound of a resource use or a zero duration, or a failure when y is
+   * null: the tasks with a positive duration in the group, at their smallest uses, with the limit's
+   * largest value. Returns false when no group implies the atom.
+   */
+  private boolean explainSameStart(
+      AtomicTrail trail, int position, IntVar y, int kind, int v, EntryList out) {
+    for (int[] group : sameStart) {
+      long load = 0;
+      for (int i : group) {
+        TaskView t = taskInOrder[i];
+        if (dmin(position, t) > 0) {
+          load += rmin(position, t);
+        }
+      }
+      if (y == null) {
+        if (load > limitMax) {
+          addSameStartReason(trail, position, group, -1, out);
+          return true;
+        }
+        continue;
+      }
+      if (y == limit && kind == AtomicTrail.GE) {
+        if (load >= v) {
+          addSameStartReason(trail, position, group, -1, out);
+          return true;
+        }
+        continue;
+      }
+      if (kind != AtomicTrail.LE) {
+        continue;
+      }
+      for (int k : group) {
+        TaskView t = taskInOrder[k];
+        if (!presentInSnapshot(t)) {
+          continue;
+        }
+        long others = load - (dmin(position, t) > 0 ? rmin(position, t) : 0);
+        if (y == t.res && dmin(position, t) > 0 && others + v + 1 > limitMax) {
+          // a use above v would not fit with the others
+          trail.addLowerBound(t.dur, position, out);
+          IntVar p = presence(slot(t));
+          if (p != null) {
+            trail.addLowerBound(p, position, out);
+          }
+          addSameStartReason(trail, position, group, k, out);
+          return true;
+        }
+        if (y == t.dur
+            && v == 0
+            && rmin(position, t) > 0
+            && others + rmin(position, t) > limitMax) {
+          // a positive duration would make the task overlap the others
+          addUseLowerBound(trail, position, t, out);
+          addSameStartReason(trail, position, group, k, out);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // the bounds of the tasks of a group, but skip, that have a positive duration and use, and the
+  // limit's largest value
+  private void addSameStartReason(
+      AtomicTrail trail, int position, int[] group, int skip, EntryList out) {
+    trail.addUpperBound(limit, position, out);
+    for (int i : group) {
+      TaskView t = taskInOrder[i];
+      if (i != skip && dmin(position, t) > 0 && rmin(position, t) > 0) {
+        trail.addLowerBound(t.dur, position, out);
+        addUseLowerBound(trail, position, t, out);
+      }
+    }
   }
 
   /**

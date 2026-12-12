@@ -32,6 +32,7 @@ package org.jacop.fz.constraints;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -80,6 +81,7 @@ import org.jacop.constraints.IfThen;
 import org.jacop.constraints.IfThenElse;
 import org.jacop.constraints.IfThenElseBool;
 import org.jacop.constraints.Implies;
+import org.jacop.constraints.In;
 import org.jacop.constraints.Increasing;
 import org.jacop.constraints.InterDistance;
 import org.jacop.constraints.LexChain;
@@ -163,7 +165,9 @@ import org.jacop.constraints.table.TableReified;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.Interval;
 import org.jacop.core.IntervalDomain;
+import org.jacop.core.IntervalEnumeration;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.floats.constraints.PeqC;
@@ -3894,10 +3898,167 @@ class GlobalConstraints implements ParserTreeConstants {
       }
     }
 
+    ExtensionalSupportMdd.checkDiagram(x.length, level, from, label, to);
+    if (wideMddLabels(label)) {
+      mddByEdges(x, level, from, label, to);
+      return;
+    }
     // the layered graph must not have duplicated variables
-    IntVar[] xx = removeDuplicates(x);
+    support.delayedConstraints.add(
+        new ExtensionalSupportMdd(removeDuplicates(x), level, from, label, to));
+  }
 
-    support.delayedConstraints.add(new ExtensionalSupportMdd(xx, level, from, label, to));
+  // true when the labels hold more than org.jacop.fz.mddWideLabels values (default 2^20, read for
+  // each model) beyond one per edge: the layered graph has an edge for each value of a label, also
+  // outside the domain of its variable, so a label 0..10^8 ran out of memory and a label of a few
+  // million values overflowed the edge counts of its nodes
+  private static boolean wideMddLabels(IntDomain[] label) {
+    long values = 0;
+    for (IntDomain l : label) {
+      values += l.getSize();
+    }
+    return values - label.length > Long.getLong("org.jacop.fz.mddWideLabels", 1L << 20);
+  }
+
+  // a taken node has one of the given edges taken: node <= sum of edges
+  private void nodeSupport(BooleanVar node, List<IntVar> edges) {
+    if (edges.isEmpty()) {
+      node.domain.in(store.level, node, 0, 0);
+      return;
+    }
+    IntVar[] vars = edges.toArray(new IntVar[edges.size() + 1]);
+    vars[edges.size()] = node;
+    int[] weights = new int[vars.length];
+    Arrays.fill(weights, 1);
+    weights[edges.size()] = -1;
+    support.pose(new LinearInt(vars, weights, ">=", 0));
+  }
+
+  /**
+   * It posts a jacop_mdd as a path of one node per level from the root (node 1) to the terminal
+   * (node 0) along one edge per level, as the MiniZinc standard library decomposes mdd: an edge is
+   * taken only from and to taken nodes and with the value of its level's variable in its label, and
+   * a taken node has a taken edge in and out. Once the variables are fixed, a fixpoint leaves a
+   * node open only with open edges in and out, so a path from the root exists and the edge and node
+   * variables need no search. Its size does not depend on the number of values of the labels.
+   */
+  private void mddByEdges(IntVar[] x, int[] level, int[] from, IntDomain[] label, int[] to) {
+    int levels = x.length;
+    int nodes = level.length;
+    if (levels == 0) {
+      // the empty word is accepted when the root is the terminal
+      return;
+    }
+    BooleanVar[] node = new BooleanVar[nodes + 1];
+    List<List<IntVar>> nodesOfLevel = new ArrayList<>();
+    List<List<IntVar>> edgesOfLevel = new ArrayList<>();
+    List<List<IntDomain>> labelsOfLevel = new ArrayList<>();
+    IntDomain[] valuesOfLevel = new IntDomain[levels];
+    List<List<IntVar>> in = new ArrayList<>();
+    List<List<IntVar>> out = new ArrayList<>();
+    for (int n = 0; n <= nodes; n++) {
+      in.add(new ArrayList<>());
+      out.add(new ArrayList<>());
+    }
+    for (int i = 0; i < levels; i++) {
+      nodesOfLevel.add(new ArrayList<>());
+      edgesOfLevel.add(new ArrayList<>());
+      labelsOfLevel.add(new ArrayList<>());
+      valuesOfLevel[i] = new IntervalDomain();
+    }
+    for (int n = 1; n <= nodes; n++) {
+      if (level[n - 1] >= 1 && level[n - 1] <= levels) {
+        node[n] = new BooleanVar(store);
+        nodesOfLevel.get(level[n - 1] - 1).add(node[n]);
+      }
+    }
+    node[1].domain.in(store.level, node[1], 1, 1);
+    for (int e = 0; e < from.length; e++) {
+      int i = level[from[e] - 1] - 1;
+      IntDomain values = label[e].intersect(x[i].domain);
+      if (values.isEmpty() || (i == 0 && from[e] != 1)) {
+        // no value of the variable, or an edge from a second root, which the layered graph skips
+        continue;
+      }
+      BooleanVar edge = new BooleanVar(store);
+      edgesOfLevel.get(i).add(edge);
+      labelsOfLevel.get(i).add(values);
+      valuesOfLevel[i].unionAdapt(values);
+      support.pose(new XlteqY(edge, node[from[e]]));
+      out.get(from[e]).add(edge);
+      if (to[e] != 0) {
+        support.pose(new XlteqY(edge, node[to[e]]));
+        in.get(to[e]).add(edge);
+      }
+      support.pose(new Implies(edge, new In(x[i], values)));
+    }
+    for (int n = 1; n <= nodes; n++) {
+      if (node[n] != null) {
+        nodeSupport(node[n], out.get(n));
+        if (n != 1) {
+          nodeSupport(node[n], in.get(n));
+        }
+      }
+    }
+    IntVar one = support.dictionary.getConstant(1);
+    for (int i = 0; i < levels; i++) {
+      if (edgesOfLevel.get(i).isEmpty()) {
+        // no edge leaves this level
+        throw Store.failException;
+      }
+      x[i].domain.in(store.level, x[i], valuesOfLevel[i]);
+      support.pose(new SumBool(nodesOfLevel.get(i), "==", one));
+      support.pose(new SumBool(edgesOfLevel.get(i), "==", one));
+      valueSupport(x[i], edgesOfLevel.get(i), labelsOfLevel.get(i));
+    }
+  }
+
+  /**
+   * The variable of a level takes a value only in the label of an open edge of its level. The
+   * values of the labels are cut into pieces covered by the same edges, and a piece is removed once
+   * the edges that cover it are closed: without it a value lost its support only when the search
+   * tried it, and two open edges with interleaved labels made the search walk every value between
+   * them. The pieces are as many as the ends of the intervals of the labels.
+   */
+  private void valueSupport(IntVar x, List<IntVar> edges, List<IntDomain> labels) {
+    if (edges.size() < 2) {
+      // the one edge is taken and its implication prunes x
+      return;
+    }
+    TreeSet<Long> ends = new TreeSet<>();
+    for (IntDomain label : labels) {
+      IntervalEnumeration intervals = label.intervalEnumeration();
+      while (intervals.hasMoreElements()) {
+        Interval interval = intervals.nextElement();
+        ends.add((long) interval.min());
+        ends.add((long) interval.max() + 1);
+      }
+    }
+    Map<BitSet, IntervalDomain> pieces = new LinkedHashMap<>();
+    Long start = null;
+    for (Long end : ends) {
+      if (start != null) {
+        BitSet cover = new BitSet();
+        for (int e = 0; e < labels.size(); e++) {
+          if (labels.get(e).contains(start.intValue())) {
+            cover.set(e);
+          }
+        }
+        if (!cover.isEmpty() && cover.cardinality() < edges.size()) {
+          pieces
+              .computeIfAbsent(cover, k -> new IntervalDomain())
+              .unionAdapt(start.intValue(), (int) (end - 1));
+        }
+      }
+      start = end;
+    }
+    for (Map.Entry<BitSet, IntervalDomain> piece : pieces.entrySet()) {
+      BooleanVar in = new BooleanVar(store);
+      support.pose(new Reified(new In(x, piece.getValue()), in));
+      List<IntVar> cover = new ArrayList<>();
+      piece.getKey().stream().forEach(e -> cover.add(edges.get(e)));
+      nodeSupport(in, cover);
+    }
   }
 
   void gen_jacop_regular_set(SimpleNode node) {
@@ -4488,6 +4649,9 @@ class GlobalConstraints implements ParserTreeConstants {
         kk,
         withBoundingBox ? support.getIntArray((SimpleNode) node.jjtGetChild(6)) : null,
         withBoundingBox ? support.getIntArray((SimpleNode) node.jjtGetChild(7)) : null);
+    if (dim > 0) {
+      sameOriginObjects(dim, x, kk, shape, rectSize, rectOffset);
+    }
 
     ArrayList<Shape> shapes = new ArrayList<>();
 
@@ -4577,6 +4741,65 @@ class GlobalConstraints implements ParserTreeConstants {
     }
 
     support.pose(new Geost(objects, constraints, shapes));
+  }
+
+  /**
+   * Fails when two objects of geost have the same coordinate variables and overlap whatever their
+   * kinds: for every pair of kinds of their domains some box of one shape meets some box of the
+   * other at the same origin. Geost gets copies of a repeated variable tied by equalities
+   * (removeDuplicates), and its sweep read their bounds only, so the search walked the domains of
+   * the coordinates. Shapes with different offsets, empty shapes and boxes of size 0 at the border
+   * of another box do not overlap, so the rule leaves those to Geost.
+   */
+  private static void sameOriginObjects(
+      int dim, IntVar[] x, IntVar[] kind, IntDomain[] shape, int[] rectSize, int[] rectOffset) {
+    for (int i = 0; i < kind.length; i++) {
+      for (int j = i + 1; j < kind.length; j++) {
+        if (Arrays.equals(
+                x, i * dim, i * dim + dim, x, j * dim, j * dim + dim, (a, b) -> a == b ? 0 : 1)
+            && alwaysOverlap(dim, kind[i], kind[j], shape, rectSize, rectOffset)) {
+          throw Store.failException;
+        }
+      }
+    }
+  }
+
+  // whether every kind s of ki and t of kj has a box of shape s that meets a box of shape t when
+  // both shapes are placed at one origin (as the MiniZinc decomposition reads non-overlap)
+  private static boolean alwaysOverlap(
+      int dim, IntVar ki, IntVar kj, IntDomain[] shape, int[] rectSize, int[] rectOffset) {
+    if (ki.min() < 1 || ki.max() > shape.length || kj.min() < 1 || kj.max() > shape.length) {
+      return false;
+    }
+    for (ValueEnumeration es = ki.dom().valueEnumeration(); es.hasMoreElements(); ) {
+      IntDomain s = shape[es.nextElement() - 1];
+      for (ValueEnumeration et = kj.dom().valueEnumeration(); et.hasMoreElements(); ) {
+        if (!shapesMeet(dim, s, shape[et.nextElement() - 1], rectSize, rectOffset)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private static boolean shapesMeet(
+      int dim, IntDomain s, IntDomain t, int[] rectSize, int[] rectOffset) {
+    for (ValueEnumeration ep = s.valueEnumeration(); ep.hasMoreElements(); ) {
+      int p = ep.nextElement() - 1;
+      for (ValueEnumeration eq = t.valueEnumeration(); eq.hasMoreElements(); ) {
+        int q = eq.nextElement() - 1;
+        boolean meet = true;
+        for (int k = 0; k < dim && meet; k++) {
+          long op = rectOffset[p * dim + k];
+          long oq = rectOffset[q * dim + k];
+          meet = op < oq + rectSize[q * dim + k] && oq < op + rectSize[p * dim + k];
+        }
+        if (meet) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**

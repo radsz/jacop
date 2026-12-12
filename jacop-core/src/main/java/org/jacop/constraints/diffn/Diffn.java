@@ -1015,10 +1015,11 @@ public class Diffn extends Nooverlap {
           }
           // removes the excluded origins themselves: a domain of the values outside them would
           // end at MIN_INT..MAX_INT, and an origin may hold values beyond them
+          // under lazy clause generation a large origin loses only its ends in the excluded
+          // origins (AtomicTrail): every value removed from its middle would be an atom
           if (startExcluded[0] <= e.date() - 1L) {
-            r.getOrigin(dim)
-                .domain
-                .inComplement(store.level, r.getOrigin(dim), startExcluded[0], e.date() - 1);
+            AtomicTrail.inComplement(
+                store, r.getOrigin(dim), new IntervalDomain(startExcluded[0], e.date() - 1));
           }
           if (DEBUG_NARR) {
             log.debug(DEBUG_ARROW, r.getOrigin(dim));
