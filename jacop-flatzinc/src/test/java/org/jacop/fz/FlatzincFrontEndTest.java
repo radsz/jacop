@@ -17549,4 +17549,31 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("%%%mzn-stat: lcgEnumHandedOver=1000"), tail(out));
     assertTrue(out.contains("%%%mzn-stat: solutions=1536\n"), tail(out));
   }
+
+  @Test
+  void balanceTotalBeyondMaxIntIsNotCut() throws IOException {
+    // sum |3 * y[i] - 450M| <= 1e9 (or = 900M) with sum(y) = 450M: the balance detector made the
+    // total a new variable bounded by min(1e9, MAX_INT), so sums of terms in (2^29, 1e9] were cut
+    // (1 solution instead of 7, and UNSAT instead of 6 for the equation)
+    StringBuilder model = new StringBuilder();
+    for (int i = 1; i <= 3; i++) {
+      model.append("var {0,150000000,300000000}: y").append(i).append(" :: output_var;\n");
+      model.append("var -450000000..450000000: d").append(i).append(";\n");
+      model.append("var 0..450000000: t").append(i).append(";\n");
+    }
+    model.append("constraint int_lin_eq([1,1,1],[y1,y2,y3],450000000);\n");
+    for (int i = 1; i <= 3; i++) {
+      model.append("constraint int_lin_eq([3,-1],[y").append(i).append(",d").append(i);
+      model.append("],450000000);\nconstraint int_abs(d").append(i).append(",t").append(i);
+      model.append(");\n");
+    }
+    String le = model + "constraint int_lin_le([1,1,1],[t1,t2,t3],1000000000);\nsolve satisfy;\n";
+    String eq = model + "constraint int_lin_eq([1,1,1],[t1,t2,t3],900000000);\nsolve satisfy;\n";
+    String out = run(le, "-a")[0];
+    assertEquals(8, out.split("----------", -1).length, out);
+    assertTrue(out.contains("=========="), out);
+    out = run(eq, "-a")[0];
+    assertEquals(7, out.split("----------", -1).length, out);
+    assertTrue(out.contains("=========="), out);
+  }
 }
