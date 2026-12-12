@@ -16804,4 +16804,23 @@ class FlatzincFrontEndTest {
     int guard = text.indexOf("if length(ns) = 0 then\n    true\n  else");
     assertTrue(guard >= 0 && guard < text.indexOf("min(index_set(ns))"), text);
   }
+
+  @Test
+  void diffnKLibraryOverlapsAnyTwoBoxesOfNoDimension() throws IOException {
+    // diffn_k over array[1..3, 1..0] (boxes without a dimension) went to geost with k = 0, which
+    // the front end rejects (jacop_geost: kind has 3 elements, not one kind per object), and
+    // diffn_nonstrict_k took lb_array of no size, an evaluation error; in the standard
+    // decompositions two boxes overlap unless they are apart in some dimension, so at most one
+    // box holds
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file : List.of("fzn_diffn_k.mzn", "fzn_diffn_nonstrict_k.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("elseif card(DIMS) = 0 then");
+      int body = text.indexOf("card(BOXES) <= 1", guard);
+      assertTrue(guard >= 0 && body > guard, file + "\n" + text);
+      assertTrue(body < text.indexOf("lb_array(box_size)"), file + "\n" + text);
+      int geost = text.indexOf("is_fixed(box_size)");
+      assertTrue(geost < 0 || body < geost, file + "\n" + text);
+    }
+  }
 }
