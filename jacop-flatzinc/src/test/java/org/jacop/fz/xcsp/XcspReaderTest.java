@@ -1566,4 +1566,35 @@ class XcspReaderTest {
           out.contains("s SATISFIABLE") && out.contains("<values> 1 2 </values>"), d + ": " + out);
     }
   }
+
+  /**
+   * A domain of several wide intervals is written as its bounds with its gaps excluded: its set
+   * literal spelled out every value, 3 million values here (24 MB) and gigabytes for domains such
+   * as 0 2..+infinity.
+   */
+  @Test
+  void aDomainOfWideIntervalsIsWrittenWithoutEnumeratingItsValues() throws IOException {
+    String variables = "<var id=\"x\"> -5 0 2..3000000 </var><var id=\"y\"> 0..4 </var>";
+    check(
+        variables,
+        "<intension> le(x,y) </intension>",
+        new int[][] {{-5, -4, -1, 0, 1, 2, 3, 4, 5}, {0, 1, 2, 3, 4}},
+        t -> (t[0] == -5 || t[0] == 0 || t[0] >= 2) && t[0] <= t[1]);
+    Path in = tmp.resolve("wide.xml");
+    Path fzn = tmp.resolve("wide.fzn");
+    Files.writeString(
+        in,
+        "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+            + variables
+            + "</variables><constraints><intension> le(x,y) </intension></constraints></instance>",
+        StandardCharsets.UTF_8);
+    PrintStream originalOut = System.out;
+    try {
+      System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+      Xcsp2jacop.run(new String[] {"--fzn", fzn.toString(), "--fzn-only", in.toString()});
+    } finally {
+      System.setOut(originalOut);
+    }
+    assertTrue(Files.size(fzn) < 10_000, "FlatZinc model of " + Files.size(fzn) + " bytes");
+  }
 }
