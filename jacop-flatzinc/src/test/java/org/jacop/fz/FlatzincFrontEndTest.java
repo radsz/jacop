@@ -17727,4 +17727,47 @@ class FlatzincFrontEndTest {
         run(head + "constraint jacop_short_table_int([p,p],[1,0],-1);\nsolve satisfy;\n", "-a")[0];
     assertTrue(out.contains("=====UNSATISFIABLE====="), out);
   }
+
+  @Test
+  void progressionTilingReadsTheFirstIndexOfEachCoverElement() throws IOException {
+    // three progressions s + g, whose cells are marked 1, 2 and 3 in c by element constraints:
+    // the first and third from index 0, the second from index 1, so a cell of the second can be
+    // one of the others; the tiling detector took the marks as one cover and posted that all the
+    // cells differ: =====UNSATISFIABLE===== instead of the one solution of the brute force
+    String model =
+        "predicate jacop_strictly_increasing(array [int] of var int: x);\n"
+            + "predicate jacop_alldiff(array [int] of var int: x);\n"
+            + "predicate jacop_array_var_int_element_nonshifted(var int: idx, array [int] of var int: xs, var int: y, int: min_index);\n"
+            + "var 0..5: s0 :: output_var;\n"
+            + "var 0..5: s1 :: output_var;\n"
+            + "var 0..5: s2 :: output_var;\n"
+            + "var 1..5: g0 :: output_var;\n"
+            + "var 1..5: g1 :: output_var;\n"
+            + "var 1..5: g2 :: output_var;\n"
+            + "var 0..5: t0 :: output_var;\n"
+            + "var 0..5: t1 :: output_var;\n"
+            + "var 0..5: t2 :: output_var;\n"
+            + "var 1..3: c0 :: output_var;\n"
+            + "var 1..3: c1 :: output_var;\n"
+            + "var 1..3: c2 :: output_var;\n"
+            + "var 1..3: c3 :: output_var;\n"
+            + "var 1..3: c4 :: output_var;\n"
+            + "var 1..3: c5 :: output_var;\n"
+            + "array [1..6] of var int: c = [c0,c1,c2,c3,c4,c5];\n"
+            + "constraint jacop_strictly_increasing([s0,s1,s2]);\n"
+            + "constraint jacop_alldiff([g0,g1,g2]);\n"
+            + "constraint int_lin_eq([1,-1,-1],[t0,s0,g0],0);\n"
+            + "constraint int_lin_eq([1,-1,-1],[t1,s1,g1],0);\n"
+            + "constraint int_lin_eq([1,-1,-1],[t2,s2,g2],0);\n"
+            + "constraint jacop_array_var_int_element_nonshifted(s0,c,1,0);\n"
+            + "constraint jacop_array_var_int_element_nonshifted(t0,c,1,0);\n"
+            + "constraint array_var_int_element(s1,c,2);\n"
+            + "constraint array_var_int_element(t1,c,2);\n"
+            + "constraint jacop_array_var_int_element_nonshifted(s2,c,3,0);\n"
+            + "constraint jacop_array_var_int_element_nonshifted(t2,c,3,0);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(2, out.split("----------", -1).length, out);
+    assertTrue(out.contains("t1 = 3;") && out.contains("=========="), out);
+  }
 }
