@@ -1,9 +1,11 @@
 predicate fzn_clique_decomposed(array[int,int] of int: a, array[int] of var bool: c) =
    let {
-      set of int: index_set_edges = index_set_1of2(a),
+      % a graph without edges has empty index sets, whose min is undefined
+      bool: no_edges = length(a) = 0,
+      set of int: index_set_edges = if no_edges then {} else index_set_1of2(a) endif,
       set of int: nodes = index_set(c),
-      int: e_min = min(index_set_2of2(a)),
-      int: e_max = max(index_set_2of2(a)),
+      int: e_min = if no_edges then 1 else min(index_set_2of2(a)) endif,
+      int: e_max = if no_edges then 2 else max(index_set_2of2(a)) endif,
       array[nodes] of set of int: e = array1d(nodes, [ {a[j,e_max] | j in index_set_edges where a[j,e_min] = i} union {a[j,e_min] | j in index_set_edges where a[j,e_max] = i} | i in nodes]),
    } in
    assert(e_max - e_min = 1,

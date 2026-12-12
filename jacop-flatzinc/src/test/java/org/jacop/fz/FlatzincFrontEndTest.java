@@ -16696,4 +16696,39 @@ class FlatzincFrontEndTest {
       assertTrue(out.contains("b = 1;\ny = 5;\n----------\n=========="), out);
     }
   }
+
+  @Test
+  void cliqueTakesItsNodesFromCAndAcceptsAGraphWithoutEdges() throws IOException {
+    // clique asserted that the first edge row equals the first node of c, so nodes numbered from 0
+    // with edges in rows 1.. were rejected, and a graph without edges took the min of an empty set
+    String graph = "src/main/minizinc/org/jacop/minizinc/graph/";
+    String clique = Files.readString(Path.of(graph + "clique.mzn"), StandardCharsets.UTF_8);
+    assertFalse(clique.contains("index_set_1of2(graph)"), clique);
+    assertFalse(clique.contains("lg = lc"), clique);
+    assertTrue(clique.contains("if length(c) = 0 then 1 else min(index_set(c)) endif"), clique);
+    for (String file : new String[] {"fzn_clique.mzn", "fzn_clique_decomposed.mzn"}) {
+      String text = Files.readString(Path.of(graph + file), StandardCharsets.UTF_8);
+      assertTrue(text.contains("bool: no_edges = length("), file + "\n" + text);
+      assertTrue(text.contains("if no_edges then 1 else min(index_set_2of2("), file + "\n" + text);
+      assertTrue(text.contains("if no_edges then 2 else max(index_set_2of2("), file + "\n" + text);
+    }
+    String decomposed =
+        Files.readString(Path.of(graph + "fzn_clique_decomposed.mzn"), StandardCharsets.UTF_8);
+    assertTrue(
+        decomposed.contains("index_set_edges = if no_edges then {} else index_set_1of2(a) endif"),
+        decomposed);
+    // the FlatZinc the decomposition emits for clique([| |], c) with c over nodes 1..3, maximising
+    // |c|: no two nodes are adjacent
+    String model =
+        "array [1..3] of var bool: c :: output_array([1..3]);\n"
+            + "var 0..3: n :: output_var;\n"
+            + "constraint bool_clause([],[c[1],c[2]]);\n"
+            + "constraint bool_clause([],[c[1],c[3]]);\n"
+            + "constraint bool_clause([],[c[2],c[3]]);\n"
+            + "constraint bool_lin_eq([1,1,1],c,n);\n"
+            + "solve maximize n;\n";
+    String out = run(model)[0];
+    assertTrue(out.contains("n = 1;"), out);
+    assertTrue(out.contains("=========="), out);
+  }
 }
