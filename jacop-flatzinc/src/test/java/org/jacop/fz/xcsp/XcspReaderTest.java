@@ -2035,4 +2035,41 @@ class XcspReaderTest {
                 + "</instance>");
     assertTrue(out.contains("s UNSATISFIABLE"), out);
   }
+
+  /**
+   * A member whose value is a constant: an item beyond JaCoP's range that is not the value marked
+   * the domains cut (s UNKNOWN for an unsatisfiable model), a value beyond the range that a
+   * constant item meets was written into the FlatZinc model, whose parser stopped (s UNKNOWN, exit
+   * 1), and so was an mdd list holding a constant beyond the range.
+   */
+  @Test
+  void aMemberOfAConstantAndAnMddOverAConstantBeyondJaCoPsRangeAreDecided() throws IOException {
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0 1 </var>"
+                + "</variables><constraints><element><list> 5000000000 x </list><value> 3"
+                + " </value></element></constraints></instance>");
+    assertTrue(out.contains("s UNSATISFIABLE"), out);
+    int[] z = {0, 1};
+    check(
+        "<array id=\"z\" size=\"[1]\"> 0 1 </array>",
+        "<element><list> 2147483648 2 5000000000 z[0] </list><value> 5000000000 </value>"
+            + "</element>",
+        new int[][] {z},
+        t -> true);
+    // no label beyond the range: the constant meets none, no path
+    out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"z\"> 0 5 </var>"
+                + "</variables><constraints><mdd><list> z 3000000000 </list><transitions>"
+                + " (r,0,a)(a,5,t) </transitions></mdd></constraints></instance>");
+    assertTrue(out.contains("s UNSATISFIABLE"), out);
+    // the label of the constant is left out: no claim
+    out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"z\"> 0 5 </var>"
+                + "</variables><constraints><mdd><list> z 3000000000 </list><transitions>"
+                + " (r,0,a)(a,3000000000,t) </transitions></mdd></constraints></instance>");
+    assertTrue(out.contains("s UNKNOWN"), out);
+  }
 }

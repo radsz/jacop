@@ -1820,14 +1820,28 @@ public final class XcspReader {
       // an item beyond JaCoP's range cannot be written: it is left out, which marks the domains
       // cut when v may take it
       List<Expr> items = new ArrayList<>();
+      boolean constant = v.kind == Expr.Kind.INT;
       for (Expr x : xs) {
-        if (x.kind == Expr.Kind.INT && (x.value < FznModel.MIN || x.value > FznModel.MAX)) {
+        if (constant && x.kind == Expr.Kind.INT) {
+          if (x.value == v.value) {
+            return; // the constant item is the value
+          }
+          // another constant is never the value
+        } else if (x.kind == Expr.Kind.INT && (x.value < FznModel.MIN || x.value > FznModel.MAX)) {
           m.clipped |= v.kind != Expr.Kind.VAR || v.var.dom.contains(x.value);
         } else {
           items.add(x);
         }
       }
       if (items.isEmpty()) {
+        m.fail();
+        return;
+      }
+      long target = v.value;
+      if (constant && (target < FznModel.MIN || target > FznModel.MAX)) {
+        // a value beyond the range, which a variable item narrowed to the range cannot take
+        m.clipped |=
+            items.stream().anyMatch(x -> x.kind != Expr.Kind.VAR || x.var.dom.contains(target));
         m.fail();
         return;
       }
@@ -2463,6 +2477,15 @@ public final class XcspReader {
       transitionCache.remove(key);
     }
     Dom beyond = mddBeyond.get(key);
+    for (Expr x : xs) {
+      if (x.kind == Expr.Kind.INT && (x.value < FznModel.MIN || x.value > FznModel.MAX)) {
+        // a constant beyond the range cannot be written and meets no label written: no path is
+        // left, while one with a label left out may be
+        m.clipped |= beyond.contains(x.value);
+        m.fail();
+        return;
+      }
+    }
     for (Expr x : xs) {
       if (beyond.isEmpty()) {
         break;
