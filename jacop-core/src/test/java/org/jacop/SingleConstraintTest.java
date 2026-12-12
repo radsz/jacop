@@ -23107,4 +23107,45 @@ class SingleConstraintTest extends TestHelper {
     assertThat(shapes.get(0).area()).isZero();
     assertThat(noOfAllSolutions(store, x)).isEqualTo(81);
   }
+
+  @Test
+  void valueBasedSoftGccDecompositionCostsASoftLowerBoundAboveTheNumberOfVariables() {
+    // one variable, value 2 counted once, soft bounds 3..4: x0 = 2 costs 3 - 1 = 2
+    for (boolean primitive : new boolean[] {true, false}) {
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", -1, 3);
+      IntVar h0 = new IntVar(store, "h0", 1, 1);
+      IntVar h1 = new IntVar(store, "h1", 0, 1);
+      IntVar cost = new IntVar(store, "cost", 2, 8);
+      IntVar[] x = {x0};
+      SoftGCC softGcc;
+      if (primitive) {
+        softGcc =
+            new SoftGCC(
+                x,
+                new IntVar[] {h0},
+                new int[] {2},
+                new int[] {3},
+                new int[] {4},
+                cost,
+                ViolationMeasure.VALUE_BASED);
+        softGcc.primitiveDecomposition(store).forEach(store::impose);
+      } else {
+        // a value counted twice takes the primitive decomposition
+        softGcc =
+            new SoftGCC(
+                x,
+                new IntVar[] {h0, h1},
+                new int[] {2, 2},
+                new int[] {3, 0},
+                new int[] {4, 1},
+                cost,
+                ViolationMeasure.VALUE_BASED);
+        store.imposeDecomposition(softGcc);
+      }
+      assertThat(store.consistency()).isTrue();
+      IntVar[] vars = primitive ? new IntVar[] {x0, cost} : new IntVar[] {x0, h1, cost};
+      assertThat(noOfAllSolutions(store, vars)).isEqualTo(1);
+    }
+  }
 }

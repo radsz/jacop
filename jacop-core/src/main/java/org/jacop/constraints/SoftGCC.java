@@ -30,8 +30,6 @@
 
 package org.jacop.constraints;
 
-import static org.jacop.core.Store.ASSERTS_ENABLED;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -394,28 +392,23 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
   private void buildValueBasedHardCountersSoftBounds(
       Store store, List<Constraint> target, List<IntVar> costs, int i) {
     target.add(new Count(xvars, hardCounters[i], countedValue[i]));
-    if (ASSERTS_ENABLED && (softLowerBound[i] < 0 || softLowerBound[i] > xvars.length)) {
-      throw new IllegalStateException(
-          String.valueOf(
-              "LowerBound for " + i + "-th element must be between 0 and number of variables"));
-    }
-    if (ASSERTS_ENABLED && (softUpperBound[i] < 0 || softUpperBound[i] > xvars.length)) {
-      throw new IllegalStateException(
-          String.valueOf(
-              "UpperBound for " + i + "-th element must be between 0 and number of variables"));
-    }
+    // soft bounds outside 0..n are allowed: a soft lower bound above n costs more than n; a cost
+    // beyond MAX_INT becomes MAX_INT + 1, which the cost variable does not hold
     int[][] table = new int[xvars.length + 1][2];
+    int maxCost = 0;
     for (int j = 0; j <= xvars.length; j++) {
-      table[j][0] = j;
-      table[j][1] = 0;
+      long cost = 0;
       if (j < softLowerBound[i]) {
-        table[j][1] = softLowerBound[i] - j;
+        cost = (long) softLowerBound[i] - j;
       }
       if (j > softUpperBound[i]) {
-        table[j][1] = j - softUpperBound[i];
+        cost = (long) j - softUpperBound[i];
       }
+      table[j][0] = j;
+      table[j][1] = (int) Math.min(cost, IntDomain.MAX_INT + 1L);
+      maxCost = Math.max(maxCost, (int) Math.min(cost, IntDomain.MAX_INT));
     }
-    IntVar v = new IntVar(store, 0, xvars.length);
+    IntVar v = new IntVar(store, 0, maxCost);
     costs.add(v);
     target.add(new ExtensionalSupportVa(new IntVar[] {hardCounters[i], v}, table));
   }
