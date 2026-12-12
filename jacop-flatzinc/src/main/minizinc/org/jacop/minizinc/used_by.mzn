@@ -1,3 +1,6 @@
+% JaCoP posts this predicate as a global constraint that has no reified form: used in a
+% reified or negated context, MiniZinc stops with "... is used in a reified context but no
+% reified version is available".
 /** @doc Constrains every value to occur in y at most as often as in x: the values of y are a
   sub-multiset of the values of x (used_by of the Global Constraint Catalog). JaCoP's UsedBy
   constraint is domain consistent, with the flow network of Beldiceanu, Katriel and Thiel,

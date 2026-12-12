@@ -1,3 +1,6 @@
+% JaCoP posts this predicate as a global constraint that has no reified form: used in a
+% reified or negated context, MiniZinc stops with "... is used in a reified context but no
+% reified version is available".
 include "global_cardinality.mzn";
 
 /** @doc Constrains value values[k] to occur row_count[r, k] times in row r of x and

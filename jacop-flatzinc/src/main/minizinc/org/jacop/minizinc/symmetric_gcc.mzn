@@ -1,3 +1,6 @@
+% JaCoP posts this predicate as a global constraint that has no reified form: used in a
+% reified or negated context, MiniZinc stops with "... is used in a reified context but no
+% reified version is available".
 /** @doc Constrains the 0/1 matrix x of a many-to-many assignment: row i has row_count[i] ones and
   column j has col_count[j] ones (symmetric_gcc of the Global Constraint Catalog, with the
   assignment as a 0/1 matrix instead of set variables). JaCoP's SymmetricGCC constraint uses the

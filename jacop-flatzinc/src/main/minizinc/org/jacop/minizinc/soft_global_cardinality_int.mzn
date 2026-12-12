@@ -1,3 +1,6 @@
+% JaCoP posts this predicate as a global constraint that has no reified form: used in a
+% reified or negated context, MiniZinc stops with "... is used in a reified context but no
+% reified version is available".
 %-----------------------------------------------------------------------------%
 % Counts 'values' on the list of  'x'
 % It is soft in a sense that every violation of 'soft_counters' contributes

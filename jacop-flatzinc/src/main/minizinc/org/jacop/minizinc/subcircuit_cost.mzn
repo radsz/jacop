@@ -1,3 +1,6 @@
+% JaCoP posts this predicate as a global constraint that has no reified form: used in a
+% reified or negated context, MiniZinc stops with "... is used in a reified context but no
+% reified version is available".
 %-----------------------------------------------------------------------------%
 % JaCoP predicate subcircuit_cost: x is a subcircuit (x[i] = i when node i is
 % left out) and cost = sum(i in index_set(x))(d[i, x[i]]). The diagonal d[i, i]

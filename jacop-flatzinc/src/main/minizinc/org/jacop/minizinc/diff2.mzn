@@ -1,3 +1,6 @@
+% JaCoP posts this predicate as a global constraint that has no reified form: used in a
+% reified or negated context, MiniZinc stops with "... is used in a reified context but no
+% reified version is available".
 %-----------------------------------------------------------------------------%
 % Requires that rectangles specified by r do not overlap
 % rectangles can be specifid by a vector [x_i, y_i, lx_i, ly_i] or

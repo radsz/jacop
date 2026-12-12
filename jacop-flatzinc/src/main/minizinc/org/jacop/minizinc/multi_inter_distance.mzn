@@ -1,3 +1,6 @@
+% JaCoP posts this predicate as a global constraint that has no reified form: used in a
+% reified or negated context, MiniZinc stops with "... is used in a reified context but no
+% reified version is available".
 %-----------------------------------------------------------------------------%
 % Defines JaCoP predicate multi_inter_distance: for every v at most m of the
 % variables x take a value in v..v+p-1.
