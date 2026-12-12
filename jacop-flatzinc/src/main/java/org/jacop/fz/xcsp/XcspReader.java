@@ -1858,7 +1858,9 @@ public final class XcspReader {
     for (long a : i.dom.values()) {
       for (long b : j.dom.values()) {
         long x = vals[(int) ((a - startRow) * cols + (b - startCol))];
-        if (result.dom.contains(x)) {
+        // a value beyond the int range is beyond JaCoP's too: no row can take it (the domain of
+        // the result is cut then), and its row must not take the value of its low 32 bits
+        if (result.dom.contains(x) && x >= Integer.MIN_VALUE && x <= Integer.MAX_VALUE) {
           cells[n++] = (int) a;
           cells[n++] = (int) b;
           cells[n++] = (int) x;

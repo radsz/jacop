@@ -1637,4 +1637,21 @@ class XcspReaderTest {
           return true;
         });
   }
+
+  /**
+   * A cell of a constant matrix beyond the int range is no value of an element posted as a table:
+   * its row took the value of the low 32 bits of the cell, so v = 1 was a solution of v = m[0][0] =
+   * 4294967297 and an unsatisfiable instance was reported satisfiable.
+   */
+  @Test
+  void aMatrixCellBeyondTheIntRangeKeepsItsValue() throws IOException {
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"i\"> 0..1 </var>"
+                + "<var id=\"j\"> 0..1 </var><var id=\"v\"> 0..+infinity </var></variables>"
+                + "<constraints><element><matrix> (4294967297,7)(9,8) </matrix>"
+                + "<index> i j </index><value> v </value></element>"
+                + "<intension> lt(v,3) </intension></constraints></instance>");
+    assertTrue(out.contains("s UNSATISFIABLE"), out);
+  }
 }
