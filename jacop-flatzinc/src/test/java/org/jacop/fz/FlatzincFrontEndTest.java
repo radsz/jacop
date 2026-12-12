@@ -16952,4 +16952,41 @@ class FlatzincFrontEndTest {
                 + " int_search([x], input_order, indomain_min)]) satisfy;\n")[0];
     assertTrue(out.contains("x = 1;"), out);
   }
+
+  @Test
+  void increasingLibraryReifiesAnEmptyArrayAsTrue() throws IOException {
+    // fzn_increasing_int, fzn_increasing_bool and fzn_strictly_increasing_int are JaCoP built-ins,
+    // so a reified or negated use took the standard _reif predicates, which take
+    // min(index_set(x)): undefined (false) for an empty array, so b <-> increasing([]) had no
+    // solution with b = true and not increasing([]) held; the standard decompositions hold
+    String[][] files = {
+      {"fzn_increasing_int_reif.mzn", "x[i - 1] <= x[i]", "var int"},
+      {"fzn_increasing_bool_reif.mzn", "x[i - 1] <= x[i]", "var bool"},
+      {"fzn_strictly_increasing_int_reif.mzn", "x[i - 1] < x[i]", "var int"}
+    };
+    for (String[] f : files) {
+      String text =
+          Files.readString(
+              Path.of("src/main/minizinc/org/jacop/minizinc/" + f[0]), StandardCharsets.UTF_8);
+      assertTrue(
+          text.contains(
+              "b <-> forall (i in index_set(x) where i > min(index_set(x))) (" + f[1] + ");"),
+          f[0] + "\n" + text);
+      assertTrue(text.contains("array[int] of " + f[2] + ": x, var bool: b"), f[0] + "\n" + text);
+    }
+    // the FlatZinc of that library for b <-> increasing([x1, x2, x1]) /\ c <-> increasing([])
+    String model =
+        "var 0..2: x1 :: output_var;\nvar 0..2: x2 :: output_var;\n"
+            + "var bool: b :: output_var;\nvar bool: c :: output_var = true;\n"
+            + "var bool: r1;\nvar bool: r2;\n"
+            + "constraint int_lin_le_reif([1, -1], [x1, x2], 0, r1);\n"
+            + "constraint int_lin_le_reif([1, -1], [x2, x1], 0, r2);\n"
+            + "constraint array_bool_and([r1, r2], b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(9, out.split("----------", -1).length - 1, out);
+    assertEquals(3, out.split("b = true;", -1).length - 1, out);
+    assertEquals(9, out.split("c = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 2;\nx2 = 2;\nb = true;"), out);
+  }
 }
