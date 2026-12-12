@@ -17235,4 +17235,43 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("x = 1;\noc = true;\nov = 1;\nb = false;"), out);
     assertTrue(out.contains("x = 1;\noc = false;\nov = 0;\nb = true;"), out);
   }
+
+  @Test
+  void symmetricAllDifferentLibraryReifiesTheRangeOfTheValues() throws IOException {
+    // fzn_symmetric_all_different is a JaCoP built-in, so a reified or negated use took the
+    // standard _reif, which leaves out that every x[i] is an index of x: not
+    // symmetric_all_different([0]) had no solution, and b <-> symmetric_all_different([x1, x2])
+    // made b true for x1 = 0, x2 = 2
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_symmetric_all_different_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains(
+            "b <-> (forall (i in index_set(x)) (x[i] in index_set(x)) /\\ all_different(x) /\\"),
+        text);
+    // the FlatZinc of that library for b <-> symmetric_all_different([x1, x2])
+    String model =
+        "predicate bool_clause_reif(array [int] of var bool: as, array [int] of var bool: bs,"
+            + " var bool: b);\n"
+            + "var 0..2: x1 :: output_var;\nvar 1..2: x2 :: output_var;\n"
+            + "var bool: b :: output_var;\n"
+            + "var bool: r1;\nvar bool: r2;\nvar bool: r3;\nvar bool: r4;\nvar bool: r5;\n"
+            + "var bool: r6;\nvar bool: r7;\nvar bool: r8;\n"
+            + "constraint array_bool_and([r1, r8, r4, r7], b);\n"
+            + "constraint set_in_reif(x1, 1..2, r1);\n"
+            + "constraint int_eq_reif(x2, 1, r2);\n"
+            + "constraint int_ne_reif(x1, 2, r3);\n"
+            + "constraint bool_clause_reif([r2, r3], [], r4);\n"
+            + "constraint int_eq_reif(x1, 2, r5);\n"
+            + "constraint int_ne_reif(x2, 1, r6);\n"
+            + "constraint bool_clause_reif([r5, r6], [], r7);\n"
+            + "constraint int_lin_ne_reif([1, -1], [x1, x2], 0, r8);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(6, out.split("----------", -1).length - 1, out);
+    assertEquals(2, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 0;\nx2 = 2;\nb = false;"), out);
+    assertTrue(out.contains("x1 = 2;\nx2 = 1;\nb = true;"), out);
+  }
 }
