@@ -16850,4 +16850,29 @@ class FlatzincFrontEndTest {
     assertEquals(6, out.split("----------", -1).length - 1, out);
     assertTrue(out.contains("n1 = false;\nn2 = true;\ne = true;"), out);
   }
+
+  @Test
+  void anEmptyArrayOfVariablesStandsForAnEmptyArrayOfIntegers() throws IOException {
+    // MiniZinc 2.9.3 writes one empty array for all the empty arrays of a call: dag and connected
+    // over two nodes and no edge stopped with "Argument 1 of constraint jacop_dag is not of type
+    // array of int"; the standard decompositions have 4 and 2 solutions
+    String[] graph = {"jacop_dag", "4", "jacop_connected", "2"};
+    for (int k = 0; k < graph.length; k += 2) {
+      String model =
+          "predicate "
+              + graph[k]
+              + "(array [int] of int: from, array [int] of int: to,"
+              + " array [int] of var bool: ns, array [int] of var bool: es, int: base);\n"
+              + "var bool: a;\nvar bool: b;\n"
+              + "array [1..2] of var bool: ns :: output_array([1..2]) = [a, b];\n"
+              + "array [1..0] of var bool: es = [];\n"
+              + "constraint "
+              + graph[k]
+              + "(es, [], ns, es, 1);\n"
+              + "solve satisfy;\n";
+      String out = run(model, "-a")[0];
+      assertEquals(
+          Integer.parseInt(graph[k + 1]), out.split("----------", -1).length - 1, graph[k] + out);
+    }
+  }
 }

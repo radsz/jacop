@@ -1430,6 +1430,32 @@ public class Tables {
   }
 
   /**
+   * It tells whether the given identity names an empty array of any type: MiniZinc writes one empty
+   * array for all the empty arrays of a call, so an empty array of variables may stand where an
+   * array of parameters is expected and the other way round.
+   *
+   * @param ident the identity of the array.
+   * @return true when the identity names an array of length zero.
+   */
+  public boolean isEmptyArray(String ident) {
+    return isEmpty(intArrayTable.get(ident))
+        || isEmpty(floatArrayTable.get(ident))
+        || isEmpty(setArrayTable.get(ident))
+        || isEmpty(variableArrayTable.get(ident))
+        || isEmpty(variableFloatArrayTable.get(ident))
+        || isEmpty(setVariableArrayTable.get(ident));
+  }
+
+  private static boolean isEmpty(Object a) {
+    return switch (a) {
+      case int[] v -> v.length == 0;
+      case double[] v -> v.length == 0;
+      case Object[] v -> v.length == 0;
+      case null, default -> false;
+    };
+  }
+
+  /**
    * It adds a set of the given identity.
    *
    * @param ident the identity of the set being added.
