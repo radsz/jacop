@@ -17148,4 +17148,54 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("x1 = 0;\nx2 = 1;\ni = 2;\nb = true;"), out);
     assertTrue(out.contains("x1 = 1;\nx2 = 1;\ni = 1;\nb = true;"), out);
   }
+
+  @Test
+  void cumulativesLibraryHasAReification() throws IOException {
+    // cumulatives.mzn has no reified version and the JaCoP fzn_cumulatives calls
+    // jacop_cumulatives or jacop_cumulative_optional: b -> cumulatives(...) and
+    // b <-> cumulatives(...), which the standard library flattens, aborted flattening
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_cumulatives.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("include \"fzn_cumulatives_reif.mzn\";"), text);
+    String reif =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_cumulatives_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        reif.contains(
+            "b <-> fzn_cumulatives_decomp(start, duration, resource, machine, bound,"
+                + " is_upper_bound);"),
+        reif);
+    // the FlatZinc of that library for b <-> cumulatives([s1, s2], [2, 1], [1, 1], [1, m2],
+    // [1, 1], true): the tasks overlap iff s1 <= s2 <= s1 + 1, which only machine 2 allows
+    String model =
+        "predicate jacop_array_var_int_element_nonshifted(var int: idx, array [int] of var int: xs,"
+            + " var int: y, int: min_index);\n"
+            + "var 0..1: s1 :: output_var;\nvar 0..1: s2 :: output_var;\n"
+            + "var 1..2: m2 :: output_var;\n"
+            + "var bool: r1;\nvar bool: r2;\nvar bool: r3;\nvar bool: r4;\nvar 0..1: i4;\n"
+            + "var bool: r5;\nvar bool: r6;\nvar bool: r7;\nvar bool: r8;\nvar 0..1: i8;\n"
+            + "var bool: r9;\nvar bool: b :: output_var;\n"
+            + "constraint jacop_array_var_int_element_nonshifted(m2, [1, 1], 1, 1);\n"
+            + "constraint int_lin_le_reif([1, -1], [s2, s1], 0, r1);\n"
+            + "constraint int_lin_le_reif([-1, 1], [s2, s1], 0, r2);\n"
+            + "constraint int_eq_reif(m2, 1, r3);\n"
+            + "constraint array_bool_and([r1, r2, r3], r4);\n"
+            + "constraint bool2int(r4, i4);\n"
+            + "constraint int_le_reif(i4, 0, r5);\n"
+            + "constraint int_lin_le_reif([1, -1], [s1, s2], 0, r6);\n"
+            + "constraint int_lin_le_reif([-1, 1], [s1, s2], 1, r7);\n"
+            + "constraint array_bool_and([r3, r6, r7], r8);\n"
+            + "constraint bool2int(r8, i8);\n"
+            + "constraint int_le_reif(i8, 0, r9);\n"
+            + "constraint array_bool_and([r5, r9], b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(8, out.split("----------", -1).length - 1, out);
+    assertEquals(5, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("s1 = 0;\ns2 = 1;\nm2 = 1;\nb = false;"), out);
+    assertTrue(out.contains("s1 = 1;\ns2 = 0;\nm2 = 1;\nb = true;"), out);
+  }
 }
