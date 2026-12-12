@@ -17623,4 +17623,27 @@ class FlatzincFrontEndTest {
     assertEquals(2, out.split("----------", -1).length, out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void deviationAndSpreadOfAnEmptyArrayHaveCostZero() throws IOException {
+    // deviation(e, s, d) and spread(e, s, d) of an empty array flatten to these; the front end
+    // stopped with "Balancing constraint needs at least one variable" and printed no status,
+    // while the sum of no terms is 0 and so is their cost
+    for (String p : new String[] {"jacop_deviation", "jacop_spread"}) {
+      String model =
+          "predicate "
+              + p
+              + "(array [int] of var int: x, int: a, int: b, int: s, var int: d);\n"
+              + "var 1..3: x :: output_var;\nvar 0..3: d :: output_var;\n"
+              + "array [1..0] of var int: e = [];\n"
+              + "constraint "
+              + p
+              + "(e, 0, S, S, d);\nsolve satisfy;\n";
+      String out = run(model.replace("S", "0"), "-a")[0];
+      assertEquals(4, out.split("----------", -1).length, p + out);
+      assertTrue(out.contains("d = 0;") && out.contains("=========="), out);
+      out = run(model.replace("S", "1"), "-a")[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), p + out);
+    }
+  }
 }

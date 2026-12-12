@@ -4173,6 +4173,14 @@ class GlobalConstraints implements ParserTreeConstants {
     int s = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
     IntVar d = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(4));
 
+    if (x.length == 0) {
+      // the sum of no terms is 0 and so is their cost
+      if (s != 0) {
+        throw Store.failException;
+      }
+      support.pose(new XeqC(d, 0));
+      return;
+    }
     // repeated variables and constants are treated as independent, which stays correct
     support.pose(squares ? new Spread(x, a, b, s, d) : new Deviation(x, a, b, s, d));
   }
