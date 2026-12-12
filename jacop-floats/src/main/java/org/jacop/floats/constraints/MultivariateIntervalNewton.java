@@ -272,14 +272,6 @@ public class MultivariateIntervalNewton {
         }
         throw valueError(f, c);
       }
-      case PminusQeqR qeqR -> {
-        if (f.equals(qeqR.r)) {
-          FloatIntervalDomain p = value(qeqR.p);
-          FloatIntervalDomain q = value(qeqR.q);
-          return FloatDomain.subBounds(p.min(), p.max(), q.min(), q.max());
-        }
-        throw valueError(f, c);
-      }
       case PplusQeqR qeqR1 -> {
         if (f.equals(qeqR1.r)) {
           FloatIntervalDomain p = value(qeqR1.p);

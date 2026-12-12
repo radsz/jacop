@@ -85,6 +85,7 @@ import org.jacop.floats.constraints.PltC;
 import org.jacop.floats.constraints.PltQ;
 import org.jacop.floats.constraints.PlteqC;
 import org.jacop.floats.constraints.PlteqQ;
+import org.jacop.floats.constraints.PminusQeqR;
 import org.jacop.floats.constraints.PmulCeqR;
 import org.jacop.floats.constraints.PmulQeqR;
 import org.jacop.floats.constraints.PneqC;
@@ -2650,5 +2651,24 @@ class SingleConstraintTest {
     // d = 2u in 2..4
     assertThat(d.min()).isCloseTo(2.0, offset(1e-9));
     assertThat(d.max()).isCloseTo(4.0, offset(1e-9));
+  }
+
+  /**
+   * PminusQeqR(f, sq, m) is f - sq = m, so it defines its minuend f = m + sq: the Newton method
+   * computed f as m - sq, and the system lost the root sqrt(2) of f = x * x - 2 on 1..2.
+   */
+  @Test
+  void equationSystemValuesTheMinuendOfADifferenceAsASum() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 1, 2);
+    FloatVar sq = new FloatVar(store, "sq", -1e150, 1e150);
+    store.impose(new PmulQeqR(x, x, sq));
+    FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+    FloatVar m = new FloatVar(store, "m", -2, -2);
+    store.impose(new PminusQeqR(f, sq, m));
+    store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(Math.sqrt(2));
+    assertThat(x.max()).isGreaterThanOrEqualTo(Math.sqrt(2));
   }
 }
