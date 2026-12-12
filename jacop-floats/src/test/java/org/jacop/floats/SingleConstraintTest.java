@@ -2790,4 +2790,31 @@ class SingleConstraintTest {
       assertThat(y.max()).as("case " + k).isGreaterThanOrEqualTo(ry);
     }
   }
+
+  /**
+   * f = t1 - 7x with sqrt(t1) = t0 and t0 = sin(x), x in -0.05..1, has the root x = 0. The root t0
+   * of the square root is narrowed to 0..0.03 while sin(x) reaches -0.05 over the box: at the
+   * middle -0.01 the functions were evaluated with t0 = -0.01 outside its domain, the derivative 2
+   * * t0 * cos(x) - 7 computed over the domain of t0 did not enclose the one there, and the Newton
+   * step cut the root (FailException at impose).
+   */
+  @Test
+  void equationSystemKeepsTheRootWhereAFunctionLeavesTheDomainOfAVariableItIsMadeOf() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -0.05, 1);
+    FloatVar t0 = new FloatVar(store, -1e150, 1e150);
+    FloatVar t1 = new FloatVar(store, -1e150, 1e150);
+    FloatVar h = new FloatVar(store, -1e150, 1e150);
+    FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+    store.impose(new SinPeqR(x, t0));
+    store.impose(new SqrtPeqR(t1, t0));
+    store.impose(new PmulCeqR(x, -7, h));
+    store.impose(new PplusQeqR(t1, h, f));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(0.0);
+    assertThat(x.max()).isGreaterThanOrEqualTo(0.0);
+  }
 }

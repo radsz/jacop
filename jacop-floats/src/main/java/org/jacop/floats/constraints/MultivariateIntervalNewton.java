@@ -70,7 +70,13 @@ public class MultivariateIntervalNewton {
   double[] xInit;
   FloatInterval[][] A;
   FloatInterval[] b;
-  Map<FloatVar, Double> map;
+  Map<FloatVar, FloatIntervalDomain> map;
+
+  // while the functions are evaluated over the whole box: the depth of the evaluation and whether
+  // a variable the functions are made of took values beyond its domain
+  private int depth;
+  private boolean checkingBox;
+  private boolean beyondDomain;
 
   /**
    * Constructs a multivariate interval Newton solver for a system of non-linear equations.
@@ -128,6 +134,14 @@ public class MultivariateIntervalNewton {
     xInit = new double[x.length];
     for (int i = 0; i < x.length; i++) {
       xInit[i] = (x[i].max() + x[i].min()) / 2.0;
+    }
+
+    if (!withinDomains()) {
+      // a variable the functions are made of takes values beyond its domain within the box (a
+      // root of a square root, narrowed to its non-negative values): the derivatives, computed
+      // over the domains, do not enclose those of the functions over the box, and a Newton step
+      // could cut a root
+      return null;
     }
 
     try {
@@ -200,6 +214,32 @@ public class MultivariateIntervalNewton {
     }
   }
 
+  // whether the functions evaluated over the whole box keep each variable they are made of within
+  // its domain, over which the derivatives are computed
+  private boolean withinDomains() {
+    map = Var.createEmptyPositioning();
+    for (FloatVar v : x) {
+      map.put(v, new FloatIntervalDomain(v.min(), v.max()));
+    }
+    checkingBox = true;
+    beyondDomain = false;
+    try {
+      for (FloatVar v : f) {
+        depth = 0;
+        value(v);
+        if (beyondDomain) {
+          return false;
+        }
+      }
+      return true;
+    } catch (FailException | IllegalArgumentException e) {
+      return false;
+    } finally {
+      checkingBox = false;
+      eval.clear();
+    }
+  }
+
   // computes -f(xInit), RHS of equation for Gauss-Seidler method, as intervals that hold the
   // exact values: a value rounded to nearest may move the roots off the box
   FloatInterval[] values() {
@@ -210,7 +250,7 @@ public class MultivariateIntervalNewton {
 
     // need also -f(xInit)
     for (int i = 0; i < xInit.length; i++) {
-      map.put(x[i], xInit[i]);
+      map.put(x[i], new FloatIntervalDomain(xInit[i], xInit[i]));
     }
 
     for (int i = 0; i < f.length; i++) {
@@ -223,9 +263,9 @@ public class MultivariateIntervalNewton {
 
   FloatIntervalDomain value(FloatVar f) {
 
-    if (map.get(f) != null) {
-      double v = map.get(f);
-      return new FloatIntervalDomain(v, v);
+    FloatIntervalDomain known = map.get(f);
+    if (known != null) {
+      return known;
     }
 
     Constraint c = constraint(f);
@@ -235,8 +275,28 @@ public class MultivariateIntervalNewton {
       return new FloatIntervalDomain(f.min(), f.max());
     }
 
+    depth++;
     FloatIntervalDomain result = computeValueForConstraint(f, c);
+    depth--;
     eval.pop();
+    // a few ulps beyond the domain are the rounding of the evaluation, wider than propagation's
+    if (checkingBox
+        && depth > 0
+        && (result.min() < f.min() - 16 * Math.ulp(f.min())
+            || result.max() > f.max() + 16 * Math.ulp(f.max()))) {
+      beyondDomain = true;
+      System.out.println(
+          "BEYOND "
+              + f
+              + " "
+              + result
+              + " by "
+              + (f.min() - result.min())
+              + " "
+              + (result.max() - f.max())
+              + " c "
+              + c);
+    }
     return result;
   }
 
