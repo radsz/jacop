@@ -16731,4 +16731,65 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("n = 1;"), out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void graphMatchDecompositionsTakeTheirNodesFromTheIndexSets() throws IOException {
+    // the graph match decompositions took their nodes from the smallest and largest edge ends, so
+    // a node above them (an isolated last node) read pt[i] out of its index set and could not be
+    // matched; the predicates compared the first edge row with the first node and took the min of
+    // the empty index sets of a graph without edges
+    String graph = "src/main/minizinc/org/jacop/minizinc/graph/";
+    String[] files = {
+      "fzn_graph_match_decomposed.mzn",
+      "fzn_digraph_match_decomposed.mzn",
+      "fzn_sub_graph_match_decomposed.mzn",
+      "fzn_sub_digraph_match_decomposed.mzn",
+      "graph_match.mzn",
+      "digraph_match.mzn",
+      "sub_graph_match.mzn",
+      "sub_digraph_match.mzn",
+      "graph_isomorphism.mzn"
+    };
+    for (String file : files) {
+      String text = Files.readString(Path.of(graph + file), StandardCharsets.UTF_8);
+      assertFalse(text.contains("lb_array("), file + "\n" + text);
+      assertFalse(text.contains("index_set_1of2(pattern))"), file + "\n" + text);
+      assertFalse(text.contains("index_set_1of2(target))"), file + "\n" + text);
+      if (file.startsWith("fzn_") || file.startsWith("graph_iso")) {
+        assertTrue(text.contains("an edge has an end that is not a node"), file + "\n" + text);
+        assertTrue(text.contains("bool: no_t_edges = length("), file + "\n" + text);
+        assertTrue(text.contains("bool: no_p_edges = length("), file + "\n" + text);
+      }
+    }
+    String sub =
+        Files.readString(
+            Path.of(graph + "fzn_sub_graph_match_decomposed.mzn"), StandardCharsets.UTF_8);
+    assertTrue(sub.contains("set of int: t_nodes = index_set(target_type)"), sub);
+    assertTrue(sub.contains("set of int: p_nodes = index_set(match)"), sub);
+    String full =
+        Files.readString(Path.of(graph + "fzn_graph_match_decomposed.mzn"), StandardCharsets.UTF_8);
+    assertTrue(full.contains("set of int: t_nodes = index_set(match)"), full);
+    assertTrue(full.contains("set of int: p_nodes = index_set(pattern_type)"), full);
+    // the FlatZinc the decomposition emits for sub_graph_match([|1,2|], [|1,2|], [1,1,1], [1,1,1],
+    // m): pattern node 3 and target node 3 are isolated, so m = [1,2,3] or [2,1,3]
+    String model =
+        "array [1..3] of var 1..3: m :: output_array([1..3]);\n"
+            + "var set of 1..3: e1;\nvar set of 1..3: e2;\nvar set of 1..3: e3;\n"
+            + "constraint array_set_element(m[1], [{2}, {1}, {}], e1);\n"
+            + "constraint array_set_element(m[2], [{2}, {1}, {}], e2);\n"
+            + "constraint array_set_element(m[3], [{2}, {1}, {}], e3);\n"
+            + "constraint jacop_alldiff(m);\n"
+            + "constraint set_in(m[2], e1);\n"
+            + "constraint set_in(m[1], e2);\n"
+            + "constraint set_in_reif(m[3], e1, false);\n"
+            + "constraint set_in_reif(m[3], e2, false);\n"
+            + "constraint set_in_reif(m[1], e3, false);\n"
+            + "constraint set_in_reif(m[2], e3, false);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(2, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("m = array1d(1..3, [1, 2, 3]);"), out);
+    assertTrue(out.contains("m = array1d(1..3, [2, 1, 3]);"), out);
+    assertTrue(out.contains("=========="), out);
+  }
 }
