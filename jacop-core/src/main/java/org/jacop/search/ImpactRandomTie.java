@@ -46,6 +46,7 @@ import org.jacop.core.Var;
 public class ImpactRandomTie<T extends Var> implements ComparatorVariable<T> {
 
   private final ImpactsBase impacts;
+  private final ComparatorVariable<T> first;
 
   /**
    * Creates the comparator.
@@ -53,7 +54,20 @@ public class ImpactRandomTie<T extends Var> implements ComparatorVariable<T> {
    * @param impacts the impacts whose node draws the order.
    */
   public ImpactRandomTie(ImpactsBase impacts) {
+    this(impacts, null);
+  }
+
+  /**
+   * Creates the comparator that breaks ties with another comparator first, and the ties left at
+   * random.
+   *
+   * @param impacts the impacts whose node draws the order.
+   * @param first the comparator applied first, such as {@link MostConstrainedStatic}; null for
+   *     none.
+   */
+  public ImpactRandomTie(ImpactsBase impacts, ComparatorVariable<T> first) {
     this.impacts = impacts;
+    this.first = first;
   }
 
   @Override
@@ -63,6 +77,12 @@ public class ImpactRandomTie<T extends Var> implements ComparatorVariable<T> {
 
   @Override
   public int compare(T leftVar, T rightVar) {
+    if (first != null) {
+      int c = first.compare(leftVar, rightVar);
+      if (c != 0) {
+        return c;
+      }
+    }
     return Long.compare(key(leftVar), key(rightVar));
   }
 
@@ -78,6 +98,6 @@ public class ImpactRandomTie<T extends Var> implements ComparatorVariable<T> {
 
   @Override
   public String toString() {
-    return "ImpactRandomTie";
+    return first == null ? "ImpactRandomTie" : "ImpactRandomTie(" + first + ")";
   }
 }

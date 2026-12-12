@@ -775,6 +775,25 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
     return impacts;
   }
 
+  /**
+   * How the impact heuristic breaks ties between variables of equivalent impact, the system
+   * property {@code org.jacop.fz.impactTie}: {@code degree} (default) the most constrained variable
+   * first, then the first in the annotation; {@code degree-random} the most constrained first, the
+   * ties left at random; {@code random} at random, as in Refalo's paper (Section 5.3). On the
+   * impact-rewritten wide-quick instances at 240 s neither random order helped: random 32 to 29
+   * solved with --lcg off (total time 1.077), degree-random 32 to 32 (1.011) with --lcg off and 42
+   * to 42 (1.016) under lazy clause generation (osolpro benchmarks/impact-search).
+   */
+  static final String IMPACT_TIE = System.getProperty("org.jacop.fz.impactTie", "degree");
+
+  private static <V extends Var> ComparatorVariable<V> impactTie(ImpactsBase impacts) {
+    return switch (IMPACT_TIE) {
+      case "random" -> new ImpactRandomTie<>(impacts);
+      case "degree-random" -> new ImpactRandomTie<>(impacts, new MostConstrainedStatic<>());
+      default -> new MostConstrainedStatic<>();
+    };
+  }
+
   private VarImpacts<FloatVar> floatImpacts() {
     if (floatImpacts == null) {
       floatImpacts = FloatImpacts.of(copyToFloatVarArray());
@@ -1083,7 +1102,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case IMPACT ->
             // Impact-Based Search (Refalo, CP 2004): the impacts are learned by the ImpactSelect
             // that getIntSelect wraps around the selection
-            new ComparatorsVar<>(new ImpactBased<>(impacts()), new ImpactRandomTie<>(impacts));
+            new ComparatorsVar<>(new ImpactBased<>(impacts()), impactTie(impacts));
         case DOM_W_DEG -> new ComparatorsVar<>(new WeightedDegree<>(store));
         case "smallest_max" -> new ComparatorsVar<>(new SmallestMax<>(), new SmallestDomain<>());
         case "smallest_most_constrained" ->
@@ -1148,8 +1167,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case IMPACT ->
             // Impact-Based Search (Refalo, CP 2004) over the average impact of the decisions on a
             // float variable, learned by the VarImpactSelect that getFloatSelect wraps
-            new ComparatorsVar<>(
-                new ImpactAverage<>(floatImpacts()), new ImpactRandomTie<>(floatImpacts));
+            new ComparatorsVar<>(new ImpactAverage<>(floatImpacts()), impactTie(floatImpacts));
         case AFC_MAX ->
             // does not follow flatzinc standard (JaCoP specific) ;)
             new ComparatorsVar<>(new AfcMax<>(store));
@@ -1209,8 +1227,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case IMPACT ->
             // Impact-Based Search (Refalo, CP 2004) over the average impact of the decisions on a
             // set variable, learned by the VarImpactSelect that getSetSelect wraps
-            new ComparatorsVar<>(
-                new ImpactAverage<>(setImpacts()), new ImpactRandomTie<>(setImpacts));
+            new ComparatorsVar<>(new ImpactAverage<>(setImpacts()), impactTie(setImpacts));
         case AFC_MAX ->
             // does not follow flatzinc standard (JaCoP specific) ;)
             new ComparatorsVar<>(new AfcMax<>(store));
