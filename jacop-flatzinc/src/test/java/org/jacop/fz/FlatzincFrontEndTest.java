@@ -17067,4 +17067,51 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("x1 = 1;\nx2 = 0;\nm = 1;\nb = true;"), out);
     assertFalse(out.contains("x1 = 1;\nx2 = 0;\nm = 0;\nb = true;"), out);
   }
+
+  @Test
+  void regularSetLibraryHasAReification() throws IOException {
+    // jacop_regular_set (regular over an input set, also the form of the DFA regular with enum
+    // states and values) had no reified version: b -> regular(x, Q, S, d, q0, F), which the
+    // standard library flattens, aborted with "'jacop_regular_set' is used in a reified context"
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_regular_set_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("predicate fzn_regular_set_reif("), text);
+    assertTrue(text.contains("b <-> q0 in F"), text);
+    assertTrue(text.contains("table([a[i], y, s], t) /\\ a[i + 1] = s * bool2int(in_s)"), text);
+    assertTrue(text.contains("b <-> a[n] in F"), text);
+    // the FlatZinc of that library for b <-> regular([x1, x2], 2, 2..3, d, 1, {1}) with
+    // d = [|2, 0 |1, 2|]: only 2 2 is accepted
+    String model =
+        "predicate int_eq_imp(var int: a, var int: b, var bool: r);\n"
+            + "predicate jacop_table_int(array [int] of var int: x, array [int] of int: t);\n"
+            + "array [1..18] of int: t = [0,2,0,0,3,0,1,2,2,1,3,0,2,2,1,2,3,2];\n"
+            + "var 1..3: x1 :: output_var;\nvar 1..3: x2 :: output_var;\n"
+            + "var bool: b :: output_var;\n"
+            + "var bool: in1;\nvar 2..3: y1;\nvar 0..2: s1;\nvar bool: d1;\nvar 0..1: i1;\n"
+            + "var 0..2: a2;\n"
+            + "var bool: in2;\nvar 2..3: y2;\nvar 0..2: s2;\nvar bool: d2;\nvar 0..1: i2;\n"
+            + "var 0..2: a3;\n"
+            + "constraint bool_clause([in1, d1], []);\n"
+            + "constraint jacop_table_int([1, y1, s1], t);\n"
+            + "constraint bool_clause([in2, d2], []);\n"
+            + "constraint jacop_table_int([a2, y2, s2], t);\n"
+            + "constraint int_eq_imp(y1, x1, in1);\n"
+            + "constraint int_eq_imp(y2, x2, in2);\n"
+            + "constraint set_in_reif(a3, 1..1, b);\n"
+            + "constraint set_in_reif(x1, 2..3, in1);\n"
+            + "constraint int_eq_imp(y1, 2, d1);\n"
+            + "constraint bool2int(in1, i1);\n"
+            + "constraint int_times(s1, i1, a2);\n"
+            + "constraint set_in_reif(x2, 2..3, in2);\n"
+            + "constraint int_eq_imp(y2, 2, d2);\n"
+            + "constraint bool2int(in2, i2);\n"
+            + "constraint int_times(s2, i2, a3);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(9, out.split("----------", -1).length - 1, out);
+    assertEquals(1, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 2;\nx2 = 2;\nb = true;"), out);
+  }
 }
