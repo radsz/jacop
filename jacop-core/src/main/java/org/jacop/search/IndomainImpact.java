@@ -32,12 +32,14 @@ package org.jacop.search;
 
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.Store;
 
 /**
  * Selects the value with the smallest impact (P. Refalo, "Impact-Based Search Strategies for
  * Constraint Programming", CP 2004, Section 5.3): the decision that keeps most of the search space,
  * which for a problem with solutions leaves the most possibilities for the next decisions. Ties go
- * to the smallest value. A variable that is not one of the impacts' variables takes its minimum.
+ * to a value drawn at random (Section 5.3). A variable that is not one of the impacts' variables
+ * takes its minimum.
  *
  * @param <T> the type of the variables.
  * @author Radoslaw Szymanek
@@ -70,13 +72,21 @@ public class IndomainImpact<T extends IntVar> implements Indomain<T> {
     }
     int best = v.min();
     double bestImpact = Double.POSITIVE_INFINITY;
+    int ties = 0;
     for (int k = 0; k < d.noIntervals(); k++) {
       int r = d.rightElement(k);
       for (long a = d.leftElement(k); a <= r; a++) {
         double i = impacts.impact(v, (int) a);
-        if (i < bestImpact) {
+        if (ties > 0 && ImpactsBase.equivalent(i, bestImpact)) {
+          // each of the equivalent values is kept with the same probability
+          ties++;
+          if (Store.getRandom().nextInt(ties) == 0) {
+            best = (int) a;
+          }
+        } else if (i < bestImpact) {
           bestImpact = i;
           best = (int) a;
+          ties = 1;
         }
       }
     }

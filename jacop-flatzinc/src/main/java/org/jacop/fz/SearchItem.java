@@ -42,6 +42,7 @@ import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.floats.core.FloatVar;
+import org.jacop.floats.search.FloatImpacts;
 import org.jacop.floats.search.LargestDomainFloat;
 import org.jacop.floats.search.LargestMaxFloat;
 import org.jacop.floats.search.MaxRegretFloat;
@@ -58,9 +59,12 @@ import org.jacop.search.AfcMaxDeg;
 import org.jacop.search.AfcMin;
 import org.jacop.search.AfcMinDeg;
 import org.jacop.search.ComparatorVariable;
+import org.jacop.search.ImpactAverage;
 import org.jacop.search.ImpactBased;
+import org.jacop.search.ImpactRandomTie;
 import org.jacop.search.ImpactSelect;
 import org.jacop.search.Impacts;
+import org.jacop.search.ImpactsBase;
 import org.jacop.search.Indomain;
 import org.jacop.search.IndomainDefaultValue;
 import org.jacop.search.IndomainMax;
@@ -83,6 +87,8 @@ import org.jacop.search.SmallestMin;
 import org.jacop.search.SmallestSpan;
 import org.jacop.search.SplitRandomSelect;
 import org.jacop.search.SplitSelect;
+import org.jacop.search.VarImpactSelect;
+import org.jacop.search.VarImpacts;
 import org.jacop.search.WeightedDegree;
 import org.jacop.search.restart.Calculator;
 import org.jacop.search.restart.ConstantCalculator;
@@ -98,6 +104,7 @@ import org.jacop.set.search.LargestUnknownElement;
 import org.jacop.set.search.MaxCardDiff;
 import org.jacop.set.search.MinCardDiff;
 import org.jacop.set.search.OutdomainSetSelect;
+import org.jacop.set.search.SetImpacts;
 import org.jacop.set.search.SmallestUnknownElement;
 
 /**
@@ -137,6 +144,12 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
 
   /** The impacts of the variables of an int or bool search with the impact heuristic. */
   private Impacts impacts;
+
+  /** The impacts of the variables of a float search with the impact heuristic. */
+  private VarImpacts<FloatVar> floatImpacts;
+
+  /** The impacts of the variables of a set search with the impact heuristic. */
+  private VarImpacts<SetVar> setImpacts;
 
   // Exploration and search type literals
   private static final String COMPLETE = "complete";
@@ -736,9 +749,15 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
    *
    * @param into the list the impacts are added to
    */
-  void collectImpacts(List<Impacts> into) {
+  void collectImpacts(List<ImpactsBase> into) {
     if (impacts != null) {
       into.add(impacts);
+    }
+    if (floatImpacts != null) {
+      into.add(floatImpacts);
+    }
+    if (setImpacts != null) {
+      into.add(setImpacts);
     }
     for (SearchItem<T> s : searchSeq) {
       s.collectImpacts(into);
@@ -754,6 +773,28 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
       impacts = new Impacts(copyToIntVarArray());
     }
     return impacts;
+  }
+
+  private VarImpacts<FloatVar> floatImpacts() {
+    if (floatImpacts == null) {
+      floatImpacts = FloatImpacts.of(copyToFloatVarArray());
+    }
+    return floatImpacts;
+  }
+
+  private VarImpacts<SetVar> setImpacts() {
+    if (setImpacts == null) {
+      setImpacts = SetImpacts.of(copyToSetVarArray());
+    }
+    return setImpacts;
+  }
+
+  private SetVar[] copyToSetVarArray() {
+    SetVar[] searchVars = new SetVar[searchVariables.length];
+    for (int i = 0; i < searchVariables.length; i++) {
+      searchVars[i] = (SetVar) searchVariables[i];
+    }
+    return searchVars;
   }
 
   private SelectChoicePoint<IntVar> intSelect() {
@@ -843,7 +884,12 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         tieBreakingFloat == null ? vs.getTieSel() : tieBreakingFloat;
     FloatVar[] searchVars = copyToFloatVarArray();
 
-    return createFloatSelectForIndomain(searchVars, varSel, tieBreaking);
+    SelectChoicePoint<FloatVar> select =
+        createFloatSelectForIndomain(searchVars, varSel, tieBreaking);
+    // impact learns from the decisions of the selection that orders by it
+    return floatImpacts != null && IMPACT.equals(varSelectionHeuristic)
+        ? new VarImpactSelect<>(floatImpacts, select, null)
+        : select;
   }
 
   private FloatVar[] copyToFloatVarArray() {
@@ -912,22 +958,24 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         tieBreakingSet == null ? vs.getTieSel() : tieBreakingSet;
 
     Indomain<SetVar> indom = getIndomain4Set(indomain);
-    SetVar[] searchVars = new SetVar[searchVariables.length];
-    for (int i = 0; i < searchVariables.length; i++) {
-      searchVars[i] = (SetVar) searchVariables[i];
-    }
+    SetVar[] searchVars = copyToSetVarArray();
 
+    SelectChoicePoint<SetVar> select;
     if (OUTDOMAIN_MIN.equals(indomain) || OUTDOMAIN_MAX.equals(indomain)) {
       // the element out of the set first, as Gecode's SET_VAL_MIN_EXC and SET_VAL_MAX_EXC
-      return tieBreaking == null
-          ? new OutdomainSetSelect<>(searchVars, varSel, indom)
-          : new OutdomainSetSelect<>(searchVars, varSel, tieBreaking, indom);
-    }
-    if (tieBreaking == null) {
-      return new SimpleSelect<>(searchVars, varSel, indom);
+      select =
+          tieBreaking == null
+              ? new OutdomainSetSelect<>(searchVars, varSel, indom)
+              : new OutdomainSetSelect<>(searchVars, varSel, tieBreaking, indom);
+    } else if (tieBreaking == null) {
+      select = new SimpleSelect<>(searchVars, varSel, indom);
     } else {
-      return new SimpleSelect<>(searchVars, varSel, tieBreaking, indom);
+      select = new SimpleSelect<>(searchVars, varSel, tieBreaking, indom);
     }
+    // impact learns from the decisions of the selection that orders by it
+    return setImpacts != null && IMPACT.equals(varSelectionHeuristic)
+        ? new VarImpactSelect<>(setImpacts, select, SetImpacts::inSet)
+        : select;
   }
 
   /**
@@ -1035,7 +1083,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case IMPACT ->
             // Impact-Based Search (Refalo, CP 2004): the impacts are learned by the ImpactSelect
             // that getIntSelect wraps around the selection
-            new ComparatorsVar<>(new ImpactBased<>(impacts()), new MostConstrainedStatic<>());
+            new ComparatorsVar<>(new ImpactBased<>(impacts()), new ImpactRandomTie<>(impacts));
         case DOM_W_DEG -> new ComparatorsVar<>(new WeightedDegree<>(store));
         case "smallest_max" -> new ComparatorsVar<>(new SmallestMax<>(), new SmallestDomain<>());
         case "smallest_most_constrained" ->
@@ -1098,7 +1146,10 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case "max_regret" -> new ComparatorsVar<>(new MaxRegretFloat<>());
         case DOM_W_DEG -> new ComparatorsVar<>(new WeightedDegree<>(store));
         case IMPACT ->
-            new ComparatorsVar<>(new ActivityMax<>(store), new MostConstrainedStatic<>());
+            // Impact-Based Search (Refalo, CP 2004) over the average impact of the decisions on a
+            // float variable, learned by the VarImpactSelect that getFloatSelect wraps
+            new ComparatorsVar<>(
+                new ImpactAverage<>(floatImpacts()), new ImpactRandomTie<>(floatImpacts));
         case AFC_MAX ->
             // does not follow flatzinc standard (JaCoP specific) ;)
             new ComparatorsVar<>(new AfcMax<>(store));
@@ -1156,7 +1207,10 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
         case ANTI_FIRST_FAIL -> new ComparatorsVar<>(new MaxCardDiff<>());
         case DOM_W_DEG -> new ComparatorsVar<>(new WeightedDegree<>(store));
         case IMPACT ->
-            new ComparatorsVar<>(new ActivityMax<>(store), new MostConstrainedStatic<>());
+            // Impact-Based Search (Refalo, CP 2004) over the average impact of the decisions on a
+            // set variable, learned by the VarImpactSelect that getSetSelect wraps
+            new ComparatorsVar<>(
+                new ImpactAverage<>(setImpacts()), new ImpactRandomTie<>(setImpacts));
         case AFC_MAX ->
             // does not follow flatzinc standard (JaCoP specific) ;)
             new ComparatorsVar<>(new AfcMax<>(store));

@@ -143,7 +143,7 @@ import org.jacop.search.CreditCalculator;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.ExitListener;
 import org.jacop.search.FailConstraintsStatistics;
-import org.jacop.search.Impacts;
+import org.jacop.search.ImpactsBase;
 import org.jacop.search.Indomain;
 import org.jacop.search.IndomainMax;
 import org.jacop.search.IndomainMiddle;
@@ -12764,7 +12764,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (annotatedSearch == null) {
       return "";
     }
-    List<Impacts> all = new ArrayList<>();
+    List<ImpactsBase> all = new ArrayList<>();
     annotatedSearch.collectImpacts(all);
     if (all.isEmpty()) {
       return "";
@@ -12773,7 +12773,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     long failed = 0;
     long observations = 0;
     long time = 0;
-    for (Impacts i : all) {
+    long nodes = 0;
+    for (ImpactsBase i : all) {
+      nodes += i.nodeImpactNodes;
       probes += i.probes;
       failed += i.failedProbes;
       observations += i.observations;
@@ -12786,7 +12788,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         + "\n%%%mzn-stat: impactProbeTime="
         + nf.format(time / 1e9)
         + "\n%%%mzn-stat: impactObservations="
-        + nf.format(observations);
+        + nf.format(observations)
+        + (nodes > 0 ? "\n%%%mzn-stat: impactNodeImpactNodes=" + nf.format(nodes) : "");
   }
 
   /**
