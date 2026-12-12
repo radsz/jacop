@@ -23363,4 +23363,24 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void networkDecompositionKeepsAZeroFlowOnArcsOfNodesWithoutInOrOutArcs() {
+    // C -> D with flow z in 0..3, both nodes of balance 0: the only flow is z = 0, which the
+    // network flow keeps; the decomposition skipped nodes with arcs on one side only, so z was free
+    for (boolean decomposed : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar z = new IntVar(store, "z", 0, 3);
+      NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", 0, 0));
+      Node c = net.addNode("C", 0);
+      Node d = net.addNode("D", 0);
+      net.addArc(c, d, 0, z);
+      if (decomposed) {
+        net.primitiveDecomposition(store).forEach(store::impose);
+      } else {
+        store.impose(net.build());
+      }
+      assertThat(noOfAllSolutions(store, new IntVar[] {z})).as("decomposed " + decomposed).isOne();
+    }
+  }
 }

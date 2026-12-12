@@ -391,7 +391,13 @@ public class NetworkBuilder {
       in.add(balance);
     }
 
+    if (in.isEmpty() && out.isEmpty()) {
+      return;
+    }
+
     if (in.isEmpty() || out.isEmpty()) {
+      // the flows on the one side of the node (with its balance) sum to zero
+      sumC(result, store, in.isEmpty() ? out : in, new IntVar(store, 0, 0));
       return;
     }
 
