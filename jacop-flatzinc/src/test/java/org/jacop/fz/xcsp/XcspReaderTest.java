@@ -1837,4 +1837,29 @@ class XcspReaderTest {
           return load[0] == t[2] && load[1] == t[3];
         });
   }
+
+  /**
+   * A regular whose labels spread beyond JaCoP's range leaves out the transitions no variable can
+   * take: the renumbering wrote the label 3000000000 into array_int_element, which the FlatZinc
+   * parser rejects, so a decidable instance was answered UNKNOWN; a label a variable may take still
+   * gives no claim of unsatisfiability.
+   */
+  @Test
+  void regularLeavesOutLabelsNoVariableTakes() throws IOException {
+    String automaton =
+        "<regular><list> x[] </list><transitions> (a,0,a)(a,5,b)(b,5,b)(b,3000000000,a)"
+            + " </transitions><start> a </start><final> b </final></regular>";
+    check(
+        "<array id=\"x\" size=\"[2]\"> 0 5 </array>",
+        automaton,
+        new int[][] {{0, 5}, {0, 5}},
+        t -> t[1] == 5);
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><array id=\"x\" size=\"[2]\">"
+                + " 0 3000000000 </array></variables><constraints>"
+                + automaton
+                + "</constraints></instance>");
+    assertTrue(out.contains("s UNKNOWN"), out);
+  }
 }

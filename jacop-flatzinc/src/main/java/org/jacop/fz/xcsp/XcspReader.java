@@ -2343,6 +2343,42 @@ public final class XcspReader {
         states.putIfAbsent(f, states.size() + 1);
       }
     }
+    // a transition on a value no variable of the list takes is dead, and one beyond JaCoP's range
+    // cannot be written: both are left out, the latter marking the domains cut when a variable
+    // may take it
+    Dom reach = Dom.EMPTY;
+    boolean known = true;
+    for (Expr x : xs) {
+      if (x.kind == Expr.Kind.INT) {
+        reach = reach.union(Dom.value(x.value));
+      } else if (x.kind == Expr.Kind.VAR) {
+        reach = reach.union(ec.var(x).dom);
+      } else {
+        known = false;
+      }
+    }
+    List<Transition> live = new ArrayList<>();
+    for (Transition t : ts) {
+      boolean taken = !known || reach.contains(t.value);
+      if (taken && (t.value < FznModel.MIN || t.value > FznModel.MAX)) {
+        m.clipped = true;
+      } else if (taken) {
+        live.add(t);
+      }
+    }
+    ts = live;
+    // so a variable of the list takes one of the labels left, in JaCoP's range (a value beyond it
+    // has no transition left, and was cut above when a variable may take it)
+    long[] left = new long[ts.size()];
+    for (int k = 0; k < left.length; k++) {
+      left[k] = ts.get(k).value;
+    }
+    for (Expr x : xs) {
+      if (x.kind == Expr.Kind.VAR) {
+        m.restrict(ec.var(x), Dom.range(FznModel.MIN, FznModel.MAX));
+        m.restrict(ec.var(x), Dom.of(left, left.length));
+      }
+    }
     long lo = Long.MAX_VALUE;
     long hi = Long.MIN_VALUE;
     for (Transition t : ts) {
