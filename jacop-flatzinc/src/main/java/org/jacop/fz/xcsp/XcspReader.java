@@ -2501,6 +2501,9 @@ public final class XcspReader {
     }
   }
 
+  // the most bins of a binPacking with a single condition given a load each
+  private static final long BIN_LIMIT = 100_000;
+
   private void binPacking(Elem c, List<Expr> args, int rest) {
     List<Expr> xs = mainList(c, args, rest);
     long[] sizes = constants(list(c, "sizes", args, rest));
@@ -2570,6 +2573,20 @@ public final class XcspReader {
         m.post("le", ExprCompiler.diff(Lin.of(l), ec.lin(limits.get(b))));
       }
       m.constraint(BIN_PACKING + array(xs) + "," + array(load) + "," + ints(sizes) + ",0)");
+      return;
+    }
+    if (xs.isEmpty() || hi - lo < 0 || hi - lo >= BIN_LIMIT) {
+      // too many bins for a load each: the condition holds on the load of the bin of each item,
+      // the sum of the sizes of the items placed with it
+      for (int i = 0; i < xs.size(); i++) {
+        Lin l = Lin.constant(sizes[i]);
+        for (int j = 0; j < xs.size(); j++) {
+          if (j != i && sizes[j] != 0) {
+            l.add(m.lin(ec.lit(Expr.op("eq", xs.get(j), xs.get(i)))), sizes[j]);
+          }
+        }
+        post(l, cond);
+      }
       return;
     }
     if (cond.op.equals("le") || cond.op.equals("lt")) {

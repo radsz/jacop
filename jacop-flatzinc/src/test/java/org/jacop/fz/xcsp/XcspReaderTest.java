@@ -1597,4 +1597,44 @@ class XcspReaderTest {
     }
     assertTrue(Files.size(fzn) < 10_000, "FlatZinc model of " + Files.size(fzn) + " bytes");
   }
+
+  /**
+   * A binPacking with a single condition over bins as wide as the domains of its list puts the
+   * condition on the bin of each item: it gave each bin of the range a capacity, an array whose
+   * length was cast to an int (none over 0..+infinity, so no solution) or ran out of memory.
+   */
+  @Test
+  void binPackingWithOneConditionOverWideDomains() throws IOException {
+    for (String d : new String[] {"0..+infinity", "0..100000000"}) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> "
+                  + d
+                  + " </var><var id=\"y\"> "
+                  + d
+                  + " </var></variables><constraints><binPacking><list> x y </list>"
+                  + "<sizes> 3 3 </sizes><condition> (le,4) </condition></binPacking>"
+                  + "<intension> le(x,1) </intension></constraints></instance>");
+      assertTrue(out.contains("s SATISFIABLE"), d + ": " + out);
+    }
+    int[] sizes = {2, 1, 1};
+    int[] dom = {0, 1, 200000};
+    check(
+        "<array id=\"x\" size=\"[3]\"> 0 1 200000 </array>",
+        "<binPacking><list> x[] </list><sizes> 2 1 1 </sizes><condition> (ge,2) </condition>"
+            + "</binPacking>",
+        new int[][] {dom, dom, dom},
+        t -> {
+          for (int i = 0; i < 3; i++) {
+            int load = 0;
+            for (int j = 0; j < 3; j++) {
+              load += t[j] == t[i] ? sizes[j] : 0;
+            }
+            if (load < 2) {
+              return false;
+            }
+          }
+          return true;
+        });
+  }
 }
