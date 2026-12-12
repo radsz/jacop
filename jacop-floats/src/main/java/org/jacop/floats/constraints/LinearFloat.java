@@ -160,7 +160,7 @@ public class LinearFloat extends Linear
     // quotients weights[i] / -weights[fIndex] rounded to nearest made it a point that may miss the
     // exact derivative, and the Newton step lost roots
     Constraint c = new LinearFloat(df, weights.clone(), "==", 0.0);
-    Derivative.poseDerivativeConstraint(c);
+    Derivative.poseDerivativeConstraint(store, c);
 
     return v;
   }

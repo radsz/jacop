@@ -63,6 +63,10 @@ public class MultivariateIntervalNewton {
   final FloatVar[] x;
   final FloatVar[][] fprime;
   final Stack<Constraint> eval;
+
+  // the number of the init of the store for this system: the constraints posted for its
+  // derivatives, and later ones, are not model constraints
+  final long init;
   double[] xInit;
   FloatInterval[][] A;
   FloatInterval[] b;
@@ -88,6 +92,7 @@ public class MultivariateIntervalNewton {
 
     fprime = new FloatVar[f.length][x.length];
     Derivative.init(store);
+    init = Derivative.lastInit(store);
     for (int i = 0; i < f.length; i++) {
       for (int j = 0; j < x.length; j++) {
 
@@ -388,8 +393,8 @@ public class MultivariateIntervalNewton {
     return Derivative.resolveConstraint(v, list);
   }
 
-  private boolean shouldIncludeConstraint(Constraint c) {
-    return eval.search(c) == -1 && !Derivative.derivateConstraints.contains(c);
+  private boolean shouldIncludeConstraint(Constraint c, FloatVar v) {
+    return eval.search(c) == -1 && Derivative.isModelConstraintOf(c, v, init);
   }
 
   private List<Constraint> collectConstraintsForVariable(FloatVar v) {
@@ -400,7 +405,7 @@ public class MultivariateIntervalNewton {
       }
       for (int j = 0; j < v.dom().modelConstraints[i].length; j++) {
         Constraint c = v.dom().modelConstraints[i][j];
-        if (c == null || !shouldIncludeConstraint(c) || list.contains(c)) {
+        if (c == null || !shouldIncludeConstraint(c, v) || list.contains(c)) {
           continue;
         }
         list.add(c);

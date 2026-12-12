@@ -217,6 +217,7 @@ public class PplusQeqR extends PrimitiveConstraint
       // f' = d(p) + d(q)
       FloatVar v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       Derivative.poseDerivativeConstraint(
+          store,
           new PplusQeqR(
               Derivative.getDerivative(store, p, vars, x),
               Derivative.getDerivative(store, q, vars, x),
@@ -228,6 +229,7 @@ public class PplusQeqR extends PrimitiveConstraint
       // f' = d(r) - d(q)
       FloatVar v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       Derivative.poseDerivativeConstraint(
+          store,
           new PminusQeqR(
               Derivative.getDerivative(store, r, vars, x),
               Derivative.getDerivative(store, q, vars, x),
@@ -239,6 +241,7 @@ public class PplusQeqR extends PrimitiveConstraint
       // f' = d(r) - d(p)
       FloatVar v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       Derivative.poseDerivativeConstraint(
+          store,
           new PminusQeqR(
               Derivative.getDerivative(store, r, vars, x),
               Derivative.getDerivative(store, p, vars, x),

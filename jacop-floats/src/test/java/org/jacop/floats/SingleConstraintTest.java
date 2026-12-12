@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.offset;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -2517,5 +2518,137 @@ class SingleConstraintTest {
       // without the protection, leave the shared domain empty for the other tests
       FloatIntervalDomain.emptyDomain.clear();
     }
+  }
+
+  // the equation system of x * x / x - 2 = 0 and z - 3 = 0, whose first function is a quotient
+  private static EquationSystem quotientSystem(Store store, FloatVar x) {
+    FloatVar sq = new FloatVar(store, "sq", -1e150, 1e150);
+    store.impose(new PmulQeqR(x, x, sq));
+    FloatVar q = new FloatVar(store, "q", -1e150, 1e150);
+    store.impose(new PdivQeqR(sq, x, q));
+    FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+    store.impose(new PplusCeqR(q, -2, f));
+    FloatVar z = new FloatVar(store, "z", 0, 5);
+    FloatVar g = new FloatVar(store, "g", -1e150, 1e150);
+    store.impose(new PplusCeqR(z, -3, g));
+    return new EquationSystem(store, new FloatVar[] {f, g}, new FloatVar[] {x, z});
+  }
+
+  /**
+   * Derivative.init empties the derivative constraints of its store, so that a derivative variable
+   * is defined by the constraints of its derivative and can itself be differentiated: d(3u^2)/du =
+   * 6u. With the derivative constraints of every init kept, the second derivative was ambiguous.
+   */
+  @Test
+  void derivativeVariableIsDifferentiatedAgainAfterInit() {
+    Store store = new Store();
+    FloatVar u = new FloatVar(store, "u", 1, 2);
+    FloatVar uu = new FloatVar(store, "uu", -1e150, 1e150);
+    store.impose(new PmulQeqR(u, u, uu));
+    FloatVar uuu = new FloatVar(store, "uuu", -1e150, 1e150);
+    store.impose(new PmulQeqR(uu, u, uuu));
+    Derivative.init(store);
+    FloatVar d1 = Derivative.getDerivative(store, uuu, Set.of(u), u);
+    Derivative.init(store);
+    FloatVar d2 = Derivative.getDerivative(store, d1, Set.of(u), u);
+    assertThat(store.consistency()).isTrue();
+    assertThat(d1.min()).isCloseTo(3.0, offset(1e-9));
+    assertThat(d1.max()).isCloseTo(12.0, offset(1e-9));
+    assertThat(d2.min()).isCloseTo(6.0, offset(1e-9));
+    assertThat(d2.max()).isCloseTo(12.0, offset(1e-9));
+
+    // the init of a second system on the same functions makes the derivative constraints of the
+    // first define only its derivative variables, not the variables of the model they read
+    Store one = new Store();
+    FloatVar x = new FloatVar(one, "x", 1.5, 3);
+    FloatVar sq = new FloatVar(one, "sq", -1e150, 1e150);
+    one.impose(new PmulQeqR(x, x, sq));
+    FloatVar q = new FloatVar(one, "q", -1e150, 1e150);
+    one.impose(new PdivQeqR(sq, x, q));
+    FloatVar f = new FloatVar(one, "f", -1e150, 1e150);
+    one.impose(new PplusCeqR(q, -2, f));
+    FloatVar z = new FloatVar(one, "z", 0, 5);
+    FloatVar g = new FloatVar(one, "g", -1e150, 1e150);
+    one.impose(new PplusCeqR(z, -3, g));
+    FloatVar h = new FloatVar(one, "h", -1e150, 1e150);
+    one.impose(new PmulQeqR(sq, z, h));
+    FloatVar[] functions = {f, g};
+    FloatVar[] variables = {x, z};
+    EquationSystem first = new EquationSystem(one, functions, variables);
+    EquationSystem second = new EquationSystem(one, functions, variables);
+    one.impose(first);
+    one.impose(second);
+    assertThat(one.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(2.0);
+    assertThat(x.max()).isGreaterThanOrEqualTo(2.0);
+  }
+
+  /**
+   * A constraint given by Derivative.defineConstraint defines its variable until the next init of
+   * its store, also when nothing else holds it; it was held weakly and lost at a garbage
+   * collection, and an init did not forget it.
+   */
+  @Test
+  void definitionOfAVariableLastsUntilTheNextInitOfItsStore() {
+    Store store = new Store();
+    FloatVar p = new FloatVar(store, "p", 2, 4);
+    FloatVar r = new FloatVar(store, "r", -1e150, 1e150);
+    store.impose(new PmulQeqR(p, p, r));
+    // p * p = 3 * p, so p = 3
+    store.impose(new PmulCeqR(p, 3, r));
+    Derivative.init(store);
+    // not imposed: only the definition holds it
+    Derivative.defineConstraint(r, new PmulCeqR(p, 5, r));
+    // an init of another store keeps the definition
+    Derivative.init(new Store());
+    WeakReference<Object> canary = new WeakReference<>(new Object());
+    for (int i = 0; i < 20 && canary.get() != null; i++) {
+      System.gc();
+    }
+    FloatVar d = Derivative.getDerivative(store, r, Set.of(p), p);
+    assertThat(store.consistency()).isTrue();
+    assertThat(d.min()).isEqualTo(5.0);
+    assertThat(d.max()).isEqualTo(5.0);
+
+    Derivative.init(store);
+    assertThatThrownBy(() -> Derivative.getDerivative(store, r, Set.of(p), p))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("ambiguous");
+  }
+
+  /**
+   * Derivative kept the store of its last init and the derivative constraints posted since then in
+   * statics. An equation system built in a second store made the first one take its own derivative
+   * constraints for model constraints, so the quotient of quotientSystem had two definitions and
+   * the Newton method threw; getDerivative posted to the store of the last init, not to its own.
+   */
+  @Test
+  void derivativesOfTwoStoresStayInTheirStores() {
+    Store first = new Store();
+    FloatVar x = new FloatVar(first, "x", 1.5, 3);
+    EquationSystem system = quotientSystem(first, x);
+    Store second = new Store();
+    FloatVar y = new FloatVar(second, "y", 1.5, 3);
+    second.impose(quotientSystem(second, y));
+    assertThat(second.consistency()).isTrue();
+    first.impose(system);
+    assertThat(first.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(2.0);
+    assertThat(x.max()).isGreaterThanOrEqualTo(2.0);
+
+    Store one = new Store();
+    FloatVar u = new FloatVar(one, "u", 1, 2);
+    FloatVar uu = new FloatVar(one, "uu", -1e150, 1e150);
+    one.impose(new PmulQeqR(u, u, uu));
+    Store other = new Store();
+    Derivative.init(one);
+    Derivative.init(other);
+    int constraints = other.numberConstraints();
+    FloatVar d = Derivative.getDerivative(one, uu, Set.of(u), u);
+    assertThat(other.numberConstraints()).isEqualTo(constraints);
+    assertThat(one.consistency()).isTrue();
+    // d = 2u in 2..4
+    assertThat(d.min()).isCloseTo(2.0, offset(1e-9));
+    assertThat(d.max()).isCloseTo(4.0, offset(1e-9));
   }
 }

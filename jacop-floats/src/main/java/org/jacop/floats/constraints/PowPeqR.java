@@ -357,13 +357,13 @@ public class PowPeqR extends Constraint
       // f = p^n, f' = n * p^(n-1) * d(p)
       FloatVar v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       Derivative.poseDerivativeConstraint(
-          new PmulQeqR(Derivative.getDerivative(store, p, vars, x), slope(store), v));
+          store, new PmulQeqR(Derivative.getDerivative(store, p, vars, x), slope(store), v));
       return v;
     } else if (f.equals(p)) {
       // f = r^(1/n), f' = d(r) / (n * p^(n-1))
       FloatVar v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
       Derivative.poseDerivativeConstraint(
-          new PdivQeqR(Derivative.getDerivative(store, r, vars, x), slope(store), v));
+          store, new PdivQeqR(Derivative.getDerivative(store, r, vars, x), slope(store), v));
       return v;
     }
     return null;
@@ -381,14 +381,14 @@ public class PowPeqR extends Constraint
     } else if (n < 1) {
       // p^(n-1) = 1 / p^(1-n): PowPeqR takes positive exponents only
       FloatVar u = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
-      Derivative.poseDerivativeConstraint(new PowPeqR(p, 1 - n, u));
+      Derivative.poseDerivativeConstraint(store, new PowPeqR(p, 1 - n, u));
       t = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
-      Derivative.poseDerivativeConstraint(new PdivQeqR(new FloatVar(store, 1.0, 1.0), u, t));
+      Derivative.poseDerivativeConstraint(store, new PdivQeqR(new FloatVar(store, 1.0, 1.0), u, t));
     } else {
       t = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
-      Derivative.poseDerivativeConstraint(new PowPeqR(p, n - 1, t));
+      Derivative.poseDerivativeConstraint(store, new PowPeqR(p, n - 1, t));
     }
-    Derivative.poseDerivativeConstraint(new PmulCeqR(t, n, s));
+    Derivative.poseDerivativeConstraint(store, new PmulCeqR(t, n, s));
     return s;
   }
 
