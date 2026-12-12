@@ -36,8 +36,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.offset;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -2850,5 +2853,31 @@ class SingleConstraintTest {
 
       assertThat(store.consistency()).as("case " + k).isTrue();
     }
+  }
+
+  /** The check of the functions over the box printed each variable they leave on System.out. */
+  @Test
+  void equationSystemPrintsNothingWhenAFunctionLeavesTheDomainOfAVariable() {
+    PrintStream out = System.out;
+    ByteArrayOutputStream printed = new ByteArrayOutputStream();
+    System.setOut(new PrintStream(printed, true, StandardCharsets.UTF_8));
+    try {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", -0.05, 1);
+      FloatVar t0 = new FloatVar(store, -1e150, 1e150);
+      FloatVar t1 = new FloatVar(store, -1e150, 1e150);
+      FloatVar h = new FloatVar(store, -1e150, 1e150);
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      store.impose(new SinPeqR(x, t0));
+      store.impose(new SqrtPeqR(t1, t0));
+      store.impose(new PmulCeqR(x, -7, h));
+      store.impose(new PplusQeqR(t1, h, f));
+      store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+      assertThat(store.consistency()).isTrue();
+    } finally {
+      System.setOut(out);
+    }
+    assertThat(printed.toString(StandardCharsets.UTF_8)).isEmpty();
   }
 }

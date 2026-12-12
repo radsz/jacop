@@ -312,17 +312,6 @@ public class MultivariateIntervalNewton {
         && (result.min() < f.min() - 16 * Math.ulp(f.min())
             || result.max() > f.max() + 16 * Math.ulp(f.max()))) {
       beyondDomain = true;
-      System.out.println(
-          "BEYOND "
-              + f
-              + " "
-              + result
-              + " by "
-              + (f.min() - result.min())
-              + " "
-              + (result.max() - f.max())
-              + " c "
-              + c);
     }
     return result;
   }
