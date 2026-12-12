@@ -788,7 +788,7 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
 
   private static <V extends Var> ComparatorVariable<V> impactTie(ImpactsBase impacts) {
     return switch (IMPACT_TIE) {
-      case "random" -> new ImpactRandomTie<>(impacts);
+      case RANDOM -> new ImpactRandomTie<>(impacts);
       case "degree-random" -> new ImpactRandomTie<>(impacts, new MostConstrainedStatic<>());
       default -> new MostConstrainedStatic<>();
     };

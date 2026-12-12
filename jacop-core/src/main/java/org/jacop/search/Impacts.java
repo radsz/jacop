@@ -138,7 +138,7 @@ public final class Impacts extends ImpactsBase {
 
   // the estimates and the variables of a tie, reused at every node
   private double[] estimates = new double[0];
-  private int[] tie = new int[0];
+  private int[] tied = new int[0];
 
   /**
    * Creates the impacts of the given search variables; a variable repeated keeps its first
@@ -359,7 +359,7 @@ public final class Impacts extends ImpactsBase {
     }
     if (estimates.length < vars.length) {
       estimates = new double[vars.length];
-      tie = new int[vars.length];
+      tied = new int[vars.length];
     }
     double best = Double.POSITIVE_INFINITY;
     for (int i = 0; i < vars.length; i++) {
@@ -375,7 +375,7 @@ public final class Impacts extends ImpactsBase {
     for (int i = 0; i < vars.length; i++) {
       double e = estimates[i];
       if (!Double.isNaN(e) && (e <= best * (1.0d + NODE_TIE) || equivalent(e, best))) {
-        tie[ties++] = i;
+        tied[ties++] = i;
       }
     }
     if (ties < 2) {
@@ -386,11 +386,11 @@ public final class Impacts extends ImpactsBase {
     int n = Math.min(ties, NODE_TIES);
     for (int k = 0; k < n; k++) {
       int j = k + Store.getRandom().nextInt(ties - k);
-      int t = tie[k];
-      tie[k] = tie[j];
-      tie[j] = t;
+      int t = tied[k];
+      tied[k] = tied[j];
+      tied[j] = t;
     }
-    int[] chosen = Arrays.copyOf(tie, n);
+    int[] chosen = Arrays.copyOf(tied, n);
     quietly(
         store,
         () -> {

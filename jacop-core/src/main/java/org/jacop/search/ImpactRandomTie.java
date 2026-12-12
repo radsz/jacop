@@ -88,7 +88,7 @@ public class ImpactRandomTie<T extends Var> implements ComparatorVariable<T> {
 
   @Override
   public double metric(T v) {
-    return key(v);
+    return (double) key(v);
   }
 
   private long key(T v) {
