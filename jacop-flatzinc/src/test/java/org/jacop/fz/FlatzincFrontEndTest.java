@@ -16792,4 +16792,16 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("m = array1d(1..3, [2, 1, 3]);"), out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void dagLibraryHoldsForAGraphWithoutNodes() throws IOException {
+    // fzn_dag passed min(index_set(ns)), which MiniZinc leaves undefined for an empty ns, so
+    // dag([], [], [], []) made the model unsatisfiable, while the standard decomposition (forall
+    // over the nodes and edges) holds
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_dag.mzn"), StandardCharsets.UTF_8);
+    int guard = text.indexOf("if length(ns) = 0 then\n    true\n  else");
+    assertTrue(guard >= 0 && guard < text.indexOf("min(index_set(ns))"), text);
+  }
 }
