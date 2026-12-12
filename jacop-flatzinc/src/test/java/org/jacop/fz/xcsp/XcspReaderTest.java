@@ -1654,4 +1654,32 @@ class XcspReaderTest {
                 + "<intension> lt(v,3) </intension></constraints></instance>");
     assertTrue(out.contains("s UNSATISFIABLE"), out);
   }
+
+  /**
+   * A regular whose transition values are spread over a range too wide for a table numbers them in
+   * order: it was unsupported (automaton too large).
+   */
+  @Test
+  void aRegularWithWidelySpreadValuesNumbersThem() throws IOException {
+    int[] dom = {-100000000, 0, 7, 100000000};
+    check(
+        "<array id=\"x\" size=\"[3]\"> -100000000 0 7 100000000 </array>",
+        "<regular><list> x[] </list><transitions> (a,-100000000,b)(b,100000000,a)(b,7,c)"
+            + "(c,0,c)(a,7,c) </transitions><start> a </start><final> c </final></regular>",
+        new int[][] {dom, dom, dom},
+        t -> {
+          String s = "a";
+          for (int v : t) {
+            s =
+                switch (s + v) {
+                  case "a-100000000" -> "b";
+                  case "b100000000" -> "a";
+                  case "b7", "a7" -> "c";
+                  case "c0" -> "c";
+                  default -> "dead";
+                };
+          }
+          return s.equals("c");
+        });
+  }
 }

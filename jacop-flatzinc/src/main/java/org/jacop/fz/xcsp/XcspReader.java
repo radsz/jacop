@@ -2359,10 +2359,38 @@ public final class XcspReader {
       m.post("le", ExprCompiler.diff(l, Lin.constant(hi)));
     }
     int q = states.size();
+    // labels spread too widely for a table over their range are renumbered 1..n in order, with
+    // x = labels[y] linking each variable to its number
+    Map<Long, Long> code = null;
+    if (hi - lo < 0 || hi - lo >= 50_000_000L / q) {
+      java.util.TreeSet<Long> labels = new java.util.TreeSet<>();
+      for (Transition t : ts) {
+        labels.add(t.value);
+      }
+      if (labels.size() >= 50_000_000L / q) {
+        throw new XcspException("regular automaton too large");
+      }
+      code = new HashMap<>();
+      long[] values = new long[labels.size()];
+      for (long v : labels) {
+        values[code.size()] = v;
+        code.put(v, code.size() + 1L);
+      }
+      List<Expr> ys = new ArrayList<>();
+      for (Expr x : xs) {
+        FznVar y = m.aux(1, values.length);
+        m.constraint("array_int_element(" + y.name + "," + ints(values) + "," + ec.atom(x) + ")");
+        ys.add(Expr.of(y));
+      }
+      xs = ys;
+      lo = 1;
+      hi = values.length;
+    }
     Map<Long, List<Integer>> targets = new HashMap<>();
     boolean nfa = false;
     for (Transition t : ts) {
-      long k = (long) states.get(t.from) * (hi - lo + 1) + (t.value - lo);
+      long value = code == null ? t.value : code.get(t.value);
+      long k = (long) states.get(t.from) * (hi - lo + 1) + (value - lo);
       List<Integer> l = targets.computeIfAbsent(k, z -> new ArrayList<>());
       int to = states.get(t.to);
       if (!l.contains(to)) {
@@ -2383,9 +2411,6 @@ public final class XcspReader {
       f.append(states.get(s));
     }
     f.append('}');
-    if (hi - lo < 0 || hi - lo >= 50_000_000L / q) {
-      throw new XcspException("regular automaton too large");
-    }
     StringBuilder d = new StringBuilder("[");
     first = true;
     for (int s = 1; s <= q; s++) {
