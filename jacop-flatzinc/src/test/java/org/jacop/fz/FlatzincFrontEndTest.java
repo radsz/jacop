@@ -17709,4 +17709,22 @@ class FlatzincFrontEndTest {
     assertEquals(13, out.split("----------", -1).length, out);
     assertTrue(out.contains("cost = 4;") && out.contains("=========="), out);
   }
+
+  @Test
+  void listsDifferDetectorKeepsAListOfConstantsComparedWithItself() throws IOException {
+    // the short table [p, p] says that the list [p] of a constant differs from itself, which no
+    // row allows; the lists differ detector read it as a pair of lists that differ, counted the
+    // pair of [p] with itself as the third edge between [p], [x] and [y], and posted one
+    // AllDifferentLists over the three lists, which drops the false table and adds x != y:
+    // x = 1, y = 2 was printed although no solution exists
+    String head =
+        "predicate jacop_short_table_int(array [int] of var int: x, array [int] of int: t,"
+            + " int: star);\nvar {0}: p :: output_var;\nvar 0..2: x :: output_var;\n"
+            + "var 0..2: y :: output_var;\n"
+            + "constraint jacop_short_table_int([p,x],[0,1,0,2],-1);\n"
+            + "constraint jacop_short_table_int([p,y],[0,1,0,2],-1);\n";
+    String out =
+        run(head + "constraint jacop_short_table_int([p,p],[1,0],-1);\nsolve satisfy;\n", "-a")[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+  }
 }
