@@ -152,6 +152,59 @@ class ImpactSearchFlatzincTest {
   }
 
   @Test
+  void everySetSolution() throws IOException {
+    String model =
+        """
+        var set of 1..6: s:: output_var;
+        var set of 1..6: t:: output_var;
+        var 0..6: c;
+        constraint set_card(s, c);
+        constraint int_eq(c, 3);
+        constraint set_subset(t, s);
+        solve :: set_search([s, t], %s, indomain_min, complete) satisfy;
+        """;
+    for (List<String> mode : List.of(List.of("--lcg", "off"), List.of("--lcg"))) {
+      // 20 sets of three elements, each with 8 subsets
+      for (String heuristic : List.of("input_order", "impact")) {
+        String out = run(model.formatted(heuristic), mode, true);
+        assertEquals(160, count(out, "----------"), heuristic + " " + mode + "\n" + out);
+        assertTrue(out.contains("=========="), out);
+      }
+    }
+  }
+
+  @Test
+  void floatSolutionAndProbes() throws IOException {
+    String model =
+        """
+        var 0.0..10.0: x:: output_var;
+        var 0.0..10.0: y:: output_var;
+        var 0.0..10.0: z:: output_var;
+        constraint float_lin_eq([1.0, 1.0, 1.0], [x, y, z], 7.5);
+        constraint float_lin_le([1.0, -1.0], [y, x], -1.0);
+        constraint float_times(x, z, y);
+        solve :: float_search([x, y, z], 0.001, impact, indomain_split, complete) satisfy;
+        """;
+    Pattern value = Pattern.compile("([xyz]) = (-?[0-9.eE+-]+);");
+    for (List<String> mode : List.of(List.of("--lcg", "off"), List.of("--lcg"))) {
+      List<String> statistics = new ArrayList<>(mode);
+      statistics.add("--search-statistics");
+      statistics.add("-s");
+      String out = run(model, statistics, false);
+      assertEquals(1, count(out, "----------"), mode + "\n" + out);
+      Matcher m = value.matcher(out);
+      double[] v = new double[3];
+      while (m.find()) {
+        v[m.group(1).charAt(0) - 'x'] = Double.parseDouble(m.group(2));
+      }
+      assertEquals(7.5, v[0] + v[1] + v[2], 0.01, out);
+      assertTrue(v[1] - v[0] <= -1.0 + 0.01, out);
+      assertEquals(v[1], v[0] * v[2], 0.05, out);
+      assertTrue(out.contains("impactProbes="), out);
+    }
+  }
+
+  @Test
   void knapsackOptimum() throws IOException {
     Pattern profit = Pattern.compile("profit = (\\d+);");
     Random random = new Random(11);

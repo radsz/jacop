@@ -33,11 +33,10 @@ package org.jacop.search;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
-import org.jacop.core.DomainChangeRecorder;
-import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
+import org.jacop.core.Var;
 
 /**
  * The impacts of Impact-Based Search (P. Refalo, "Impact-Based Search Strategies for Constraint
@@ -51,7 +50,12 @@ import org.jacop.core.Store;
  * 4.3): each value of a small domain, and the parts of a larger domain split s times in halves (at
  * most 2<sup>s</sup> parts), are tried once at the root, and the impact of a part is shared by its
  * values as 1 - (1 - I(x &isin; D<sup>w</sup>)) / |D<sup>w</sup>|. An initial impact is replaced by
- * the first impact observed in search.
+ * the first impact observed in search. Ties between variables of equivalent estimates are broken at
+ * random ({@link ImpactRandomTie}, Section 5.3), after node impacts (Section 4.4) when they are on
+ * ({@link #setNodeImpacts}, system property {@code org.jacop.search.impact.nodeImpacts}): the
+ * values of the variables of the tie are tried at the node, each value of a domain of at most
+ * 2<sup>6</sup> values and the parts of a larger one ({@code org.jacop.search.impact.nodeSplit}),
+ * and their impacts observed.
  *
  * <p>JaCoP adaptations: the product is over the search variables (as in Choco's implementation),
  * computed as a sum of logarithms; the impacts of a variable with a domain wider than the bucket
@@ -73,7 +77,7 @@ import org.jacop.core.Store;
  * @author Radoslaw Szymanek
  * @version 5.0
  */
-public final class Impacts {
+public final class Impacts extends ImpactsBase {
 
   /** The largest number of buckets of a variable. */
   static final int MAX_BUCKETS = Integer.getInteger("org.jacop.search.impact.buckets", 256);
@@ -84,7 +88,28 @@ public final class Impacts {
   /** The number of times a domain is split in halves for probing (Section 4.3: s). */
   static final int SPLIT = Integer.getInteger("org.jacop.search.impact.split", 4);
 
-  static final long PROBE_MILLIS = Long.getLong("org.jacop.search.impact.probeMillis", 1000L);
+  /**
+   * Whether ties between variables of equivalent impact are broken by node impacts (Section 4.4):
+   * the system property {@code org.jacop.search.impact.nodeImpacts}.
+   */
+  static final boolean NODE_IMPACTS =
+      Boolean.parseBoolean(System.getProperty("org.jacop.search.impact.nodeImpacts", "false"));
+
+  /**
+   * The estimates within this share above the smallest are a tie for node impacts: the system
+   * property {@code org.jacop.search.impact.nodeTie}.
+   */
+  static final double NODE_TIE =
+      Double.parseDouble(System.getProperty("org.jacop.search.impact.nodeTie", "0.05"));
+
+  /** The most variables of a tie whose node impacts are computed at a node. */
+  static final int NODE_TIES = Integer.getInteger("org.jacop.search.impact.nodeTies", 16);
+
+  /**
+   * The splits of a domain for node impacts: each value of a domain of at most 2^s values is tried,
+   * a larger one in at most 2^s parts.
+   */
+  static final int NODE_SPLIT = Integer.getInteger("org.jacop.search.impact.nodeSplit", 6);
 
   private static final double[] LOG = new double[4097];
 
@@ -109,23 +134,11 @@ public final class Impacts {
   private final int[][] observed;
   private final double[][] tree;
 
-  private long probeNanos = PROBE_MILLIS * 1_000_000L;
-  private boolean initialised;
+  private boolean nodeImpacts = NODE_IMPACTS;
 
-  /** Statistics: probes made to initialise the impacts. */
-  public long probes;
-
-  /** Statistics: probes that failed. */
-  public long failedProbes;
-
-  /** Statistics: variables whose domain probing reached. */
-  public long probedVariables;
-
-  /** Statistics: the time probing took, in nanoseconds. */
-  public long probeTime;
-
-  /** Statistics: decisions whose impact was observed in search. */
-  public long observations;
+  // the estimates and the variables of a tie, reused at every node
+  private double[] estimates = new double[0];
+  private int[] tied = new int[0];
 
   /**
    * Creates the impacts of the given search variables; a variable repeated keeps its first
@@ -172,8 +185,21 @@ public final class Impacts {
    * @param millis the time in milliseconds.
    * @return this.
    */
+  @Override
   public Impacts setProbeBudget(long millis) {
-    probeNanos = Math.max(0, millis) * 1_000_000L;
+    super.setProbeBudget(millis);
+    return this;
+  }
+
+  /**
+   * Sets whether ties between variables of equivalent impact are broken by node impacts (Section
+   * 4.4); by default the system property {@code org.jacop.search.impact.nodeImpacts}, false.
+   *
+   * @param on whether node impacts are computed.
+   * @return this.
+   */
+  public Impacts setNodeImpacts(boolean on) {
+    nodeImpacts = on;
     return this;
   }
 
@@ -183,7 +209,8 @@ public final class Impacts {
    * @param x the variable.
    * @return its position.
    */
-  public int position(IntVar x) {
+  @Override
+  public int position(Var x) {
     Integer i = positions.get(x);
     return i == null ? -1 : i;
   }
@@ -193,6 +220,7 @@ public final class Impacts {
    *
    * @return log P.
    */
+  @Override
   public double logSize() {
     double s = 0.0d;
     for (IntVar x : vars) {
@@ -276,18 +304,6 @@ public final class Impacts {
   }
 
   /**
-   * Returns the impact of a decision from log P before it and after its propagation.
-   *
-   * @param logBefore log P before the decision.
-   * @param logAfter log P after the propagation of the decision.
-   * @return 1 - P_after / P_before, between 0 and 1.
-   */
-  static double impactOf(double logBefore, double logAfter) {
-    double impact = 1.0d - Math.exp(logAfter - logBefore);
-    return impact < 0.0d ? 0.0d : Math.min(1.0d, impact);
-  }
-
-  /**
    * Returns the number of values of a domain within [lo, hi].
    *
    * @param d the domain.
@@ -311,59 +327,79 @@ public final class Impacts {
     return c;
   }
 
-  /** Returns whether the impacts were initialised. */
-  boolean initialised() {
-    return initialised;
+  @Override
+  void probeAll(Store store, long deadline) {
+    double before = logSize();
+    for (int i = 0; i < vars.length && System.nanoTime() < deadline; i++) {
+      IntVar x = vars[i];
+      if (x.singleton() || positions.get(x) != i) {
+        continue;
+      }
+      probedVariables++;
+      if (!probeParts(store, i, x.min(), x.max(), SPLIT, before, deadline, false)) {
+        break;
+      }
+    }
   }
 
   /**
-   * Initialises the impacts by probing at the current level of the store (Section 4.3), once. The
-   * store is left as it was.
+   * Breaks a tie between the variables of equivalent impact by node impacts (Section 4.4): when
+   * several unassigned variables have about the smallest estimate (within {@code
+   * org.jacop.search.impact.nodeTie}, 5 % above it), the values of each (at most {@code
+   * org.jacop.search.impact.nodeTies} of them, chosen at random) are tried at this node and their
+   * impacts observed, so that the estimates compared next are those of this node. A value that
+   * fails gets impact 1; it is not removed (the weak singleton arc consistency of the paper), since
+   * a heuristic changes no domain.
    *
    * @param store the store of the variables.
    */
-  void initialise(Store store) {
-    if (initialised) {
+  void nodeImpacts(Store store) {
+    if (!nodeImpacts || vars.length < 2) {
       return;
     }
-    initialised = true;
-    if (probeNanos <= 0 || vars.length == 0) {
-      return;
+    if (estimates.length < vars.length) {
+      estimates = new double[vars.length];
+      tied = new int[vars.length];
     }
-    long start = System.nanoTime();
-    long deadline = start + probeNanos;
-    DomainChangeRecorder recorder = store.domainChangeRecorder;
-    DomainChangeRecorder tracker = store.domainTracker;
-    boolean weights = store.variableWeightManagement;
-    boolean afc = store.afcManagement();
-    boolean activity = store.activityManagement();
-    store.domainChangeRecorder = null;
-    store.domainTracker = null;
-    store.variableWeightManagement = false;
-    store.afcManagement(false);
-    store.activityManagement(false);
-    try {
-      double before = logSize();
-      for (int i = 0; i < vars.length && System.nanoTime() < deadline; i++) {
-        IntVar x = vars[i];
-        if (x.singleton() || positions.get(x) != i) {
-          continue;
-        }
-        probedVariables++;
-        if (!probeParts(store, i, x.min(), x.max(), SPLIT, before, deadline)) {
-          break;
-        }
+    double best = Double.POSITIVE_INFINITY;
+    for (int i = 0; i < vars.length; i++) {
+      IntVar x = vars[i];
+      if (x.singleton() || positions.get(x) != i) {
+        estimates[i] = Double.NaN;
+        continue;
       }
-    } finally {
-      store.domainChangeRecorder = recorder;
-      store.domainTracker = tracker;
-      store.variableWeightManagement = weights;
-      store.afcManagement(afc);
-      store.activityManagement(activity);
-      // the probes are no failures of the search
-      store.recentlyFailedConstraint = null;
-      probeTime = System.nanoTime() - start;
+      estimates[i] = estimate(x);
+      best = Math.min(best, estimates[i]);
     }
+    int ties = 0;
+    for (int i = 0; i < vars.length; i++) {
+      double e = estimates[i];
+      if (!Double.isNaN(e) && (e <= best * (1.0d + NODE_TIE) || equivalent(e, best))) {
+        tied[ties++] = i;
+      }
+    }
+    if (ties < 2) {
+      return;
+    }
+    nodeImpactNodes++;
+    // a random subset of a large tie
+    int n = Math.min(ties, NODE_TIES);
+    for (int k = 0; k < n; k++) {
+      int j = k + Store.getRandom().nextInt(ties - k);
+      int t = tied[k];
+      tied[k] = tied[j];
+      tied[j] = t;
+    }
+    int[] chosen = Arrays.copyOf(tied, n);
+    quietly(
+        store,
+        () -> {
+          double before = logSize();
+          for (int i : chosen) {
+            IntVar x = vars[i];
+            probeParts(store, i, x.min(), x.max(), NODE_SPLIT, before, Long.MAX_VALUE, true);
+          }
+        });
   }
 
   /**
@@ -372,7 +408,14 @@ public final class Impacts {
    * most 2^s probes. Returns false when the time ran out.
    */
   private boolean probeParts(
-      Store store, int i, int lo, int hi, int splits, double before, long deadline) {
+      Store store,
+      int i,
+      int lo,
+      int hi,
+      int splits,
+      double before,
+      long deadline,
+      boolean observe) {
     IntVar x = vars[i];
     int c = count(x.domain, lo, hi);
     if (c == 0) {
@@ -384,7 +427,7 @@ public final class Impacts {
         long l = Math.max(lo, d.leftElement(k));
         long r = Math.min(hi, d.rightElement(k));
         for (long a = l; a <= r; a++) {
-          if (!probe(store, i, (int) a, (int) a, 1, before, deadline)) {
+          if (!probe(store, i, (int) a, (int) a, 1, before, deadline, observe)) {
             return false;
           }
         }
@@ -392,16 +435,26 @@ public final class Impacts {
       return true;
     }
     if (splits == 0) {
-      return probe(store, i, lo, hi, c, before, deadline);
+      return probe(store, i, lo, hi, c, before, deadline, observe);
     }
     int mid = (int) (((long) lo + hi) >> 1);
-    return probeParts(store, i, lo, mid, splits - 1, before, deadline)
-        && probeParts(store, i, mid + 1, hi, splits - 1, before, deadline);
+    return probeParts(store, i, lo, mid, splits - 1, before, deadline, observe)
+        && probeParts(store, i, mid + 1, hi, splits - 1, before, deadline, observe);
   }
 
-  /** Tries x in [lo, hi] at a new level and records its impact; false when the time ran out. */
+  /**
+   * Tries x in [lo, hi] at a new level and records its impact, as an initial impact or as an
+   * observed one; false when the time ran out.
+   */
   private boolean probe(
-      Store store, int i, int lo, int hi, int count, double before, long deadline) {
+      Store store,
+      int i,
+      int lo,
+      int hi,
+      int count,
+      double before,
+      long deadline,
+      boolean observe) {
     if (System.nanoTime() >= deadline) {
       return false;
     }
@@ -409,26 +462,13 @@ public final class Impacts {
     if (count == x.getSize()) {
       return true;
     }
-    probes++;
-    int level = store.level;
-    store.setLevel(level + 1);
-    boolean consistent;
-    double after = 0.0d;
-    try {
-      x.domain.in(store.level, x, lo, hi);
-      consistent = store.consistency();
-      if (consistent) {
-        after = logSize();
-      }
-    } catch (FailException _) {
-      consistent = false;
+    double after = probe(store, () -> x.domain.in(store.level, x, lo, hi));
+    double impact = impactOf(before, after);
+    if (observe) {
+      observe(i, lo, hi, count, impact);
+    } else {
+      initial(i, lo, hi, count, impact);
     }
-    store.removeLevel(level + 1);
-    store.setLevel(level);
-    if (!consistent) {
-      failedProbes++;
-    }
-    initial(i, lo, hi, count, consistent ? impactOf(before, after) : 1.0d);
     return true;
   }
 
