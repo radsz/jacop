@@ -17802,4 +17802,33 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  @Test
+  void networkFlowKeepsFlowsWhoseSumAtANodeLeavesInt() throws IOException {
+    // five arcs 1 -> 2 with flows -5e8 or 5e8 and balances 5e8, -5e8: three flows of 5e8, ten
+    // solutions; the network simplex started node 1 at 5e8 + 5 * 5e8, beyond int, and the
+    // default (rows and NetworkFlow) printed =====UNSATISFIABLE=====
+    StringBuilder model =
+        new StringBuilder("array [1..10] of int: arcs = [1,2,1,2,1,2,1,2,1,2];\n");
+    for (int i = 1; i <= 5; i++) {
+      model.append("var {-500000000, 500000000}: f").append(i).append(" :: output_var;\n");
+    }
+    model.append("var -536870000..536870000: cost :: output_var;\n");
+    model.append("constraint jacop_networkflow(arcs, [f1,f2,f3,f4,f5], [1,1,1,1,1], ");
+    model.append("[500000000,-500000000], cost);\nsolve satisfy;\n");
+    for (String mode : new String[] {"auto", "global"}) {
+      String previous = System.setProperty("org.jacop.fz.networkFlow", mode);
+      try {
+        String out = run(model.toString(), "-a")[0];
+        assertEquals(11, out.split("----------", -1).length, mode + "\n" + out);
+        assertTrue(out.contains("=========="), out);
+      } finally {
+        if (previous == null) {
+          System.clearProperty("org.jacop.fz.networkFlow");
+        } else {
+          System.setProperty("org.jacop.fz.networkFlow", previous);
+        }
+      }
+    }
+  }
 }

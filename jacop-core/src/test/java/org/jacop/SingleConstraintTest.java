@@ -23456,4 +23456,29 @@ class SingleConstraintTest extends TestHelper {
     net.primitiveDecomposition(store).forEach(store::impose);
     assertThat(noOfAllSolutions(store, new IntVar[] {x, y, w, cost})).isEqualTo(4);
   }
+
+  @Test
+  void networkFlowRefusesBalancesBeyondInt() {
+    // five arcs S -> A with flows -5e8 or 5e8 and balances 5e8, -5e8 have ten solutions; the
+    // network simplex started S at 5e8 + 5 * 5e8, beyond int, and found none: the network is now
+    // refused, as with four arcs (2.5e9), while three arcs (2e9) keep their three solutions
+    for (int k = 3; k <= 5; k++) {
+      Store store = new Store();
+      NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", 0, 0));
+      Node s = net.addNode("S", 500_000_000);
+      Node a = net.addNode("A", -500_000_000);
+      IntVar[] f = new IntVar[k];
+      for (int i = 0; i < k; i++) {
+        f[i] = new IntVar(store, "f" + i, -500_000_000, -500_000_000);
+        f[i].addDom(500_000_000, 500_000_000);
+        net.addArc(s, a, 0, f[i]);
+      }
+      if (k > 3) {
+        assertThatThrownBy(net::build).isInstanceOf(IllegalArgumentException.class);
+      } else {
+        store.impose(net.build());
+        assertThat(noOfAllSolutions(store, f)).isEqualTo(3);
+      }
+    }
+  }
 }

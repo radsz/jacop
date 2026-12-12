@@ -4293,7 +4293,8 @@ class GlobalConstraints implements ParserTreeConstants {
     int minNode = Math.min(1, Arrays.stream(arc).min().getAsInt());
 
     String mode = networkFlowMode();
-    if (Arrays.stream(weight).allMatch(IntVar::singleton) && !"global".equals(mode)) {
+    boolean fixedWeights = Arrays.stream(weight).allMatch(IntVar::singleton);
+    if (fixedWeights && !"global".equals(mode)) {
       networkFlowRows(arc, minNode, flow, weight, balance, cost);
       if ("rows".equals(mode)) {
         return;
@@ -4313,6 +4314,14 @@ class GlobalConstraints implements ParserTreeConstants {
     }
 
     net.setCostVariable(cost);
+
+    if (fixedWeights && !NetworkFlow.balancesFitInt(net.nodeList, net.arcList)) {
+      // flows whose sum at a node leaves int overflow the network simplex: the rows alone
+      if ("global".equals(mode)) {
+        networkFlowRows(arc, minNode, flow, weight, balance, cost);
+      }
+      return;
+    }
 
     support.pose(new NetworkFlow(net));
   }
