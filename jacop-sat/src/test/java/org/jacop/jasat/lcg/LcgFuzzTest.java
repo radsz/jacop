@@ -77,6 +77,7 @@ import org.jacop.constraints.Constraint;
 import org.jacop.constraints.ConvexAllocation;
 import org.jacop.constraints.ConvexCost;
 import org.jacop.constraints.CostAlldifferent;
+import org.jacop.constraints.CostGCC;
 import org.jacop.constraints.Count;
 import org.jacop.constraints.CountBounds;
 import org.jacop.constraints.CountValues;
@@ -140,10 +141,13 @@ import org.jacop.constraints.Same;
 import org.jacop.constraints.SeqPrecedeChain;
 import org.jacop.constraints.Sequence;
 import org.jacop.constraints.SequenceMdd;
+import org.jacop.constraints.SoftAlldifferent;
+import org.jacop.constraints.SoftGCC;
 import org.jacop.constraints.Sort;
 import org.jacop.constraints.Span;
 import org.jacop.constraints.Spread;
 import org.jacop.constraints.StockingCost;
+import org.jacop.constraints.Stretch;
 import org.jacop.constraints.Subcircuit;
 import org.jacop.constraints.SubcircuitCost;
 import org.jacop.constraints.Sum;
@@ -158,7 +162,9 @@ import org.jacop.constraints.UnaryEarlinessTardiness;
 import org.jacop.constraints.UsedBy;
 import org.jacop.constraints.ValuePrecede;
 import org.jacop.constraints.Values;
+import org.jacop.constraints.ViolationMeasure;
 import org.jacop.constraints.WeightedCompletion;
+import org.jacop.constraints.WeightedSubcircuits;
 import org.jacop.constraints.XdivYeqZ;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
@@ -213,13 +219,16 @@ import org.jacop.constraints.geost.GeostObject;
 import org.jacop.constraints.geost.InArea;
 import org.jacop.constraints.geost.NonOverlapping;
 import org.jacop.constraints.geost.Shape;
+import org.jacop.constraints.graph.BoundedPath;
 import org.jacop.constraints.graph.ColouredSpanningTreeBound;
 import org.jacop.constraints.graph.Dag;
 import org.jacop.constraints.graph.Forest;
 import org.jacop.constraints.graph.Path;
 import org.jacop.constraints.graph.Reachable;
 import org.jacop.constraints.graph.SpanningTreeBound;
+import org.jacop.constraints.graph.Steiner;
 import org.jacop.constraints.graph.Tree;
+import org.jacop.constraints.graph.WeightedSpanningTree;
 import org.jacop.constraints.knapsack.Knapsack;
 import org.jacop.constraints.knapsack.KnapsackDP;
 import org.jacop.constraints.lp.TimeIndexedBound;
@@ -679,7 +688,7 @@ class LcgFuzzTest {
 
     private Object recentGlobal() {
       IntVar[] p = pick(x, 3);
-      int which = RECENT != null ? RECENT[rnd.nextInt(RECENT.length)] : rnd.nextInt(56);
+      int which = RECENT != null ? RECENT[rnd.nextInt(RECENT.length)] : rnd.nextInt(64);
       return switch (which) {
         case 0 -> new IncreasingNValue(p, intVar("nv", 1, 3));
         case 1 -> new IncreasingSum(p, intVar("is", -2, 8), rnd.nextBoolean());
@@ -841,7 +850,120 @@ class LcgFuzzTest {
         case 53 -> sequenceMdd();
         case 54 -> tableCover();
         case 55 -> mulSaturated();
+        case 56 -> costGcc();
+        case 57 -> weightedSubcircuits();
+        case 58 ->
+            new SoftAlldifferent(
+                pick(x, 2 + rnd.nextInt(3)),
+                intVar("sa", 0, 2 + rnd.nextInt(5)),
+                rnd.nextBoolean()
+                    ? ViolationMeasure.DECOMPOSITION_BASED
+                    : ViolationMeasure.VARIABLE_BASED);
+        case 59 -> softGcc();
+        case 60 -> stretch();
+        case 61, 62, 63 -> weightedGraph(which - 61);
         default -> new OverlappingAlldiff(pick(x, 3), pick(x, 3));
+      };
+    }
+
+    // a global cardinality of 2 or 3 variables over 2 or 3 values with an assignment cost
+    private CostGCC costGcc() {
+      int m = 2 + rnd.nextInt(2);
+      int offset = rnd.nextInt(2);
+      IntVar[] v = pick(x, 2 + rnd.nextInt(2));
+      int[][] c = new int[v.length][m];
+      for (int[] row : c) {
+        for (int j = 0; j < m; j++) {
+          row[j] = rnd.nextInt(4);
+        }
+      }
+      IntVar[] counters = new IntVar[m];
+      for (int j = 0; j < m; j++) {
+        counters[j] = rnd.nextInt(3) == 0 ? one() : intVar("gk", 0, v.length);
+      }
+      return new CostGCC(v, c, counters, intVar("gc", 0, 3 * v.length), offset);
+    }
+
+    // successors of 3 or 4 nodes from 1 split into 2 tours, with a cost per tour and in all
+    private WeightedSubcircuits weightedSubcircuits() {
+      int n = 3 + rnd.nextInt(2);
+      IntVar[] succ = chain("ws", n, 1, n);
+      IntVar[] tour = new IntVar[n];
+      for (int i = 0; i < n; i++) {
+        tour[i] = intVar("wt", 0, 2);
+      }
+      IntVar[] tourCost = {intVar("wa", 0, 4 * n), intVar("wb", 0, 4 * n)};
+      return new WeightedSubcircuits(succ, tour, costs(n), tourCost, intVar("wk", 0, 5 * n));
+    }
+
+    // the four forms of a soft global cardinality over 2 to 4 variables and 2 values
+    private SoftGCC softGcc() {
+      IntVar[] v = pick(x, 2 + rnd.nextInt(3));
+      int[] values = {value(), value() + 3};
+      int k = values.length;
+      IntVar cost = intVar("sg", 0, 2 + rnd.nextInt(6));
+      ViolationMeasure measure =
+          rnd.nextBoolean() ? ViolationMeasure.VALUE_BASED : ViolationMeasure.VARIABLE_BASED;
+      int[] lower = new int[k];
+      int[] upper = new int[k];
+      for (int j = 0; j < k; j++) {
+        lower[j] = rnd.nextInt(2);
+        upper[j] = lower[j] + rnd.nextInt(3);
+      }
+      return switch (rnd.nextInt(3)) {
+        case 0 -> new SoftGCC(v, chain("sh", k, 0, v.length), values, lower, upper, cost, measure);
+        case 1 -> new SoftGCC(v, lower, upper, values, chain("ss", k, 0, v.length), cost, measure);
+        default ->
+            new SoftGCC(
+                v, chain("sh", k, 0, v.length), values, chain("ss", k, 0, v.length), cost, measure);
+      };
+    }
+
+    // stretches of the values 0 to 2 over 3 to 5 variables
+    private Stretch stretch() {
+      int k = 2 + rnd.nextInt(2);
+      int[] values = new int[k];
+      int[] min = new int[k];
+      int[] max = new int[k];
+      for (int i = 0; i < k; i++) {
+        values[i] = i;
+        min[i] = 1 + rnd.nextInt(2);
+        max[i] = min[i] + rnd.nextInt(3);
+      }
+      return new Stretch(values, min, max, pick(x, 3 + rnd.nextInt(3)));
+    }
+
+    // a Steiner tree, a spanning tree or a bounded path of 3 or 4 nodes with edge weights 0 to 3
+    private Object weightedGraph(int kind) {
+      int n = 3 + rnd.nextInt(2);
+      int m = n - 1 + rnd.nextInt(3);
+      int[] from = new int[m];
+      int[] to = new int[m];
+      int[] w = new int[m];
+      for (int e = 0; e < m; e++) {
+        from[e] = rnd.nextInt(n);
+        to[e] = (from[e] + 1 + rnd.nextInt(n - 1)) % n;
+        w[e] = rnd.nextInt(4);
+      }
+      IntVar[] es = bools("we", m);
+      boolean directed = rnd.nextBoolean();
+      IntVar cost = intVar("wg", 0, 3 * m);
+      IntVar root = intVar("wr", 0, n - 1);
+      return switch (kind) {
+        case 0 -> new Steiner(from, to, w, root, chain("wn", n, 0, 1), es, cost, 0, directed);
+        case 1 -> new WeightedSpanningTree(n, from, to, w, root, es, cost, 0, directed);
+        default ->
+            new BoundedPath(
+                from,
+                to,
+                w,
+                root,
+                intVar("wz", 0, n - 1),
+                chain("wn", n, 0, 1),
+                es,
+                cost,
+                0,
+                directed);
       };
     }
 
