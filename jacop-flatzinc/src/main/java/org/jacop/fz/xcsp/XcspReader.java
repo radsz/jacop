@@ -1817,7 +1817,35 @@ public final class XcspReader {
         }
         return;
       }
-      m.constraint("jacop_member_int(" + array(xs) + "," + ec.atom(v) + ")");
+      // an item beyond JaCoP's range cannot be written: it is left out, which marks the domains
+      // cut when v may take it
+      List<Expr> items = new ArrayList<>();
+      boolean constant = v.kind == Expr.Kind.INT;
+      for (Expr x : xs) {
+        if (constant && x.kind == Expr.Kind.INT) {
+          if (x.value == v.value) {
+            return; // the constant item is the value
+          }
+          // another constant is never the value
+        } else if (x.kind == Expr.Kind.INT && (x.value < FznModel.MIN || x.value > FznModel.MAX)) {
+          m.clipped |= v.kind != Expr.Kind.VAR || v.var.dom.contains(x.value);
+        } else {
+          items.add(x);
+        }
+      }
+      if (items.isEmpty()) {
+        m.fail();
+        return;
+      }
+      long target = v.value;
+      if (constant && (target < FznModel.MIN || target > FznModel.MAX)) {
+        // a value beyond the range, which a variable item narrowed to the range cannot take
+        m.clipped |=
+            items.stream().anyMatch(x -> x.kind != Expr.Kind.VAR || x.var.dom.contains(target));
+        m.fail();
+        return;
+      }
+      m.constraint("jacop_member_int(" + array(items) + "," + ec.atom(v) + ")");
       return;
     }
     String rank = index.attrs.getOrDefault("rank", "any");
@@ -1842,14 +1870,31 @@ public final class XcspReader {
       Condition cond) {
     long[] vals = constants(flat);
     FznVar result;
-    if (v != null && v.kind == Expr.Kind.VAR && !v.var.bool) {
+    boolean valueVar = v != null && v.kind == Expr.Kind.VAR && !v.var.bool;
+    if (!valueVar && beyondRange(vals)) {
+      // the value is a constant or a condition: a cell beyond JaCoP's range is decided here, the
+      // cells of (i, j) meeting them making a table, or replaced by the end of the range
+      if (decidedCells(vals, cols, i, startRow, j, startCol, v, cond)) {
+        return;
+      }
+      for (int k = 0; k < vals.length; k++) {
+        vals[k] = inRange(vals[k], v, cond);
+      }
+    }
+    if (valueVar) {
       result = v.var;
     } else {
       long lo = Long.MAX_VALUE;
       long hi = Long.MIN_VALUE;
       for (long x : vals) {
-        lo = Math.min(lo, x);
-        hi = Math.max(hi, x);
+        if (x != NO_CELL) {
+          lo = Math.min(lo, x);
+          hi = Math.max(hi, x);
+        }
+      }
+      if (lo > hi) {
+        m.fail();
+        return;
       }
       result = m.aux(lo, hi);
     }
@@ -1858,7 +1903,14 @@ public final class XcspReader {
     for (long a : i.dom.values()) {
       for (long b : j.dom.values()) {
         long x = vals[(int) ((a - startRow) * cols + (b - startCol))];
-        if (result.dom.contains(x)) {
+        if (!result.dom.contains(x) || x == NO_CELL) {
+          continue;
+        }
+        if (x < FznModel.MIN || x > FznModel.MAX) {
+          // a value beyond JaCoP's range: its row is left out (it must not take the value of its
+          // low 32 bits), which may lose a solution, so no unsatisfiability is claimed
+          m.clipped = true;
+        } else {
           cells[n++] = (int) a;
           cells[n++] = (int) b;
           cells[n++] = (int) x;
@@ -1884,8 +1936,158 @@ public final class XcspReader {
     }
   }
 
+  // a cell left out of an element: beyond the range of every domain
+  private static final long NO_CELL = Long.MIN_VALUE;
+
+  private static boolean beyondRange(long[] vals) {
+    for (long x : vals) {
+      if (x < FznModel.MIN || x > FznModel.MAX) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // a cell beyond JaCoP's range of an element whose value is a constant or a condition: kept when
+  // it meets them for every value of their variables and so does the end of the range, which
+  // takes its place; else left out (NO_CELL), with the domains marked cut unless it meets them
+  // for no value (a cell that meets them for every value is a solution whatever the rest does)
+  private long inRange(long x, Expr v, Condition cond) {
+    if (x >= FznModel.MIN && x <= FznModel.MAX) {
+      return x;
+    }
+    Boolean meets = meets(x, v, cond);
+    long end = x > 0 ? FznModel.MAX : FznModel.MIN;
+    if (Boolean.TRUE.equals(meets) && Boolean.TRUE.equals(meets(end, v, cond))) {
+      return end;
+    }
+    if (!Boolean.FALSE.equals(meets)) {
+      m.clipped = true;
+    }
+    return NO_CELL;
+  }
+
+  // when every cell of a constant matrix with a constant value or a condition meets them or not
+  // for every value of their variables, the element is a table of the cells (i, j) that do
+  private boolean decidedCells(
+      long[] vals,
+      int cols,
+      FznVar i,
+      int startRow,
+      FznVar j,
+      int startCol,
+      Expr v,
+      Condition cond) {
+    int[] cells = new int[(int) (2 * i.dom.size() * j.dom.size())];
+    int n = 0;
+    for (long a : i.dom.values()) {
+      for (long b : j.dom.values()) {
+        Boolean meets = meets(vals[(int) ((a - startRow) * cols + (b - startCol))], v, cond);
+        if (meets == null) {
+          return false;
+        }
+        if (meets) {
+          cells[n++] = (int) a;
+          cells[n++] = (int) b;
+        }
+      }
+    }
+    if (n == 0) {
+      m.fail();
+      return true;
+    }
+    Table t = Table.of(java.util.Arrays.copyOf(cells, n), n, 2, false);
+    List<Expr> scope = List.of(Expr.of(i), Expr.of(j));
+    t = supported(scope, t);
+    if (t != null) {
+      m.constraint("jacop_table_int(" + array(scope) + "," + tableParam(t, 0) + ")");
+    }
+    return true;
+  }
+
+  // whether a constant x meets the value v (a constant or a variable) and the condition for every
+  // value of their variables (TRUE), for none (FALSE), or depending on them (null)
+  private static Boolean meets(long x, Expr v, Condition cond) {
+    Boolean a = v == null ? Boolean.TRUE : compare("eq", x, v);
+    Boolean b = Boolean.TRUE;
+    if (cond != null) {
+      b =
+          cond.op.equals("in") || cond.op.equals("notin")
+              ? member(cond.op.equals("in"), x, cond.operand)
+              : compare(cond.op, x, cond.operand);
+    }
+    if (Boolean.FALSE.equals(a) || Boolean.FALSE.equals(b)) {
+      return false;
+    }
+    return a == null || b == null ? null : Boolean.TRUE;
+  }
+
+  // x op w for every value w of the operand (TRUE), for none (FALSE), or depending on w (null)
+  private static Boolean compare(String op, long x, Expr w) {
+    Dom d;
+    if (w.kind == Expr.Kind.INT) {
+      d = Dom.value(w.value);
+    } else if (w.kind == Expr.Kind.VAR) {
+      d = w.var.dom;
+    } else {
+      return null;
+    }
+    if (d.isEmpty()) {
+      return null;
+    }
+    switch (op) {
+      case "eq", "ne" -> {
+        boolean eq = op.equals("eq");
+        if (!d.contains(x)) {
+          return !eq;
+        }
+        return d.isSingleton() ? eq : null;
+      }
+      case "lt", "le", "gt", "ge" -> {
+        // monotone in w: decided when it holds alike at both ends
+        boolean atMin = order(op, x, d.min());
+        return atMin == order(op, x, d.max()) ? atMin : null;
+      }
+      default -> {
+        return null;
+      }
+    }
+  }
+
+  private static boolean order(String op, long x, long w) {
+    return switch (op) {
+      case "lt" -> x < w;
+      case "le" -> x <= w;
+      case "gt" -> x > w;
+      default -> x >= w;
+    };
+  }
+
+  // x in (or not in) a constant range or set
+  private static Boolean member(boolean in, long x, Expr s) {
+    boolean contains;
+    if (s.kind == Expr.Kind.RANGE) {
+      contains = s.value <= x && x <= s.value2;
+    } else if (s.isOp("set")) {
+      contains = false;
+      for (Expr e : s.args) {
+        if (e.kind != Expr.Kind.INT) {
+          return null;
+        }
+        contains |= e.value == x;
+      }
+    } else {
+      return null;
+    }
+    return in == contains;
+  }
+
   private void elementPost(List<Expr> xs, FznVar i, int start, Expr v, Condition cond) {
     m.restrict(i, Dom.range(start, (long) start + xs.size() - 1));
+    xs = entriesInRange(xs, i, start, v, cond);
+    if (xs == null) {
+      return;
+    }
     FznVar result;
     if (v != null && v.kind == Expr.Kind.VAR && !v.var.bool) {
       result = v.var;
@@ -1927,6 +2129,65 @@ public final class XcspReader {
     if (cond != null) {
       post(result, cond);
     }
+  }
+
+  // the entries of an element over xs at index i with those beyond JaCoP's range decided: with a
+  // value or a condition decided for every entry of a constant list, the index is restricted to
+  // the entries that meet them (null is returned); else an entry beyond the range that meets them
+  // is replaced by the end of the range when that does too, and otherwise its index is left out
+  // (the domains marked cut unless it meets them for no value)
+  private List<Expr> entriesInRange(List<Expr> xs, FznVar i, long start, Expr v, Condition cond) {
+    boolean beyond = false;
+    for (Expr x : xs) {
+      beyond |= x.kind == Expr.Kind.INT && (x.value < FznModel.MIN || x.value > FznModel.MAX);
+    }
+    if (!beyond) {
+      return xs;
+    }
+    if (m.inconsistent) {
+      // nothing to post, and the entries beyond the range cannot be written
+      return null;
+    }
+    boolean valueVar = v != null && v.kind == Expr.Kind.VAR && !v.var.bool;
+    if (allConstant(xs) && !valueVar) {
+      Dom keep = Dom.EMPTY;
+      boolean decided = true;
+      for (int k = 0; k < xs.size() && decided; k++) {
+        Boolean meets = meets(xs.get(k).value, v, cond);
+        decided = meets != null;
+        if (Boolean.TRUE.equals(meets)) {
+          keep = keep.union(Dom.value(start + k));
+        }
+      }
+      if (decided) {
+        m.restrict(i, keep);
+        return null;
+      }
+    }
+    List<Expr> out = new ArrayList<>(xs);
+    for (int k = 0; k < xs.size(); k++) {
+      Expr x = xs.get(k);
+      if (x.kind != Expr.Kind.INT || x.value >= FznModel.MIN && x.value <= FznModel.MAX) {
+        continue;
+      }
+      long kept;
+      if (valueVar) {
+        // the value variable may take it only beyond the range JaCoP holds
+        m.clipped |= v.var.dom.contains(x.value);
+        kept = NO_CELL;
+      } else {
+        kept = inRange(x.value, v, cond);
+      }
+      if (kept == NO_CELL) {
+        if (i.dom.contains(start + k)) {
+          m.restrict(i, i.dom.minus(start + k));
+        }
+        out.set(k, Expr.of(0));
+      } else {
+        out.set(k, Expr.of(kept));
+      }
+    }
+    return m.inconsistent ? null : out;
   }
 
   private void channel(Elem c, List<Expr> args, int rest) {
@@ -2201,9 +2462,46 @@ public final class XcspReader {
     Elem key = c.child("transitions");
     String[] params = mddCache.get(key);
     if (params == null) {
-      params = mddParams(cachedTransitions(c));
+      List<Transition> ts = cachedTransitions(c);
+      // a label beyond JaCoP's range cannot be written: it is left out, which marks the domains
+      // cut when a variable may take it
+      Dom beyond = Dom.EMPTY;
+      for (Transition t : ts) {
+        if (t.value < FznModel.MIN || t.value > FznModel.MAX) {
+          beyond = beyond.union(Dom.value(t.value));
+        }
+      }
+      mddBeyond.put(key, beyond);
+      params = mddParams(ts);
       mddCache.put(key, params);
       transitionCache.remove(key);
+    }
+    Dom beyond = mddBeyond.get(key);
+    for (Expr x : xs) {
+      if (x.kind == Expr.Kind.INT && (x.value < FznModel.MIN || x.value > FznModel.MAX)) {
+        // a constant beyond the range cannot be written and meets no label written: no path is
+        // left, while one with a label left out may be
+        m.clipped |= beyond.contains(x.value);
+        m.fail();
+        return;
+      }
+    }
+    for (Expr x : xs) {
+      if (beyond.isEmpty()) {
+        break;
+      }
+      if (x.kind == Expr.Kind.INT) {
+        m.clipped |= beyond.contains(x.value);
+      } else if (x.kind == Expr.Kind.VAR) {
+        m.clipped |= !ec.var(x).dom.intersect(beyond).isEmpty();
+      } else {
+        m.clipped = true;
+      }
+    }
+    if (params.length == 0) {
+      // every label beyond the range: no path is left
+      m.fail();
+      return;
     }
     m.constraint(
         "jacop_mdd("
@@ -2280,17 +2578,31 @@ public final class XcspReader {
       StringBuilder to = new StringBuilder("[");
       StringBuilder label = new StringBuilder("[");
       boolean first = true;
+      int kept = 0;
       for (Map.Entry<Long, List<Long>> e : edges.entrySet()) {
+        // labels beyond JaCoP's range left out (mdd marks the domains cut), and with them an edge
+        // that has no label left
+        long[] v =
+            e.getValue().stream()
+                .mapToLong(Long::longValue)
+                .filter(x -> x >= FznModel.MIN && x <= FznModel.MAX)
+                .toArray();
+        if (v.length == 0) {
+          continue;
+        }
         if (!first) {
           from.append(',');
           to.append(',');
           label.append(',');
         }
         first = false;
+        kept++;
         from.append(e.getKey() >>> 32);
         to.append(e.getKey() & 0xffffffffL);
-        long[] v = e.getValue().stream().mapToLong(Long::longValue).toArray();
         label.append(Dom.of(v, v.length).toFzn());
+      }
+      if (kept == 0) {
+        return new String[0];
       }
       params =
           new String[] {
@@ -2302,10 +2614,9 @@ public final class XcspReader {
       try {
         Writer w = m.params();
         w.write("array [1.." + lv.length + "] of int: " + params[0] + " = " + ints(lv) + ";\n");
-        w.write("array [1.." + edges.size() + "] of int: " + params[1] + " = " + from + "];\n");
-        w.write(
-            "array [1.." + edges.size() + "] of set of int: " + params[2] + " = " + label + "];\n");
-        w.write("array [1.." + edges.size() + "] of int: " + params[3] + " = " + to + "];\n");
+        w.write("array [1.." + kept + "] of int: " + params[1] + " = " + from + "];\n");
+        w.write("array [1.." + kept + "] of set of int: " + params[2] + " = " + label + "];\n");
+        w.write("array [1.." + kept + "] of int: " + params[3] + " = " + to + "];\n");
       } catch (IOException e) {
         throw new UncheckedIOException(e);
       }
@@ -2315,6 +2626,7 @@ public final class XcspReader {
 
   private final Map<Elem, List<Transition>> transitionCache = new java.util.IdentityHashMap<>();
   private final Map<Elem, String[]> mddCache = new java.util.IdentityHashMap<>();
+  private final Map<Elem, Dom> mddBeyond = new java.util.IdentityHashMap<>();
 
   private List<Transition> cachedTransitions(Elem c) {
     return transitionCache.computeIfAbsent(c.child("transitions"), k -> transitions(c));
@@ -2334,6 +2646,42 @@ public final class XcspReader {
     for (String f : finals) {
       if (!f.isEmpty()) {
         states.putIfAbsent(f, states.size() + 1);
+      }
+    }
+    // a transition on a value no variable of the list takes is dead, and one beyond JaCoP's range
+    // cannot be written: both are left out, the latter marking the domains cut when a variable
+    // may take it
+    Dom reach = Dom.EMPTY;
+    boolean known = true;
+    for (Expr x : xs) {
+      if (x.kind == Expr.Kind.INT) {
+        reach = reach.union(Dom.value(x.value));
+      } else if (x.kind == Expr.Kind.VAR) {
+        reach = reach.union(ec.var(x).dom);
+      } else {
+        known = false;
+      }
+    }
+    List<Transition> live = new ArrayList<>();
+    for (Transition t : ts) {
+      boolean taken = !known || reach.contains(t.value);
+      if (taken && (t.value < FznModel.MIN || t.value > FznModel.MAX)) {
+        m.clipped = true;
+      } else if (taken) {
+        live.add(t);
+      }
+    }
+    ts = live;
+    // so a variable of the list takes one of the labels left, in JaCoP's range (a value beyond it
+    // has no transition left, and was cut above when a variable may take it)
+    long[] left = new long[ts.size()];
+    for (int k = 0; k < left.length; k++) {
+      left[k] = ts.get(k).value;
+    }
+    for (Expr x : xs) {
+      if (x.kind == Expr.Kind.VAR) {
+        m.restrict(ec.var(x), Dom.range(FznModel.MIN, FznModel.MAX));
+        m.restrict(ec.var(x), Dom.of(left, left.length));
       }
     }
     long lo = Long.MAX_VALUE;
@@ -2357,10 +2705,41 @@ public final class XcspReader {
       m.post("le", ExprCompiler.diff(l, Lin.constant(hi)));
     }
     int q = states.size();
+    // labels spread too widely for a table over their range are renumbered 1..n in order, with
+    // x = labels[y] linking each variable to its number
+    Map<Long, Long> code = null;
+    java.util.TreeSet<Long> labels = new java.util.TreeSet<>();
+    for (Transition t : ts) {
+      labels.add(t.value);
+    }
+    // or when the table would be large and mostly empty
+    if (hi - lo < 0
+        || hi - lo >= 50_000_000L / q
+        || (hi - lo + 1) * q > 1_000_000L && labels.size() < (hi - lo + 1) / 16) {
+      if (labels.size() >= 50_000_000L / q) {
+        throw new XcspException("regular automaton too large");
+      }
+      code = new HashMap<>();
+      long[] values = new long[labels.size()];
+      for (long v : labels) {
+        values[code.size()] = v;
+        code.put(v, code.size() + 1L);
+      }
+      List<Expr> ys = new ArrayList<>();
+      for (Expr x : xs) {
+        FznVar y = m.aux(1, values.length);
+        m.constraint("array_int_element(" + y.name + "," + ints(values) + "," + ec.atom(x) + ")");
+        ys.add(Expr.of(y));
+      }
+      xs = ys;
+      lo = 1;
+      hi = values.length;
+    }
     Map<Long, List<Integer>> targets = new HashMap<>();
     boolean nfa = false;
     for (Transition t : ts) {
-      long k = (long) states.get(t.from) * (hi - lo + 1) + (t.value - lo);
+      long value = code == null ? t.value : code.get(t.value);
+      long k = (long) states.get(t.from) * (hi - lo + 1) + (value - lo);
       List<Integer> l = targets.computeIfAbsent(k, z -> new ArrayList<>());
       int to = states.get(t.to);
       if (!l.contains(to)) {
@@ -2381,9 +2760,6 @@ public final class XcspReader {
       f.append(states.get(s));
     }
     f.append('}');
-    if (hi - lo < 0 || hi - lo >= 50_000_000L / q) {
-      throw new XcspException("regular automaton too large");
-    }
     StringBuilder d = new StringBuilder("[");
     first = true;
     for (int s = 1; s <= q; s++) {
@@ -2501,6 +2877,9 @@ public final class XcspReader {
     }
   }
 
+  // the most bins of a binPacking with a single condition given a load each
+  private static final long BIN_LIMIT = 100_000;
+
   private void binPacking(Elem c, List<Expr> args, int rest) {
     List<Expr> xs = mainList(c, args, rest);
     long[] sizes = constants(list(c, "sizes", args, rest));
@@ -2515,12 +2894,20 @@ public final class XcspReader {
       hi = Math.max(hi, v.max());
     }
     long total = 0;
+    // the bin packing constraints and the loads 0..total take no negative size
+    boolean negative = false;
     for (long s : sizes) {
       total += s;
+      negative |= s < 0;
     }
+    // XCSP3-core (SolutionChecker): limits and loads are conditions on the bins 0..k-1, and an
+    // item may go to any other bin of its domain, which no condition constrains
     if (loads != null) {
-      for (Expr x : xs) {
-        m.restrict(ec.var(x), Dom.range(0, loads.size() - 1L));
+      if (negative || lo < 0 || hi > loads.size() - 1L) {
+        for (int b = 0; b < loads.size(); b++) {
+          m.post("eq", ExprCompiler.diff(binLoad(xs, sizes, b), ec.lin(loads.get(b))));
+        }
+        return;
       }
       m.constraint(BIN_PACKING + array(xs) + "," + array(loads) + "," + ints(sizes) + ",0)");
       return;
@@ -2534,10 +2921,15 @@ public final class XcspReader {
       for (int open = t.indexOf('('); open >= 0; open = t.indexOf('(', open + 1)) {
         conds.add(condition(t.substring(open, t.indexOf(')', open) + 1), args, rest));
       }
-      List<Expr> load = new ArrayList<>();
-      for (Expr x : xs) {
-        m.restrict(ec.var(x), Dom.range(start, start + conds.size() - 1L));
+      // XCSP3-core: the conditions hold on the bins start..start+m-1, and an item may go to any
+      // other bin of its domain, which no condition constrains
+      if (negative || lo < start || hi > start + conds.size() - 1L) {
+        for (int b = 0; b < conds.size(); b++) {
+          post(binLoad(xs, sizes, start + b), conds.get(b));
+        }
+        return;
       }
+      List<Expr> load = new ArrayList<>();
       for (int b = 0; b < conds.size(); b++) {
         load.add(Expr.of(m.aux(0, total)));
       }
@@ -2549,8 +2941,11 @@ public final class XcspReader {
       return;
     }
     if (limits != null) {
-      for (Expr x : xs) {
-        m.restrict(ec.var(x), Dom.range(0, limits.size() - 1L));
+      if (negative || lo < 0 || hi > limits.size() - 1L) {
+        for (int b = 0; b < limits.size(); b++) {
+          m.post("le", ExprCompiler.diff(binLoad(xs, sizes, b), ec.lin(limits.get(b))));
+        }
+        return;
       }
       if (allConstant(limits)) {
         m.constraint(
@@ -2570,6 +2965,43 @@ public final class XcspReader {
         m.post("le", ExprCompiler.diff(Lin.of(l), ec.lin(limits.get(b))));
       }
       m.constraint(BIN_PACKING + array(xs) + "," + array(load) + "," + ints(sizes) + ",0)");
+      return;
+    }
+    // the bins the items may take: a bin per value of the span is made only when they fill it
+    Dom bins = Dom.EMPTY;
+    for (Expr x : xs) {
+      bins = bins.union(ec.var(x).dom);
+    }
+    boolean sparse = hi - lo >= 0 && bins.size() < (hi - lo + 1) / 16;
+    if (!xs.isEmpty()
+        && !negative
+        && (hi - lo < 0 || hi - lo >= BIN_LIMIT || sparse)
+        && bins.size() <= xs.size()
+        && bins.min() >= FznModel.MIN
+        && bins.max() <= FznModel.MAX) {
+      // few bins over a wide span: the condition holds on the load of each bin that receives an
+      // item, the sum of the sizes of the items placed in it
+      for (long b : bins.values()) {
+        List<Lit> used = new ArrayList<>();
+        for (Expr x : xs) {
+          used.add(ec.lit(Expr.op("eq", x, Expr.of(b))));
+        }
+        m.clause(List.of(m.or(used).not(), condLit(binLoad(xs, sizes, b), cond)));
+      }
+      return;
+    }
+    if (xs.isEmpty() || hi - lo < 0 || hi - lo >= BIN_LIMIT || sparse || negative) {
+      // too many bins for a load each, or negative sizes: the condition holds on the load of the
+      // bin of each item, the sum of the sizes of the items placed with it
+      for (int i = 0; i < xs.size(); i++) {
+        Lin l = Lin.constant(sizes[i]);
+        for (int j = 0; j < xs.size(); j++) {
+          if (j != i && sizes[j] != 0) {
+            l.add(m.lin(ec.lit(Expr.op("eq", xs.get(j), xs.get(i)))), sizes[j]);
+          }
+        }
+        post(l, cond);
+      }
       return;
     }
     if (cond.op.equals("le") || cond.op.equals("lt")) {
@@ -2605,6 +3037,17 @@ public final class XcspReader {
       Lit ok = condLit(ec.lin(load.get((int) (b - lo))), cond);
       m.clause(List.of(u.not(), ok));
     }
+  }
+
+  // the load of bin b, the sum of the sizes of the items placed in it
+  private Lin binLoad(List<Expr> xs, long[] sizes, long b) {
+    Lin l = new Lin();
+    for (int i = 0; i < xs.size(); i++) {
+      if (sizes[i] != 0) {
+        l.add(m.lin(ec.lit(Expr.op("eq", xs.get(i), Expr.of(b)))), sizes[i]);
+      }
+    }
+    return l;
   }
 
   private Lit condLit(Lin value, Condition c) {

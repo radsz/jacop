@@ -315,6 +315,12 @@ public class Support implements ParserTreeConstants {
     }
   }
 
+  // an empty array of another type stands for an empty one of this type (MiniZinc writes one
+  // empty array for all the empty arrays of a call)
+  private <T> T orEmpty(T a, String ident, T empty) {
+    return a == null && dictionary.isEmptyArray(ident) ? empty : a;
+  }
+
   /**
    * Retrieves an integer array from a parse tree node.
    *
@@ -322,7 +328,10 @@ public class Support implements ParserTreeConstants {
    * @return the integer array
    */
   int[] getIntArray(SimpleNode node) {
-    return getArrayFromNode(node, this::getIntArrayFromLiteral, dictionary::getIntArray);
+    return getArrayFromNode(
+        node,
+        this::getIntArrayFromLiteral,
+        id -> orEmpty(dictionary.getIntArray(id), id, new int[0]));
   }
 
   private int[] getIntArrayFromLiteral(SimpleNode node) {
@@ -569,7 +578,10 @@ public class Support implements ParserTreeConstants {
    * @return the float array
    */
   double[] getFloatArray(SimpleNode node) {
-    return getArrayFromNode(node, this::getFloatArrayFromLiteral, dictionary::getFloatArray);
+    return getArrayFromNode(
+        node,
+        this::getFloatArrayFromLiteral,
+        id -> orEmpty(dictionary.getFloatArray(id), id, new double[0]));
   }
 
   private double[] getFloatArrayFromLiteral(SimpleNode node) {
@@ -620,6 +632,9 @@ public class Support implements ParserTreeConstants {
       }
       return aa;
     }
+    if (dictionary.isEmptyArray(ident)) {
+      return new IntVar[0];
+    }
     throw new IllegalArgumentException("Cannot find array " + ident + "; compilation aborted.");
   }
 
@@ -645,7 +660,9 @@ public class Support implements ParserTreeConstants {
     } else if (node.getId() == JJTSCALARFLATEXPR) {
       if (((ASTScalarFlatExpr) node).getType() == 2) { // ident
         // array of var
-        return dictionary.getVariableFloatArray(((ASTScalarFlatExpr) node).getIdent());
+        String ident = ((ASTScalarFlatExpr) node).getIdent();
+        FloatVar[] a = dictionary.getVariableFloatArray(ident);
+        return a == null && dictionary.isEmptyArray(ident) ? new FloatVar[0] : a;
       } else {
         throw new IllegalArgumentException("Wrong type of Variable array; compilation aborted.");
       }
@@ -690,6 +707,9 @@ public class Support implements ParserTreeConstants {
     IntDomain[] s = dictionary.getSetArray(node.getIdent());
     if (s != null) {
       return s;
+    }
+    if (dictionary.isEmptyArray(node.getIdent())) {
+      return new IntDomain[0];
     }
     return getSetArrayFromSingletonSetVars(node.getIdent());
   }
@@ -741,6 +761,9 @@ public class Support implements ParserTreeConstants {
     SetVar[] s = dictionary.getSetVariableArray(node.getIdent());
     if (s != null) {
       return s;
+    }
+    if (dictionary.isEmptyArray(node.getIdent())) {
+      return new SetVar[0];
     }
     throw new IllegalArgumentException("Wrong set variable array; compilation aborted.");
   }

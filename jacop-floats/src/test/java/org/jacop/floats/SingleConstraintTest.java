@@ -36,8 +36,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.offset;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -85,6 +88,8 @@ import org.jacop.floats.constraints.PltC;
 import org.jacop.floats.constraints.PltQ;
 import org.jacop.floats.constraints.PlteqC;
 import org.jacop.floats.constraints.PlteqQ;
+import org.jacop.floats.constraints.PminusCeqR;
+import org.jacop.floats.constraints.PminusQeqR;
 import org.jacop.floats.constraints.PmulCeqR;
 import org.jacop.floats.constraints.PmulQeqR;
 import org.jacop.floats.constraints.PneqC;
@@ -2650,5 +2655,229 @@ class SingleConstraintTest {
     // d = 2u in 2..4
     assertThat(d.min()).isCloseTo(2.0, offset(1e-9));
     assertThat(d.max()).isCloseTo(4.0, offset(1e-9));
+  }
+
+  /**
+   * PminusQeqR(f, sq, m) is f - sq = m, so it defines its minuend f = m + sq: the Newton method
+   * computed f as m - sq, and the system lost the root sqrt(2) of f = x * x - 2 on 1..2.
+   */
+  @Test
+  void equationSystemValuesTheMinuendOfADifferenceAsASum() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 1, 2);
+    FloatVar sq = new FloatVar(store, "sq", -1e150, 1e150);
+    store.impose(new PmulQeqR(x, x, sq));
+    FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+    FloatVar m = new FloatVar(store, "m", -2, -2);
+    store.impose(new PminusQeqR(f, sq, m));
+    store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(Math.sqrt(2));
+    assertThat(x.max()).isGreaterThanOrEqualTo(Math.sqrt(2));
+  }
+
+  /**
+   * PminusQeqR(sq, two, f) and PminusCeqR(sq, 2, f) define their difference f = sq - 2 for an
+   * equation system: Derivative did not take them for a definition of f, and the system threw
+   * IllegalArgumentException ("does not define a function").
+   */
+  @Test
+  void equationSystemTakesADifferenceForTheDefinitionOfItsResult() {
+    for (int k = 0; k < 2; k++) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 1, 2);
+      FloatVar sq = new FloatVar(store, "sq", -1e150, 1e150);
+      store.impose(new PmulQeqR(x, x, sq));
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      if (k == 0) {
+        store.impose(new PminusQeqR(sq, new FloatVar(store, "two", 2, 2), f));
+      } else {
+        store.impose(new PminusCeqR(sq, 2, f));
+      }
+      store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.min()).isLessThanOrEqualTo(Math.sqrt(2));
+      assertThat(x.max()).isGreaterThanOrEqualTo(Math.sqrt(2));
+      assertThat(x.max() - x.min()).isLessThan(1e-6);
+    }
+  }
+
+  /**
+   * An equation system takes a PminusQeqR for the definition of its difference only when no other
+   * constraint defines it, and for the definition of its minuend otherwise: with sq = x * x (or sin
+   * x) and f1 - y = sq, sq was defined twice ("2 constraints define a function") or f1 not at all;
+   * the subtrahend and an addend had no value in the Newton method.
+   */
+  @Test
+  void equationSystemTakesADifferenceForADefinitionOnlyWhenNothingElseDefinesIt() {
+    for (int k = 0; k < 5; k++) {
+      Store store = new Store();
+      FloatVar x =
+          new FloatVar(store, "x", k == 1 ? -0.5 : k > 1 ? 1 : -1.5, k == 1 ? 1 : k > 1 ? 2 : -0.5);
+      FloatVar y = new FloatVar(store, "y", k == 1 ? -1 : -2, k == 1 ? 0.5 : 0);
+      FloatVar t = new FloatVar(store, "t", -1e150, 1e150);
+      FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+      FloatVar f2 = new FloatVar(store, "f2", -1e150, 1e150);
+      FloatVar[] fs = {f1, f2};
+      FloatVar[] xs = {x, y};
+      double root = k == 1 ? 0 : k > 1 ? Math.sqrt(2) : -1;
+      if (k == 1) {
+        store.impose(new SinPeqR(x, t));
+      } else {
+        store.impose(new PmulQeqR(x, x, t));
+      }
+      if (k < 2) {
+        // f1 - y = t, f2 = t + x: x * x + y = 0 and x * x + x = 0 (sin x + y, sin x + x)
+        store.impose(new PminusQeqR(f1, y, t));
+        store.impose(new PplusQeqR(t, x, f2));
+      } else {
+        // f1 = x * x - 2 as the subtrahend of t - f1 = 2, the addend of f1 + 2 = t, the minuend
+        // of f1 - 2 = d with d = t - 4 defined twice
+        FloatVar two = new FloatVar(store, "two", 2, 2);
+        if (k == 2) {
+          store.impose(new PminusQeqR(t, f1, two));
+        } else if (k == 3) {
+          store.impose(new PplusQeqR(f1, two, t));
+        } else {
+          FloatVar d = new FloatVar(store, "d", -1e150, 1e150);
+          store.impose(new PplusCeqR(t, -4, d));
+          store.impose(new PminusCeqR(f1, 2, d));
+        }
+        fs = new FloatVar[] {f1};
+        xs = new FloatVar[] {x};
+      }
+      store.impose(new EquationSystem(store, fs, xs));
+      assertThat(store.consistency()).as("case " + k).isTrue();
+      assertThat(x.min()).as("case " + k).isLessThanOrEqualTo(root);
+      assertThat(x.max()).as("case " + k).isGreaterThanOrEqualTo(root);
+      assertThat(y.min()).as("case " + k).isLessThanOrEqualTo(k == 1 ? 0 : -1);
+      assertThat(y.max()).as("case " + k).isGreaterThanOrEqualTo(k == 1 ? 0 : -1);
+    }
+  }
+
+  /**
+   * A subtraction defines its minuend when its difference has a fallback definition that is needed
+   * for nothing else (an addend or a subtrahend over variables of the system or defined otherwise):
+   * t + x = y, f0 = t - 1, f1 - y = t was rejected with "0 constraints define a function for
+   * variable f1", as was t defined by sin(x) - t = y.
+   */
+  @Test
+  void equationSystemTakesTheMinuendOfASubtractionWhoseDifferenceHasAFreeFallbackDefinition() {
+    for (int k = 0; k < 2; k++) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", k == 0 ? -3 : -1, k == 0 ? 0 : 0.5);
+      FloatVar y = new FloatVar(store, "y", k == 0 ? -2 : -0.5, 1);
+      FloatVar t = new FloatVar(store, "t", -1e150, 1e150);
+      FloatVar f0 = new FloatVar(store, "f0", -1e150, 1e150);
+      FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+      if (k == 0) {
+        // t = y - x, f0 = y - x - 1, f1 = 2y - x: root x = -2, y = -1
+        store.impose(new PplusQeqR(t, x, y));
+        store.impose(new PminusCeqR(t, 1, f0));
+        store.impose(new PminusQeqR(f1, y, t));
+      } else {
+        // t = sin(x) - y, f0 = t, f1 = t + x: root x = 0, y = 0
+        FloatVar s = new FloatVar(store, "s", -1e150, 1e150);
+        store.impose(new SinPeqR(x, s));
+        store.impose(new PminusQeqR(s, t, y));
+        store.impose(new PminusCeqR(t, 0, f0));
+        store.impose(new PminusQeqR(f1, x, t));
+      }
+      store.impose(new EquationSystem(store, new FloatVar[] {f0, f1}, new FloatVar[] {x, y}));
+      assertThat(store.consistency()).as("case " + k).isTrue();
+      double rx = k == 0 ? -2 : 0;
+      double ry = k == 0 ? -1 : 0;
+      assertThat(x.min()).as("case " + k).isLessThanOrEqualTo(rx);
+      assertThat(x.max()).as("case " + k).isGreaterThanOrEqualTo(rx);
+      assertThat(y.min()).as("case " + k).isLessThanOrEqualTo(ry);
+      assertThat(y.max()).as("case " + k).isGreaterThanOrEqualTo(ry);
+    }
+  }
+
+  /**
+   * f = t1 - 7x with sqrt(t1) = t0 and t0 = sin(x), x in -0.05..1, has the root x = 0. The root t0
+   * of the square root is narrowed to 0..0.03 while sin(x) reaches -0.05 over the box: at the
+   * middle -0.01 the functions were evaluated with t0 = -0.01 outside its domain, the derivative 2
+   * * t0 * cos(x) - 7 computed over the domain of t0 did not enclose the one there, and the Newton
+   * step cut the root (FailException at impose).
+   */
+  @Test
+  void equationSystemKeepsTheRootWhereAFunctionLeavesTheDomainOfAVariableItIsMadeOf() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -0.05, 1);
+    FloatVar t0 = new FloatVar(store, -1e150, 1e150);
+    FloatVar t1 = new FloatVar(store, -1e150, 1e150);
+    FloatVar h = new FloatVar(store, -1e150, 1e150);
+    FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+    store.impose(new SinPeqR(x, t0));
+    store.impose(new SqrtPeqR(t1, t0));
+    store.impose(new PmulCeqR(x, -7, h));
+    store.impose(new PplusQeqR(t1, h, f));
+
+    store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isLessThanOrEqualTo(0.0);
+    assertThat(x.max()).isGreaterThanOrEqualTo(0.0);
+  }
+
+  /**
+   * The derivatives of an equation system were posted to the store of the model, where 1 / (2 *
+   * sqrt(x)), x^-0.5 and 1 / sqrt(1 - s * s) removed 0 from sqrt(x) and x and 1 from s, model
+   * variables, and they stayed there when the system was rejected: s = sqrt(x) = 0, x^0.5 = 0 and s
+   * = 1 were lost.
+   */
+  @Test
+  void equationSystemDerivativesNeitherPruneTheModelNorStayAfterARejection() {
+    for (int k = 0; k < 3; k++) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", k == 2 ? -1 : 0, k == 2 ? 1 : 4);
+      FloatVar s = new FloatVar(store, "s", -1e150, 1e150);
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      switch (k) {
+        case 0 -> store.impose(new SqrtPeqR(x, s));
+        case 1 -> store.impose(new PowPeqR(x, 0.5, s));
+        default -> store.impose(new SinPeqR(s, x));
+      }
+      store.impose(
+          new LinearFloat(new FloatVar[] {s, f}, new double[] {1, -1}, "==", k == 2 ? 1.5 : 0));
+      int variables = store.size();
+      int constraints = store.numberConstraints();
+      try {
+        store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+      } catch (IllegalArgumentException e) {
+        assertThat(store.size()).as("case " + k).isEqualTo(variables);
+        assertThat(store.numberConstraints()).as("case " + k).isEqualTo(constraints);
+      }
+      store.impose(new PeqC(x, k == 2 ? 1 : 0));
+
+      assertThat(store.consistency()).as("case " + k).isTrue();
+    }
+  }
+
+  /** The check of the functions over the box printed each variable they leave on System.out. */
+  @Test
+  void equationSystemPrintsNothingWhenAFunctionLeavesTheDomainOfAVariable() {
+    PrintStream out = System.out;
+    ByteArrayOutputStream printed = new ByteArrayOutputStream();
+    System.setOut(new PrintStream(printed, true, StandardCharsets.UTF_8));
+    try {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", -0.05, 1);
+      FloatVar t0 = new FloatVar(store, -1e150, 1e150);
+      FloatVar t1 = new FloatVar(store, -1e150, 1e150);
+      FloatVar h = new FloatVar(store, -1e150, 1e150);
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      store.impose(new SinPeqR(x, t0));
+      store.impose(new SqrtPeqR(t1, t0));
+      store.impose(new PmulCeqR(x, -7, h));
+      store.impose(new PplusQeqR(t1, h, f));
+      store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+
+      assertThat(store.consistency()).isTrue();
+    } finally {
+      System.setOut(out);
+    }
+    assertThat(printed.toString(StandardCharsets.UTF_8)).isEmpty();
   }
 }

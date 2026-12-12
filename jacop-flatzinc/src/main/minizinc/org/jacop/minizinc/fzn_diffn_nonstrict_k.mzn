@@ -17,6 +17,10 @@ predicate fzn_diffn_nonstrict_k(array[int,int] of var int: box_posn,
                        [ box_posn[i,max(DIMS)] | i in BOXES ],
                        [ box_size[i,min(DIMS)] | i in BOXES ],
                        [ box_size[i,max(DIMS)] | i in BOXES ] )
+     elseif card(DIMS) = 0 then
+       % no dimension: any two boxes overlap, as in the standard decomposition (exists over no
+       % dimension); geost and DiffnK need a dimension, and lb_array of no size is an error
+       card(BOXES) <= 1
      else if lb_array(box_size) >= 0 then
         jacop_diffn_k([ box_posn[i,j] | i in BOXES, j in DIMS ],
                       [ box_size[i,j] | i in BOXES, j in DIMS ], card(DIMS), false)

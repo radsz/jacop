@@ -1430,6 +1430,32 @@ public class Tables {
   }
 
   /**
+   * It tells whether the given identity names an empty array of any type: MiniZinc writes one empty
+   * array for all the empty arrays of a call, so an empty array of variables may stand where an
+   * array of parameters is expected and the other way round.
+   *
+   * @param ident the identity of the array.
+   * @return true when the identity names an array of length zero.
+   */
+  public boolean isEmptyArray(String ident) {
+    return isEmpty(intArrayTable.get(ident))
+        || isEmpty(floatArrayTable.get(ident))
+        || isEmpty(setArrayTable.get(ident))
+        || isEmpty(variableArrayTable.get(ident))
+        || isEmpty(variableFloatArrayTable.get(ident))
+        || isEmpty(setVariableArrayTable.get(ident));
+  }
+
+  private static boolean isEmpty(Object a) {
+    return switch (a) {
+      case int[] v -> v.length == 0;
+      case double[] v -> v.length == 0;
+      case Object[] v -> v.length == 0;
+      case null, default -> false;
+    };
+  }
+
+  /**
    * It adds a set of the given identity.
    *
    * @param ident the identity of the set being added.
@@ -1807,6 +1833,9 @@ public class Tables {
         for (int i = 0; i < floatA.length; i++) {
           a[i] = getFloatConstant(floatA[i]); // new FloatVar(store, floatA[i], floatA[i]);
         }
+      } else if (isEmptyArray(ident)) {
+        // an empty array of another type stands for an empty one of this type
+        a = new FloatVar[0];
       } else {
         throw new IllegalArgumentException("Array identifier does not exist: " + ident);
       }
@@ -1864,12 +1893,17 @@ public class Tables {
    * It returns the array of set variables of the given identity.
    *
    * @param ident the identity of the returned array of set variables.
-   * @return the array of set variables with the given identity.
+   * @return the array of set variables with the given identity, or null when no array of sets has
+   *     that identity.
    */
   public SetVar[] getSetVariableArray(String ident) {
     SetVar[] a = setVariableArrayTable.get(ident);
     if (a == null) {
       IntDomain[] setA = setArrayTable.get(ident);
+      if (setA == null) {
+        // an empty array of another type stands for an empty one of this type
+        return isEmptyArray(ident) ? new SetVar[0] : null;
+      }
       a = new SetVar[setA.length];
       for (int i = 0; i < setA.length; i++) {
         a[i] = new SetVar(store, new BoundSetDomain(setA[i], setA[i]));

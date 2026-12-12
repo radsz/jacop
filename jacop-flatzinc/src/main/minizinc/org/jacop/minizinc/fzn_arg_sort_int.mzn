@@ -1,4 +1,5 @@
 include "fzn_inverse.mzn";
+include "fzn_arg_sort_int_reif.mzn";
 include "lex_less.mzn";
 include "all_different.mzn";
 

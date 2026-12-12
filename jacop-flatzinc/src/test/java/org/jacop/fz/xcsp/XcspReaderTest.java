@@ -29,6 +29,7 @@
 package org.jacop.fz.xcsp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -938,7 +939,8 @@ class XcspReaderTest {
 
   /**
    * A binPacking with one condition per bin puts the load of bin b under the b-th condition: the
-   * reader looked only for a single condition and stopped on a NullPointerException.
+   * reader looked only for a single condition and stopped on a NullPointerException. Bin 2 has no
+   * condition (XCSP3-core 3.2, semantics 43).
    */
   @Test
   void binPackingWithAConditionPerBin() throws IOException {
@@ -955,7 +957,7 @@ class XcspReaderTest {
           for (int i = 0; i < 3; i++) {
             load[t[i]] += sizes[i];
           }
-          return load[2] == 0 && load[0] <= 2 && load[1] >= 1 && load[1] <= 2;
+          return load[0] <= 2 && load[1] >= 1 && load[1] <= 2;
         });
   }
 
@@ -1316,7 +1318,7 @@ class XcspReaderTest {
 
   /**
    * The startIndex of the conditions of a binPacking numbers the bins: the first condition was
-   * always put on bin 0.
+   * always put on bin 0. Bins 0 and 3 have no condition (XCSP3-core 3.2, semantics 43).
    */
   @Test
   void binPackingConditionsWithAStartIndex() throws IOException {
@@ -1333,7 +1335,7 @@ class XcspReaderTest {
           for (int i = 0; i < 3; i++) {
             load[t[i]] += sizes[i];
           }
-          return load[0] == 0 && load[3] == 0 && load[1] <= 2 && load[2] >= 1 && load[2] <= 2;
+          return load[1] <= 2 && load[2] >= 1 && load[2] <= 2;
         });
   }
 
@@ -1596,5 +1598,478 @@ class XcspReaderTest {
       System.setOut(originalOut);
     }
     assertTrue(Files.size(fzn) < 10_000, "FlatZinc model of " + Files.size(fzn) + " bytes");
+  }
+
+  /**
+   * A binPacking with a single condition over bins as wide as the domains of its list puts the
+   * condition on the bin of each item: it gave each bin of the range a capacity, an array whose
+   * length was cast to an int (none over 0..+infinity, so no solution) or ran out of memory.
+   */
+  @Test
+  void binPackingWithOneConditionOverWideDomains() throws IOException {
+    for (String d : new String[] {"0..+infinity", "0..100000000"}) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> "
+                  + d
+                  + " </var><var id=\"y\"> "
+                  + d
+                  + " </var></variables><constraints><binPacking><list> x y </list>"
+                  + "<sizes> 3 3 </sizes><condition> (le,4) </condition></binPacking>"
+                  + "<intension> le(x,1) </intension></constraints></instance>");
+      assertTrue(out.contains("s SATISFIABLE"), d + ": " + out);
+    }
+    int[] sizes = {2, 1, 1};
+    int[] dom = {0, 1, 200000};
+    check(
+        "<array id=\"x\" size=\"[3]\"> 0 1 200000 </array>",
+        "<binPacking><list> x[] </list><sizes> 2 1 1 </sizes><condition> (ge,2) </condition>"
+            + "</binPacking>",
+        new int[][] {dom, dom, dom},
+        t -> {
+          for (int i = 0; i < 3; i++) {
+            int load = 0;
+            for (int j = 0; j < 3; j++) {
+              load += t[j] == t[i] ? sizes[j] : 0;
+            }
+            if (load < 2) {
+              return false;
+            }
+          }
+          return true;
+        });
+  }
+
+  /**
+   * A cell of a constant matrix beyond the int range is no value of an element posted as a table:
+   * its row took the value of the low 32 bits of the cell, so v = 1 was a solution of v = m[0][0] =
+   * 4294967297 and an unsatisfiable instance was reported satisfiable.
+   */
+  @Test
+  void aMatrixCellBeyondTheIntRangeKeepsItsValue() throws IOException {
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"i\"> 0..1 </var>"
+                + "<var id=\"j\"> 0..1 </var><var id=\"v\"> 0..+infinity </var></variables>"
+                + "<constraints><element><matrix> (4294967297,7)(9,8) </matrix>"
+                + "<index> i j </index><value> v </value></element>"
+                + "<intension> lt(v,3) </intension></constraints></instance>");
+    // the cell beyond JaCoP's range is left out, so unsatisfiability is not claimed either
+    assertTrue(out.contains("s UNKNOWN"), out);
+  }
+
+  /**
+   * A regular whose transition values are spread over a range too wide for a table numbers them in
+   * order: it was unsupported (automaton too large).
+   */
+  @Test
+  void aRegularWithWidelySpreadValuesNumbersThem() throws IOException {
+    int[] dom = {-100000000, 0, 7, 100000000};
+    check(
+        "<array id=\"x\" size=\"[3]\"> -100000000 0 7 100000000 </array>",
+        "<regular><list> x[] </list><transitions> (a,-100000000,b)(b,100000000,a)(b,7,c)"
+            + "(c,0,c)(a,7,c) </transitions><start> a </start><final> c </final></regular>",
+        new int[][] {dom, dom, dom},
+        t -> {
+          String s = "a";
+          for (int v : t) {
+            s =
+                switch (s + v) {
+                  case "a-100000000" -> "b";
+                  case "b100000000" -> "a";
+                  case "b7", "a7" -> "c";
+                  case "c0" -> "c";
+                  default -> "dead";
+                };
+          }
+          return s.equals("c");
+        });
+  }
+
+  /** The loads of the bins lo..hi of the items of t with the given sizes. */
+  private static int[] binLoads(int[] t, int[] sizes, int lo, int hi) {
+    int[] load = new int[hi - lo + 1];
+    for (int i = 0; i < sizes.length; i++) {
+      if (t[i] >= lo && t[i] <= hi) {
+        load[t[i] - lo] += sizes[i];
+      }
+    }
+    return load;
+  }
+
+  /**
+   * A binPacking with negative sizes keeps the solutions of its loads: the bins were given loads
+   * 0..(sum of the sizes), empty when that sum is negative (no solution reported), or passed to the
+   * bin packing constraint, which accepts no negative size.
+   */
+  @Test
+  void binPackingWithNegativeSizes() throws IOException {
+    int[] sizes = {-2, 1, 2};
+    String list = "<list> x[] </list><sizes> -2 1 2 </sizes>";
+    check(
+        vars(3, 0, 2),
+        "<binPacking>" + list + "<condition> (eq,-1) </condition></binPacking>",
+        3,
+        0,
+        2,
+        t -> {
+          int[] load = binLoads(t, sizes, 0, 2);
+          for (int i = 0; i < 3; i++) {
+            if (load[t[i]] != -1) {
+              return false;
+            }
+          }
+          return true;
+        });
+    check(
+        vars(3, 0, 2),
+        "<binPacking>" + list + "<condition> (le,0) </condition></binPacking>",
+        3,
+        0,
+        2,
+        t -> {
+          int[] load = binLoads(t, sizes, 0, 2);
+          for (int i = 0; i < 3; i++) {
+            if (load[t[i]] > 0) {
+              return false;
+            }
+          }
+          return true;
+        });
+    check(
+        vars(3, 0, 1),
+        "<binPacking>" + list + "<loads> -1 2 </loads></binPacking>",
+        3,
+        0,
+        1,
+        t -> Arrays.equals(binLoads(t, sizes, 0, 1), new int[] {-1, 2}));
+    check(
+        vars(3, 0, 1),
+        "<binPacking>" + list + "<limits> 0 1 </limits></binPacking>",
+        3,
+        0,
+        1,
+        t -> binLoads(t, sizes, 0, 1)[0] <= 0 && binLoads(t, sizes, 0, 1)[1] <= 1);
+    check(
+        vars(3, 0, 1),
+        "<binPacking>" + list + "<conditions> (lt,0) (ge,1) </conditions></binPacking>",
+        3,
+        0,
+        1,
+        t -> binLoads(t, sizes, 0, 1)[0] < 0 && binLoads(t, sizes, 0, 1)[1] >= 1);
+  }
+
+  /**
+   * A binPacking with one condition per bin leaves an item free to go to a bin outside the
+   * conditions (XCSP3-core 3.2, semantics 43: for all b in 1..|C|; the XCSP3 solution checker
+   * checks the bins startIndex..startIndex+|C|-1 only): the items were restricted to the bins of
+   * the conditions, which lost the solutions with an item elsewhere.
+   */
+  @Test
+  void binPackingConditionsLeaveTheOtherBinsFree() throws IOException {
+    int[] sizes = {3, 1, 2};
+    check(
+        vars(3, -1, 3),
+        "<binPacking><list> x[] </list><sizes> 3 1 2 </sizes>"
+            + "<conditions startIndex=\"1\"> (ge,3) (eq,0) </conditions></binPacking>",
+        3,
+        -1,
+        3,
+        t -> binLoads(t, sizes, 1, 2)[0] >= 3 && binLoads(t, sizes, 1, 2)[1] == 0);
+  }
+
+  /**
+   * A cell of a constant matrix beyond JaCoP's range that the value may take leaves no
+   * unsatisfiability claim: its row was left out of the table, so v = m[0][0] = 4294967297 with v
+   * >= 10 (or v = 1000000000, a value JaCoP does not hold) was reported unsatisfiable, and with
+   * every cell beyond the range too.
+   */
+  @Test
+  void aMatrixCellBeyondJaCoPsRangeClaimsNoUnsatisfiability() throws IOException {
+    for (String cell : new String[] {"4294967297", "1000000000", "-1000000000"}) {
+      for (String rest : new String[] {"7)(9,8)", cell + ")(" + cell + "," + cell + ")"}) {
+        String out =
+            competitionOutput(
+                "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"i\"> 0..1 </var>"
+                    + "<var id=\"j\"> 0..1 </var><var id=\"v\"> -infinity..+infinity </var>"
+                    + "</variables><constraints><element><matrix> ("
+                    + cell
+                    + ","
+                    + rest
+                    + " </matrix><index> i j </index><value> v </value></element>"
+                    + "<intension> ne(v,7) </intension><intension> ne(v,8) </intension>"
+                    + "<intension> ne(v,9) </intension></constraints></instance>");
+        assertTrue(out.contains("s UNKNOWN"), cell + " " + rest + ": " + out);
+      }
+    }
+  }
+
+  /**
+   * A binPacking with limits or loads leaves an item free to go to a bin outside 0..k-1: the XCSP3
+   * solution checker reads both as the conditions (le,c) or (eq,l) on the bins 0..k-1, which leave
+   * the other bins free; the items were restricted to 0..k-1, so x in 2..3 with limits 3 3 was
+   * reported unsatisfiable.
+   */
+  @Test
+  void binPackingLimitsAndLoadsLeaveTheOtherBinsFree() throws IOException {
+    int[] sizes = {2, 2};
+    String list = "<list> x[] </list><sizes> 2 2 </sizes>";
+    check(
+        vars(2, 2, 3),
+        "<binPacking>" + list + "<limits> 3 3 </limits></binPacking>",
+        2,
+        2,
+        3,
+        t -> true);
+    check(
+        vars(2, 0, 2),
+        "<binPacking>" + list + "<limits> 3 3 </limits></binPacking>",
+        2,
+        0,
+        2,
+        t -> binLoads(t, sizes, 0, 1)[0] <= 3 && binLoads(t, sizes, 0, 1)[1] <= 3);
+    int[][] doms = {{0, 1, 2}, {0, 1, 2}, {0, 1, 2, 3, 4}, {0, 1, 2, 3, 4}};
+    check(
+        vars(2, 0, 2) + "<array id=\"l\" size=\"[2]\"> 0..4 </array>",
+        "<binPacking>" + list + "<loads> l[] </loads></binPacking>",
+        doms,
+        t -> {
+          int[] load = binLoads(t, sizes, 0, 1);
+          return load[0] == t[2] && load[1] == t[3];
+        });
+  }
+
+  /**
+   * A regular whose labels spread beyond JaCoP's range leaves out the transitions no variable can
+   * take: the renumbering wrote the label 3000000000 into array_int_element, which the FlatZinc
+   * parser rejects, so a decidable instance was answered UNKNOWN; a label a variable may take still
+   * gives no claim of unsatisfiability.
+   */
+  @Test
+  void regularLeavesOutLabelsNoVariableTakes() throws IOException {
+    String automaton =
+        "<regular><list> x[] </list><transitions> (a,0,a)(a,5,b)(b,5,b)(b,3000000000,a)"
+            + " </transitions><start> a </start><final> b </final></regular>";
+    check(
+        "<array id=\"x\" size=\"[2]\"> 0 5 </array>",
+        automaton,
+        new int[][] {{0, 5}, {0, 5}},
+        t -> t[1] == 5);
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><array id=\"x\" size=\"[2]\">"
+                + " 0 3000000000 </array></variables><constraints>"
+                + automaton
+                + "</constraints></instance>");
+    assertTrue(out.contains("s UNKNOWN"), out);
+  }
+
+  /**
+   * An element over a list, or a matrix with a variable cell, with an entry beyond JaCoP's range
+   * answers when that entry is decidable: the constant went into array_int_element, which the
+   * FlatZinc parser rejects, so the answer was UNKNOWN.
+   */
+  @Test
+  void elementListDecidesEntriesBeyondJaCoPsRange() throws IOException {
+    String ij = "<var id=\"i\"> 0..1 </var><var id=\"j\"> 0..1 </var>";
+    String v = "<var id=\"v\"> 0..9 </var>";
+    int[] bit = {0, 1};
+    int[] digit = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    check(
+        "<var id=\"i\"> 0..1 </var>" + v,
+        "<element><list> 5 -3000000000 </list><index> i </index><value> v </value></element>",
+        new int[][] {bit, digit},
+        t -> t[0] == 0 && t[1] == 5);
+    check(
+        "<var id=\"i\"> 0..2 </var>",
+        "<element><list> 5 3000000000 1 </list><index> i </index><condition> (gt,7) </condition>"
+            + "</element>",
+        new int[][] {{0, 1, 2}},
+        t -> t[0] == 1);
+    check(
+        ij + v,
+        "<element><matrix> (v,3000000000)(1,2) </matrix><index> i j </index><value> v </value>"
+            + "</element>",
+        new int[][] {bit, bit, digit},
+        t -> t[0] == 0 && t[1] == 0 || t[0] == 1 && t[2] == t[1] + 1);
+  }
+
+  /**
+   * An element over a constant matrix with a constant value or a condition decides a cell beyond
+   * JaCoP's range: the cell was left out with the domains marked cut, so (gt,7) over (5,
+   * 3000000000)(1,2) was answered UNKNOWN and (gt,8) over (600000000,7)(9,8) lost i = 0, j = 0.
+   */
+  @Test
+  void elementMatrixDecidesCellsBeyondJaCoPsRange() throws IOException {
+    String ij = "<var id=\"i\"> 0..1 </var><var id=\"j\"> 0..1 </var>";
+    int[] bit = {0, 1};
+    long[][] m = {{5, 3000000000L}, {1, 2}};
+    check(
+        ij,
+        "<element><matrix> (5,3000000000)(1,2) </matrix><index> i j </index>"
+            + "<condition> (gt,7) </condition></element>",
+        new int[][] {bit, bit},
+        t -> m[t[0]][t[1]] > 7);
+    check(
+        ij,
+        "<element><matrix> (5,3000000000)(1,2) </matrix><index> i j </index>"
+            + "<value> 3000000000 </value></element>",
+        new int[][] {bit, bit},
+        t -> m[t[0]][t[1]] == 3000000000L);
+    check(
+        ij,
+        "<element><matrix> (600000000,7)(9,8) </matrix><index> i j </index>"
+            + "<condition> (gt,8) </condition></element>",
+        new int[][] {bit, bit},
+        t -> t[1] == 0);
+    check(
+        ij + "<var id=\"v\"> 0..9 </var>",
+        "<element><matrix> (5,3000000000)(1,2) </matrix><index> i j </index>"
+            + "<condition> (gt,v) </condition></element>",
+        new int[][] {bit, bit, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}},
+        t -> m[t[0]][t[1]] > t[2]);
+  }
+
+  /**
+   * A binPacking with one condition chooses its decomposition by the number of bins the items may
+   * take, not by their span: 3 items over {0, 99998} made a load variable and a clause for each of
+   * the 99999 values between (7 s), and 400 items over {0, 200000} a reified equality for each pair
+   * of items.
+   */
+  @Test
+  void binPackingWithOneConditionMakesALoadPerBinTheItemsMayTake() throws IOException {
+    check(
+        "<array id=\"x\" size=\"[3]\"> 0 99998 </array>",
+        "<binPacking><list> x[] </list><sizes> 1 1 1 </sizes><condition> (ge,2) </condition>"
+            + "</binPacking>",
+        new int[][] {{0, 99998}, {0, 99998}, {0, 99998}},
+        t -> t[0] == t[1] && t[1] == t[2]);
+    String fzn = Files.readString(tmp.resolve("model.fzn"), StandardCharsets.UTF_8);
+    assertTrue(fzn.length() < 5000, "FlatZinc of " + fzn.length() + " characters");
+  }
+
+  /**
+   * A regular whose few labels spread over a wide span numbers them in order: below the size limit
+   * its table was written over the whole span (labels 0 and 40000000: 40 million entries, 4.6 s).
+   */
+  @Test
+  void regularNumbersFewLabelsOverAWideSpan() throws IOException {
+    check(
+        "<array id=\"x\" size=\"[3]\"> 0 2000000 </array>",
+        "<regular><list> x[] </list><transitions> (a,0,a)(a,2000000,b)(b,0,b) </transitions>"
+            + "<start> a </start><final> b </final></regular>",
+        new int[][] {{0, 2000000}, {0, 2000000}, {0, 2000000}},
+        t ->
+            (t[0] == 2000000 ? 1 : 0) + (t[1] == 2000000 ? 1 : 0) + (t[2] == 2000000 ? 1 : 0) == 1);
+    String fzn = Files.readString(tmp.resolve("model.fzn"), StandardCharsets.UTF_8);
+    assertTrue(fzn.length() < 5000, "FlatZinc of " + fzn.length() + " characters");
+  }
+
+  /**
+   * An element cell beyond JaCoP's range that meets the value or the condition for every value
+   * while the end of the range does not marks the domains cut: it was left out unmarked, so i = 0
+   * was lost and UNSATISFIABLE or a wrong OPTIMUM FOUND was claimed.
+   */
+  @Test
+  void anElementCellBeyondJaCoPsRangeThatAlwaysMeetsItsConditionClaimsNoUnsatisfiability()
+      throws IOException {
+    String head = "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"i\"> 0..1 </var>";
+    String[] csp = {
+      "<var id=\"y\"> 0..3 </var></variables><constraints><element><list> 536870910 y </list>"
+          + "<index> i </index><condition> (gt,536870909) </condition></element>",
+      "<var id=\"y\"> 0..3 </var></variables><constraints><element><list> 5000000000 y </list>"
+          + "<index> i </index><value> 5000000000 </value></element>",
+      "<var id=\"w\"> 0 536870909 </var></variables><constraints><element><list> 5000000000 1"
+          + " </list><index> i </index><condition> (gt,w) </condition></element>"
+          + "<intension> eq(w,536870909) </intension>",
+      "<var id=\"j\"> 0..1 </var><var id=\"w\"> 0 536870909 </var></variables><constraints>"
+          + "<element><matrix> (5000000000,1)(2,3) </matrix><index> i j </index>"
+          + "<condition> (gt,w) </condition></element><intension> eq(w,536870909) </intension>"
+    };
+    for (String c : csp) {
+      String out = competitionOutput(head + c + "</constraints></instance>");
+      assertFalse(out.contains("s UNSATISFIABLE"), c + "\n" + out);
+    }
+    String cop =
+        head.replace("CSP", "COP")
+            + "<var id=\"w\"> 0 536870909 </var></variables><constraints><element><list> 5000000000"
+            + " 1 </list><index> i </index><condition> (gt,w) </condition></element></constraints>"
+            + "<objectives><maximize> w </maximize></objectives></instance>";
+    String out = competitionOutput(cop);
+    assertFalse(out.contains("s OPTIMUM FOUND"), out);
+  }
+
+  /**
+   * An mdd label, a member item and an element entry beyond JaCoP's range are left out instead of
+   * written into the FlatZinc model, whose parser stopped on them (UNKNOWN): the label 3000000000
+   * of an mdd, the item 4294967297 of an element without index, and an element entry after the
+   * model was found inconsistent.
+   */
+  @Test
+  void mddLabelsAndElementItemsBeyondJaCoPsRangeAreLeftOut() throws IOException {
+    int[] d = {0, 5};
+    check(
+        "<array id=\"x\" size=\"[2]\"> 0 5 </array>",
+        "<mdd><list> x[] </list><transitions> (r,0,a)(r,5,b)(a,5,t)(b,3000000000,t)(b,5,t)"
+            + " </transitions></mdd>",
+        new int[][] {d, d},
+        t -> t[1] == 5);
+    check(
+        "<array id=\"x\" size=\"[2]\"> 0 5 </array>",
+        "<mdd><list> x[] </list><transitions> (r,0,a)(r,3000000000,b)(a,5,t)(b,5,t)"
+            + " </transitions></mdd>",
+        new int[][] {d, d},
+        t -> t[0] == 0 && t[1] == 5);
+    int[] x = {0, 1, 2};
+    check(
+        "<array id=\"x\" size=\"[2]\"> 0..2 </array><var id=\"v\"> 0..9 </var>",
+        "<element><list> 4294967297 x[0] 3 </list><value> v </value></element>",
+        new int[][] {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, x, x},
+        t -> t[0] == t[1] || t[0] == 3);
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><array id=\"x\" size=\"[2]\">"
+                + " 0 5 </array><var id=\"e\"> 7 </var><var id=\"k\"> 1..3 </var></variables>"
+                + "<constraints><intension> eq(e,8) </intension><element><list> 5 -3000000000"
+                + " x[0] </list><index> k </index><value> x[1] </value></element></constraints>"
+                + "</instance>");
+    assertTrue(out.contains("s UNSATISFIABLE"), out);
+  }
+
+  /**
+   * A member whose value is a constant: an item beyond JaCoP's range that is not the value marked
+   * the domains cut (s UNKNOWN for an unsatisfiable model), a value beyond the range that a
+   * constant item meets was written into the FlatZinc model, whose parser stopped (s UNKNOWN, exit
+   * 1), and so was an mdd list holding a constant beyond the range.
+   */
+  @Test
+  void aMemberOfAConstantAndAnMddOverAConstantBeyondJaCoPsRangeAreDecided() throws IOException {
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0 1 </var>"
+                + "</variables><constraints><element><list> 5000000000 x </list><value> 3"
+                + " </value></element></constraints></instance>");
+    assertTrue(out.contains("s UNSATISFIABLE"), out);
+    int[] z = {0, 1};
+    check(
+        "<array id=\"z\" size=\"[1]\"> 0 1 </array>",
+        "<element><list> 2147483648 2 5000000000 z[0] </list><value> 5000000000 </value>"
+            + "</element>",
+        new int[][] {z},
+        t -> true);
+    // no label beyond the range: the constant meets none, no path
+    out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"z\"> 0 5 </var>"
+                + "</variables><constraints><mdd><list> z 3000000000 </list><transitions>"
+                + " (r,0,a)(a,5,t) </transitions></mdd></constraints></instance>");
+    assertTrue(out.contains("s UNSATISFIABLE"), out);
+    // the label of the constant is left out: no claim
+    out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"z\"> 0 5 </var>"
+                + "</variables><constraints><mdd><list> z 3000000000 </list><transitions>"
+                + " (r,0,a)(a,3000000000,t) </transitions></mdd></constraints></instance>");
+    assertTrue(out.contains("s UNKNOWN"), out);
   }
 }
