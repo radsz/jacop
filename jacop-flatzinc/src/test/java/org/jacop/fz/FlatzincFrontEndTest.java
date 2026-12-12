@@ -17461,4 +17461,38 @@ class FlatzincFrontEndTest {
     assertTrue(
         out.contains("d0 = 1;\np0 = false;\nv0 = 0;\np1 = false;\nv1 = 0;\nb = false;"), out);
   }
+
+  @Test
+  void globalCardinalityLibraryReifiesARepeatedCoverValue() throws IOException {
+    // the standard reified global_cardinality adds length(x) >= sum(counts) and the reified
+    // global_cardinality_low_up_closed length(x) in sum(lbound)..sum(ubound), which are false
+    // when a value is repeated in cover: b <-> global_cardinality([x1], [0, 0], [1, 1]) was false
+    // for x1 = 0, where JaCoP's positive constraint, which counts the value once, holds
+    String dir = "src/main/minizinc/org/jacop/minizinc/";
+    String text =
+        Files.readString(Path.of(dir + "fzn_global_cardinality_reif.mzn"), StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains("b <-> forall (i in index_set(cover)) (count(x, cover[i], counts[i]));"),
+        text);
+    text =
+        Files.readString(
+            Path.of(dir + "fzn_global_cardinality_low_up_closed_reif.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("global_cardinality_low_up(x, cover, lbound, ubound));"), text);
+    assertFalse(text.contains("length(x) in sum(lbound)..sum(ubound)\n"), text);
+    // the FlatZinc of that library for b <-> global_cardinality([x1], [0, 0], [c1, c2])
+    String model =
+        "predicate jacop_count_reif(array [int] of var int: x, int: y, var int: c, var bool: b);\n"
+            + "var 0..1: x1 :: output_var;\nvar 0..2: c1 :: output_var;\n"
+            + "var 0..2: c2 :: output_var;\nvar bool: b :: output_var;\n"
+            + "var bool: r1;\nvar bool: r2;\n"
+            + "constraint jacop_count_reif([x1], 0, c1, r1);\n"
+            + "constraint jacop_count_reif([x1], 0, c2, r2);\n"
+            + "constraint array_bool_and([r1, r2], b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(18, out.split("----------", -1).length - 1, out);
+    assertEquals(2, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 0;\nc1 = 1;\nc2 = 1;\nb = true;"), out);
+    assertTrue(out.contains("x1 = 1;\nc1 = 0;\nc2 = 0;\nb = true;"), out);
+  }
 }
