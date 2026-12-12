@@ -352,6 +352,20 @@ class ConsistencyChecker {
     }
   }
 
+  /**
+   * Builds an instance of a case as {@link #check} does, from the repeated-variable pool when that
+   * mode is on, so other checks can build the same instance again from the same seed.
+   */
+  static Model generate(Case c, Store store, Random random) {
+    pool = REPEATED ? new ArrayList<>() : null;
+    poolRandom = random;
+    try {
+      return c.generator().apply(store, random);
+    } finally {
+      pool = null;
+    }
+  }
+
   static Result check(Case c, int instances, long seed) {
     Result result = new Result(c.name());
     Random random = new Random(seed);
