@@ -17198,4 +17198,41 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("s1 = 0;\ns2 = 1;\nm2 = 1;\nb = false;"), out);
     assertTrue(out.contains("s1 = 1;\ns2 = 0;\nm2 = 1;\nb = true;"), out);
   }
+
+  @Test
+  void allDifferentOfOptionalIntegersLibraryHasAReification() throws IOException {
+    // all_different.mzn includes no reified version for optional integers and the JaCoP
+    // fzn_all_different_int_opt calls jacop_alldifferent_opt: b -> all_different(x) and
+    // b <-> all_different(x) with absent values, which the standard library flattens, aborted
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_all_different_int_opt.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("include \"fzn_all_different_int_opt_reif.mzn\";"), text);
+    String reif =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_all_different_int_opt_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(reif.contains("} in b <-> alldifferent_except(xx, {dummy})"), reif);
+    assertTrue(reif.contains("} in b <-> alldifferent_except_0(xx)"), reif);
+    // the FlatZinc of that library for b <-> all_different([o, x]) with o an optional 0..1
+    // (occurs oc, value ov; an absent o takes -1)
+    String model =
+        "predicate int_eq_imp(var int: a, var int: b, var bool: r);\n"
+            + "predicate jacop_if_then_else_int(array [int] of var bool: c,"
+            + " array [int] of var int: x, var int: y);\n"
+            + "var 0..1: x :: output_var;\nvar bool: oc :: output_var;\n"
+            + "var 0..1: ov :: output_var;\nvar bool: z;\nvar -1..1: y;\n"
+            + "var bool: b :: output_var;\n"
+            + "constraint bool_clause([oc, z], []);\n"
+            + "constraint jacop_if_then_else_int([oc, true], [ov, -1], y);\n"
+            + "constraint int_eq_imp(ov, 0, z);\n"
+            + "constraint int_lin_ne_reif([1, -1], [y, x], 0, b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(6, out.split("----------", -1).length - 1, out);
+    assertEquals(4, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x = 1;\noc = true;\nov = 1;\nb = false;"), out);
+    assertTrue(out.contains("x = 1;\noc = false;\nov = 0;\nb = true;"), out);
+  }
 }
