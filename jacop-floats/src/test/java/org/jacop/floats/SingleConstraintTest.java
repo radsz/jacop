@@ -2698,4 +2698,57 @@ class SingleConstraintTest {
       assertThat(x.max() - x.min()).isLessThan(1e-6);
     }
   }
+
+  /**
+   * An equation system takes a PminusQeqR for the definition of its difference only when no other
+   * constraint defines it, and for the definition of its minuend otherwise: with sq = x * x (or sin
+   * x) and f1 - y = sq, sq was defined twice ("2 constraints define a function") or f1 not at all;
+   * the subtrahend and an addend had no value in the Newton method.
+   */
+  @Test
+  void equationSystemTakesADifferenceForADefinitionOnlyWhenNothingElseDefinesIt() {
+    for (int k = 0; k < 5; k++) {
+      Store store = new Store();
+      FloatVar x =
+          new FloatVar(store, "x", k == 1 ? -0.5 : k > 1 ? 1 : -1.5, k == 1 ? 1 : k > 1 ? 2 : -0.5);
+      FloatVar y = new FloatVar(store, "y", k == 1 ? -1 : -2, k == 1 ? 0.5 : 0);
+      FloatVar t = new FloatVar(store, "t", -1e150, 1e150);
+      FloatVar f1 = new FloatVar(store, "f1", -1e150, 1e150);
+      FloatVar f2 = new FloatVar(store, "f2", -1e150, 1e150);
+      FloatVar[] fs = {f1, f2};
+      FloatVar[] xs = {x, y};
+      double root = k == 1 ? 0 : k > 1 ? Math.sqrt(2) : -1;
+      if (k == 1) {
+        store.impose(new SinPeqR(x, t));
+      } else {
+        store.impose(new PmulQeqR(x, x, t));
+      }
+      if (k < 2) {
+        // f1 - y = t, f2 = t + x: x * x + y = 0 and x * x + x = 0 (sin x + y, sin x + x)
+        store.impose(new PminusQeqR(f1, y, t));
+        store.impose(new PplusQeqR(t, x, f2));
+      } else {
+        // f1 = x * x - 2 as the subtrahend of t - f1 = 2, the addend of f1 + 2 = t, the minuend
+        // of f1 - 2 = d with d = t - 4 defined twice
+        FloatVar two = new FloatVar(store, "two", 2, 2);
+        if (k == 2) {
+          store.impose(new PminusQeqR(t, f1, two));
+        } else if (k == 3) {
+          store.impose(new PplusQeqR(f1, two, t));
+        } else {
+          FloatVar d = new FloatVar(store, "d", -1e150, 1e150);
+          store.impose(new PplusCeqR(t, -4, d));
+          store.impose(new PminusCeqR(f1, 2, d));
+        }
+        fs = new FloatVar[] {f1};
+        xs = new FloatVar[] {x};
+      }
+      store.impose(new EquationSystem(store, fs, xs));
+      assertThat(store.consistency()).as("case " + k).isTrue();
+      assertThat(x.min()).as("case " + k).isLessThanOrEqualTo(root);
+      assertThat(x.max()).as("case " + k).isGreaterThanOrEqualTo(root);
+      assertThat(y.min()).as("case " + k).isLessThanOrEqualTo(k == 1 ? 0 : -1);
+      assertThat(y.max()).as("case " + k).isGreaterThanOrEqualTo(k == 1 ? 0 : -1);
+    }
+  }
 }

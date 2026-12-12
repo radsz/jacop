@@ -272,30 +272,29 @@ public class MultivariateIntervalNewton {
         }
         throw valueError(f, c);
       }
-      case PminusQeqR minus when f.equals(minus.p) -> {
-        // PminusQeqR(a, b, f) is f + b = a: its field p is the difference f (its minuend a, the
-        // field r, is the sum of the case of PplusQeqR)
-        FloatIntervalDomain r = value(minus.r);
-        FloatIntervalDomain q = value(minus.q);
-        return FloatDomain.subBounds(r.min(), r.max(), q.min(), q.max());
-      }
       case PplusQeqR qeqR1 -> {
+        // p + q = r, also PminusQeqR(a, b, d) as d + b = a: the sum r, or an addend p or q
         if (f.equals(qeqR1.r)) {
           FloatIntervalDomain p = value(qeqR1.p);
           FloatIntervalDomain q = value(qeqR1.q);
           return FloatDomain.addBounds(p.min(), p.max(), q.min(), q.max());
         }
+        if (f.equals(qeqR1.p) || f.equals(qeqR1.q)) {
+          FloatIntervalDomain r = value(qeqR1.r);
+          FloatIntervalDomain o = value(f.equals(qeqR1.p) ? qeqR1.q : qeqR1.p);
+          return FloatDomain.subBounds(r.min(), r.max(), o.min(), o.max());
+        }
         throw valueError(f, c);
       }
-      case PminusCeqR minus when f.equals(minus.p) -> {
-        // PminusCeqR(a, c, f) is f + c = a: its field p is the difference f
-        FloatIntervalDomain r = value(minus.r);
-        return FloatDomain.subBounds(r.min(), r.max(), minus.c, minus.c);
-      }
       case PplusCeqR ceqR -> {
+        // p + c = r, also PminusCeqR(a, c, d) as d + c = a: the sum r or the addend p
         if (f.equals(ceqR.r)) {
           FloatIntervalDomain p = value(ceqR.p);
           return FloatDomain.addBounds(p.min(), p.max(), ceqR.c, ceqR.c);
+        }
+        if (f.equals(ceqR.p)) {
+          FloatIntervalDomain r = value(ceqR.r);
+          return FloatDomain.subBounds(r.min(), r.max(), ceqR.c, ceqR.c);
         }
         throw valueError(f, c);
       }
@@ -394,7 +393,7 @@ public class MultivariateIntervalNewton {
     if (list.size() == 1) {
       return list.getFirst();
     }
-    return Derivative.resolveConstraint(v, list);
+    return Derivative.resolveConstraint(v, list, new HashSet<>(Arrays.asList(x)), init);
   }
 
   private boolean shouldIncludeConstraint(Constraint c, FloatVar v) {

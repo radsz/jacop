@@ -215,7 +215,7 @@ public class Derivative {
 
   private static FloatVar getDerivativeFromMultipleConstraints(
       Store store, FloatVar f, Set<FloatVar> vars, FloatVar x, List<Constraint> constraints) {
-    Constraint c = resolveConstraint(f, constraints);
+    Constraint c = resolveConstraint(f, constraints, vars, lastInit(store));
     if (c != null) {
       if (c instanceof FloatDerivableConstraint derivableConstraint) {
         eval.get().push(c);
@@ -291,16 +291,18 @@ public class Derivative {
     return posted == null || posted < init && derivativeVariables.contains(v);
   }
 
-  static Constraint resolveConstraint(FloatVar f, List<Constraint> cs) {
+  static Constraint resolveConstraint(
+      FloatVar f, List<Constraint> cs, Set<FloatVar> vars, long init) {
 
     Definitions defined = f.store == null ? null : definitionsOf(f.store, false);
     Constraint c = defined == null ? null : defined.constraints.get(f);
 
     List<Constraint> resolved = new ArrayList<>();
     if (c == null) {
+      Map<Constraint, Boolean> directions = new HashMap<>();
       List<Constraint> unary = new ArrayList<>();
       for (Constraint cc : cs) {
-        if (constraintDefinesF(f, cc)) {
+        if (constraintDefinesF(f, cc, vars, init, directions)) {
           resolved.add(cc);
         } else if (unaryResult(f, cc)) {
           unary.add(cc);
@@ -310,14 +312,16 @@ public class Derivative {
       // linear row, which then defines another function (x - f - f2 = c); a product or a sum
       // with such a row still defines f twice
       if (!unary.isEmpty()
-          && resolved.stream().noneMatch(cc -> constraintDefinesBinaryResult(f, cc))) {
+          && resolved.stream()
+              .noneMatch(cc -> constraintDefinesBinaryResult(f, cc, vars, init, directions))) {
         resolved = unary;
       }
-      // then f = d + b as the minuend of f - b = d, when no constraint before defines f
+      // then f as the minuend or the difference of a subtraction that defines the other one, when
+      // no constraint before defines f
       if (resolved.isEmpty()) {
         for (Constraint cc : cs) {
-          if (cc instanceof PminusQeqR minus && f.equals(minus.r)
-              || cc instanceof PminusCeqR minus2 && f.equals(minus2.r)) {
+          if (cc instanceof PminusQeqR minus && (f.equals(minus.r) || f.equals(minus.p))
+              || cc instanceof PminusCeqR minus2 && (f.equals(minus2.r) || f.equals(minus2.p))) {
             resolved.add(cc);
           }
         }
@@ -327,6 +331,16 @@ public class Derivative {
       if (resolved.isEmpty()) {
         for (Constraint cc : cs) {
           if (linearWithWeightOf(f, cc)) {
+            resolved.add(cc);
+          }
+        }
+      }
+      // then f = s - a as an addend of a + f = s or the subtrahend of a - f = d, when no
+      // constraint before defines f
+      if (resolved.isEmpty()) {
+        for (Constraint cc : cs) {
+          if (cc instanceof PplusQeqR plus && (f.equals(plus.p) || f.equals(plus.q))
+              || cc instanceof PplusCeqR plus2 && f.equals(plus2.p)) {
             resolved.add(cc);
           }
         }
@@ -346,8 +360,14 @@ public class Derivative {
         || cc instanceof ExpPeqR exp && f.equals(exp.q);
   }
 
-  private static boolean constraintDefinesF(FloatVar f, Constraint cc) {
-    return constraintDefinesBinaryResult(f, cc) || constraintDefinesLinearResult(f, cc);
+  private static boolean constraintDefinesF(
+      FloatVar f,
+      Constraint cc,
+      Set<FloatVar> vars,
+      long init,
+      Map<Constraint, Boolean> directions) {
+    return constraintDefinesBinaryResult(f, cc, vars, init, directions)
+        || constraintDefinesLinearResult(f, cc);
   }
 
   private static boolean linearWithWeightOf(FloatVar f, Constraint cc) {
@@ -361,14 +381,19 @@ public class Derivative {
     return false;
   }
 
-  private static boolean constraintDefinesBinaryResult(FloatVar f, Constraint cc) {
-    // PminusQeqR(a, b, f) and PminusCeqR(a, c, f) are f + b = a and f + c = a: they define their
-    // difference, the field p
+  private static boolean constraintDefinesBinaryResult(
+      FloatVar f,
+      Constraint cc,
+      Set<FloatVar> vars,
+      long init,
+      Map<Constraint, Boolean> directions) {
+    // PminusQeqR(a, b, d) and PminusCeqR(a, c, d) are d + b = a and d + c = a: they define their
+    // difference d (the field p) or their minuend a (the field r, the sum of PplusQeqR)
     if (cc instanceof PminusQeqR minus) {
-      return f.equals(minus.p);
+      return f.equals(definesDifference(cc, vars, init, directions) ? minus.p : minus.r);
     }
     if (cc instanceof PminusCeqR minus) {
-      return f.equals(minus.p);
+      return f.equals(definesDifference(cc, vars, init, directions) ? minus.p : minus.r);
     }
     if (cc instanceof PmulQeqR qeqR && f.equals(qeqR.r)) {
       return true;
@@ -383,6 +408,52 @@ public class Derivative {
       return true;
     }
     return cc instanceof PdivQeqR qeqR && f.equals(qeqR.p);
+  }
+
+  // whether the subtraction d + b = a (a PminusQeqR or a PminusCeqR) defines its difference d
+  // rather than its minuend a: when a is a variable of the system, or d is none and no other
+  // constraint of the model defines d (a product, a sum, a unary function, a -1 in a linear
+  // equation or another subtraction); a cycle of subtractions takes the difference
+  private static boolean definesDifference(
+      Constraint minus, Set<FloatVar> vars, long init, Map<Constraint, Boolean> directions) {
+    PplusQeqR asSum = minus instanceof PplusQeqR m ? m : null;
+    FloatVar d = asSum != null ? asSum.p : ((PplusCeqR) minus).p;
+    FloatVar a = asSum != null ? asSum.r : ((PplusCeqR) minus).r;
+    if (vars.contains(a)) {
+      return true;
+    }
+    if (vars.contains(d)) {
+      return false;
+    }
+    Boolean known = directions.get(minus);
+    if (known != null) {
+      return known;
+    }
+    directions.put(minus, true);
+    boolean other = false;
+    for (Constraint o : modelConstraintsOf(d, init)) {
+      if (o != minus && (constraintDefinesF(d, o, vars, init, directions) || unaryResult(d, o))) {
+        other = true;
+        break;
+      }
+    }
+    directions.put(minus, !other);
+    return !other;
+  }
+
+  // the model constraints of v after the init numbered init of its store
+  private static List<Constraint> modelConstraintsOf(FloatVar v, long init) {
+    List<Constraint> list = new ArrayList<>();
+    Constraint[][] all = v.dom().modelConstraints;
+    for (int i = 0; all != null && i < all.length; i++) {
+      for (int j = 0; all[i] != null && j < all[i].length; j++) {
+        Constraint c = all[i][j];
+        if (c != null && !list.contains(c) && isModelConstraintOf(c, v, init)) {
+          list.add(c);
+        }
+      }
+    }
+    return list;
   }
 
   private static boolean constraintDefinesLinearResult(FloatVar f, Constraint cc) {
