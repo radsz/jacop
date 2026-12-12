@@ -1653,7 +1653,8 @@ class XcspReaderTest {
                 + "<constraints><element><matrix> (4294967297,7)(9,8) </matrix>"
                 + "<index> i j </index><value> v </value></element>"
                 + "<intension> lt(v,3) </intension></constraints></instance>");
-    assertTrue(out.contains("s UNSATISFIABLE"), out);
+    // the cell beyond JaCoP's range is left out, so unsatisfiability is not claimed either
+    assertTrue(out.contains("s UNKNOWN"), out);
   }
 
   /**
@@ -1774,5 +1775,31 @@ class XcspReaderTest {
         -1,
         3,
         t -> binLoads(t, sizes, 1, 2)[0] >= 3 && binLoads(t, sizes, 1, 2)[1] == 0);
+  }
+
+  /**
+   * A cell of a constant matrix beyond JaCoP's range that the value may take leaves no
+   * unsatisfiability claim: its row was left out of the table, so v = m[0][0] = 4294967297 with v
+   * >= 10 (or v = 1000000000, a value JaCoP does not hold) was reported unsatisfiable, and with
+   * every cell beyond the range too.
+   */
+  @Test
+  void aMatrixCellBeyondJaCoPsRangeClaimsNoUnsatisfiability() throws IOException {
+    for (String cell : new String[] {"4294967297", "1000000000", "-1000000000"}) {
+      for (String rest : new String[] {"7)(9,8)", cell + ")(" + cell + "," + cell + ")"}) {
+        String out =
+            competitionOutput(
+                "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"i\"> 0..1 </var>"
+                    + "<var id=\"j\"> 0..1 </var><var id=\"v\"> -infinity..+infinity </var>"
+                    + "</variables><constraints><element><matrix> ("
+                    + cell
+                    + ","
+                    + rest
+                    + " </matrix><index> i j </index><value> v </value></element>"
+                    + "<intension> ne(v,7) </intension><intension> ne(v,8) </intension>"
+                    + "<intension> ne(v,9) </intension></constraints></instance>");
+        assertTrue(out.contains("s UNKNOWN"), cell + " " + rest + ": " + out);
+      }
+    }
   }
 }
