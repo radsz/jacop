@@ -23383,4 +23383,33 @@ class SingleConstraintTest extends TestHelper {
       assertThat(noOfAllSolutions(store, new IntVar[] {z})).as("decomposed " + decomposed).isOne();
     }
   }
+
+  @Test
+  void networkDecompositionBalancesFlowsWhoseSumLeavesTheIntegerRange() {
+    // two arcs each way between S and A with flows 0 or 3e8: in = out at each node has 6 solutions,
+    // one of them with 6e8 through each node; the decomposition summed the flows into a variable
+    // of MIN_INT..MAX_INT and lost it
+    int big = 300_000_000;
+    for (boolean decomposed : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar[] f = new IntVar[4];
+      for (int i = 0; i < 4; i++) {
+        f[i] = new IntVar(store, "f" + i, 0, 0);
+        f[i].addDom(big, big);
+      }
+      NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", 0, 0));
+      Node s = net.addNode("S", 0);
+      Node a = net.addNode("A", 0);
+      net.addArc(s, a, 0, f[0]);
+      net.addArc(s, a, 0, f[1]);
+      net.addArc(a, s, 0, f[2]);
+      net.addArc(a, s, 0, f[3]);
+      if (decomposed) {
+        net.primitiveDecomposition(store).forEach(store::impose);
+      } else {
+        store.impose(net.build());
+      }
+      assertThat(noOfAllSolutions(store, f)).as("decomposed " + decomposed).isEqualTo(6);
+    }
+  }
 }

@@ -406,9 +406,15 @@ public class NetworkBuilder {
     } else if (out.size() == 1) {
       sumC(result, store, in, out.getFirst());
     } else {
-      IntVar sum = new IntVar(store, IntDomain.MIN_INT, IntDomain.MAX_INT);
-      sumC(result, store, in, sum);
-      sumC(result, store, out, sum);
+      // in - out = 0 without a variable for the sum, which may leave the integer range
+      IntVar[] vs = new IntVar[in.size() + out.size()];
+      int[] ws = new int[vs.length];
+      for (int i = 0; i < vs.length; i++) {
+        boolean inflow = i < in.size();
+        vs[i] = inflow ? in.get(i) : out.get(i - in.size());
+        ws[i] = inflow ? 1 : -1;
+      }
+      result.add(new LinearInt(vs, ws, "==", 0));
     }
   }
 
