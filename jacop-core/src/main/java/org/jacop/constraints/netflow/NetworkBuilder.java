@@ -463,8 +463,29 @@ public class NetworkBuilder {
 
     for (Arc arc : arcList) {
       if (arc.getCompanion().wVar != null) {
-        IntVar v = new IntVar(store, IntDomain.MIN_INT, IntDomain.MAX_INT);
-        result.add(new XmulYeqZ(arc.getCompanion().xVar, arc.getCompanion().wVar, v));
+        IntVar x = arc.getCompanion().xVar;
+        IntVar w = arc.getCompanion().wVar;
+        long[] corners = {
+          (long) x.min() * w.min(),
+          (long) x.min() * w.max(),
+          (long) x.max() * w.min(),
+          (long) x.max() * w.max()
+        };
+        long lo = Math.min(Math.min(corners[0], corners[1]), Math.min(corners[2], corners[3]));
+        long hi = Math.max(Math.max(corners[0], corners[1]), Math.max(corners[2], corners[3]));
+        if (lo < IntDomain.MIN_INT || hi > IntDomain.MAX_INT) {
+          // the cost of the arc has no variable of its own; a cut domain would lose flows
+          throw new IllegalArgumentException(
+              "The cost of arc "
+                  + arc
+                  + " ranges over "
+                  + lo
+                  + ".."
+                  + hi
+                  + ", beyond the integer range of the decomposition");
+        }
+        IntVar v = new IntVar(store, (int) lo, (int) hi);
+        result.add(new XmulYeqZ(x, w, v));
         costVars.add(v);
         costWeights.add(1);
       } else if (arc.cost == 1) {

@@ -23412,4 +23412,48 @@ class SingleConstraintTest extends TestHelper {
       assertThat(noOfAllSolutions(store, f)).as("decomposed " + decomposed).isEqualTo(6);
     }
   }
+
+  @Test
+  void networkDecompositionCostsArcsWhoseWeightedFlowLeavesTheIntegerRange() {
+    // S -> A with flow x in {0, 3e8} at weight w in 1..2 and A -> S with flow y at weight -1:
+    // x = y and the cost is x * w - y, 4 solutions, one with x * w = 6e8; the decomposition made
+    // x * w a variable of MIN_INT..MAX_INT and lost it, and now refuses the arc instead
+    int big = 300_000_000;
+    for (boolean decomposed : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 0);
+      x.addDom(big, big);
+      IntVar y = new IntVar(store, "y", 0, 0);
+      y.addDom(big, big);
+      IntVar w = new IntVar(store, "w", 1, 2);
+      IntVar cost = new IntVar(store, "cost", -10, big + 10);
+      NetworkBuilder net = new NetworkBuilder(cost);
+      Node s = net.addNode("S", 0);
+      Node a = net.addNode("A", 0);
+      net.addArc(s, a, w, x);
+      net.addArc(a, s, -1, y);
+      if (decomposed) {
+        assertThatThrownBy(() -> net.primitiveDecomposition(store))
+            .isInstanceOf(IllegalArgumentException.class);
+      } else {
+        store.impose(net.build());
+        assertThat(noOfAllSolutions(store, new IntVar[] {x, y, w, cost})).isEqualTo(4);
+      }
+    }
+    // with x in {0, 2e8} the products fit: the decomposition keeps the 4 solutions
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 0);
+    x.addDom(200_000_000, 200_000_000);
+    IntVar y = new IntVar(store, "y", 0, 0);
+    y.addDom(200_000_000, 200_000_000);
+    IntVar w = new IntVar(store, "w", 1, 2);
+    IntVar cost = new IntVar(store, "cost", -10, big);
+    NetworkBuilder net = new NetworkBuilder(cost);
+    Node s = net.addNode("S", 0);
+    Node a = net.addNode("A", 0);
+    net.addArc(s, a, w, x);
+    net.addArc(a, s, -1, y);
+    net.primitiveDecomposition(store).forEach(store::impose);
+    assertThat(noOfAllSolutions(store, new IntVar[] {x, y, w, cost})).isEqualTo(4);
+  }
 }
