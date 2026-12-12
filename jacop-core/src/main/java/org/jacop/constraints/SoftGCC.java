@@ -53,14 +53,15 @@ import org.jacop.core.ValueEnumeration;
  * hardUpper bound or hardCounter.
  *
  * <p>Two violation measures are supported (van Hoeve, Pesant, Rousseau 2006). VALUE_BASED sums,
- * over the counted values, how far each count is from its soft bounds (or from its soft counter).
- * VARIABLE_BASED is the smallest number of variables that must change their value so that every
- * count meets its soft bounds (or equals its soft counter). A variable may change to any value, and
- * a value that is not counted can be taken by any number of variables, so the measure is
- * max(shortage, excess), where shortage sums max(0, softLower - count) and excess sums max(0, count
- * - softUpper) (with a soft counter s, both bounds are s). It is defined when the soft lower bounds
- * (soft counters) sum to at most the number of variables; otherwise the constraint fails. A value
- * counted twice is only supported with VALUE_BASED.
+ * over the counted values, how far each count is from its soft bounds (or from its soft counter);
+ * these may lie outside 0..n, so a negative soft counter s costs count - s. VARIABLE_BASED is the
+ * smallest number of variables that must change their value so that every count meets its soft
+ * bounds (or equals its soft counter). A variable may change to any value, and a value that is not
+ * counted can be taken by any number of variables, so the measure is max(shortage, excess), where
+ * shortage sums max(0, softLower - count) and excess sums max(0, count - softUpper) (with a soft
+ * counter s, both bounds are s). It is defined when the soft lower bounds (soft counters) sum to at
+ * most the number of variables; otherwise the constraint fails. A value counted twice is only
+ * supported with VALUE_BASED.
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -644,7 +645,7 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
       // which a soft counter above n makes larger than n per value
       long shortage = 0;
       for (int i = 0; i < m; i++) {
-        shortage += softLowerBound != null ? softLowerBound[i] : Math.max(0, softCounters[i].max());
+        shortage += Math.max(0, softLowerBound != null ? softLowerBound[i] : softCounters[i].max());
       }
       addArc(t, s, 0, 0, (int) Math.min(IntDomain.MAX_INT, Math.max(shortage, (long) n * m)));
       addValueBasedXArcs(all, doms, n, m, xNodes, valueNodes, t);
@@ -726,14 +727,19 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
     private void addValueBasedCountArcs(
         int n, Node s, Node t, Node[] countNodes, Node[] valueNodes) {
       for (int i = 0; i < countNodes.length; i++) {
+        // the shortage below a negative soft lower bound (soft counter) is 0; the arc to the sink
+        // then carries a negative flow and the excess arc the whole distance
         if (softLowerBound != null) {
-          addArc(s, countNodes[i], 1, 0, softLowerBound[i]);
+          addArc(s, countNodes[i], 1, 0, Math.max(0, softLowerBound[i]));
         } else {
-          addArc(s, countNodes[i], 1, 0, softCounters[i].max());
+          addArc(s, countNodes[i], 1, 0, Math.max(0, softCounters[i].max()));
         }
-        int excessCap = softUpperBound != null ? n - softUpperBound[i] : n - softCounters[i].min();
+        long excessCap =
+            Math.min(
+                IntDomain.MAX_INT,
+                (long) n - (softUpperBound != null ? softUpperBound[i] : softCounters[i].min()));
         if (excessCap > 0) {
-          addArc(countNodes[i], t, 1, 0, excessCap);
+          addArc(countNodes[i], t, 1, 0, (int) excessCap);
         }
         if (hardCounters != null) {
           addArc(valueNodes[i], countNodes[i], 0, hardCounters[i]);
@@ -741,7 +747,14 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
           addArc(valueNodes[i], countNodes[i], 0, hardLowerBound[i], hardUpperBound[i]);
         }
         if (softLowerBound != null) {
-          addArc(countNodes[i], t, 0, softLowerBound[i], softUpperBound[i]);
+          // the flow f on this arc is count + shortage - excess, so it lies in
+          // -excessCap..n + shortageCap; bounds beyond that range never bind and are clamped to
+          // it, which keeps the capacity range within int (f = u when u < -excessCap, so the
+          // excess then exceeds its capacity and the network fails)
+          long lower = Math.max(softLowerBound[i], -Math.max(0, excessCap));
+          long upper =
+              Math.min(softUpperBound[i], (long) n + Math.max(0, (long) softLowerBound[i]));
+          addArc(countNodes[i], t, 0, (int) Math.min(lower, upper), (int) upper);
         } else {
           addArc(countNodes[i], t, 0, softCounters[i]);
         }

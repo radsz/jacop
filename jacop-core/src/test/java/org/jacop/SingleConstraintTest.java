@@ -23148,4 +23148,64 @@ class SingleConstraintTest extends TestHelper {
       assertThat(noOfAllSolutions(store, vars)).isEqualTo(1);
     }
   }
+
+  @Test
+  void valueBasedSoftGccAcceptsNegativeSoftCountersAndBounds() {
+    // jacop_softgcc([x1, x2], [1], [h1], [s1], c) with s1 in -2..-1: c = h1 - s1, 8 solutions
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 1, 2);
+    IntVar x2 = new IntVar(store, "x2", 1, 2);
+    IntVar h1 = new IntVar(store, "h1", 0, 2);
+    IntVar s1 = new IntVar(store, "s1", -2, -1);
+    IntVar c = new IntVar(store, "c", 0, 10);
+    store.imposeDecomposition(
+        new SoftGCC(
+            new IntVar[] {x1, x2},
+            new IntVar[] {h1},
+            new int[] {1},
+            new IntVar[] {s1},
+            c,
+            ViolationMeasure.VALUE_BASED));
+    assertThat(store.consistency()).isTrue();
+    assertThat(noOfAllSolutions(store, new IntVar[] {x1, x2, h1, s1, c})).isEqualTo(8);
+    assertThat(c.min()).isEqualTo(1);
+
+    // a soft lower bound near Integer.MIN_VALUE never binds: x0 = 0 costs 0, x0 = 1 costs 1 (the
+    // capacity range -2147483647..0 of the zero-cost arc made the network fail at the root)
+    for (int lower : new int[] {Integer.MIN_VALUE + 1, Integer.MIN_VALUE}) {
+      store = new Store();
+      IntVar y = new IntVar(store, "y", 0, 1);
+      IntVar h = new IntVar(store, "h", 0, 1);
+      IntVar yCost = new IntVar(store, "yCost", 0, IntDomain.MAX_INT);
+      store.imposeDecomposition(
+          new SoftGCC(
+              new IntVar[] {y},
+              new IntVar[] {h},
+              new int[] {1},
+              new int[] {lower},
+              new int[] {0},
+              yCost,
+              ViolationMeasure.VALUE_BASED));
+      assertThat(store.consistency()).isTrue();
+      assertThat(noOfAllSolutions(store, new IntVar[] {y, h, yCost})).isEqualTo(2);
+    }
+
+    // soft bounds 5..5 and -3..-2: x0 = 1 costs 4 + 2, x0 = 2 costs 5 + 3
+    store = new Store();
+    IntVar x0 = new IntVar(store, "x0", 1, 2);
+    IntVar[] hard = {new IntVar(store, "h0", 0, 1), new IntVar(store, "h1", 0, 1)};
+    IntVar cost = new IntVar(store, "cost", 0, 20);
+    store.imposeDecomposition(
+        new SoftGCC(
+            new IntVar[] {x0},
+            hard,
+            new int[] {1, 2},
+            new int[] {5, -3},
+            new int[] {5, -2},
+            cost,
+            ViolationMeasure.VALUE_BASED));
+    assertThat(store.consistency()).isTrue();
+    assertThat(cost.min()).isEqualTo(6);
+    assertThat(noOfAllSolutions(store, new IntVar[] {x0, hard[0], hard[1], cost})).isEqualTo(2);
+  }
 }
