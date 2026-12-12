@@ -23326,4 +23326,41 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void softGccNetworkAcceptsSoftBoundsNearMaxValue() {
+    // soft bounds 4..6 and 2147483646..2147483646 over two variables: no count meets them (and
+    // the value-based cost exceeds MAX_INT), so there is no solution; the flows of the network
+    // overflowed instead ("Bad capacity" with checks on), as they did for the soft bounds
+    // Integer.MIN_VALUE..Integer.MIN_VALUE of the value-based network.
+    for (ViolationMeasure measure :
+        new ViolationMeasure[] {ViolationMeasure.VALUE_BASED, ViolationMeasure.VARIABLE_BASED}) {
+      for (int[] bounds :
+          new int[][] {
+            {Integer.MAX_VALUE - 1, Integer.MAX_VALUE - 1}, {Integer.MIN_VALUE, Integer.MIN_VALUE}
+          }) {
+        Store store = new Store();
+        IntVar[] x = new IntVar[2];
+        for (int i = 0; i < 2; i++) {
+          x[i] = new IntVar(store, "x" + i, 0, 0);
+          x[i].addDom(2, 3);
+        }
+        IntVar[] hard = {new IntVar(store, "h0", 1, 1), new IntVar(store, "h1", 0, 0)};
+        IntVar cost = new IntVar(store, "cost", 0, 1);
+        cost.addDom(3, 7);
+        store.imposeDecomposition(
+            new SoftGCC(
+                x,
+                hard,
+                new int[] {1, 2},
+                new int[] {4, bounds[0]},
+                new int[] {6, bounds[1]},
+                cost,
+                measure));
+        if (store.consistency()) {
+          assertThat(noOfAllSolutions(store, new IntVar[] {x[0], x[1], cost})).isZero();
+        }
+      }
+    }
+  }
 }
