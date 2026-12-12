@@ -17534,4 +17534,19 @@ class FlatzincFrontEndTest {
     assertEquals(2048, new HashSet<>(Arrays.asList(solutions).subList(0, 2048)).size(), tail(out));
     assertTrue(out.contains("=========="), tail(out));
   }
+
+  @Test
+  void statisticsCountTheSolutionsLcgPrintedBeforeHandingTheEnumerationOver() throws IOException {
+    // -a -s under LCG: after 1000 solutions with fewer conflicts, free search without learning
+    // enumerates the rest; solutions= gave free search's own 536, not the 1536 printed
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i < 11; i++) {
+      model.append("var bool: x").append(i).append(" :: output_var;\n");
+    }
+    model.append("constraint bool_clause([x0,x1],[]);\nsolve satisfy;\n");
+    String out = run(model.toString(), "--lcg", "on", "-a", "-s")[0];
+    assertEquals(1537, out.split("----------", -1).length, tail(out));
+    assertTrue(out.contains("%%%mzn-stat: lcgEnumHandedOver=1000"), tail(out));
+    assertTrue(out.contains("%%%mzn-stat: solutions=1536\n"), tail(out));
+  }
 }

@@ -11488,11 +11488,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           freeSearch.limitReached() && !decided,
           complete && !interrupted);
       if (options.getStatistics()) {
+        // the solutions printed, as for the other searches: LCG or local search before free search
+        // printed solutions that free search did not find (an enumeration LCG handed over)
         printStatisticsOutput(
             searchNodes(),
             (int) freeSearch.getFailures(),
             freeSearch.getMaxDepth(),
-            (int) freeSearch.getSolutions());
+            numberSolutions);
         if (slowLcg != null && options.searchStatistics()) {
           // the conflicts of LCG free search before it gave way
           IO.println("%%%mzn-stat: lcgSlowConflicts=" + slowLcg.sat().conflicts);
