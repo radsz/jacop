@@ -16823,4 +16823,31 @@ class FlatzincFrontEndTest {
       assertTrue(geost < 0 || body < geost, file + "\n" + text);
     }
   }
+
+  @Test
+  void dagLibraryLeavesTheTailOfASelectedEdgeFree() throws IOException {
+    // the standard fzn_dag has not ns[n] -> dist[n] = 0 and es[e] -> dist[from[e]] + 1 <=
+    // dist[to[e]]: a selected edge selects its head but not its tail, while jacop_dag (Dag) selects
+    // both, so dag([1], [2], [n1, n2], [e]) lost n1 = false, n2 = e = true (5 solutions, not 6)
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_dag.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("forall (e in index_set(es)) (es[e] -> ns[to[e]])"), text);
+    assertTrue(
+        text.contains("ns[n] \\/ exists (e in index_set(es) where from[e] = n) (es[e])"), text);
+    assertTrue(text.contains("jacop_dag(from, to, tails, es, min(index_set(ns)))"), text);
+    // the FlatZinc of that library for the example
+    String model =
+        "predicate jacop_dag(array [int] of int: from, array [int] of int: to,"
+            + " array [int] of var bool: ns, array [int] of var bool: es, int: base);\n"
+            + "var bool: n1 :: output_var;\nvar bool: n2 :: output_var;\nvar bool: e :: output_var;\n"
+            + "var bool: t1;\n"
+            + "constraint array_bool_or([n1, e], t1);\n"
+            + "constraint bool_clause([n2], [e]);\n"
+            + "constraint jacop_dag([1], [2], [t1, n2], [e], 1);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(6, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("n1 = false;\nn2 = true;\ne = true;"), out);
+  }
 }
