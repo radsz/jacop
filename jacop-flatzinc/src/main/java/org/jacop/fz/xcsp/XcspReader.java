@@ -34,6 +34,7 @@ import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -2341,10 +2342,19 @@ public final class XcspReader {
       lo = Math.min(lo, t.value);
       hi = Math.max(hi, t.value);
     }
+    if (lo > hi) {
+      // no transition: only the empty word, accepted when the start is final
+      if (!xs.isEmpty() || !Arrays.asList(finals).contains(start)) {
+        m.fail();
+      }
+      return;
+    }
+    // a value without a transition is accepted by no state: the table spans the labels only, not
+    // the domains, which may be as wide as the long range
     for (Expr x : xs) {
       Lin l = ec.lin(x);
-      lo = Math.min(lo, l.min());
-      hi = Math.max(hi, l.max());
+      m.post("le", ExprCompiler.diff(Lin.constant(lo), l));
+      m.post("le", ExprCompiler.diff(l, Lin.constant(hi)));
     }
     int q = states.size();
     Map<Long, List<Integer>> targets = new HashMap<>();
@@ -2371,7 +2381,7 @@ public final class XcspReader {
       f.append(states.get(s));
     }
     f.append('}');
-    if ((hi - lo + 1) * q > 50_000_000L) {
+    if (hi - lo < 0 || hi - lo >= 50_000_000L / q) {
       throw new XcspException("regular automaton too large");
     }
     StringBuilder d = new StringBuilder("[");

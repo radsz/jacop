@@ -1543,4 +1543,27 @@ class XcspReaderTest {
           !out.contains("s UNSATISFIABLE") && !out.contains("s OPTIMUM FOUND"), xml + "\n" + out);
     }
   }
+
+  /**
+   * The table of a regular spans the values of its transitions, not the domains of the list: a list
+   * over 0..100000000 was unsupported (automaton too large) and one over 0..+infinity overflowed
+   * the width of the table and ran out of memory.
+   */
+  @Test
+  void aRegularOverWideDomainsSpansItsLabels() throws IOException {
+    String[] domains = {"0..100000000", "0..+infinity", "-infinity..+infinity"};
+    for (String d : domains) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> "
+                  + d
+                  + " </var><var id=\"y\"> "
+                  + d
+                  + " </var></variables><constraints><regular><list> x y </list>"
+                  + "<transitions> (a,1,b)(b,2,c)(b,3,a) </transitions><start> a </start>"
+                  + "<final> c </final></regular></constraints></instance>");
+      assertTrue(
+          out.contains("s SATISFIABLE") && out.contains("<values> 1 2 </values>"), d + ": " + out);
+    }
+  }
 }
