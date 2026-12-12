@@ -253,6 +253,18 @@ class ConsistencyChecker {
    */
   record Case(String name, Level reaches, BiFunction<Store, Random, Model> generator) {}
 
+  /**
+   * Thrown by a generator whose instance the constructor must reject, such as a SoftGCC soft lower
+   * bound above its soft upper bound; counted as rejected in every mode.
+   */
+  static final class Rejected extends IllegalArgumentException {
+    private static final long serialVersionUID = 1L;
+
+    Rejected(IllegalArgumentException cause) {
+      super(cause.getMessage(), cause);
+    }
+  }
+
   /** What the random search found for one propagator. */
   static final class Result {
     final String name;
@@ -351,7 +363,7 @@ class ConsistencyChecker {
       try {
         m = c.generator().apply(store, random);
       } catch (IllegalArgumentException e) {
-        if (!REPEATED) {
+        if (!REPEATED && !(e instanceof Rejected)) {
           throw e;
         }
         result.rejected++;
@@ -489,6 +501,7 @@ class ConsistencyChecker {
       return store.consistency();
     } catch (RuntimeException e) {
       result.errors.add(instance + " threw " + e);
+      e.printStackTrace();
       return false;
     }
   }
@@ -1157,52 +1170,181 @@ class ConsistencyChecker {
         concat(x, cost));
   }
 
+  /**
+   * The four forms of SoftGCC with hard counters or hard bounds and soft bounds or soft counters,
+   * imposed as decompose() or as primitiveDecomposition(). Soft bounds and counters range over
+   * -2..n + 2, so some lie above n or below 0; a soft bound may also lie near Integer.MIN_VALUE or
+   * Integer.MAX_VALUE, or a soft lower bound above its soft upper bound, which the constructor must
+   * reject (counted as rejected). A value may be counted twice with the value-based measure. The
+   * relation follows the definitions: the value-based cost sums the distances of the counts to
+   * their soft bounds, and the variable-based cost is the fewest variables to change, found by
+   * brute force, so that every count meets its soft bounds (no solution when no change does).
+   */
   private static Model softGcc(Store store, Random random) {
-    int n = 2 + random.nextInt(3);
+    int n = 1 + random.nextInt(3);
     IntVar[] x = vars(store, "x", n, 0, 3, random);
     int k = 1 + random.nextInt(2);
-    int[] counted = random.nextBoolean() ? new int[] {0, 1, 2}.clone() : new int[] {1, 2, 3};
+    boolean valueBased = random.nextBoolean();
+    int[] counted = random.nextBoolean() ? new int[] {0, 1, 2} : new int[] {1, 2, 3};
     counted = Arrays.copyOf(counted, k);
+    if (valueBased && k == 2 && random.nextInt(4) == 0) {
+      counted[1] = counted[0];
+    }
+    int[] values = counted;
+    boolean hardVars = random.nextBoolean();
+    boolean softVars = random.nextBoolean();
+    IntVar[] hard = hardVars ? vars(store, "h", k, 0, n, random) : new IntVar[0];
+    int[] hardLower = new int[k];
+    int[] hardUpper = new int[k];
+    for (int j = 0; j < k; j++) {
+      hardLower[j] = random.nextInt(2);
+      hardUpper[j] = hardLower[j] + random.nextInt(n + 1);
+    }
+    IntVar[] soft = softVars ? vars(store, "s", k, -2, n + 2, random) : new IntVar[0];
     int[] lower = new int[k];
     int[] upper = new int[k];
+    int[] extremes = {
+      Integer.MIN_VALUE,
+      Integer.MIN_VALUE + 1,
+      IntDomain.MIN_INT,
+      -IntDomain.MAX_INT + n,
+      IntDomain.MAX_INT,
+      Integer.MAX_VALUE - 1,
+      Integer.MAX_VALUE
+    };
+    boolean inverted = false;
     for (int j = 0; j < k; j++) {
-      lower[j] = random.nextInt(2);
-      upper[j] = lower[j] + random.nextInt(2);
+      lower[j] = random.nextInt(n + 5) - 2;
+      upper[j] = lower[j] + random.nextInt(3);
+      int pick = random.nextInt(8);
+      if (pick == 0) {
+        lower[j] = extremes[random.nextInt(extremes.length)];
+        upper[j] = Math.max(upper[j], lower[j]);
+      } else if (pick == 1) {
+        upper[j] = extremes[random.nextInt(extremes.length)];
+        lower[j] = Math.min(lower[j], upper[j]);
+      } else if (pick == 2) {
+        upper[j] = lower[j] - 1 - random.nextInt(2);
+        inverted = true;
+      }
     }
-    IntVar[] hard = vars(store, "h", k, 0, n, random);
-    boolean valueBased = random.nextBoolean();
-    IntVar cost = aVar(store, "cost", 0, 2 * n, random);
-    int[] values = counted;
+    IntVar cost = aVar(store, "cost", 0, k * (n + 2), random);
+    org.jacop.constraints.ViolationMeasure measure =
+        valueBased
+            ? org.jacop.constraints.ViolationMeasure.VALUE_BASED
+            : org.jacop.constraints.ViolationMeasure.VARIABLE_BASED;
+    org.jacop.constraints.SoftGCC constraint;
+    try {
+      if (hardVars && softVars) {
+        constraint = new org.jacop.constraints.SoftGCC(x, hard, values, soft, cost, measure);
+      } else if (hardVars) {
+        constraint =
+            new org.jacop.constraints.SoftGCC(x, hard, values, lower, upper, cost, measure);
+      } else if (softVars) {
+        constraint =
+            new org.jacop.constraints.SoftGCC(x, hardLower, hardUpper, values, soft, cost, measure);
+      } else {
+        // hard bounds with soft bounds have no constructor: hard counters over the hard bounds
+        hard = new IntVar[k];
+        for (int j = 0; j < k; j++) {
+          hard[j] = new IntVar(store, "h" + j, hardLower[j], hardUpper[j]);
+        }
+        hardVars = true;
+        constraint =
+            new org.jacop.constraints.SoftGCC(x, hard, values, lower, upper, cost, measure);
+      }
+    } catch (IllegalArgumentException e) {
+      if (inverted && !softVars) {
+        throw new Rejected(e);
+      }
+      throw e;
+    }
+    System.err.println(
+        "DBG "
+            + Arrays.toString(x)
+            + " "
+            + Arrays.toString(hard)
+            + " "
+            + Arrays.toString(values)
+            + " "
+            + Arrays.toString(lower)
+            + " "
+            + Arrays.toString(upper)
+            + " "
+            + Arrays.toString(hardLower)
+            + Arrays.toString(hardUpper)
+            + " "
+            + cost
+            + " "
+            + hardVars
+            + softVars
+            + " ids "
+            + store.size());
+    boolean withHardVars = hardVars;
+    int softAt = n + (withHardVars ? k : 0);
+    // primitiveDecomposition() also for distinct values and the variable-based measure
+    Object posted =
+        random.nextBoolean() ? constraint.primitiveDecomposition(store) : (Object) constraint;
     return new Model(
-        new org.jacop.constraints.SoftGCC(
-            x,
-            hard,
-            values,
-            lower,
-            upper,
-            cost,
-            valueBased
-                ? org.jacop.constraints.ViolationMeasure.VALUE_BASED
-                : org.jacop.constraints.ViolationMeasure.VARIABLE_BASED),
+        posted,
         t -> {
-          int shortage = 0;
-          int excess = 0;
+          long[] lo = new long[k];
+          long[] hi = new long[k];
+          long violation = 0;
           for (int j = 0; j < k; j++) {
             int v = values[j];
             int count = (int) Arrays.stream(t, 0, n).filter(a -> a == v).count();
-            if (t[n + j] != count) {
+            if (withHardVars ? t[n + j] != count : count < hardLower[j] || count > hardUpper[j]) {
               return false;
             }
-            shortage += Math.max(0, lower[j] - count);
-            excess += Math.max(0, count - upper[j]);
+            lo[j] = softVars ? t[softAt + j] : lower[j];
+            hi[j] = softVars ? lo[j] : upper[j];
+            if (lo[j] > hi[j]) {
+              // no count meets such bounds
+              return false;
+            }
+            violation += Math.max(0, lo[j] - count) + Math.max(0, count - hi[j]);
           }
-          if (!valueBased && Arrays.stream(lower).sum() > n) {
-            return false;
+          if (!valueBased) {
+            violation = fewestChanges(Arrays.copyOf(t, n), values, lo, hi);
           }
-          int violation = valueBased ? shortage + excess : Math.max(shortage, excess);
-          return t[n + k] == violation;
+          return violation >= 0 && t[t.length - 1] == violation;
         },
-        concat(x, hard, new IntVar[] {cost}));
+        concat(x, withHardVars ? hard : new IntVar[0], soft, new IntVar[] {cost}));
+  }
+
+  /**
+   * The fewest positions of x to change, each to a counted value or to a value that is not counted,
+   * so that the count of every value j lies in lo[j]..hi[j], or -1 when no change does.
+   */
+  private static long fewestChanges(int[] x, int[] values, long[] lo, long[] hi) {
+    int notCounted = Arrays.stream(values).max().orElse(0) + 1;
+    int[] choices = IntStream.concat(Arrays.stream(values), IntStream.of(notCounted)).toArray();
+    long best = -1;
+    int[] y = new int[x.length];
+    // every position keeps its value or takes one of the choices: (choices + 1)^n assignments
+    int base = choices.length + 1;
+    int total = (int) Math.pow(base, x.length);
+    for (int code = 0; code < total; code++) {
+      int changes = 0;
+      int rest = code;
+      for (int i = 0; i < x.length; i++) {
+        int pick = rest % base;
+        rest /= base;
+        y[i] = pick == 0 ? x[i] : choices[pick - 1];
+        changes += y[i] != x[i] ? 1 : 0;
+      }
+      boolean meets = true;
+      for (int j = 0; j < values.length && meets; j++) {
+        int v = values[j];
+        long count = Arrays.stream(y).filter(a -> a == v).count();
+        meets = count >= lo[j] && count <= hi[j];
+      }
+      if (meets && (best < 0 || changes < best)) {
+        best = changes;
+      }
+    }
+    return best;
   }
 
   private static Model ifThenElseBool(Store store, Random random) {
