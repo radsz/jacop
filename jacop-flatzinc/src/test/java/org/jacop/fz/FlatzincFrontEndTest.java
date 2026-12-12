@@ -17296,4 +17296,39 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("x1 = 2;\np1 = 0;\nb = false;"), out);
     assertTrue(out.contains("x1 = 2;\np1 = 1;\nb = true;"), out);
   }
+
+  @Test
+  void floatAndSetIncreasingLibraryHoldsForAnEmptyArray() throws IOException {
+    // the standard increasing and strictly_increasing of floats and sets (positive, except
+    // increasing of floats, and reified) take min(index_set(x)), undefined for an empty array:
+    // strictly_increasing of an empty float or set array and b <-> increasing([]) were
+    // unsatisfiable
+    String dir = "src/main/minizinc/org/jacop/minizinc/";
+    for (String name :
+        new String[] {
+          "fzn_increasing_float_reif",
+          "fzn_strictly_increasing_float",
+          "fzn_strictly_increasing_float_reif",
+          "fzn_increasing_set",
+          "fzn_increasing_set_reif",
+          "fzn_strictly_increasing_set",
+          "fzn_strictly_increasing_set_reif"
+        }) {
+      String text = Files.readString(Path.of(dir + name + ".mzn"), StandardCharsets.UTF_8);
+      assertTrue(text.contains("forall (i in index_set(x) where i > min(index_set(x)))"), text);
+    }
+    // the FlatZinc of that library for b <-> strictly_increasing([s1, s2]),
+    // e <-> strictly_increasing of an empty set array and g <-> increasing of an empty float array
+    String model =
+        "var set of 1..2: s1 :: output_var;\nvar set of 0..2: s2 :: output_var;\n"
+            + "var bool: r;\nvar bool: e :: output_var = true;\nvar bool: g :: output_var = true;\n"
+            + "var bool: b :: output_var = r;\n"
+            + "constraint set_lt_reif(s1, s2, r);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(32, out.split("----------", -1).length - 1, out);
+    assertEquals(10, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("s1 = 1..1;\ns2 = 0..0;\ne = true;\ng = true;\nb = false;"), out);
+    assertTrue(out.contains("s1 = 1..1;\ns2 = 2..2;\ne = true;\ng = true;\nb = true;"), out);
+  }
 }
