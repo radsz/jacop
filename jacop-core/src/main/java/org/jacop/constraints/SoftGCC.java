@@ -63,7 +63,8 @@ import org.jacop.core.ValueEnumeration;
  * counter s, both bounds are s). It is defined when the soft lower bounds (soft counters) sum to at
  * most the number of variables and no soft upper bound (soft counter) is negative, since no count
  * can meet it; otherwise the constraint fails (a negative soft lower bound counts as 0). A value
- * counted twice is only supported with VALUE_BASED.
+ * counted twice is only supported with VALUE_BASED, and a soft lower bound may not exceed its soft
+ * upper bound.
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -139,6 +140,7 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
    * @param softUpperBound it specifies constraint what is the maximal number of occurrences.
    * @param costVar a cost variable specifying the cost of violations.
    * @param violationMeasure VALUE_BASED or VARIABLE_BASED.
+   * @throws IllegalArgumentException if a soft lower bound is above its soft upper bound.
    */
   public SoftGCC(
       IntVar[] xvars,
@@ -243,6 +245,7 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
    * @param softUpperBound it specifies constraint what is the maximal number of occurrences. (soft)
    * @param costVar a cost variable specifying the cost of violations.
    * @param violationMeasure VALUE_BASED or VARIABLE_BASED.
+   * @throws IllegalArgumentException if a soft lower bound is above its soft upper bound.
    */
   public SoftGCC(
       IntVar[] xvars,
@@ -320,7 +323,9 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
   /**
    * Checks that every counter and bound array has one entry per counted value. The constructors
    * without countedValue count the values in the domains of xvars when the constraint is created,
-   * so a variable that is already ground can remove a value and shift the counters.
+   * so a variable that is already ground can remove a value and shift the counters. It also checks
+   * that no soft lower bound exceeds its soft upper bound, since no count meets such bounds and the
+   * decompositions disagree on its cost.
    */
   private void checkCounterLengths() {
     if (violationMeasure == ViolationMeasure.VARIABLE_BASED
@@ -337,6 +342,19 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
     }
     checkCounterLength("hardCounters", hardCounters == null ? -1 : hardCounters.length);
     checkCounterLength("softCounters", softCounters == null ? -1 : softCounters.length);
+    if (softLowerBound != null) {
+      for (int i = 0; i < softLowerBound.length; i++) {
+        if (softLowerBound[i] > softUpperBound[i]) {
+          throw new IllegalArgumentException(
+              "SoftGCC: soft lower bound "
+                  + softLowerBound[i]
+                  + " above soft upper bound "
+                  + softUpperBound[i]
+                  + " of value "
+                  + countedValue[i]);
+        }
+      }
+    }
   }
 
   private void checkCounterLength(String name, int length) {

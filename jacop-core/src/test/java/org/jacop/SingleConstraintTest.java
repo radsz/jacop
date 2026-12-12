@@ -23266,4 +23266,33 @@ class SingleConstraintTest extends TestHelper {
             ViolationMeasure.VARIABLE_BASED));
     assertThat(store.consistency()).isFalse();
   }
+
+  @Test
+  void softGccRejectsASoftLowerBoundAboveItsSoftUpperBound() {
+    // no count meets the soft bounds 1..0, yet the variable-based network costed x0 = 0 at 1 and
+    // x0 = 1 at 0, the primitive decompositions answered other costs, and the value-based network
+    // threw only when imposed
+    for (ViolationMeasure measure :
+        new ViolationMeasure[] {ViolationMeasure.VALUE_BASED, ViolationMeasure.VARIABLE_BASED}) {
+      Store store = new Store();
+      IntVar[] x = {new IntVar(store, "x0", 0, 1)};
+      IntVar[] hard = {new IntVar(store, "h", 0, 1)};
+      IntVar cost = new IntVar(store, "cost", 0, 10);
+      assertThatThrownBy(
+              () ->
+                  new SoftGCC(x, hard, new int[] {1}, new int[] {1}, new int[] {0}, cost, measure))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("soft lower bound 1 above soft upper bound 0");
+      // without countedValue the values 0 and 1 of x0 are counted
+      IntVar[] hards = {hard[0], new IntVar(store, "h0", 0, 1)};
+      assertThatThrownBy(
+              () -> new SoftGCC(x, hards, new int[] {0, 2}, new int[] {1, 1}, cost, measure))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("soft lower bound 2 above soft upper bound 1");
+      store.imposeDecomposition(
+          new SoftGCC(x, hard, new int[] {1}, new int[] {1}, new int[] {1}, cost, measure));
+      assertThat(store.consistency()).isTrue();
+      assertThat(noOfAllSolutions(store, new IntVar[] {x[0], hard[0], cost})).isEqualTo(2);
+    }
+  }
 }
