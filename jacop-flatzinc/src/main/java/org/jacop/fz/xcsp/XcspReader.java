@@ -1891,8 +1891,111 @@ public final class XcspReader {
     }
   }
 
+  // a cell left out of an element: beyond the range of every domain
+  private static final long NO_CELL = Long.MIN_VALUE;
+
+  // a cell beyond JaCoP's range of an element whose value is a constant or a condition: kept when
+  // it meets them for every value of their variables and so does the end of the range, which
+  // takes its place; else left out (NO_CELL), with the domains marked cut unless it meets them
+  // for no value
+  private long inRange(long x, Expr v, Condition cond) {
+    if (x >= FznModel.MIN && x <= FznModel.MAX) {
+      return x;
+    }
+    Boolean meets = meets(x, v, cond);
+    long end = x > 0 ? FznModel.MAX : FznModel.MIN;
+    if (Boolean.TRUE.equals(meets) && Boolean.TRUE.equals(meets(end, v, cond))) {
+      return end;
+    }
+    if (meets == null) {
+      m.clipped = true;
+    }
+    return NO_CELL;
+  }
+
+  // whether a constant x meets the value v (a constant or a variable) and the condition for every
+  // value of their variables (TRUE), for none (FALSE), or depending on them (null)
+  private static Boolean meets(long x, Expr v, Condition cond) {
+    Boolean a = v == null ? Boolean.TRUE : compare("eq", x, v);
+    Boolean b = Boolean.TRUE;
+    if (cond != null) {
+      b =
+          cond.op.equals("in") || cond.op.equals("notin")
+              ? member(cond.op.equals("in"), x, cond.operand)
+              : compare(cond.op, x, cond.operand);
+    }
+    if (Boolean.FALSE.equals(a) || Boolean.FALSE.equals(b)) {
+      return false;
+    }
+    return a == null || b == null ? null : Boolean.TRUE;
+  }
+
+  // x op w for every value w of the operand (TRUE), for none (FALSE), or depending on w (null)
+  private static Boolean compare(String op, long x, Expr w) {
+    Dom d;
+    if (w.kind == Expr.Kind.INT) {
+      d = Dom.value(w.value);
+    } else if (w.kind == Expr.Kind.VAR) {
+      d = w.var.dom;
+    } else {
+      return null;
+    }
+    if (d.isEmpty()) {
+      return null;
+    }
+    switch (op) {
+      case "eq", "ne" -> {
+        boolean eq = op.equals("eq");
+        if (!d.contains(x)) {
+          return !eq;
+        }
+        return d.isSingleton() ? eq : null;
+      }
+      case "lt", "le", "gt", "ge" -> {
+        // monotone in w: decided when it holds alike at both ends
+        boolean atMin = order(op, x, d.min());
+        return atMin == order(op, x, d.max()) ? atMin : null;
+      }
+      default -> {
+        return null;
+      }
+    }
+  }
+
+  private static boolean order(String op, long x, long w) {
+    return switch (op) {
+      case "lt" -> x < w;
+      case "le" -> x <= w;
+      case "gt" -> x > w;
+      default -> x >= w;
+    };
+  }
+
+  // x in (or not in) a constant range or set
+  private static Boolean member(boolean in, long x, Expr s) {
+    boolean contains;
+    if (s.kind == Expr.Kind.RANGE) {
+      contains = s.value <= x && x <= s.value2;
+    } else if (s.isOp("set")) {
+      contains = false;
+      for (Expr e : s.args) {
+        if (e.kind != Expr.Kind.INT) {
+          return null;
+        }
+        contains |= e.value == x;
+      }
+    } else {
+      return null;
+    }
+    return in == contains;
+  }
+
   private void elementPost(List<Expr> xs, FznVar i, int start, Expr v, Condition cond) {
     m.restrict(i, Dom.range(start, (long) start + xs.size() - 1));
+    xs = entriesInRange(xs, i, start, v, cond);
+    if (xs == null) {
+      return;
+    }
     FznVar result;
     if (v != null && v.kind == Expr.Kind.VAR && !v.var.bool) {
       result = v.var;
@@ -1934,6 +2037,61 @@ public final class XcspReader {
     if (cond != null) {
       post(result, cond);
     }
+  }
+
+  // the entries of an element over xs at index i with those beyond JaCoP's range decided: with a
+  // value or a condition decided for every entry of a constant list, the index is restricted to
+  // the entries that meet them (null is returned); else an entry beyond the range that meets them
+  // is replaced by the end of the range when that does too, and otherwise its index is left out
+  // (the domains marked cut unless it meets them for no value)
+  private List<Expr> entriesInRange(List<Expr> xs, FznVar i, long start, Expr v, Condition cond) {
+    boolean beyond = false;
+    for (Expr x : xs) {
+      beyond |= x.kind == Expr.Kind.INT && (x.value < FznModel.MIN || x.value > FznModel.MAX);
+    }
+    if (!beyond || m.inconsistent) {
+      return xs;
+    }
+    boolean valueVar = v != null && v.kind == Expr.Kind.VAR && !v.var.bool;
+    if (allConstant(xs) && !valueVar) {
+      Dom keep = Dom.EMPTY;
+      boolean decided = true;
+      for (int k = 0; k < xs.size() && decided; k++) {
+        Boolean meets = meets(xs.get(k).value, v, cond);
+        decided = meets != null;
+        if (Boolean.TRUE.equals(meets)) {
+          keep = keep.union(Dom.value(start + k));
+        }
+      }
+      if (decided) {
+        m.restrict(i, keep);
+        return null;
+      }
+    }
+    List<Expr> out = new ArrayList<>(xs);
+    for (int k = 0; k < xs.size(); k++) {
+      Expr x = xs.get(k);
+      if (x.kind != Expr.Kind.INT || x.value >= FznModel.MIN && x.value <= FznModel.MAX) {
+        continue;
+      }
+      long kept;
+      if (valueVar) {
+        // the value variable may take it only beyond the range JaCoP holds
+        m.clipped |= v.var.dom.contains(x.value);
+        kept = NO_CELL;
+      } else {
+        kept = inRange(x.value, v, cond);
+      }
+      if (kept == NO_CELL) {
+        if (i.dom.contains(start + k)) {
+          m.restrict(i, i.dom.minus(start + k));
+        }
+        out.set(k, Expr.of(0));
+      } else {
+        out.set(k, Expr.of(kept));
+      }
+    }
+    return m.inconsistent ? null : out;
   }
 
   private void channel(Elem c, List<Expr> args, int rest) {

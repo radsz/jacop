@@ -1862,4 +1862,34 @@ class XcspReaderTest {
                 + "</constraints></instance>");
     assertTrue(out.contains("s UNKNOWN"), out);
   }
+
+  /**
+   * An element over a list, or a matrix with a variable cell, with an entry beyond JaCoP's range
+   * answers when that entry is decidable: the constant went into array_int_element, which the
+   * FlatZinc parser rejects, so the answer was UNKNOWN.
+   */
+  @Test
+  void elementListDecidesEntriesBeyondJaCoPsRange() throws IOException {
+    String ij = "<var id=\"i\"> 0..1 </var><var id=\"j\"> 0..1 </var>";
+    String v = "<var id=\"v\"> 0..9 </var>";
+    int[] bit = {0, 1};
+    int[] digit = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    check(
+        "<var id=\"i\"> 0..1 </var>" + v,
+        "<element><list> 5 -3000000000 </list><index> i </index><value> v </value></element>",
+        new int[][] {bit, digit},
+        t -> t[0] == 0 && t[1] == 5);
+    check(
+        "<var id=\"i\"> 0..2 </var>",
+        "<element><list> 5 3000000000 1 </list><index> i </index><condition> (gt,7) </condition>"
+            + "</element>",
+        new int[][] {{0, 1, 2}},
+        t -> t[0] == 1);
+    check(
+        ij + v,
+        "<element><matrix> (v,3000000000)(1,2) </matrix><index> i j </index><value> v </value>"
+            + "</element>",
+        new int[][] {bit, bit, digit},
+        t -> t[0] == 0 && t[1] == 0 || t[0] == 1 && t[2] == t[1] + 1);
+  }
 }
