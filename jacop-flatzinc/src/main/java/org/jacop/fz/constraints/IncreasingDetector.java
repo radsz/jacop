@@ -326,9 +326,10 @@ public class IncreasingDetector implements ParserTreeConstants {
     // sum of x = sign * c, sum of x <= c for sign 1, or sum of x >= -c for sign -1
     long min = equation || sign < 0 ? shift : low;
     long max = equation || sign > 0 ? shift : high;
-    min = Math.max(min, IntDomain.MIN_INT);
-    max = Math.min(max, IntDomain.MAX_INT);
-    if (min > max) {
+    // the sum lies within [low, high]; beyond JaCoP's range the new variable would cut it
+    min = Math.max(min, low);
+    max = Math.min(max, high);
+    if (min > max || min < IntDomain.MIN_INT || max > IntDomain.MAX_INT) {
       return null;
     }
     return new IntVar(support.store, (int) min, (int) max);

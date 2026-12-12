@@ -17576,4 +17576,19 @@ class FlatzincFrontEndTest {
     assertEquals(7, out.split("----------", -1).length, out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void increasingSumBoundBeyondMaxIntIsNotCut() throws IOException {
+    // x1 <= x2 <= x3, x1 + x2 + x3 <= 800M: the increasing detector made the sum a new variable
+    // bounded by min(800M, MAX_INT), which cut the sums in (2^29, 800M] (4 solutions instead of 8)
+    String model =
+        "var {0,250000000,300000000}: x1 :: output_var;\n"
+            + "var {0,250000000,300000000}: x2 :: output_var;\n"
+            + "var {0,250000000,300000000}: x3 :: output_var;\n"
+            + "constraint int_le(x1,x2);\nconstraint int_le(x2,x3);\n"
+            + "constraint int_lin_le([1,1,1],[x1,x2,x3],800000000);\nsolve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(9, out.split("----------", -1).length, out);
+    assertTrue(out.contains("=========="), out);
+  }
 }
