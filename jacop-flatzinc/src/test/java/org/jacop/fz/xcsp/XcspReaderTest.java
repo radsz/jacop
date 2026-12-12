@@ -938,7 +938,8 @@ class XcspReaderTest {
 
   /**
    * A binPacking with one condition per bin puts the load of bin b under the b-th condition: the
-   * reader looked only for a single condition and stopped on a NullPointerException.
+   * reader looked only for a single condition and stopped on a NullPointerException. Bin 2 has no
+   * condition (XCSP3-core 3.2, semantics 43).
    */
   @Test
   void binPackingWithAConditionPerBin() throws IOException {
@@ -955,7 +956,7 @@ class XcspReaderTest {
           for (int i = 0; i < 3; i++) {
             load[t[i]] += sizes[i];
           }
-          return load[2] == 0 && load[0] <= 2 && load[1] >= 1 && load[1] <= 2;
+          return load[0] <= 2 && load[1] >= 1 && load[1] <= 2;
         });
   }
 
@@ -1316,7 +1317,7 @@ class XcspReaderTest {
 
   /**
    * The startIndex of the conditions of a binPacking numbers the bins: the first condition was
-   * always put on bin 0.
+   * always put on bin 0. Bins 0 and 3 have no condition (XCSP3-core 3.2, semantics 43).
    */
   @Test
   void binPackingConditionsWithAStartIndex() throws IOException {
@@ -1333,7 +1334,7 @@ class XcspReaderTest {
           for (int i = 0; i < 3; i++) {
             load[t[i]] += sizes[i];
           }
-          return load[0] == 0 && load[3] == 0 && load[1] <= 2 && load[2] >= 1 && load[2] <= 2;
+          return load[1] <= 2 && load[2] >= 1 && load[2] <= 2;
         });
   }
 
@@ -1754,5 +1755,24 @@ class XcspReaderTest {
         0,
         1,
         t -> binLoads(t, sizes, 0, 1)[0] < 0 && binLoads(t, sizes, 0, 1)[1] >= 1);
+  }
+
+  /**
+   * A binPacking with one condition per bin leaves an item free to go to a bin outside the
+   * conditions (XCSP3-core 3.2, semantics 43: for all b in 1..|C|; the XCSP3 solution checker
+   * checks the bins startIndex..startIndex+|C|-1 only): the items were restricted to the bins of
+   * the conditions, which lost the solutions with an item elsewhere.
+   */
+  @Test
+  void binPackingConditionsLeaveTheOtherBinsFree() throws IOException {
+    int[] sizes = {3, 1, 2};
+    check(
+        vars(3, -1, 3),
+        "<binPacking><list> x[] </list><sizes> 3 1 2 </sizes>"
+            + "<conditions startIndex=\"1\"> (ge,3) (eq,0) </conditions></binPacking>",
+        3,
+        -1,
+        3,
+        t -> binLoads(t, sizes, 1, 2)[0] >= 3 && binLoads(t, sizes, 1, 2)[1] == 0);
   }
 }

@@ -2573,16 +2573,15 @@ public final class XcspReader {
       for (int open = t.indexOf('('); open >= 0; open = t.indexOf('(', open + 1)) {
         conds.add(condition(t.substring(open, t.indexOf(')', open) + 1), args, rest));
       }
-      List<Expr> load = new ArrayList<>();
-      for (Expr x : xs) {
-        m.restrict(ec.var(x), Dom.range(start, start + conds.size() - 1L));
-      }
-      if (negative) {
+      // XCSP3-core: the conditions hold on the bins start..start+m-1, and an item may go to any
+      // other bin of its domain, which no condition constrains
+      if (negative || lo < start || hi > start + conds.size() - 1L) {
         for (int b = 0; b < conds.size(); b++) {
           post(binLoad(xs, sizes, start + b), conds.get(b));
         }
         return;
       }
+      List<Expr> load = new ArrayList<>();
       for (int b = 0; b < conds.size(); b++) {
         load.add(Expr.of(m.aux(0, total)));
       }
