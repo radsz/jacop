@@ -64,6 +64,9 @@ public class MultivariateIntervalNewton {
   final FloatVar[][] fprime;
   final Stack<Constraint> eval;
 
+  // the store of the derivatives, apart from the model's (see Derivative.Scratch)
+  final Derivative.Scratch derivatives;
+
   // the number of the init of the store for this system: the constraints posted for its
   // derivatives, and later ones, are not model constraints
   final long init;
@@ -99,6 +102,7 @@ public class MultivariateIntervalNewton {
     fprime = new FloatVar[f.length][x.length];
     Derivative.init(store);
     init = Derivative.lastInit(store);
+    derivatives = new Derivative.Scratch(store);
     for (int i = 0; i < f.length; i++) {
       for (int j = 0; j < x.length; j++) {
 
@@ -106,7 +110,7 @@ public class MultivariateIntervalNewton {
           log.info("Derivative of " + f[i] + " on " + x[j] + " primitive variables = " + vars);
         }
 
-        fprime[i][j] = Derivative.getDerivative(store, f[i], vars, x[j]);
+        fprime[i][j] = Derivative.getDerivative(derivatives, f[i], vars, x[j]);
 
         if (DEBUG) {
           log.info("\t derivate = " + fprime[i][j]);
@@ -123,12 +127,9 @@ public class MultivariateIntervalNewton {
    */
   public FloatInterval[] solve() {
 
-    A = new FloatInterval[fprime.length][];
-    for (int i = 0; i < fprime.length; i++) {
-      A[i] = new FloatInterval[fprime[i].length];
-      for (int j = 0; j < fprime[i].length; j++) {
-        A[i][j] = new FloatInterval(fprime[i][j].min(), fprime[i][j].max());
-      }
+    if (!derivativesOverDomains()) {
+      // a derivative has no value over the domains (a quotient by a root at 0): no Newton step
+      return null;
     }
 
     xInit = new double[x.length];
@@ -192,6 +193,32 @@ public class MultivariateIntervalNewton {
     }
 
     return result;
+  }
+
+  // propagates the derivatives over the domains of the model, one level above that of their store,
+  // and sets A to them; false when they fail
+  private boolean derivativesOverDomains() {
+    int level = derivatives.level;
+    derivatives.setLevel(level + 1);
+    try {
+      derivatives.takeDomains();
+      if (!derivatives.consistency()) {
+        return false;
+      }
+      A = new FloatInterval[fprime.length][];
+      for (int i = 0; i < fprime.length; i++) {
+        A[i] = new FloatInterval[fprime[i].length];
+        for (int j = 0; j < fprime[i].length; j++) {
+          A[i][j] = new FloatInterval(fprime[i][j].min(), fprime[i][j].max());
+        }
+      }
+      return true;
+    } catch (FailException e) {
+      return false;
+    } finally {
+      derivatives.removeLevel(level + 1);
+      derivatives.setLevel(level);
+    }
   }
 
   /**

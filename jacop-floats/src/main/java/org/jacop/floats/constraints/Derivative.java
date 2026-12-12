@@ -38,12 +38,15 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import org.jacop.api.Copyable;
 import org.jacop.api.Stateful;
+import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
@@ -121,6 +124,77 @@ public class Derivative {
     @Override
     public void removeLevel(int level) {
       // the definitions do not change with the levels
+    }
+  }
+
+  /**
+   * A store of its own for the derivatives of an equation system: a derivative constraint posted
+   * there reads each variable of the model through a shadow variable of this store, so that it
+   * never prunes the model (1 / (2 * sqrt(r)) removed 0 from the root of r) nor stays in it when
+   * the system is rejected. The shadows take the domains of their variables with {@link
+   * #takeDomains()} before the derivatives are propagated.
+   */
+  static final class Scratch extends Store {
+
+    /** The store of the model. */
+    final Store model;
+
+    /** The shadow of each variable of the model read by a derivative constraint. */
+    final Map<FloatVar, FloatVar> shadows = new LinkedHashMap<>();
+
+    Scratch(Store model) {
+      this.model = model;
+    }
+
+    /**
+     * Narrows each shadow to the bounds of its variable; the caller has raised the level.
+     *
+     * @throws org.jacop.core.FailException when a shadow excludes its variable's bounds
+     */
+    void takeDomains() {
+      for (Map.Entry<FloatVar, FloatVar> e : shadows.entrySet()) {
+        FloatVar shadow = e.getValue();
+        shadow.domain.in(level, shadow, e.getKey().min(), e.getKey().max());
+      }
+    }
+
+    // the constraint over the shadows of the variables of other stores
+    Constraint own(Constraint c) {
+      boolean foreign = false;
+      for (Var v : c.arguments()) {
+        foreign |= v.getStore() != this;
+      }
+      if (!foreign) {
+        return c;
+      }
+      if (!(c instanceof Copyable<?> copyable)) {
+        throw new UnsupportedOperationException("Constraint " + c + " cannot be copied");
+      }
+      // a subtraction is copied as the sum it is made of, the same relation
+      Scratch scratch = this;
+      return (Constraint)
+          copyable.copy(
+              new VarMap() {
+                @Override
+                public Store target() {
+                  return scratch;
+                }
+
+                @Override
+                @SuppressWarnings("unchecked")
+                public <V extends Var> V get(V v) {
+                  if (v.getStore() == scratch) {
+                    return v;
+                  }
+                  if (!(v instanceof FloatVar fv)) {
+                    throw new IllegalArgumentException(
+                        "a derivative reads a non-float variable " + v);
+                  }
+                  return (V)
+                      shadows.computeIfAbsent(
+                          fv, m -> new FloatVar(scratch, m.id() + "'", MIN_FLOAT, MAX_FLOAT));
+                }
+              });
     }
   }
 
@@ -237,8 +311,9 @@ public class Derivative {
             + constraints);
   }
 
-  static void poseDerivativeConstraint(Store store, Constraint c) {
+  static void poseDerivativeConstraint(Store store, Constraint posted) {
 
+    Constraint c = store instanceof Scratch scratch ? scratch.own(posted) : posted;
     store.impose(c);
 
     derivateConstraints.put(c, lastInit(store));
@@ -273,7 +348,7 @@ public class Derivative {
    * @return the number of its last init
    */
   static long lastInit(Store store) {
-    Long init = lastInit.get(store);
+    Long init = lastInit.get(store instanceof Scratch scratch ? scratch.model : store);
     return init == null ? 0 : init;
   }
 

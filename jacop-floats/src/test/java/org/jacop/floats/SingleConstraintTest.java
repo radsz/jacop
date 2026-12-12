@@ -2817,4 +2817,38 @@ class SingleConstraintTest {
     assertThat(x.min()).isLessThanOrEqualTo(0.0);
     assertThat(x.max()).isGreaterThanOrEqualTo(0.0);
   }
+
+  /**
+   * The derivatives of an equation system were posted to the store of the model, where 1 / (2 *
+   * sqrt(x)), x^-0.5 and 1 / sqrt(1 - s * s) removed 0 from sqrt(x) and x and 1 from s, model
+   * variables, and they stayed there when the system was rejected: s = sqrt(x) = 0, x^0.5 = 0 and s
+   * = 1 were lost.
+   */
+  @Test
+  void equationSystemDerivativesNeitherPruneTheModelNorStayAfterARejection() {
+    for (int k = 0; k < 3; k++) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", k == 2 ? -1 : 0, k == 2 ? 1 : 4);
+      FloatVar s = new FloatVar(store, "s", -1e150, 1e150);
+      FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+      switch (k) {
+        case 0 -> store.impose(new SqrtPeqR(x, s));
+        case 1 -> store.impose(new PowPeqR(x, 0.5, s));
+        default -> store.impose(new SinPeqR(s, x));
+      }
+      store.impose(
+          new LinearFloat(new FloatVar[] {s, f}, new double[] {1, -1}, "==", k == 2 ? 1.5 : 0));
+      int variables = store.size();
+      int constraints = store.numberConstraints();
+      try {
+        store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+      } catch (IllegalArgumentException e) {
+        assertThat(store.size()).as("case " + k).isEqualTo(variables);
+        assertThat(store.numberConstraints()).as("case " + k).isEqualTo(constraints);
+      }
+      store.impose(new PeqC(x, k == 2 ? 1 : 0));
+
+      assertThat(store.consistency()).as("case " + k).isTrue();
+    }
+  }
 }
