@@ -17362,4 +17362,40 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("a = 2;\nc = 0;\nb = true;"), out);
     assertTrue(out.contains("a = 2;\nc = 1;\nb = false;"), out);
   }
+
+  @Test
+  void allDifferentOptLibraryReifiesUnboundedValues() throws IOException {
+    // the reified all_different of optional integers stood absent values in for lb_array(x) - 1,
+    // which aborted flattening ("arithmetic operation on infinite value") for var opt int
+    // without bounds, while the positive constraint flattens; such values are compared pairwise
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_all_different_int_opt_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("if had_zero(x) /\\ lb_array(x) = -infinity then"), text);
+    assertTrue(
+        text.contains("(occurs(x[i]) /\\ occurs(x[j]) -> deopt(x[i]) != deopt(x[j]))"), text);
+    // the FlatZinc of that library for b <-> all_different([x1, x2]) over var opt int, with the
+    // values narrowed to -1..1 to enumerate them
+    String model =
+        "predicate int_eq_imp(var int: a, var int: b, var bool: r);\n"
+            + "predicate bool_clause_reif(array [int] of var bool: as, array [int] of var bool: bs,"
+            + " var bool: b);\n"
+            + "var bool: o1 :: output_var;\nvar -1..1: v1 :: output_var;\n"
+            + "var bool: o2 :: output_var;\nvar -1..1: v2 :: output_var;\n"
+            + "var bool: a1;\nvar bool: a2;\nvar bool: r;\nvar bool: s;\n"
+            + "var bool: b :: output_var = s;\n"
+            + "constraint bool_clause([o1, a1], []);\n"
+            + "constraint bool_clause([o2, a2], []);\n"
+            + "constraint int_eq_imp(v1, 0, a1);\n"
+            + "constraint int_eq_imp(v2, 0, a2);\n"
+            + "constraint int_lin_ne_reif([1, -1], [v1, v2], 0, r);\n"
+            + "constraint bool_clause_reif([r], [o1, o2], s);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(16, out.split("----------", -1).length - 1, out);
+    assertEquals(13, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("o1 = true;\nv1 = 1;\no2 = true;\nv2 = 1;\nb = false;"), out);
+    assertTrue(out.contains("o1 = false;\nv1 = 0;\no2 = true;\nv2 = 1;\nb = true;"), out);
+  }
 }
