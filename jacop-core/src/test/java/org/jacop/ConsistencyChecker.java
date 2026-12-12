@@ -2815,6 +2815,10 @@ class ConsistencyChecker {
         new Case(
             "Diffn(rect2d)", Level.NONE, (s, r) -> geost(s, r, Family.RECT2D, Rect.DIFFN_STRICT)),
         new Case("Diff2(rect2d)", Level.NONE, (s, r) -> geost(s, r, Family.RECT2D, Rect.DIFF2)),
+        new Case(
+            "Nooverlap(rect2d)",
+            Level.NONE,
+            (s, r) -> geost(s, r, Family.RECT2D, Rect.NOOVERLAP_STRICT)),
         new Case("GeostPoly2d", Level.NONE, (s, r) -> geost(s, r, Family.POLY2D, null)),
         new Case("GeostArea", Level.NONE, (s, r) -> geost(s, r, Family.AREA, null)),
         new Case("GeostTime", Level.NONE, (s, r) -> geost(s, r, Family.TIME, null)),
