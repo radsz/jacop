@@ -17398,4 +17398,67 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("o1 = true;\nv1 = 1;\no2 = true;\nv2 = 1;\nb = false;"), out);
     assertTrue(out.contains("o1 = false;\nv1 = 0;\no2 = true;\nv2 = 1;\nb = true;"), out);
   }
+
+  @Test
+  void spanAndAlternativeLibraryReifyAllTasksAbsent() throws IOException {
+    // the standard fzn_span_reif and fzn_alternative_reif take min(s) and max(...), which are not
+    // absent when every task is absent, so b <-> span(s0, d0, [s1], [1]) was false for s0 and s1
+    // absent and d0 = 0, where the positive span holds (and they abort for no task)
+    String dir = "src/main/minizinc/org/jacop/minizinc/";
+    String text = Files.readString(Path.of(dir + "fzn_span_reif.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("b <-> jacop_spans(s0, d0, s, d);"), text);
+    text = Files.readString(Path.of(dir + "fzn_alternative_reif.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("= occurs(s0) /\\ jacop_spans(s0, d0, s, d));"), text);
+    // the FlatZinc of that library for b <-> span(s0, d0, [s1], [1]) over var opt 0..1, where
+    // pi says si occurs and vi is its value (0 when absent)
+    String model =
+        "predicate int_eq_imp(var int: a,var int: b,var bool: r);\n"
+            + "predicate bool_clause_reif(array [int] of var bool: as,array [int] of var bool: bs,var bool: b);\n"
+            + "array [1..2] of int: c2 = [1,-1];\n"
+            + "array [1..3] of int: c3 = [1,-1,-1];\n"
+            + "var 0..1: d0 :: output_var;\n"
+            + "var bool: p0  :: output_var;\n"
+            + "var 0..1: v0  :: output_var;\n"
+            + "var bool: r21;\n"
+            + "var bool: p1  :: output_var;\n"
+            + "var 0..1: v1  :: output_var;\n"
+            + "var bool: r25;\n"
+            + "var bool: r27;\n"
+            + "var bool: r29;\n"
+            + "var bool: r30;\n"
+            + "var bool: r32;\n"
+            + "var bool: r37;\n"
+            + "var bool: r38;\n"
+            + "var bool: r39;\n"
+            + "var bool: r40;\n"
+            + "var bool: r42;\n"
+            + "var bool: r44;\n"
+            + "var bool: r45;\n"
+            + "var bool: r46;\n"
+            + "var bool: b :: output_var = r46;\n"
+            + "constraint bool_clause([p0,r21],[]);\n"
+            + "constraint bool_clause([p1,r25],[]);\n"
+            + "constraint int_eq_imp(v0,0,r21);\n"
+            + "constraint int_eq_imp(v1,0,r25);\n"
+            + "constraint bool_eq_reif(p0,p1,r27);\n"
+            + "constraint int_eq_reif(d0,0,r29);\n"
+            + "constraint bool_clause_reif([p0,r29],[],r30);\n"
+            + "constraint int_lin_le_reif(c2,[v0,v1],0,r32);\n"
+            + "constraint int_lin_le_reif(c3,[v1,v0,d0],-1,r37);\n"
+            + "constraint array_bool_and([r32,r37],r38);\n"
+            + "constraint bool_clause_reif([r38],[p1],r39);\n"
+            + "constraint int_eq_reif(v1,v0,r40);\n"
+            + "constraint int_lin_eq_reif(c3,[v1,v0,d0],-1,r42);\n"
+            + "constraint array_bool_and([p1,r39,r40,r42],r44);\n"
+            + "constraint bool_clause_reif([r44],[p0],r45);\n"
+            + "constraint array_bool_and([r27,r30,r45],r46);\n"
+            + "solve  satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(18, out.split("----------", -1).length - 1, out);
+    assertEquals(3, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("d0 = 0;\np0 = false;\nv0 = 0;\np1 = false;\nv1 = 0;\nb = true;"), out);
+    assertTrue(out.contains("d0 = 1;\np0 = true;\nv0 = 0;\np1 = true;\nv1 = 0;\nb = true;"), out);
+    assertTrue(
+        out.contains("d0 = 1;\np0 = false;\nv0 = 0;\np1 = false;\nv1 = 0;\nb = false;"), out);
+  }
 }
