@@ -163,8 +163,9 @@ final class SearchArguments {
               table.setArrayTable.containsKey(ident)
                   || table.setVariableArrayTable.containsKey(ident);
         };
-    // an identifier stands for a whole array or for one element; a[i] is an element of an array
-    return element ? array : scalar || array;
+    // an identifier stands for a whole array or for one element; a[i] is an element of an array;
+    // an empty array of another type stands for an empty one of this type
+    return element ? array : scalar || array || table.isEmptyArray(ident);
   }
 
   private static void index(ASTScalarFlatExpr e, Tables table) {

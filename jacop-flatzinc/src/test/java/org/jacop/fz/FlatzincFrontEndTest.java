@@ -16920,4 +16920,36 @@ class FlatzincFrontEndTest {
     String out = run(model)[0];
     assertFalse(out.contains("=====UNSATISFIABLE====="), out);
   }
+
+  @Test
+  void anEmptyArrayOfAnotherTypeStandsForAnEmptyFloatOrSetArray() throws IOException {
+    // an empty array of var bool, int or float stood for an empty array of float or set
+    // variables only as the literal []: "Array identifier does not exist" for float arrays, a
+    // NullPointerException for set arrays and "is not of its type" in a search annotation
+    String head =
+        "array [1..0] of var bool: ev = [];\narray [1..0] of int: ei = [];\n"
+            + "array [1..0] of float: ef = [];\nvar 0.0..2.0: f :: output_var;\n"
+            + "var set of 1..2: s :: output_var;\nvar 1..2: x :: output_var;\n"
+            + "constraint set_card(s, x);\n";
+    String[] calls = {
+      "jacop_float_maximum(A, f)", "jacop_all_disjoint(A)", "float_lin_le(ef, A, 1.0)"
+    };
+    for (String call : calls) {
+      for (String a : new String[] {"ev", "ei"}) {
+        String withLiteral =
+            run(head + "constraint " + call.replace("A", "[]") + ";\nsolve satisfy;\n")[0];
+        String withArray =
+            run(head + "constraint " + call.replace("A", a) + ";\nsolve satisfy;\n")[0];
+        assertEquals(withLiteral, withArray, call + " " + a);
+      }
+    }
+    String out =
+        run(
+            head
+                + "solve :: seq_search([int_search(ef, input_order, indomain_min),"
+                + " set_search(ev, input_order, indomain_min),"
+                + " float_search(ei, 0.1, input_order, indomain_min),"
+                + " int_search([x], input_order, indomain_min)]) satisfy;\n")[0];
+    assertTrue(out.contains("x = 1;"), out);
+  }
 }

@@ -1833,6 +1833,9 @@ public class Tables {
         for (int i = 0; i < floatA.length; i++) {
           a[i] = getFloatConstant(floatA[i]); // new FloatVar(store, floatA[i], floatA[i]);
         }
+      } else if (isEmptyArray(ident)) {
+        // an empty array of another type stands for an empty one of this type
+        a = new FloatVar[0];
       } else {
         throw new IllegalArgumentException("Array identifier does not exist: " + ident);
       }
@@ -1890,12 +1893,17 @@ public class Tables {
    * It returns the array of set variables of the given identity.
    *
    * @param ident the identity of the returned array of set variables.
-   * @return the array of set variables with the given identity.
+   * @return the array of set variables with the given identity, or null when no array of sets has
+   *     that identity.
    */
   public SetVar[] getSetVariableArray(String ident) {
     SetVar[] a = setVariableArrayTable.get(ident);
     if (a == null) {
       IntDomain[] setA = setArrayTable.get(ident);
+      if (setA == null) {
+        // an empty array of another type stands for an empty one of this type
+        return isEmptyArray(ident) ? new SetVar[0] : null;
+      }
       a = new SetVar[setA.length];
       for (int i = 0; i < setA.length; i++) {
         a[i] = new SetVar(store, new BoundSetDomain(setA[i], setA[i]));
