@@ -17331,4 +17331,35 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("s1 = 1..1;\ns2 = 0..0;\ne = true;\ng = true;\nb = false;"), out);
     assertTrue(out.contains("s1 = 1..1;\ns2 = 2..2;\ne = true;\ng = true;\nb = true;"), out);
   }
+
+  @Test
+  void slidingSumLibraryReifiesTheWindowsOnly() throws IOException {
+    // the standard fzn_sliding_sum_reif reads S[lx - 1] = 0 /\\ (definition of S) /\\ b <->
+    // windows,
+    // and /\\ binds tighter than <->: the partial sums S were free to make b anything, so
+    // b <-> sliding_sum(1, 2, 2, [a, c]) had all 18 assignments and not sliding_sum(...) all 9;
+    // sliding_sum of an empty array, which has no window, was unsatisfiable
+    String dir = "src/main/minizinc/org/jacop/minizinc/";
+    String text =
+        Files.readString(Path.of(dir + "fzn_sliding_sum_reif.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("(b <-> forall (i in lx - 1..ux - seq)"), text);
+    assertTrue(text.contains("if length(vs) = 0 then\n      b\n"), text);
+    text = Files.readString(Path.of(dir + "fzn_sliding_sum.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("if length(vs) = 0 then\n      true\n"), text);
+    // the FlatZinc of that library for b <-> sliding_sum(1, 2, 2, [a, c])
+    String model =
+        "var 0..2: a :: output_var;\nvar 0..2: c :: output_var;\nvar 0..4: s;\n"
+            + "var bool: r1;\nvar bool: r2;\nvar bool: r3;\nvar bool: b :: output_var = r3;\n"
+            + "constraint int_lin_eq([1, -1, -1], [s, c, a], 0);\n"
+            + "constraint int_lin_le_reif([-1], [s], -1, r1);\n"
+            + "constraint int_lin_le_reif([1], [s], 2, r2);\n"
+            + "constraint array_bool_and([r1, r2], r3);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(9, out.split("----------", -1).length - 1, out);
+    assertEquals(5, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("a = 0;\nc = 0;\nb = false;"), out);
+    assertTrue(out.contains("a = 2;\nc = 0;\nb = true;"), out);
+    assertTrue(out.contains("a = 2;\nc = 1;\nb = false;"), out);
+  }
 }
