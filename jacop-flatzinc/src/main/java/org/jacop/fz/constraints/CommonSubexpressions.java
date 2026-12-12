@@ -65,11 +65,12 @@ import org.jacop.fz.SimpleNode;
  * connectives, element constraints and the arithmetic functions; arguments are compared by value
  * for constants and by variable otherwise, with the inputs of commutative functions and the terms
  * of linear constraints in a fixed order. A merge is skipped when it would put both outputs in one
- * constraint other than a plain linear one, when an output is a constant, a variable of the solve
- * item, or a variable of an {@code int_eq_reif} or {@code int_eq_imp} with a constant, which are
- * collected for channelling before this pass, and when the outputs are of different variable
- * classes. Merged outputs keep every solution, since they are equal in all of them; aliased output
- * variables are printed through an equality.
+ * constraint other than a plain linear one or a scheduling or packing constraint (cumulative,
+ * disjunctive, diffn), which take tasks or boxes on one start variable at one place, when an output
+ * is a constant, a variable of the solve item, or a variable of an {@code int_eq_reif} or {@code
+ * int_eq_imp} with a constant, which are collected for channelling before this pass, and when the
+ * outputs are of different variable classes. Merged outputs keep every solution, since they are
+ * equal in all of them; aliased output variables are printed through an equality.
  *
  * <p>Off under {@code --proof}; the system property {@code org.jacop.fz.cse} set to false turns it
  * off.
@@ -122,6 +123,21 @@ public class CommonSubexpressions implements ParserTreeConstants {
 
   private static final Set<String> BINARY = Set.of("int_le", "int_lt", "int_ne", "bool_le");
 
+  // scheduling and packing constraints that take a repeated start or origin variable as tasks or
+  // boxes at one place: an equality between two of their starts is better seen as one variable,
+  // since their rules read only the bounds of each start and walk the width of tied ones
+  private static final Set<String> REPEATED_STARTS =
+      Set.of(
+          "jacop_cumulative",
+          "jacop_cumulative_optional",
+          "jacop_cumulatives",
+          "jacop_cumulatives_optional",
+          "jacop_disjunctive_optional",
+          "jacop_disjunctive_strict_optional",
+          "jacop_diff2",
+          "jacop_diff2_strict",
+          "jacop_diffn_k");
+
   private final Support support;
 
   private final Set<IntVar> pinned;
@@ -145,7 +161,7 @@ public class CommonSubexpressions implements ParserTreeConstants {
 
   private record ArrayToken(int id) {}
 
-  // the constraints, by index, that are linear: they accept a variable twice
+  // the constraints, by index, that accept a variable twice: linear ones and REPEATED_STARTS
   private final Set<Integer> linear = new HashSet<>();
 
   // the variables that are aliases of each variable, as bool2int makes them
@@ -227,7 +243,8 @@ public class CommonSubexpressions implements ParserTreeConstants {
         }
       }
     }
-    if (nodes.size() < 2) {
+    if (nodes.isEmpty()) {
+      // one equality alone still makes an alias
       return;
     }
     // the occurrences in every constraint, not only the merged kinds, guard against repeats; they
@@ -355,7 +372,8 @@ public class CommonSubexpressions implements ParserTreeConstants {
     Set<Integer> o1 = occurrences.getOrDefault(out1, Set.of());
     for (Integer c : occurrences.getOrDefault(out2, Set.of())) {
       if (c != drop && o1.contains(c) && !linear.contains(c)) {
-        // the two would occur in one constraint; linear constraints add up repeated variables
+        // the two would occur in one constraint; linear constraints add up repeated variables and
+        // scheduling constraints see tasks on one start variable at one place
         return false;
       }
     }
@@ -650,7 +668,8 @@ public class CommonSubexpressions implements ParserTreeConstants {
         }
         Integer c = index.get(item);
         int id = c == null ? other++ : c;
-        if (LINEAR.contains(((ASTConstElem) item).getName())) {
+        String name = ((ASTConstElem) item).getName();
+        if (LINEAR.contains(name) || REPEATED_STARTS.contains(name)) {
           linear.add(id);
         }
         for (int k = 0; k < item.jjtGetNumChildren(); k++) {

@@ -1541,4 +1541,66 @@ class IntDomainTest {
     assertThat(w.dom().nextValue(2_000_000_000 + c)).isEqualTo(IntDomain.MAX_INT);
     assertThat(w.dom().previousValue(IntDomain.MAX_INT)).isEqualTo(2_000_000_000 + c);
   }
+
+  /**
+   * The empty domains returned by subtract, intersect and recentDomainPruning are shared by the
+   * whole JVM. unionAdapt, addDom or setDomain on such a result, or a variable created with
+   * IntervalDomain.EMPTY and given values by addDom, changed it for every later caller: an empty
+   * intersection then held values.
+   */
+  @Test
+  void sharedEmptyDomainsStayEmpty() {
+    IntDomain[] empties = {
+      new SmallDenseDomain(1, 3).subtract(new IntervalDomain(0, 9)),
+      new SmallDenseDomain(1, 3).subtract(0, 9),
+      new IntervalDomain().subtract(0, 9),
+      new SmallDenseDomain(1, 3).intersect(new IntervalDomain(5, 6)),
+      IntervalDomain.EMPTY,
+      SmallDenseDomain.emptyDomain
+    };
+    try {
+      for (IntDomain empty : empties) {
+        assertThat(empty.isEmpty()).isTrue();
+        assertThatThrownBy(() -> empty.unionAdapt(7, 8))
+            .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> empty.addDom(new IntervalDomain(20, 22)))
+            .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> empty.setDomain(1, 2))
+            .isInstanceOf(UnsupportedOperationException.class);
+        // changes that leave it empty are allowed
+        empty.addDom(new IntervalDomain());
+        empty.intersectAdapt(1, 5);
+        empty.subtractAdapt(3);
+        assertThat(empty.isEmpty()).isTrue();
+      }
+
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", IntervalDomain.EMPTY);
+      x.addDom(1, 3);
+      IntVar y = new IntVar(store, "y", SmallDenseDomain.emptyDomain);
+      y.addDom(4, 5);
+      assertThat(x.dom().eq(new IntervalDomain(1, 3))).isTrue();
+      assertThat(y.dom().eq(new IntervalDomain(4, 5))).isTrue();
+
+      // inShift of an interval domain by a small dense one (XplusCeqZ under lazy clause
+      // generation) shifted their empty intersection, the shared empty domain, in place
+      int min = SmallDenseDomain.emptyDomain.minBound;
+      Store shifted = new Store();
+      IntVar p = new IntVar(shifted, "p", 1, 3);
+      IntVar q = new IntVar(shifted, "q", new IntervalDomain(100, 200));
+      shifted.setLevel(1);
+      assertThatThrownBy(() -> q.domain.inShift(1, q, p.domain, -50))
+          .isInstanceOf(FailException.class);
+      assertThat(SmallDenseDomain.emptyDomain.minBound).isEqualTo(min);
+
+      assertThat(IntervalDomain.EMPTY.isEmpty()).isTrue();
+      assertThat(SmallDenseDomain.emptyDomain.isEmpty()).isTrue();
+      assertThat(new IntervalDomain(1, 3).intersect(new IntervalDomain(5, 6)).isEmpty()).isTrue();
+      assertThat(new SmallDenseDomain(1, 3).subtract(new IntervalDomain(0, 9)).isEmpty()).isTrue();
+    } finally {
+      // without the protection, leave the shared domains empty for the other tests
+      IntervalDomain.emptyDomain.clear();
+      SmallDenseDomain.emptyDomain.clear();
+    }
+  }
 }

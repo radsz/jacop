@@ -361,7 +361,8 @@ public class KnapsackDP extends Constraint
       throw Store.failException;
     }
     long capacity = Math.min(capacityMax, spanWeight);
-    if (cells(weights, quantity, capacity) > limit || spanProfit > MAX_PROFIT_SPAN) {
+    // fixed quantities take one cell, so they are checked even with a limit below one
+    if (cells(weights, quantity, capacity) > Math.max(limit, 1) || spanProfit > MAX_PROFIT_SPAN) {
       return;
     }
     int c = (int) capacity;

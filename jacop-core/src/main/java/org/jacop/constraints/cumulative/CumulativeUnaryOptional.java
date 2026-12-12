@@ -71,6 +71,8 @@ public class CumulativeUnaryOptional extends CumulativeUnary {
 
     up = new ProfileOptional(limit);
 
+    taskSizes = sharedTaskVars(starts, durations, resources, this.opt, limit);
+
     setScope(
         Stream.concat(
             Stream.concat(
@@ -193,7 +195,9 @@ public class CumulativeUnaryOptional extends CumulativeUnary {
   }
 
   @Override
-  public void consistency(Store store) {
+  void consistencyPass(Store store) {
+
+    sameStartPruning(store);
 
     if (!doProfile) {
       // the profile bounds the resource use by the limit; edge finding assumes each task fits

@@ -32,6 +32,7 @@ package org.jacop.fz.constraints;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -740,6 +741,9 @@ public final class ClausalCompiler {
           AMONG);
 
   private void orderedVariables(List<ASTConstElem> items) {
+    // the arrays already added to ordered, which an argument naming one of their elements adds
+    // whole
+    Set<String> orderedArrays = new HashSet<>();
     for (ASTConstElem item : items) {
       String name = item.getName();
       if (name.startsWith("int_lin_") && longSum(item)) {
@@ -752,11 +756,11 @@ public final class ClausalCompiler {
       }
       if (!VALUE_ONLY.contains(name)) {
         for (int i = 0; i < item.jjtGetNumChildren(); i++) {
-          ordered.addAll(Arrays.asList(argumentVars(item, i)));
+          ordered.addAll(Arrays.asList(argumentVars(item, i, orderedArrays)));
         }
       } else if (name.equals(COUNT_VALUES) || name.equals(AMONG)) {
         // the counts are compared by order
-        ordered.addAll(Arrays.asList(argumentVars(item, 2)));
+        ordered.addAll(Arrays.asList(argumentVars(item, 2, orderedArrays)));
       }
     }
   }
@@ -801,12 +805,17 @@ public final class ClausalCompiler {
     }
   }
 
-  private IntVar[] argumentVars(ASTConstElem item, int i) {
+  // the variables of argument i, with an array of variables (or one of its elements) as the whole
+  // array, or none when the array is in seen
+  private IntVar[] argumentVars(ASTConstElem item, int i, Set<String> seen) {
     SimpleNode child = (SimpleNode) item.jjtGetChild(i);
     if (child instanceof ASTScalarFlatExpr s && (s.getType() == 2 || s.getType() == 3)) {
       IntVar v = support.dictionary.getVariable(s.getIdent());
       if (v != null && s.getType() == 2) {
         return new IntVar[] {v};
+      }
+      if (!seen.add(s.getIdent())) {
+        return new IntVar[0];
       }
       IntVar[] array = support.dictionary.getVariableArray(s.getIdent());
       return array != null ? array : new IntVar[0];
@@ -830,6 +839,9 @@ public final class ClausalCompiler {
 
   // every variable but those skipped has at most maxDomain values
   private void checkDomains(List<ASTConstElem> items, Set<IntVar> skip) {
+    // an array named by an argument (or one of its elements) is checked as a whole, so once: an
+    // array of n variables whose elements n constraints name was checked n times
+    Set<String> checkedArrays = new HashSet<>();
     for (ASTConstElem item : items) {
       for (int i = 0; i < item.jjtGetNumChildren(); i++) {
         SimpleNode child = (SimpleNode) item.jjtGetChild(i);
@@ -838,7 +850,9 @@ public final class ClausalCompiler {
           IntVar v = support.dictionary.getVariable(s.getIdent());
           if (v != null && s.getType() == 2) {
             vs = new IntVar[] {v};
-          } else if (support.dictionary.getVariableArray(s.getIdent()) != null) {
+          } else if (!checkedArrays.add(s.getIdent())) {
+            continue;
+          } else {
             vs = support.dictionary.getVariableArray(s.getIdent());
           }
         } else if (child.getId() == JJTARRAYLITERAL_ID && isVarArray(child)) {

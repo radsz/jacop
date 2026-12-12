@@ -50,8 +50,13 @@ import org.jacop.core.Var;
  */
 public class FloatIntervalDomain extends FloatDomain {
 
-  /** An empty domain, so no constant creation of empty domains is required. */
-  public static final FloatIntervalDomain emptyDomain = new FloatIntervalDomain(0);
+  /**
+   * An empty domain, so no constant creation of empty domains is required. It is shared by the
+   * whole JVM and is returned by operations whose result is empty, so it cannot be changed: an
+   * operation that would add a value to it throws UnsupportedOperationException, and a variable
+   * created with it gets a fresh empty domain.
+   */
+  public static final FloatIntervalDomain emptyDomain = new SharedEmpty();
 
   /** It specifies an empty float domain. */
   public static final FloatDomain EMPTY = emptyDomain;
@@ -3435,6 +3440,81 @@ public class FloatIntervalDomain extends FloatDomain {
       }
       interval1 = r.interval1;
       interval2 = r.interval2;
+    }
+  }
+
+  /** The shared empty domain: operations that would add values to it are refused. */
+  private static final class SharedEmpty extends FloatIntervalDomain {
+
+    SharedEmpty() {
+      super(0);
+    }
+
+    private static UnsupportedOperationException refused() {
+      return new UnsupportedOperationException(
+          "The shared empty domain FloatIntervalDomain.emptyDomain can not be changed; copy it first");
+    }
+
+    @Override
+    public boolean isSharedConstant() {
+      return true;
+    }
+
+    @Override
+    public void unionAdapt(FloatInterval i) {
+      throw refused();
+    }
+
+    @Override
+    public void unionAdapt(double min, double max) {
+      throw refused();
+    }
+
+    @Override
+    public void unionAdapt(double value) {
+      throw refused();
+    }
+
+    @Override
+    public int unionAdapt(FloatDomain union) {
+      if (union.isEmpty()) {
+        return NONE;
+      }
+      throw refused();
+    }
+
+    @Override
+    public void addLastElement(double i) {
+      throw refused();
+    }
+
+    @Override
+    public void addDom(FloatDomain domain) {
+      if (!domain.isEmpty()) {
+        throw refused();
+      }
+    }
+
+    @Override
+    public void setDomain(FloatDomain domain) {
+      if (!domain.isEmpty()) {
+        throw refused();
+      }
+    }
+
+    @Override
+    public void setDomain(double min, double max) {
+      throw refused();
+    }
+
+    @Override
+    public void removeInterval(int position) {
+      throw refused();
+    }
+
+    @Override
+    public void clear() {
+      // it is empty already
     }
   }
 }

@@ -267,7 +267,10 @@ public final class ObjectiveScaling {
   private void occurrences(Node node, List<IntVar> out) {
     if (node instanceof ASTScalarFlatExpr e && (e.getType() == 2 || e.getType() == 3)) {
       IntVar[] array = dictionary.getDeclaredVariableArray(e.getIdent());
-      if (array != null) {
+      if (array != null && e.getType() == 3 && e.getInt() >= 0 && e.getInt() < array.length) {
+        // an element names itself only, as in ClampedBounds
+        out.add(array[e.getInt()]);
+      } else if (array != null) {
         out.addAll(List.of(array));
       } else {
         IntVar v = dictionary.getVariable(e);

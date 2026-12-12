@@ -30,8 +30,11 @@
 
 package org.jacop.constraints.cumulative;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.jacop.api.Copyable;
@@ -114,6 +117,10 @@ public class UnaryTransition extends Constraint
   final IntVar[] optional;
 
   private final int n;
+
+  /** Pairs i, j (i < j, flattened) of tasks with the same start variable, or null if none. */
+  private final int[] sameStart;
+
   // the family of each task among the families used, numbered from 0
   private final int[] famOfTask;
   // the rules on the present tasks; position k of a view holds task taskAt[k]
@@ -195,6 +202,7 @@ public class UnaryTransition extends Constraint
       this.transitions[g] = transitions[g].clone();
     }
     this.n = starts.length;
+    this.sameStart = findSameStarts(this.starts);
     if (optional != null) {
       this.optional = ProfileOptional.checkOptional(optional, n, "UnaryTransition");
     } else {
@@ -509,11 +517,77 @@ public class UnaryTransition extends Constraint
     boolean changed = store.propagationHasOccurred;
     do {
       store.propagationHasOccurred = false;
+      if (sameStart != null) {
+        sameStartPairs(store);
+      }
       pairs(store);
       rules(store);
       changed |= store.propagationHasOccurred;
     } while (store.propagationHasOccurred);
     store.propagationHasOccurred = changed;
+  }
+
+  // the pairs i < j of tasks with one start variable, grouped by the variable: growing the array
+  // by one pair at a time took time quartic in the number of tasks sharing a start
+  private static int[] findSameStarts(IntVar[] starts) {
+    Map<IntVar, List<Integer>> groups = new IdentityHashMap<>();
+    long pairs = 0;
+    for (int i = 0; i < starts.length; i++) {
+      List<Integer> group = groups.computeIfAbsent(starts[i], v -> new ArrayList<>());
+      pairs += group.size();
+      group.add(i);
+    }
+    if (pairs == 0) {
+      return null;
+    }
+    int[] found = new int[Math.toIntExact(2 * pairs)];
+    int k = 0;
+    for (int i = 0; i < starts.length; i++) {
+      for (int j : groups.get(starts[i])) {
+        if (j > i) {
+          found[k++] = i;
+          found[k++] = j;
+        }
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Two tasks with one start: one of them precedes the other only if its duration and the
+   * transition after it are 0. The pair rule reads the bounds of the starts only, which leave both
+   * orders open while the start is wide, so the search walked its domain.
+   */
+  private void sameStartPairs(Store store) {
+    for (int k = 0; k < sameStart.length; k += 2) {
+      int i = sameStart[k];
+      int j = sameStart[k + 1];
+      if (!possible(i) || !possible(j)) {
+        continue;
+      }
+      boolean iFirst = durations[i].min() == 0 && transition(i, j) == 0;
+      boolean jFirst = durations[j].min() == 0 && transition(j, i) == 0;
+      if (iFirst && jFirst) {
+        continue;
+      }
+      boolean pi = present(i);
+      boolean pj = present(j);
+      if (!pi || !pj) {
+        if (!iFirst && !jFirst) {
+          if (pi) {
+            optional[j].domain.inMax(store.level, optional[j], 0);
+          } else if (pj) {
+            optional[i].domain.inMax(store.level, optional[i], 0);
+          }
+        }
+        continue;
+      }
+      if (!iFirst && !jFirst) {
+        throw Store.failException;
+      }
+      IntVar d = iFirst ? durations[i] : durations[j];
+      d.domain.inMax(store.level, d, 0);
+    }
   }
 
   int transition(int i, int j) {

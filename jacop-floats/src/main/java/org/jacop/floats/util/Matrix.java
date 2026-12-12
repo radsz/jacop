@@ -203,6 +203,11 @@ public class Matrix {
    */
   public double[][] cofactor(double[][] m) {
 
+    if (m.length == 1) {
+      // the minor of a 1 by 1 matrix is empty, and its determinant is 1
+      return new double[][] {{1}};
+    }
+
     double[][] t = new double[m.length][m[0].length];
 
     for (int i = 0; i < m.length; i++) {

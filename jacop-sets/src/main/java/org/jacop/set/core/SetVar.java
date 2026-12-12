@@ -71,6 +71,10 @@ public class SetVar extends Var implements Mirrored {
    * @param dom the domain of the variable being created.
    */
   public SetVar(Store store, String name, SetDomain dom) {
+    if (dom.isSharedConstant()) {
+      // the variable owns its domain; a shared constant such as BoundSetDomain.EMPTY stays intact
+      dom = dom.cloneLight();
+    }
     dom.searchConstraints = new ArrayList<>();
     dom.modelConstraints = new Constraint[SetDomain.eventsInclusion.length][];
     dom.modelConstraintsToEvaluate = new int[SetDomain.eventsInclusion.length];

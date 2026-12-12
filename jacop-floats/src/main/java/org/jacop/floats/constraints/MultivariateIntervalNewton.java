@@ -39,6 +39,7 @@ import java.util.Set;
 import java.util.Stack;
 import lombok.extern.slf4j.Slf4j;
 import org.jacop.constraints.Constraint;
+import org.jacop.core.FailException;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.floats.core.FloatDomain;
@@ -62,6 +63,10 @@ public class MultivariateIntervalNewton {
   final FloatVar[] x;
   final FloatVar[][] fprime;
   final Stack<Constraint> eval;
+
+  // the number of the init of the store for this system: the constraints posted for its
+  // derivatives, and later ones, are not model constraints
+  final long init;
   double[] xInit;
   FloatInterval[][] A;
   FloatInterval[] b;
@@ -87,6 +92,7 @@ public class MultivariateIntervalNewton {
 
     fprime = new FloatVar[f.length][x.length];
     Derivative.init(store);
+    init = Derivative.lastInit(store);
     for (int i = 0; i < f.length; i++) {
       for (int j = 0; j < x.length; j++) {
 
@@ -124,7 +130,14 @@ public class MultivariateIntervalNewton {
       xInit[i] = (x[i].max() + x[i].min()) / 2.0;
     }
 
-    b = values();
+    try {
+      b = values();
+    } catch (FailException e) {
+      // a function has no value at the middle of the box (a quotient by 0), which says nothing
+      // about the roots in the box: no Newton step
+      eval.clear();
+      return null;
+    }
 
     if (DEBUG) {
       log.info("Middle values for x");
@@ -165,6 +178,26 @@ public class MultivariateIntervalNewton {
     }
 
     return result;
+  }
+
+  /**
+   * Evaluates the functions once at the middle of the box, so that a function defined by a
+   * constraint whose value the method does not compute is reported when the system is built.
+   *
+   * @throws IllegalArgumentException when a function uses a constraint the method does not support
+   */
+  void checkFunctions() {
+    xInit = new double[x.length];
+    for (int i = 0; i < x.length; i++) {
+      xInit[i] = (x[i].max() + x[i].min()) / 2.0;
+    }
+    try {
+      values();
+    } catch (FailException e) {
+      // an empty value is no error of the functions
+    } finally {
+      eval.clear();
+    }
   }
 
   // computes -f(xInit), RHS of equation for Gauss-Seidler method, as intervals that hold the
@@ -210,10 +243,17 @@ public class MultivariateIntervalNewton {
   private FloatIntervalDomain computeValueForConstraint(FloatVar f, Constraint c) {
     switch (c) {
       case PdivQeqR qeqR2 -> {
+        // PdivQeqR(p, q, r) is r * q = p: its field p is the quotient and its field r the
+        // numerator
         if (f.equals(qeqR2.r)) {
           FloatIntervalDomain p = value(qeqR2.p);
           FloatIntervalDomain q = value(qeqR2.q);
-          return FloatDomain.divBounds(p.min(), p.max(), q.min(), q.max());
+          return FloatDomain.mulBounds(p.min(), p.max(), q.min(), q.max());
+        }
+        if (f.equals(qeqR2.p)) {
+          FloatIntervalDomain r = value(qeqR2.r);
+          FloatIntervalDomain q = value(qeqR2.q);
+          return FloatDomain.divBounds(r.min(), r.max(), q.min(), q.max());
         }
         throw valueError(f, c);
       }
@@ -258,14 +298,62 @@ public class MultivariateIntervalNewton {
       case LinearFloat float1 -> {
         return computeLinearFloatValue(f, float1);
       }
+      case SinPeqR sin when f.equals(sin.q) -> {
+        FloatIntervalDomain p = value(sin.p);
+        return sinBounds(p.min(), p.max());
+      }
+      case CosPeqR cos when f.equals(cos.q) -> {
+        FloatIntervalDomain p = value(cos.p);
+        return cosBounds(p.min(), p.max());
+      }
+      case ExpPeqR exp when f.equals(exp.q) -> {
+        FloatIntervalDomain p = value(exp.p);
+        return new FloatIntervalDomain(
+            Math.max(0, Math.nextDown(Math.nextDown(Math.exp(p.min())))),
+            Math.nextUp(Math.nextUp(Math.exp(p.max()))));
+      }
       case null, default ->
-          throw new RuntimeException(
+          throw new IllegalArgumentException(
               "!!! Constraint " + c + " is not yet supported in Newtoen method\n");
     }
   }
 
-  private static RuntimeException valueError(FloatVar f, Constraint c) {
-    return new RuntimeException(
+  // an enclosure of sin over [lo, hi]: the values at the ends rounded outwards, and 1 or -1 when
+  // a maximum pi/2 + 2k pi or a minimum -pi/2 + 2k pi may lie within
+  static FloatIntervalDomain sinBounds(double lo, double hi) {
+    if (!(hi - lo < 2 * Math.PI) || Double.isInfinite(lo) || Double.isInfinite(hi)) {
+      return new FloatIntervalDomain(-1, 1);
+    }
+    double a = Math.sin(lo);
+    double b = Math.sin(hi);
+    double min = Math.max(-1, Math.nextDown(Math.nextDown(Math.min(a, b))));
+    double max = Math.min(1, Math.nextUp(Math.nextUp(Math.max(a, b))));
+    // the slack covers the rounding of k and of the multiples of pi
+    double slack = 1e-9 * (1 + Math.abs(lo) + Math.abs(hi));
+    if (holdsPoint(lo - slack, hi + slack, Math.PI / 2)) {
+      max = 1;
+    }
+    if (holdsPoint(lo - slack, hi + slack, -Math.PI / 2)) {
+      min = -1;
+    }
+    return new FloatIntervalDomain(min, max);
+  }
+
+  // an enclosure of cos over [lo, hi] as sin(p + pi/2): Math.PI / 2 lies 6.1e-17 below pi/2, so
+  // the upper shift adds the double above it; near -pi/2 the sum is small and one ulp of it did not
+  // cover that gap
+  static FloatIntervalDomain cosBounds(double lo, double hi) {
+    return sinBounds(Math.nextDown(lo + Math.PI / 2), Math.nextUp(hi + Math.nextUp(Math.PI / 2)));
+  }
+
+  // whether [lo, hi] holds a point offset + 2k pi
+  private static boolean holdsPoint(double lo, double hi, double offset) {
+    double k = Math.ceil((lo - offset) / (2 * Math.PI));
+    return offset + 2 * Math.PI * k <= hi;
+  }
+
+  private static IllegalArgumentException valueError(FloatVar f, Constraint c) {
+    return new IllegalArgumentException(
         "!!! Anable to compute middle value for "
             + f
             + "; + Constraint "
@@ -305,8 +393,8 @@ public class MultivariateIntervalNewton {
     return Derivative.resolveConstraint(v, list);
   }
 
-  private boolean shouldIncludeConstraint(Constraint c) {
-    return eval.search(c) == -1 && !Derivative.derivateConstraints.contains(c);
+  private boolean shouldIncludeConstraint(Constraint c, FloatVar v) {
+    return eval.search(c) == -1 && Derivative.isModelConstraintOf(c, v, init);
   }
 
   private List<Constraint> collectConstraintsForVariable(FloatVar v) {
@@ -317,7 +405,7 @@ public class MultivariateIntervalNewton {
       }
       for (int j = 0; j < v.dom().modelConstraints[i].length; j++) {
         Constraint c = v.dom().modelConstraints[i][j];
-        if (c == null || !shouldIncludeConstraint(c) || list.contains(c)) {
+        if (c == null || !shouldIncludeConstraint(c, v) || list.contains(c)) {
           continue;
         }
         list.add(c);

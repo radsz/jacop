@@ -768,4 +768,29 @@ class LazyBitSetDomainTest {
     assertThat(domain.holesAsIntervals()).isTrue();
     assertThat(x.domain.getSize()).isEqualTo(LazyBitSetDomain.MAX_SPAN);
   }
+
+  @Test
+  void backtrackingSkipsAnEntryAStackOverflowLeftUnfilled() {
+    // a StackOverflowError thrown by a call while a domain saved its state left the entry pushed
+    // without its objects, and backtracking over it failed with a NullPointerException instead of
+    // letting the error end the search: Components' search over a deep model crashed one run in
+    // four
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1_000_000);
+    store.setLevel(1);
+    x.domain.in(1, x, 10, 1_000_000);
+    store.setLevel(2);
+    // the level entry (kind -1) and the constraints entry (kind -2) of level 2, pushed and not
+    // filled in
+    store.domainTrail.push((LazyBitSetDomain) x.domain, -1, 2, 6, 2);
+    store.domainTrail.push((LazyBitSetDomain) x.domain, -2, 2, 3, 3);
+    store.removeLevel(2);
+    store.setLevel(1);
+    assertThat(x.min()).isEqualTo(10);
+    assertThat(x.max()).isEqualTo(1_000_000);
+    store.removeLevel(1);
+    store.setLevel(0);
+    assertThat(x.min()).isZero();
+    assertThat(x.domain.getSize()).isEqualTo(1_000_001);
+  }
 }

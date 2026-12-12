@@ -497,7 +497,8 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     trail.setInt(entry, 4, levelEntry);
     trail.setInt(entry, 5, bits == null ? 1 : 0);
     trail.setObject(entry, 1, ranges);
-    // the variable is not visited on backtracking, so undo restores the bounds it keeps
+    // the variable is not visited on backtracking, so undo restores the bounds it keeps; it is
+    // written last and marks the entry complete (see undo)
     trail.setObject(entry, 2, v);
     levelEntry = entry;
     stamp = storeLevel;
@@ -515,6 +516,7 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     trail.setInt(entry, 2, searchConstraintsCloned ? 1 : 0);
     trail.setObject(entry, 1, modelConstraints);
     trail.setObject(entry, 2, modelConstraintsToEvaluate);
+    // written last, it marks the entry complete (see undo)
     trail.setObject(entry, 3, searchConstraints);
     constraintsStamp = storeLevel;
     // the saved state shares the constraint arrays, so they are copied before they grow
@@ -529,6 +531,13 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   @Override
   @SuppressWarnings("unchecked")
   public void undo(DomainTrail from, int entry, int kind) {
+    // an entry whose last object is missing was pushed but not filled in: a StackOverflowError
+    // thrown by a call while saving (as when a deep search overflows the stack) left it before
+    // the domain changed, so there is nothing to restore, and the search that unwinds the error
+    // backtracks over it
+    if (from.getObject(entry, kind == LEVEL_ENTRY ? 2 : 3) == null) {
+      return;
+    }
     bitsVersion++;
     if (kind == LEVEL_ENTRY) {
       minBound = from.getInt(entry, 0);

@@ -103,7 +103,9 @@ public class XinA extends PrimitiveConstraint implements Copyable<XinA>, Explain
   @Override
   public void consistency(Store store) {
 
-    x.domain.in(store.level, x, a.domain.lub());
+    // under lazy clause generation a large x takes only the bounds of a sparse lub: every value
+    // removed between them would be an atom
+    AtomicTrail.in(store, x, a.domain.lub());
 
     if (strict) {
       a.domain.inCardinality(store.level, a, 2, Integer.MAX_VALUE);
@@ -172,7 +174,9 @@ public class XinA extends PrimitiveConstraint implements Copyable<XinA>, Explain
       throw Store.failException;
     }
 
-    x.domain.in(store.level, x, xDom);
+    // under lazy clause generation a large x loses only the ends of a glb that covers them: every
+    // value removed from its middle would be an atom
+    AtomicTrail.in(store, x, xDom);
 
     // after pruning x, which may have made it singleton
     if (x.singleton()) {

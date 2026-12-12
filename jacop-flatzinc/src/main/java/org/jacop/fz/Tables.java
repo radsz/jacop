@@ -85,6 +85,47 @@ public class Tables {
 
   private boolean sharedAliasIndex;
 
+  // the variables given an alias, in the order of putAlias, from which getVariableArray learns the
+  // elements of an array to resolve since its last call: it resolved the whole array at each access
+  // of one element, so that n constraints over the elements y[i] of an array of n variables took 22
+  // s to load at n = 10,000, and more than 120 s when bool2int made aliases between the accesses
+  private final List<IntVar> aliasLog = new ArrayList<>();
+
+  // what getVariableArray knows of the aliases in each array of variables it resolved
+  private final Map<IntVar[], ArrayAliases> arrayAliases = new IdentityHashMap<>();
+
+  /**
+   * The state of the aliases in an array of variables after its last resolution by
+   * getVariableArray: every element but those at the positions of unstable is its own alias, as
+   * long as no variable after position synced of the alias log is an element of the array.
+   */
+  private static final class ArrayAliases {
+
+    // the size of the alias log at the last resolution
+    int synced;
+
+    // the positions of the elements that have an alias (an alias of an alias)
+    int[] unstable;
+
+    // the positions of each element of the array, built when first needed; a position may be
+    // listed under a variable that is no longer there
+    Map<IntVar, int[]> positions;
+
+    void addPosition(IntVar x, int p) {
+      int[] list = positions.get(x);
+      if (list == null) {
+        list = new int[2];
+      } else if (list[0] + 1 == list.length) {
+        list = Arrays.copyOf(list, 2 * list.length);
+      }
+      list[++list[0]] = p;
+      positions.put(x, list);
+    }
+  }
+
+  // the arrays of parameters whose entries all lie within JaCoP's integer range
+  private final Set<int[]> constantsInRange = Collections.newSetFromMap(new IdentityHashMap<>());
+
   /** Under --proof, the trail of the root propagation, which the proof derives; null otherwise. */
   AtomicTrail rootTrail;
 
@@ -1066,6 +1107,7 @@ public class Tables {
   }
 
   private void putAlias(IntVar v, IntVar to) {
+    aliasLog.add(v);
     aliasTable.put(v, to);
     int i = v.index();
     if (i >= 0) {
@@ -1593,18 +1635,104 @@ public class Tables {
           }
           constantArrayTable.put(ident, a);
         }
-        for (int c : intA) {
-          checkModelConstant(c);
+        // an array found within JaCoP's range once is not checked again at each access of one
+        // element
+        if (generatingConstraint > 0 && !constantBeyondRange && !constantsInRange.contains(intA)) {
+          for (int c : intA) {
+            checkModelConstant(c);
+          }
+          if (!constantBeyondRange) {
+            constantsInRange.add(intA);
+          }
         }
       } else {
         return null;
       }
     } else {
-      for (int i = 0; i < a.length; i++) {
-        a[i] = getAlias(a[i]);
-      }
+      resolveAliases(a);
     }
     return a;
+  }
+
+  /**
+   * Replaces each element of the array by its alias, as a pass over the whole array would, but
+   * visits only the elements that may have an alias: those given one since the last resolution of
+   * the array, and those whose alias had an alias then.
+   */
+  private void resolveAliases(IntVar[] a) {
+    ArrayAliases state = arrayAliases.get(a);
+    int fresh = state == null ? 0 : aliasLog.size() - state.synced;
+    if (state != null && fresh == 0 && state.unstable.length == 0) {
+      return;
+    }
+    if (state == null || fresh + state.unstable.length >= a.length / 4) {
+      for (int i = 0; i < a.length; i++) {
+        IntVar x = getAlias(a[i]);
+        if (x != a[i]) {
+          a[i] = x;
+          if (state != null && state.positions != null) {
+            state.addPosition(x, i);
+          }
+        }
+      }
+      if (state == null) {
+        state = new ArrayAliases();
+        arrayAliases.put(a, state);
+      }
+      int[] unstable = new int[a.length];
+      int n = 0;
+      for (int i = 0; i < a.length; i++) {
+        if (getAlias(a[i]) != a[i]) {
+          unstable[n++] = i;
+        }
+      }
+      state.unstable = Arrays.copyOf(unstable, n);
+      state.synced = aliasLog.size();
+      return;
+    }
+    if (state.positions == null) {
+      state.positions = new IdentityHashMap<>();
+      for (int i = 0; i < a.length; i++) {
+        state.addPosition(a[i], i);
+      }
+    }
+    // the positions to resolve, each once
+    int[] candidates = Arrays.copyOf(state.unstable, state.unstable.length + 4);
+    int n = state.unstable.length;
+    for (int k = state.synced; k < aliasLog.size(); k++) {
+      IntVar v = aliasLog.get(k);
+      int[] list = state.positions.get(v);
+      if (list == null) {
+        continue;
+      }
+      for (int j = 1; j <= list[0]; j++) {
+        if (a[list[j]] == v) {
+          if (n == candidates.length) {
+            candidates = Arrays.copyOf(candidates, 2 * n);
+          }
+          candidates[n++] = list[j];
+        }
+      }
+    }
+    Arrays.sort(candidates, 0, n);
+    int[] unstable = new int[n];
+    int u = 0;
+    for (int k = 0; k < n; k++) {
+      int p = candidates[k];
+      if (k > 0 && candidates[k - 1] == p) {
+        continue;
+      }
+      IntVar x = getAlias(a[p]);
+      if (x != a[p]) {
+        a[p] = x;
+        state.addPosition(x, p);
+      }
+      if (getAlias(a[p]) != a[p]) {
+        unstable[u++] = p;
+      }
+    }
+    state.unstable = Arrays.copyOf(unstable, u);
+    state.synced = aliasLog.size();
   }
 
   /**

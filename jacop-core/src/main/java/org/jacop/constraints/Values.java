@@ -172,7 +172,9 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
     numberId = idNumber.incrementAndGet();
 
     this.count = count;
-    this.list = Arrays.copyOf(list, list.length);
+    // a repeated variable adds no value; counted at each position, it was taken for up to as many
+    // values, so nvalue(3, [a, a, b]) failed only once a and b were fixed
+    this.list = Arrays.stream(list).distinct().toArray(IntVar[]::new);
 
     setScope(Stream.concat(Arrays.stream(list), Stream.of(count)));
   }
@@ -576,7 +578,13 @@ public class Values extends Constraint implements SatisfiedPresent, Copyable<Val
     int covered = supportedMax[0];
     for (int k = 1; k < ranges && covered < v.max(); k++) {
       if (supportedMin[k] > covered + 1 && covered + 1 <= v.max()) {
-        v.domain.inComplement(store.level, v, covered + 1, supportedMin[k] - 1);
+        if (store.domainChangeRecorder != null) {
+          // under lazy clause generation a gap goes from the middle of a large v only as bounds
+          // (AtomicTrail): every value removed would be an atom
+          AtomicTrail.inComplement(store, v, new IntervalDomain(covered + 1, supportedMin[k] - 1));
+        } else {
+          v.domain.inComplement(store.level, v, covered + 1, supportedMin[k] - 1);
+        }
       }
       covered = Math.max(covered, supportedMax[k]);
     }

@@ -1059,6 +1059,9 @@ final class FznModel {
         // the instance has no solution: a model the front end refutes at once
         w.write("constraint bool_eq(true,false);\n");
       }
+      for (String g : gapConstraints) {
+        w.write(g);
+      }
       w.flush();
       try (var in = Files.newBufferedReader(consFile, StandardCharsets.US_ASCII)) {
         in.transferTo(w);
@@ -1099,6 +1102,12 @@ final class FznModel {
   /** Names of output variables, set by the reader. */
   final java.util.Set<FznVar> outputVars = new java.util.HashSet<>();
 
+  // a domain with more values than this, in several intervals, is written as its bounds and gaps
+  private static final long ENUMERATION_LIMIT = 1_000_000;
+
+  // the constraints excluding the gaps of the domains written as their bounds
+  private final List<String> gapConstraints = new ArrayList<>();
+
   private void declare(Writer w, FznVar x) throws IOException {
     Dom d = x.dom;
     if (!d.isEmpty() && (d.min() < MIN || d.max() > MAX) && (x.bool || !d.isInterval())) {
@@ -1123,7 +1132,8 @@ final class FznModel {
       return;
     }
     w.write("var ");
-    if (d.isInterval()) {
+    boolean gaps = !d.isInterval() && d.largeEnumeration(ENUMERATION_LIMIT);
+    if (d.isInterval() || gaps) {
       w.write(Long.toString(d.min()));
       w.write("..");
       w.write(Long.toString(d.max()));
@@ -1134,6 +1144,20 @@ final class FznModel {
     w.write(x.name);
     annotations(w, x);
     w.write(";\n");
+    if (gaps) {
+      // spelled out value by value, the set literal of wide intervals could take gigabytes: the
+      // variable spans the domain and each gap between its intervals is excluded by a constraint
+      for (int i = 0; i + 1 < d.intervals(); i++) {
+        gapConstraints.add(
+            "constraint set_in_reif("
+                + x.name
+                + ","
+                + (d.hi[i] + 1)
+                + ".."
+                + (d.lo[i + 1] - 1)
+                + ",false);\n");
+      }
+    }
   }
 
   private void annotations(Writer w, FznVar x) throws IOException {

@@ -1511,4 +1511,90 @@ class XcspReaderTest {
         new int[][] {{0, 1}, {0, 1}, {1}},
         t -> t[0] * t[1] == 1 || t[0] == 0);
   }
+
+  /**
+   * An infinite bound and a star of a unary table leave every value beyond JaCoP's range possible:
+   * they were read as the ends of that range, so x = 600000000 in 0..+infinity was unsatisfiable,
+   * an unbounded maximum was optimal, and a star narrowed a declared range beyond JaCoP's to it.
+   */
+  @Test
+  void infiniteBoundsAndUnaryStarsKeepValuesBeyondJacopsRange() throws IOException {
+    String[] instances = {
+      "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0..+infinity </var>"
+          + "</variables><constraints><intension> eq(x,600000000) </intension></constraints>"
+          + "</instance>",
+      "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> -infinity..0 </var>"
+          + "<var id=\"y\"> 0..3 </var></variables><constraints>"
+          + "<intension> lt(x,sub(-536870900,mul(y,5))) </intension><intension> eq(y,3) </intension>"
+          + "</constraints></instance>",
+      "<instance format=\"XCSP3\" type=\"COP\"><variables><var id=\"x\"> 0..+infinity </var>"
+          + "<var id=\"y\"> 0..3 </var></variables><constraints>"
+          + "<intension> ge(x,mul(y,2)) </intension></constraints>"
+          + "<objectives><maximize> x </maximize></objectives></instance>",
+      "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> 0..10000000000 </var>"
+          + "<var id=\"y\"> 0..3 </var></variables><constraints>"
+          + "<extension><list> x </list><supports> (*)(3) </supports></extension>"
+          + "<intension> gt(x,add(536870900,mul(y,5))) </intension><intension> eq(y,3) </intension>"
+          + "</constraints></instance>"
+    };
+    for (String xml : instances) {
+      String out = competitionOutput(xml);
+      assertTrue(
+          !out.contains("s UNSATISFIABLE") && !out.contains("s OPTIMUM FOUND"), xml + "\n" + out);
+    }
+  }
+
+  /**
+   * The table of a regular spans the values of its transitions, not the domains of the list: a list
+   * over 0..100000000 was unsupported (automaton too large) and one over 0..+infinity overflowed
+   * the width of the table and ran out of memory.
+   */
+  @Test
+  void aRegularOverWideDomainsSpansItsLabels() throws IOException {
+    String[] domains = {"0..100000000", "0..+infinity", "-infinity..+infinity"};
+    for (String d : domains) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"x\"> "
+                  + d
+                  + " </var><var id=\"y\"> "
+                  + d
+                  + " </var></variables><constraints><regular><list> x y </list>"
+                  + "<transitions> (a,1,b)(b,2,c)(b,3,a) </transitions><start> a </start>"
+                  + "<final> c </final></regular></constraints></instance>");
+      assertTrue(
+          out.contains("s SATISFIABLE") && out.contains("<values> 1 2 </values>"), d + ": " + out);
+    }
+  }
+
+  /**
+   * A domain of several wide intervals is written as its bounds with its gaps excluded: its set
+   * literal spelled out every value, 3 million values here (24 MB) and gigabytes for domains such
+   * as 0 2..+infinity.
+   */
+  @Test
+  void aDomainOfWideIntervalsIsWrittenWithoutEnumeratingItsValues() throws IOException {
+    String variables = "<var id=\"x\"> -5 0 2..3000000 </var><var id=\"y\"> 0..4 </var>";
+    check(
+        variables,
+        "<intension> le(x,y) </intension>",
+        new int[][] {{-5, -4, -1, 0, 1, 2, 3, 4, 5}, {0, 1, 2, 3, 4}},
+        t -> (t[0] == -5 || t[0] == 0 || t[0] >= 2) && t[0] <= t[1]);
+    Path in = tmp.resolve("wide.xml");
+    Path fzn = tmp.resolve("wide.fzn");
+    Files.writeString(
+        in,
+        "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+            + variables
+            + "</variables><constraints><intension> le(x,y) </intension></constraints></instance>",
+        StandardCharsets.UTF_8);
+    PrintStream originalOut = System.out;
+    try {
+      System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+      Xcsp2jacop.run(new String[] {"--fzn", fzn.toString(), "--fzn-only", in.toString()});
+    } finally {
+      System.setOut(originalOut);
+    }
+    assertTrue(Files.size(fzn) < 10_000, "FlatZinc model of " + Files.size(fzn) + " bytes");
+  }
 }

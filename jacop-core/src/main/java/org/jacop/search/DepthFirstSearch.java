@@ -33,6 +33,7 @@ package org.jacop.search;
 import static org.jacop.core.Store.ASSERTS_ENABLED;
 
 import java.lang.reflect.Array;
+import java.util.ArrayDeque;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.DoubleUnaryOperator;
@@ -922,35 +923,17 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     return !exitChildListener.leftChild(choice, consistent);
   }
 
-  /** Executes right branch for constraint choice (Not(choice)), returns consistency result. */
-  private boolean doRightBranchChoice(PrimitiveConstraint choice, int firstVariable) {
+  /** Starts the right branch of a constraint choice: Not(choice) at the current level. */
+  private void startRightBranchChoice(PrimitiveConstraint choice) {
     if (ASSERTS_ENABLED && store.currentConstraint != null) {
       throw new IllegalStateException("Assertion failed");
     }
     store.setLevel(store.level);
     store.impose(new Not(choice));
-    boolean consistent;
-    try {
-      consistent = label(firstVariable);
-    } catch (RuntimeException e) {
-      // closes the node as a stop after a solution does, as for the left child
-      if (exitChildListener != null) {
-        exitChildListener.rightChild(choice, true);
-      }
-      throw e;
-    }
-    if (exitChildListener != null) {
-      exitChildListener.rightChild(choice, consistent);
-    }
-    if (!consistent) {
-      numberBacktracks++;
-    }
-    store.removeLevel(depth);
-    return consistent;
   }
 
-  /** Executes right branch for variable (inComplement), returns consistency result. */
-  private boolean doRightBranchVariable(T fdv, int val, int firstVariable) {
+  /** Starts the right branch of a variable choice: fdv != val at the current level. */
+  private void startRightBranchVariable(T fdv, int val) {
     if (ASSERTS_ENABLED && store.currentConstraint != null) {
       throw new IllegalStateException("Assertion failed");
     }
@@ -962,28 +945,87 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     } else if (fdv instanceof IntVar v) {
       ((IntDomain) fdv.dom()).inComplement(store.level, v, val);
     }
+  }
+
+  /** The right branch of a node, started and waiting for the answer of its subtree. */
+  private record RightBranch<V>(PrimitiveConstraint choice, V fdv, int val) {}
+
+  // the right branch the last node started, explored next by the loop of label
+  private RightBranch<T> startedRightBranch;
+
+  /**
+   * This function is called recursively to assign variables one by one. The left branch of a node
+   * is a recursive call; its right branch is the next node of a loop here, so that the values of a
+   * variable tried one after the other (all solutions, or the improving solutions of an
+   * optimization) do not take a stack frame each.
+   */
+  public boolean label(int firstVariable) {
+    ArrayDeque<RightBranch<T>> open = null;
     boolean consistent;
-    try {
-      consistent = label(firstVariable);
-    } catch (RuntimeException e) {
-      // closes the node as a stop after a solution does, as for the left child
-      if (exitChildListener != null) {
-        exitChildListener.rightChild(fdv, val, true);
+    while (true) {
+      try {
+        consistent = labelNode(firstVariable);
+      } catch (RuntimeException e) {
+        throw closeAfterException(open, e);
       }
-      throw e;
+      RightBranch<T> started = startedRightBranch;
+      if (started == null) {
+        break;
+      }
+      startedRightBranch = null;
+      if (open == null) {
+        open = new ArrayDeque<>();
+      }
+      open.push(started);
     }
-    if (exitChildListener != null) {
-      exitChildListener.rightChild(fdv, val, consistent);
+    while (open != null && !open.isEmpty()) {
+      RightBranch<T> branch = open.pop();
+      try {
+        closeRightBranch(branch, consistent);
+      } catch (RuntimeException e) {
+        // as from the subtree of the right branches still open
+        throw closeAfterException(open, e);
+      }
+      if (!consistent) {
+        numberBacktracks++;
+      }
+      store.removeLevel(depth);
+      store.setLevel(--depth);
+      depthExcludePaths--;
     }
-    if (!consistent) {
-      numberBacktracks++;
-    }
-    store.removeLevel(depth);
     return consistent;
   }
 
-  /** This function is called recursively to assign variables one by one. */
-  public boolean label(int firstVariable) {
+  // closes the open right branches, innermost first, as a stop after a solution does; an exception
+  // of a listener there takes the place of e, as it did when each right branch was a call
+  private RuntimeException closeAfterException(
+      ArrayDeque<RightBranch<T>> open, RuntimeException e) {
+    RuntimeException thrown = e;
+    if (open != null && exitChildListener != null) {
+      for (RightBranch<T> branch : open) {
+        try {
+          closeRightBranch(branch, true);
+        } catch (RuntimeException next) {
+          thrown = next;
+        }
+      }
+    }
+    return thrown;
+  }
+
+  private void closeRightBranch(RightBranch<T> branch, boolean consistent) {
+    if (exitChildListener == null) {
+      return;
+    }
+    if (branch.choice() != null) {
+      exitChildListener.rightChild(branch.choice(), consistent);
+    } else {
+      exitChildListener.rightChild(branch.fdv(), branch.val(), consistent);
+    }
+  }
+
+  // one node of label: false with startedRightBranch set when its right branch is to be explored
+  private boolean labelNode(int firstVariable) {
 
     Var decision = leftDecision;
     leftDecision = null;
@@ -1075,10 +1117,13 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     }
 
     store.removeLevel(depth);
-    consistent = doRightBranch(choice, fdv, val, firstVariable);
+    if (startRightBranch(choice, fdv, val)) {
+      startedRightBranch = new RightBranch<>(choice, fdv, val);
+      return false;
+    }
     store.setLevel(--depth);
     depthExcludePaths--;
-    return consistent;
+    return false;
   }
 
   /** Tells a last-conflict selection that the left branch of a decision on var failed. */
@@ -1093,7 +1138,8 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     return args.size() == 1 ? args.iterator().next() : null;
   }
 
-  private boolean doRightBranch(PrimitiveConstraint choice, T fdv, int val, int firstVariable) {
+  // true when the right branch is started, false when there is none or a listener refused it
+  private boolean startRightBranch(PrimitiveConstraint choice, T fdv, int val) {
     if (choice != null) {
       if (decisionListener != null && !decisionListener.rightDecision(null, choice, depth)) {
         // the exit child listeners, which allowed the right branch, close the node as after a
@@ -1103,7 +1149,8 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
         }
         return false;
       }
-      return doRightBranchChoice(choice, firstVariable);
+      startRightBranchChoice(choice);
+      return true;
     }
     if (!fdv.dom().singleton()) {
       if (decisionListener != null && !decisionListener.rightDecision(fdv, null, depth)) {
@@ -1112,7 +1159,8 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
         }
         return false;
       }
-      return doRightBranchVariable(fdv, val, firstVariable);
+      startRightBranchVariable(fdv, val);
+      return true;
     }
     // a decision on a fixed variable has no right branch
     if (exitChildListener != null) {

@@ -5326,22 +5326,35 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               + fixedTasteCpProgress
               + (fixedTasteOutcome == 2 ? ": kept" : ": LCG goes on"));
     }
+    boolean exhausted = !label.timeOutOccured;
+    // an LDS or credit search that ended explored only a part of the tree: LCG goes on
+    boolean explored = exhausted && annotationExploresAll();
     if (found || numberSolutions > 0) {
-      // under an objective the search without learning proves the optimum only at its end
-      lcgStatus = costVar != null && label.timeOutOccured ? CdclSolver.UNKNOWN : CdclSolver.SAT;
-      return true;
-    }
-    if (!label.timeOutOccured) {
+      if (costVar == null || explored) {
+        lcgStatus = CdclSolver.SAT;
+        return true;
+      }
+      if (!exhausted || options.getRemainingTimeOut() <= 0) {
+        // under an objective the search without learning proves the optimum only at its end
+        lcgStatus = CdclSolver.UNKNOWN;
+        return true;
+      }
+    } else if (explored) {
       // the search without learning explored the whole tree
       lcgStatus = CdclSolver.UNSAT;
       return false;
-    }
-    if (fixedTasteOutcome == 2 || options.getRemainingTimeOut() <= 0) {
+    } else if (!exhausted && fixedTasteOutcome == 2 || options.getRemainingTimeOut() <= 0) {
       lcgStatus = CdclSolver.UNKNOWN;
       return false;
     }
     label.timeOutOccured = false;
-    lcgStatus = costVar == null ? lcg.solve() : lcg.minimize((IntVar) costVar);
+    if (costVar == null) {
+      lcgStatus = lcg.solve();
+    } else {
+      int status = lcg.minimize((IntVar) costVar);
+      // after solutions of the search without learning, no better one proves the best optimal
+      lcgStatus = numberSolutions > 0 && status != CdclSolver.UNKNOWN ? CdclSolver.SAT : status;
+    }
     return numberSolutions > 0;
   }
 
@@ -6587,6 +6600,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     store.setLevel(root + 1);
     Runnable giveBack = solver.lend();
     boolean complete;
+    boolean exhausted;
     try {
       for (IntVar[][] clause : this.sat.collectedClauses()) {
         store.impose(new BoolClause(clause[0], clause[1]));
@@ -6595,10 +6609,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         cost.domain.inMax(store.level, cost, best - 1);
       }
       executeNonRestartSearch(annotation, fixedSelect, cost, fixedSolveType);
-      complete = !labelTimedOut(annotation);
+      // an LDS or credit search that ended explored only a part of the tree under the best cost
+      exhausted = !labelTimedOut(annotation);
+      complete = exhausted && annotationExploresAll();
     } catch (FailException _) {
       // the clauses and the bound leave no better solution
       complete = true;
+      exhausted = true;
     } finally {
       for (int k = 0; k < previous.length; k++) {
         searches.get(k).setConsistencyListener(previous[k]);
@@ -6612,7 +6629,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       lcgStatus = CdclSolver.SAT;
       return true;
     }
-    if (!stalled[0] || options.getRemainingTimeOut() <= 0) {
+    if (!exhausted && (!stalled[0] || options.getRemainingTimeOut() <= 0)) {
       return true;
     }
     fixedFirstOutcome = 4;
@@ -6768,10 +6785,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       store.setLevel(root);
     }
     boolean stopped = labelTimedOut(label);
-    if (!stopped) {
+    if (!stopped && annotationExploresAll()) {
       fixedFirstOutcome = 1;
       return true;
     }
+    // an LDS or credit search that ended explored only a part of the tree: LCG goes on as after
+    // a slice stopped by its time limit
     resetLabelTimeOut(label);
     if (numberSolutions > before) {
       fixedFirstCost = bestPrintedCost.get();
@@ -6788,6 +6807,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               + (fixedFirstCost == Integer.MAX_VALUE ? "none" : fixedFirstCost));
     }
     return false;
+  }
+
+  /**
+   * Whether the annotation's search explores the whole tree when it ends before its time limit: not
+   * with the LDS or credit exploration of the search item or of one of its sub-searches.
+   */
+  private boolean annotationExploresAll() {
+    return (si.exploration() == null || COMPLETE.equals(si.exploration())) && !heuristicSeqSearch;
   }
 
   /** The nodes of the annotation's searches: the label, its child searches and the final ones. */
@@ -11434,16 +11461,20 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
 
     if (freeSearch != null) {
+      // under -f the annotation's search after free search first (fixedSearchFirst) may have
+      // decided the model that free search left at its time limit
+      boolean decided = fixedFirstOutcome == 1;
       boolean complete =
-          freeSearchStatus == FreeSearch.Status.OPTIMAL
+          decided
+              || freeSearchStatus == FreeSearch.Status.OPTIMAL
               || freeSearchStatus == FreeSearch.Status.UNSATISFIABLE;
       // a solution of local search or of LCG counts: free search then only looked for a better one
       printResultStatus(
           interrupted,
           freeSearch.getSolutions() > 0
               || localSearch != null && localSearch.getSolutions() > 0
-              || slowLcg != null && numberSolutions > 0,
-          freeSearch.limitReached(),
+              || (slowLcg != null || decided) && numberSolutions > 0,
+          freeSearch.limitReached() && !decided,
           complete && !interrupted);
       if (options.getStatistics()) {
         printStatisticsOutput(

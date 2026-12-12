@@ -154,6 +154,39 @@ public class ExtensionalSupportMdd extends LayeredGraphConstraint
       throw new IllegalArgumentException("Constraint ExtensionalSupportMdd has null arguments");
     }
     checkInputForNullness("label", label);
+    checkDiagram(vars.length, level, from, label, to);
+    this.mdd = null;
+    // kept, not copied: MiniZinc posts the same diagram on many scopes (300 constraints on one
+    // diagram of 1.8 million edges in WordDesign2-words-mdd-025, XCSP 2023), and a copy each did
+    // not fit in the heap
+    this.nodeLevel = level;
+    this.from = from;
+    this.label = label;
+    this.to = to;
+    numberId = idNumber.incrementAndGet();
+  }
+
+  /**
+   * It checks a diagram given as in {@link #ExtensionalSupportMdd(IntVar[], int[], int[],
+   * IntDomain[], int[])} without building a constraint.
+   *
+   * @param variables the number of variables of the diagram.
+   * @param level the level of each node 1..N.
+   * @param from the source node of each edge.
+   * @param label the values of each edge.
+   * @param to the target node of each edge.
+   * @throws IllegalArgumentException when the diagram is malformed.
+   */
+  public static void checkDiagram(
+      int variables, int[] level, int[] from, IntDomain[] label, int[] to) {
+    if (level == null || from == null || label == null || to == null) {
+      throw new IllegalArgumentException("Constraint ExtensionalSupportMdd has null arguments");
+    }
+    for (IntDomain l : label) {
+      if (l == null) {
+        throw new IllegalArgumentException("Constraint ExtensionalSupportMdd has a null label");
+      }
+    }
     if (from.length != label.length || from.length != to.length) {
       throw new IllegalArgumentException(
           "Constraint ExtensionalSupportMdd has from, label and to of different lengths");
@@ -168,7 +201,7 @@ public class ExtensionalSupportMdd extends LayeredGraphConstraint
         throw new IllegalArgumentException(
             "Constraint ExtensionalSupportMdd has edge " + (e + 1) + " outside nodes 1.." + nodes);
       }
-      int targetLevel = to[e] == 0 ? vars.length + 1 : level[to[e] - 1];
+      int targetLevel = to[e] == 0 ? variables + 1 : level[to[e] - 1];
       if (level[from[e] - 1] < 1 || level[from[e] - 1] + 1 != targetLevel) {
         throw new IllegalArgumentException(
             "Constraint ExtensionalSupportMdd has edge "
@@ -176,15 +209,6 @@ public class ExtensionalSupportMdd extends LayeredGraphConstraint
                 + " that does not go from a level to the next one");
       }
     }
-    this.mdd = null;
-    // kept, not copied: MiniZinc posts the same diagram on many scopes (300 constraints on one
-    // diagram of 1.8 million edges in WordDesign2-words-mdd-025, XCSP 2023), and a copy each did
-    // not fit in the heap
-    this.nodeLevel = level;
-    this.from = from;
-    this.label = label;
-    this.to = to;
-    numberId = idNumber.incrementAndGet();
   }
 
   @Override

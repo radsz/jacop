@@ -360,6 +360,11 @@ public class Diff2 extends AbstractDiff {
   }
 
   @Override
+  boolean sameOriginRule() {
+    return !exceptionListPresent;
+  }
+
+  @Override
   void narrowRectangles(Set<IntVar> fdvQueue) {
     narrowRectanglesEval(evalRects, fdvQueue, false, !exceptionListPresent);
   }

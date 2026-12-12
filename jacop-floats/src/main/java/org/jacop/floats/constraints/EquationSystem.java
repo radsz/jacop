@@ -65,7 +65,8 @@ public class EquationSystem extends Constraint {
    * @param store current store
    * @param f a variable that defines an eqation
    * @param x variables of eqation system
-   * @throws IllegalArgumentException if f and x differ in length or are empty
+   * @throws IllegalArgumentException if f and x differ in length or are empty, or a function uses a
+   *     constraint whose value the interval Newton method does not compute
    */
   public EquationSystem(Store store, FloatVar[] f, FloatVar[] x) {
 
@@ -86,7 +87,13 @@ public class EquationSystem extends Constraint {
 
     queueIndex = 4;
 
-    newton = new MultivariateIntervalNewton(store, f, x);
+    try {
+      newton = new MultivariateIntervalNewton(store, f, x);
+    } catch (UnsupportedOperationException e) {
+      // a function uses a constraint without a derivative
+      throw new IllegalArgumentException(e.getMessage(), e);
+    }
+    newton.checkFunctions();
 
     setScope(Stream.concat(Arrays.stream(f), Arrays.stream(x)));
   }

@@ -680,7 +680,11 @@ public final class ClampedBounds {
   private void occurrences(Support support, Node node, List<IntVar> out) {
     if (node instanceof ASTScalarFlatExpr e && (e.getType() == 2 || e.getType() == 3)) {
       IntVar[] array = support.dictionary.getDeclaredVariableArray(e.getIdent());
-      if (array != null) {
+      if (array != null && e.getType() == 3 && e.getInt() >= 0 && e.getInt() < array.length) {
+        // an element names itself only: the whole array made n constraints over the elements of
+        // an array of n variables load in quadratic time
+        out.add(array[e.getInt()]);
+      } else if (array != null) {
         out.addAll(Arrays.asList(array));
       } else {
         IntVar v = support.dictionary.getVariable(e);

@@ -49,8 +49,14 @@ import org.jacop.core.ValueEnumeration;
  */
 public class BoundSetDomain extends SetDomain {
 
-  /** An empty domain, so no constant creation of empty domains is required. */
-  public static final BoundSetDomain emptyDomain = new BoundSetDomain();
+  /**
+   * An empty domain, so no constant creation of empty domains is required. It is shared by the
+   * whole JVM and is returned by operations whose result is empty, so it cannot be changed: an
+   * operation that would add an element to it throws UnsupportedOperationException, its glb and lub
+   * are the shared IntervalDomain.emptyDomain, and a variable created with it gets a fresh empty
+   * domain.
+   */
+  public static final BoundSetDomain emptyDomain = new SharedEmpty();
 
   /** It specifies an empty set domain. */
   public static final SetDomain EMPTY = emptyDomain;
@@ -1197,5 +1203,77 @@ public class BoundSetDomain extends SetDomain {
     copyCommonFieldsToResult(result, level);
     v.domain = result;
     return false;
+  }
+
+  /** The shared empty domain: operations that would add elements to it are refused. */
+  private static final class SharedEmpty extends BoundSetDomain {
+
+    SharedEmpty() {
+      super();
+      glbDomain = IntervalDomain.emptyDomain;
+      lubDomain = IntervalDomain.emptyDomain;
+    }
+
+    private static UnsupportedOperationException refused() {
+      return new UnsupportedOperationException(
+          "The shared empty domain BoundSetDomain.emptyDomain can not be changed; copy it first");
+    }
+
+    @Override
+    public boolean isSharedConstant() {
+      return true;
+    }
+
+    @Override
+    public IntDomain card() {
+      // the cardinality domain could be narrowed in place by the caller
+      return new IntervalDomain(0, 0);
+    }
+
+    @Override
+    public SetDomain cloneLight() {
+      return new BoundSetDomain();
+    }
+
+    @Override
+    public void addDom(IntDomain set) {
+      if (!set.isEmpty()) {
+        throw refused();
+      }
+    }
+
+    @Override
+    public void addDom(SetDomain domain) {
+      if (!domain.isEmpty()) {
+        throw refused();
+      }
+    }
+
+    @Override
+    public void addDom(int min, int max) {
+      throw refused();
+    }
+
+    @Override
+    public void addDom(Interval i) {
+      throw refused();
+    }
+
+    @Override
+    public void clear() {
+      // it is empty already
+    }
+
+    @Override
+    public void setDomain(SetDomain domain) {
+      if (!domain.isEmpty()) {
+        throw refused();
+      }
+    }
+
+    @Override
+    public void setDomain(int min, int max) {
+      throw refused();
+    }
   }
 }

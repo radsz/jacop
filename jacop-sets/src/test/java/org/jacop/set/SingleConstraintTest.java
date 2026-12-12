@@ -1756,4 +1756,90 @@ class SingleConstraintTest {
     store.impose(new SinA(big, b, true));
     assertThat(store.consistency()).isTrue();
   }
+
+  @Test
+  void reifiedXinAKeepsOnlyTheBoundsOfASparseLubInALargeVariableUnderLcg() {
+    // set_in_reif(x, a, b) with b = 1 in search restricted x to the lub {0, 500000} of a; under
+    // lazy clause generation every value removed between them was an atom
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -1_000_000, 1_000_000);
+    IntervalDomain lub = new IntervalDomain(0, 0);
+    lub.unionAdapt(500_000, 500_000);
+    SetVar a = new SetVar(store, "a", new BoundSetDomain(new IntervalDomain(), lub));
+    IntVar b = new IntVar(store, "b", 0, 1);
+    store.impose(new Reified(new XinA(x, a), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    assertThat(x.min()).isZero();
+    assertThat(x.max()).isEqualTo(500_000);
+    store.setLevel(store.level + 1);
+    // a value between the bounds that is no element of a fails
+    x.domain.in(store.level, x, 1, 499_999);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  @Test
+  void negatedXinAKeepsOnlyTheBoundsOutsideAWideGlbInALargeVariableUnderLcg() {
+    // set_in_reif(x, a, b) with b = 0 in search removed the glb 5..999995 of a from the middle of
+    // x; under lazy clause generation every value removed was an atom (out of memory at 1e8)
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1_000_000);
+    SetVar a =
+        new SetVar(
+            store,
+            "a",
+            new BoundSetDomain(new IntervalDomain(5, 999_995), new IntervalDomain(0, 1_000_000)));
+    IntVar b = new IntVar(store, "b", 0, 1);
+    store.impose(new Reified(new XinA(x, a), b));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(trail.size()).isLessThan(20);
+    store.setLevel(store.level + 1);
+    // a value of the glb fails
+    x.domain.in(store.level, x, 500_000, 500_000);
+    assertThat(store.consistency()).isFalse();
+    trail.detach();
+  }
+
+  /**
+   * BoundSetDomain.emptyDomain, returned by intersect, is shared by the whole JVM: addDom on such a
+   * result, a change of its glb or lub, or a set variable created with BoundSetDomain.EMPTY and
+   * given elements by addDom, changed it for every later caller.
+   */
+  @Test
+  void sharedEmptySetDomainStaysEmpty() {
+    SetDomain empty = new BoundSetDomain(1, 3).intersect(new IntervalDomain(5, 6));
+    try {
+      assertThat(empty.isEmpty()).isTrue();
+      assertThatThrownBy(() -> empty.addDom(new IntervalDomain(7, 8)))
+          .isInstanceOf(UnsupportedOperationException.class);
+      assertThatThrownBy(() -> empty.lub().unionAdapt(7, 8))
+          .isInstanceOf(UnsupportedOperationException.class);
+      assertThatThrownBy(() -> empty.glb().unionAdapt(7, 8))
+          .isInstanceOf(UnsupportedOperationException.class);
+      empty.card().unionAdapt(3, 4);
+
+      Store store = new Store();
+      SetVar s = new SetVar(store, "s", BoundSetDomain.EMPTY);
+      s.addDom(1, 3);
+      assertThat(s.dom().lub().eq(new IntervalDomain(1, 3))).isTrue();
+
+      assertThat(BoundSetDomain.EMPTY.isEmpty()).isTrue();
+      assertThat(BoundSetDomain.EMPTY.card().eq(new IntervalDomain(0, 0))).isTrue();
+      assertThat(new BoundSetDomain(1, 3).intersect(new IntervalDomain(5, 6)).isEmpty()).isTrue();
+    } finally {
+      // without the protection, leave the shared domain empty for the other tests
+      BoundSetDomain.emptyDomain.glbDomain = new IntervalDomain();
+      BoundSetDomain.emptyDomain.lubDomain = new IntervalDomain();
+      BoundSetDomain.emptyDomain.cardDomain = new IntervalDomain(0, 0);
+    }
+  }
 }

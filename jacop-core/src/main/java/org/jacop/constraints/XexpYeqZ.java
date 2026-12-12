@@ -199,6 +199,17 @@ public class XexpYeqZ extends AbstractXopYeqZ implements Copyable<XexpYeqZ>, Exp
       return; // z is the singleton x^n
     }
 
+    if (n == 1) {
+      // x = z: the values they have in common, without the pass over every value of x below,
+      // which took seconds for a wide x
+      do {
+        store.propagationHasOccurred = false;
+        AtomicTrail.in(store, x, z.dom());
+        AtomicTrail.in(store, z, x.dom());
+      } while (store.propagationHasOccurred);
+      return;
+    }
+
     // after the bounds step x.min()^n == z.min() and x.max()^n == z.max(), and every power of a
     // value of x lies within the int range of z
     IntDomain xd = x.domain;

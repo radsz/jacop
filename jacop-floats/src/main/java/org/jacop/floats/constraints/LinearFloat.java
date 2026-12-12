@@ -145,23 +145,22 @@ public class LinearFloat extends Linear
     }
 
     FloatVar[] df = new FloatVar[list.length];
-    double[] ww = new double[list.length];
     FloatVar v = null;
 
     for (int i = 0; i < list.length; i++) {
       if (i != fIndex) {
         df[i] = Derivative.getDerivative(store, list[i], vars, x);
-
-        ww[i] = weights[i] / (-weights[fIndex]);
       } else {
         v = new FloatVar(store, Derivative.MIN_FLOAT, Derivative.MAX_FLOAT);
         df[i] = v;
-        ww[i] = -1.0;
       }
     }
 
-    Constraint c = new LinearFloat(df, ww, "==", 0.0);
-    Derivative.poseDerivativeConstraint(c);
+    // the weights as given, so that the derivative is propagated with outward rounding: the
+    // quotients weights[i] / -weights[fIndex] rounded to nearest made it a point that may miss the
+    // exact derivative, and the Newton step lost roots
+    Constraint c = new LinearFloat(df, weights.clone(), "==", 0.0);
+    Derivative.poseDerivativeConstraint(store, c);
 
     return v;
   }

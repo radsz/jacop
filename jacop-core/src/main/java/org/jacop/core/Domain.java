@@ -137,6 +137,17 @@ public abstract class Domain {
   public abstract boolean isEmpty();
 
   /**
+   * It tells whether this domain is a constant shared by the whole JVM, such as the empty domain
+   * returned by the operations of the domain classes. Such a domain can not be changed, so a
+   * variable created with it gets a copy.
+   *
+   * @return true if this domain is a shared constant that must not be changed.
+   */
+  public boolean isSharedConstant() {
+    return false;
+  }
+
+  /**
    * It removes a constraint from a domain, it should only be called by removeConstraint function of
    * Variable object. It is called for example in a situation when a constraint is satisfied.
    *

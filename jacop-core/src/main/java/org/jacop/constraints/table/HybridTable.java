@@ -242,6 +242,13 @@ public class HybridTable extends Constraint
   private boolean[] queued;
   private boolean pruning;
 
+  // Under lazy clause generation a column of more than AtomicTrail.HOLE_LIMIT values loses an
+  // unsupported class from its middle only by its bounds: keptUnsupported tells that this call left
+  // such values, so the constraint stays, and inexact[i] (null until then) that column i may hold
+  // them, so it is filtered even when it alone changed.
+  private boolean keptUnsupported;
+  private boolean[] inexact;
+
   /** The level at which each column was last queued. */
   private int[] queuedLevel;
 
@@ -1253,6 +1260,7 @@ public class HybridTable extends Constraint
     valid.newEpochIfNeeded(store.level);
     pruning = false;
     valid.changed = false;
+    keptUnsupported = false;
 
     if (limit() < 0) {
       throw Store.failException;
@@ -1283,6 +1291,11 @@ public class HybridTable extends Constraint
     if (onlyChanged >= 0
         && binaryColumn[onlyChanged] != null
         && intersects(binaryColumn[onlyChanged])) {
+      onlyChanged = -1;
+    }
+
+    // The changed column may hold values of classes no tuple supports, kept by an earlier call.
+    if (onlyChanged >= 0 && inexact != null && inexact[onlyChanged]) {
       onlyChanged = -1;
     }
 
@@ -1319,7 +1332,8 @@ public class HybridTable extends Constraint
       pruning = false;
     }
 
-    if (notGround <= 1) {
+    // a column that kept values no tuple supports needs the constraint until it loses them
+    if (notGround <= 1 && !keptUnsupported) {
       removeConstraint();
     }
   }
@@ -2013,7 +2027,9 @@ public class HybridTable extends Constraint
         } else {
           IntDomain unsupported = d.intersect(lo, hi).subtract(extra);
           for (int k = 0; k < unsupported.noIntervals(); k++) {
-            removeClass(xi, unsupported.leftElement(k), unsupported.rightElement(k));
+            if (removeClass(xi, unsupported.leftElement(k), unsupported.rightElement(k))) {
+              keepUnsupported(i);
+            }
           }
           d = xi.dom();
           alive = d.isIntersecting(lo, hi);
@@ -2027,12 +2043,29 @@ public class HybridTable extends Constraint
         l[s] = c;
       }
     }
+    if (removed > 0 && removeClasses(i, removed)) {
+      // the classes whose values were kept stay live, to be removed when they can be
+      d = xi.dom();
+      for (int k = s; k < size; k++) {
+        int c = l[k];
+        if (d.isIntersecting(cMin[c], cMax[c])) {
+          l[k] = l[s];
+          l[s++] = c;
+        }
+      }
+      keepUnsupported(i);
+    }
     if (s != size) {
       setLiveSize(i, s);
     }
-    if (removed > 0) {
-      removeClasses(i, removed);
+  }
+
+  private void keepUnsupported(int i) {
+    keptUnsupported = true;
+    if (inexact == null) {
+      inexact = new boolean[arity];
     }
+    inexact[i] = true;
   }
 
   /** The fewest live classes and intervals of a domain for which filterDomain copies it to bits. */
@@ -2075,15 +2108,20 @@ public class HybridTable extends Constraint
   /** Below this many classes, the classes a filtering removes are removed one by one. */
   private static final int BATCH_REMOVAL = 4;
 
-  /** It removes from x[i] the values of the classes removedClasses[0..count - 1]. */
-  private void removeClasses(int i, int count) {
+  /**
+   * It removes from x[i] the values of the classes removedClasses[0..count - 1].
+   *
+   * @return true when x[i] kept some of them, see {@link #removeClass}.
+   */
+  private boolean removeClasses(int i, int count) {
     IntVar xi = x[i];
     if (count < BATCH_REMOVAL) {
+      boolean kept = false;
       for (int k = 0; k < count; k++) {
         int c = removedClasses[k];
-        removeClass(xi, classMin[i][c], classMax[i][c]);
+        kept |= removeClass(xi, classMin[i][c], classMax[i][c]);
       }
-      return;
+      return kept;
     }
     // One domain change instead of one per class. The classes are ordered as their values, so
     // they are put in order through a bit-set.
@@ -2107,7 +2145,14 @@ public class HybridTable extends Constraint
         unsupported.unionAdapt(cMin[c], cMax[c]);
       }
     }
-    xi.domain.inComplement(store.level, xi, unsupported);
+    if (store.domainChangeRecorder == null) {
+      xi.domain.inComplement(store.level, xi, unsupported);
+      return false;
+    }
+    // under lazy clause generation a large x[i] loses only the classes at its ends: every value
+    // removed from its middle would be an atom
+    AtomicTrail.inComplement(store, xi, unsupported);
+    return xi.domain.isIntersecting(unsupported);
   }
 
   /** It removes the values of x[i] between min and max that no tuple marked as supported. */
@@ -2133,12 +2178,22 @@ public class HybridTable extends Constraint
     }
   }
 
-  private void removeClass(IntVar xi, int min, int max) {
+  /**
+   * It removes the values of x[i] between min and max.
+   *
+   * @return true when x[i] kept some of them: under lazy clause generation a wide interval goes
+   *     from the middle of a large x[i] only as bounds ({@link AtomicTrail#inComplement}).
+   */
+  private boolean removeClass(IntVar xi, int min, int max) {
     if (min == max) {
       xi.domain.inComplement(store.level, xi, min);
-    } else {
+    } else if (store.domainChangeRecorder == null) {
       xi.domain.inComplement(store.level, xi, min, max);
+    } else {
+      AtomicTrail.inComplement(store, xi, new IntervalDomain(min, max));
+      return xi.domain.isIntersecting(min, max);
     }
+    return false;
   }
 
   @Override

@@ -5035,11 +5035,19 @@ public final class LcgSolver implements ExternalPropagator {
       return null;
     }
     store.setReturnAfterPruning(!fullFixpoint);
+    boolean returned = false;
     try {
-      return sat.probe(lit);
+      int[] implied = sat.probe(lit);
+      returned = true;
+      return implied;
     } finally {
       store.setReturnAfterPruning(false);
-      notifyBacktrack(0);
+      // after an exception (an OutOfMemoryError in a propagator) the SAT solver is still at the
+      // probe's level: releasing the transient literals it holds assigned would throw an
+      // IllegalStateException that hides the exception
+      if (returned) {
+        notifyBacktrack(0);
+      }
     }
   }
 

@@ -133,10 +133,10 @@ public class CosPeqR extends AbstractTrigConstraint
       FloatVar v = newDeriv(store);
       FloatVar v1 = newDeriv(store);
       FloatVar v2 = newDeriv(store);
-      Derivative.poseDerivativeConstraint(new SinPeqR(p, v1));
-      Derivative.poseDerivativeConstraint(new PmulCeqR(v1, -1.0, v2));
+      Derivative.poseDerivativeConstraint(store, new SinPeqR(p, v1));
+      Derivative.poseDerivativeConstraint(store, new PmulCeqR(v1, -1.0, v2));
       Derivative.poseDerivativeConstraint(
-          new PmulQeqR(v2, Derivative.getDerivative(store, p, vars, x), v));
+          store, new PmulQeqR(v2, Derivative.getDerivative(store, p, vars, x), v));
       return v;
     } else if (f.equals(p)) {
       // f = acos(q)
@@ -146,12 +146,14 @@ public class CosPeqR extends AbstractTrigConstraint
       FloatVar v2 = newDeriv(store);
       FloatVar v3 = newDeriv(store);
       FloatVar v4 = newDeriv(store);
-      Derivative.poseDerivativeConstraint(new PmulQeqR(q, q, v1));
-      Derivative.poseDerivativeConstraint(new PminusQeqR(new FloatVar(store, 1.0, 1.0), v1, v2));
-      Derivative.poseDerivativeConstraint(new SqrtPeqR(v2, v3));
-      Derivative.poseDerivativeConstraint(new PdivQeqR(new FloatVar(store, -1.0, -1.0), v3, v4));
+      Derivative.poseDerivativeConstraint(store, new PmulQeqR(q, q, v1));
       Derivative.poseDerivativeConstraint(
-          new PmulQeqR(Derivative.getDerivative(store, q, vars, x), v4, v));
+          store, new PminusQeqR(new FloatVar(store, 1.0, 1.0), v1, v2));
+      Derivative.poseDerivativeConstraint(store, new SqrtPeqR(v2, v3));
+      Derivative.poseDerivativeConstraint(
+          store, new PdivQeqR(new FloatVar(store, -1.0, -1.0), v3, v4));
+      Derivative.poseDerivativeConstraint(
+          store, new PmulQeqR(Derivative.getDerivative(store, q, vars, x), v4, v));
       return v;
     }
 

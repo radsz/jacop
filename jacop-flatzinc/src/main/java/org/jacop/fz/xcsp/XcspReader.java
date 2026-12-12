@@ -34,6 +34,7 @@ import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -392,8 +393,9 @@ public final class XcspReader {
 
   private static long bound(String t) {
     return switch (t) {
-      case "-infinity", "-inf" -> FznModel.MIN;
-      case "+infinity", "+inf", "infinity", "inf" -> FznModel.MAX;
+      // unbounded: written as it is, so a solution beyond JaCoP's range is never ruled out
+      case "-infinity", "-inf" -> Long.MIN_VALUE;
+      case "+infinity", "+inf", "infinity", "inf" -> Long.MAX_VALUE;
       default -> {
         try {
           yield Long.parseLong(t.startsWith("+") ? t.substring(1) : t);
@@ -1187,7 +1189,7 @@ public final class XcspReader {
     long[] v = new long[t.size];
     for (int i = 0; i < t.size; i++) {
       if (t.cells[i] == Table.STAR) {
-        return Dom.range(FznModel.MIN, FznModel.MAX);
+        return Dom.range(Long.MIN_VALUE, Long.MAX_VALUE);
       }
       v[i] = t.cells[i];
     }
@@ -2340,10 +2342,19 @@ public final class XcspReader {
       lo = Math.min(lo, t.value);
       hi = Math.max(hi, t.value);
     }
+    if (lo > hi) {
+      // no transition: only the empty word, accepted when the start is final
+      if (!xs.isEmpty() || !Arrays.asList(finals).contains(start)) {
+        m.fail();
+      }
+      return;
+    }
+    // a value without a transition is accepted by no state: the table spans the labels only, not
+    // the domains, which may be as wide as the long range
     for (Expr x : xs) {
       Lin l = ec.lin(x);
-      lo = Math.min(lo, l.min());
-      hi = Math.max(hi, l.max());
+      m.post("le", ExprCompiler.diff(Lin.constant(lo), l));
+      m.post("le", ExprCompiler.diff(l, Lin.constant(hi)));
     }
     int q = states.size();
     Map<Long, List<Integer>> targets = new HashMap<>();
@@ -2370,7 +2381,7 @@ public final class XcspReader {
       f.append(states.get(s));
     }
     f.append('}');
-    if ((hi - lo + 1) * q > 50_000_000L) {
+    if (hi - lo < 0 || hi - lo >= 50_000_000L / q) {
       throw new XcspException("regular automaton too large");
     }
     StringBuilder d = new StringBuilder("[");

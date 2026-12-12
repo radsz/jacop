@@ -10482,6 +10482,32 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void cliqueDecompositionConstrainsEveryNodeOfC() throws IOException {
+    // the decomposition took its nodes from the smallest and largest edge ends, so a node of c
+    // outside them (an isolated last node) got no non-edge clause and joined any clique
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/graph/fzn_clique_decomposed.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("set of int: nodes = index_set(c)"), text);
+    assertTrue(text.contains("forall (i in nodes, j in nodes where i < j)"), text);
+    assertFalse(text.contains("lb_array(a)"), text);
+    // the FlatZinc it emits for clique([|1,2|2,3|], c) with c over nodes 1..4, maximising |c|
+    String model =
+        "array [1..4] of var bool: c :: output_array([1..4]);\n"
+            + "var 0..4: n :: output_var;\n"
+            + "constraint bool_clause([],[c[1],c[3]]);\n"
+            + "constraint bool_clause([],[c[1],c[4]]);\n"
+            + "constraint bool_clause([],[c[2],c[4]]);\n"
+            + "constraint bool_clause([],[c[3],c[4]]);\n"
+            + "constraint bool_lin_eq([1,1,1,1],c,n);\n"
+            + "solve maximize n;\n";
+    String out = run(model)[0];
+    assertTrue(out.contains("n = 2;"), out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
   void nvalueReifOfAnEmptyArrayCountsZeroValues() throws IOException {
     // fzn_nvalue_reif declared its count t as var 1..card(index_set(x)), which is empty for an
     // empty x: nvalue(n, []) \/ c had no solution at all instead of n = 0 or c
@@ -10654,18 +10680,11 @@ class FlatzincFrontEndTest {
 
   @Test
   void aSearchDeeperThanTheStackEndsUnknown() throws IOException {
-    // the annotation refutes the values of u1 one by one above a completion that always fails
-    // (h2 <-> h2 = h1 with h1 false), one Java frame per refuted value: the stack overflow ended
-    // the run with no status line and exit status 1, as if the model were rejected
-    String model =
-        "var bool: b0;\nvar bool: b1;\nvar bool: b2 :: output_var;\nvar 1..3: x0 :: output_var;\n"
-            + "var bool: h0;\nvar bool: h1;\nvar bool: h2;\nvar 0..0: u0 :: output_var;\n"
-            + "var 1..400000000: u1 :: output_var;\n"
-            + "constraint bool_eq_reif(h1,h2,h2);\nconstraint bool_eq(h1,false);\n"
-            + "constraint int_le_reif(x0,3,b1);\nconstraint bool_clause([h0],[h0,b0]);\n"
-            + "constraint bool_lin_eq([1,1],[b2,h0],2);\n"
-            + "solve :: int_search([u0,u1,x0], smallest, indomain_min, complete) satisfy;\n";
-    String out = run(model, "--lcg", "off", "-t", "10000")[0];
+    // every decision of the search succeeds and takes the search one recursion deeper, more than
+    // the small stack of the thread holds: the stack overflow ended the run with no status line
+    // and exit status 1, as if the model were rejected
+    String out =
+        runOnSmallStack(deepSearchModel(DEEP_SEARCH_VARIABLES), "--lcg", "off", "-t", "10000")[0];
     assertTrue(out.contains("%% Stack overflow exception error"), out);
     assertTrue(out.endsWith("=====UNKNOWN=====\n"), out);
     assertEquals(0, lastStatus);
@@ -13313,18 +13332,20 @@ class FlatzincFrontEndTest {
    * one thread prints the stack overflow line before it.
    */
   @Test
-  void aPortfolioWhoseThreadsOverflowTheirStacksPrintsTheStackOverflowLine() throws IOException {
-    String model =
-        "var bool: b0;\nvar bool: b1;\nvar bool: b2 :: output_var;\nvar 1..3: x0 :: output_var;\n"
-            + "var bool: h0;\nvar bool: h1;\nvar bool: h2;\nvar 0..0: u0 :: output_var;\n"
-            + "var 1..400000000: u1 :: output_var;\n"
-            + "constraint bool_eq_reif(h1,h2,h2);\nconstraint bool_eq(h1,false);\n"
-            + "constraint int_le_reif(x0,3,b1);\nconstraint bool_clause([h0],[h0,b0]);\n"
-            + "constraint bool_lin_eq([1,1],[b2,h0],2);\n"
-            + "solve :: int_search([u0,u1,x0], smallest, indomain_min, complete) satisfy;\n";
-    String out =
-        run(
-            model,
+  void aPortfolioWhoseThreadsOverflowTheirStacksPrintsTheStackOverflowLine()
+      throws IOException, InterruptedException {
+    // the threads of the portfolio take the stack size of the JVM, so it runs in a JVM of its own
+    // with a small one, deeper than which every decision of the search takes it
+    Path fzn = tmp.resolve("deep.fzn");
+    Files.writeString(fzn, deepSearchModel(DEEP_SEARCH_VARIABLES), StandardCharsets.UTF_8);
+    Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+    ProcessBuilder pb =
+        new ProcessBuilder(
+            java.toString(),
+            "-Xss" + (SMALL_STACK >> 10) + "k",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.Fz2jacop",
             "--lcg",
             "off",
             "-t",
@@ -13332,10 +13353,20 @@ class FlatzincFrontEndTest {
             "-p",
             "2",
             "--free-config",
-            "portfolio-dfs-split=2")[0];
+            "portfolio-dfs-split=2",
+            fzn.toString());
+    pb.redirectError(tmp.resolve("deep.err").toFile());
+    Process p = pb.start();
+    String out =
+        new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
+    boolean ended = p.waitFor(120, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
     assertTrue(out.contains("%% Stack overflow exception error"), out);
     assertTrue(out.endsWith("=====UNKNOWN=====\n"), out);
-    assertEquals(0, lastStatus);
+    assertEquals(0, p.exitValue(), out);
   }
 
   /**
@@ -15979,5 +16010,786 @@ class FlatzincFrontEndTest {
         assertFalse(out.contains("=========="), out);
       }
     }
+  }
+
+  @Test
+  void minimizingFromTheLargestValueOfALargeDomainDoesNotOverflowTheStack() throws IOException {
+    // each refuted value (x != v) was a recursive call of the depth-first search, so improving x
+    // from its largest value one value at a time took a few frames per value: the stack overflowed
+    // after a few thousand values (about 300,000 with the -Xss100M of fzn-jacop) and the run
+    // ended with the best solution so far and no optimality line
+    String model =
+        "var 1..100000: x :: output_var;\n"
+            + "solve :: int_search([x], input_order, indomain_max, complete) minimize x;\n";
+    String out = runOnSmallStack(model, "--lcg", "off")[0];
+    assertTrue(out.endsWith("x = 1;\n----------\n==========\n"), out);
+  }
+
+  @Test
+  void theSearchWithoutLearningBeforeLcgDoesNotOverflowTheStackOnALargeObjective()
+      throws IOException {
+    // under a time-out the default search first runs without learning for a slice of it, and
+    // refuted the values of z in 29996828..530000000 one recursion each: the stack overflow ended
+    // the run with UNKNOWN, while lazy clause generation alone proves z = 30000000 optimal
+    String model =
+        """
+        var 2..5: x0 :: output_var;
+        var 4..5: x1 :: output_var;
+        var {0,2,3}: x2 :: output_var;
+        var bool: b0 :: output_var;
+        var bool: b1 :: output_var;
+        var bool: l1;
+        var bool: t2;
+        var 0..1: i3;
+        var bool: l4;
+        var bool: l5;
+        var bool: l6;
+        var bool: t7;
+        var 0..1: i8;
+        var 0..1: i9;
+        var bool: t10;
+        var 0..1: i11;
+        var bool: l12;
+        var bool: l13;
+        var bool: t14;
+        var 0..1: i15;
+        var bool: n16;
+        var bool: t17;
+        var 0..1: i18;
+        var -2..536870000: z :: output_var;
+        constraint int_lin_le([-1,1,1],[x0,x1,x2],6);
+        constraint int_eq_reif(x0,4,l1);
+        constraint array_bool_and([l1],t2);
+        constraint bool2int(t2,i3);
+        constraint int_ne_reif(x2,0,l4);
+        constraint int_ne_reif(x0,5,l5);
+        constraint int_eq_reif(x1,5,l6);
+        constraint array_bool_and([l4,l5,l6],t7);
+        constraint bool2int(t7,i8);
+        constraint bool2int(b0,i9);
+        constraint array_bool_and([b0],t10);
+        constraint bool2int(t10,i11);
+        constraint int_eq_reif(x0,5,l12);
+        constraint int_ne_reif(x0,5,l13);
+        constraint array_bool_and([l12,l13],t14);
+        constraint bool2int(t14,i15);
+        constraint bool_not(b0,n16);
+        constraint array_bool_and([n16],t17);
+        constraint bool2int(t17,i18);
+        constraint int_lin_eq([1,-20000000,-150000000,-200000000,-100000000,-200000000,-30000000],
+                              [z,i3,i8,i9,i11,i15,i18],0);
+        solve minimize z;
+        """;
+    String lcg = System.clearProperty("jacop.lcg");
+    try {
+      String out = runOnSmallStack(model, "-t", "10000")[0];
+      assertTrue(out.endsWith("z = 30000000;\n----------\n==========\n"), out);
+    } finally {
+      restoreProperty("jacop.lcg", lcg);
+    }
+  }
+
+  // the stack of the threads of the tests that need a stack overflow, or must do without one
+  private static final long SMALL_STACK = 256 << 10;
+
+  // several times the decisions a search can stack up on SMALL_STACK: cold, about 2,000; once the
+  // compiler has inlined the recursion, 5,000 were not enough after the other tests of the class
+  private static final int DEEP_SEARCH_VARIABLES = 30_000;
+
+  /**
+   * A model whose search makes n decisions that all succeed, one recursion deeper each, whatever
+   * the values tried: each decision leaves two values to the next variable.
+   */
+  private static String deepSearchModel(int n) {
+    StringBuilder model = new StringBuilder();
+    StringJoiner y = new StringJoiner(",");
+    for (int i = 1; i <= n; i++) {
+      model.append("var 1..3: y").append(i).append(";\n");
+      y.add("y" + i);
+    }
+    // not an array: y[i] in a constraint looks up the whole array again each time
+    for (int i = 1; i < n; i++) {
+      model.append("constraint int_ne(y").append(i).append(",y").append(i + 1).append(");\n");
+    }
+    model
+        .append("solve :: int_search([")
+        .append(y)
+        .append("], input_order, indomain_min, complete)");
+    model.append(" satisfy;\n");
+    return model.toString();
+  }
+
+  /** Runs {@link #run} on a thread with SMALL_STACK, where the build gives threads 100 MB. */
+  private String[] runOnSmallStack(String model, String... options) throws IOException {
+    String[][] out = new String[1][];
+    Throwable[] error = new Throwable[1];
+    Thread solver =
+        new Thread(
+            null,
+            () -> {
+              try {
+                out[0] = run(model, options);
+              } catch (IOException | RuntimeException | Error e) {
+                error[0] = e;
+              }
+            },
+            "small-stack",
+            SMALL_STACK);
+    solver.start();
+    try {
+      solver.join();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(e);
+    }
+    if (error[0] instanceof IOException e) {
+      throw e;
+    }
+    if (error[0] instanceof RuntimeException e) {
+      throw e;
+    }
+    if (error[0] instanceof Error e) {
+      throw e;
+    }
+    return out[0];
+  }
+
+  @Test
+  void elementsOfALargeArrayLoadInLinearTime() throws IOException, ParseException {
+    // each access y[i] resolved the aliases of the whole array y (twice), so the n constraints
+    // over the elements of an array of n variables loaded in quadratic time: here 37 s to load
+    // against 1 s
+    int n = 10_000;
+    StringBuilder model = new StringBuilder();
+    model.append("array [1..%d] of var bool: b :: output_array([1..%d]);\n".formatted(n, n));
+    model.append("array [1..%d] of var 0..2: y :: output_array([1..%d]);\n".formatted(n, n));
+    for (int i = 1; i <= n; i += 2) {
+      // y[i] is an alias of b[i] (bool2int), which the access must resolve
+      model.append("constraint bool2int(b[%d],y[%d]);\n".formatted(i, i));
+    }
+    for (int i = 1; i < n; i++) {
+      model.append("constraint int_ne(y[%d],y[%d]);\n".formatted(i, i + 1));
+    }
+    model.append("solve satisfy;\n");
+    Path fzn = tmp.resolve("large-array.fzn");
+    Files.writeString(fzn, model.toString(), StandardCharsets.UTF_8);
+    String out =
+        runInThisJvm(new Options(new String[] {"-s", "--lcg", "off", fzn.toString()}), fzn);
+    assertTrue(out.contains("----------"), out.substring(Math.max(0, out.length() - 2000)));
+    String stat = "%%%mzn-stat: initTime=";
+    int at = out.indexOf(stat);
+    assertTrue(at >= 0);
+    double init = Double.parseDouble(out.substring(at + stat.length(), out.indexOf('\n', at)));
+    assertTrue(init < 8, "the model took " + init + " s to load");
+  }
+
+  @Test
+  void variableArraysResolveTheirAliasesAsAPassOverTheWholeArray() {
+    // getVariableArray resolves only the elements given an alias since its last call: each call
+    // must leave the stored array as the pass a[i] = getAlias(a[i]) over every element would,
+    // with chains of aliases, repeated variables, and aliases made between the accesses
+    Random r = new Random(5);
+    for (int trial = 0; trial < 200; trial++) {
+      Store store = new Store();
+      Tables t = new Tables(store);
+      IntVar[] pool = new IntVar[2 + r.nextInt(30)];
+      for (int i = 0; i < pool.length; i++) {
+        pool[i] = new IntVar(store, "v" + i, 0, 1);
+      }
+      int arrays = 1 + r.nextInt(3);
+      IntVar[][] stored = new IntVar[arrays][];
+      IntVar[][] expected = new IntVar[arrays][];
+      for (int k = 0; k < arrays; k++) {
+        stored[k] = new IntVar[r.nextInt(40)];
+        for (int i = 0; i < stored[k].length; i++) {
+          stored[k][i] = pool[r.nextInt(pool.length)];
+        }
+        expected[k] = stored[k].clone();
+        t.addVariableArray("a" + k, stored[k]);
+      }
+      for (int step = 0; step < 100; step++) {
+        int op = r.nextInt(6);
+        IntVar v = pool[r.nextInt(pool.length)];
+        IntVar b = pool[r.nextInt(pool.length)];
+        if (op < 2) {
+          if (v != b && !t.aliasTable.containsKey(v)) {
+            t.addAlias(b, v);
+          }
+        } else if (op == 2) {
+          // v merged into b: the aliases of v become aliases of b
+          if (v != b && !t.aliasTable.containsKey(v)) {
+            List<IntVar> aliasesOfV = new ArrayList<>();
+            t.aliasTable.forEach(
+                (x, y) -> {
+                  if (y == v) {
+                    aliasesOfV.add(x);
+                  }
+                });
+            t.mergeAlias(b, v, aliasesOfV);
+          }
+        } else {
+          int k = r.nextInt(arrays);
+          for (int i = 0; i < expected[k].length; i++) {
+            expected[k][i] = t.getAlias(expected[k][i]);
+          }
+          assertSame(stored[k], t.getVariableArray("a" + k));
+          assertEquals(Arrays.asList(expected[k]), Arrays.asList(stored[k]), "trial " + trial);
+        }
+      }
+    }
+  }
+
+  @Test
+  void clausalCompilationChecksEachArrayOnce() throws IOException, ParseException {
+    // the clausal compiler checked the domains of the whole array y, and added it to the ordered
+    // variables, for each argument y[i]: n constraints over the elements of an array of n
+    // variables took 48 s to 84 s to load at n = 20,000, against 2 s
+    int n = 20_000;
+    StringBuilder model = new StringBuilder();
+    model.append("array [1..%d] of var 1..3: y :: output_array([1..%d]);\n".formatted(n, n));
+    for (int i = 1; i < n; i++) {
+      model.append("constraint int_ne(y[%d],y[%d]);\n".formatted(i, i + 1));
+    }
+    model.append("solve satisfy;\n");
+    Path fzn = tmp.resolve("clausal-array.fzn");
+    Files.writeString(fzn, model.toString(), StandardCharsets.UTF_8);
+    String out = runInThisJvm(new Options(new String[] {"-s", "--lcg", "on", fzn.toString()}), fzn);
+    assertTrue(out.contains("----------"), out.substring(Math.max(0, out.length() - 2000)));
+    String stat = "%%%mzn-stat: initTime=";
+    int at = out.indexOf(stat);
+    assertTrue(at >= 0);
+    double init = Double.parseDouble(out.substring(at + stat.length(), out.indexOf('\n', at)));
+    assertTrue(init < 8, "the model took " + init + " s to load");
+  }
+
+  @Test
+  void cumulativeWithARepeatedStartIsFoundUnsatisfiableAtOnce() throws IOException {
+    // MiniZinc aliasing can give two tasks the same start variable: tasks of positive durations on
+    // one start overlap there, but no compulsory part shows while the start is wide, and the
+    // search walked its width (UNKNOWN or out of memory after 30 s, default and --lcg on)
+    assertUnsatisfiableAtOnce(
+        "jacop_cumulative([s, t, s], [5, 3, 5], [1, 1, 1], 1)",
+        "jacop_cumulative([s, t, s, s], [5, 3, 5, 4], [1, 1, 1, 1], 2)");
+  }
+
+  @Test
+  void diffnWithARepeatedOriginIsFoundUnsatisfiableAtOnce() throws IOException {
+    // two rectangles with the same origin variables and positive lengths overlap there, but the
+    // rules read the origins' bounds and the search walked their width (UNKNOWN)
+    assertUnsatisfiableAtOnce(
+        "jacop_diff2_strict([s, t, s], [y, y, y], [2, 3, 2], [2, 2, 2])",
+        "jacop_diffn_k([s, y, t, y, s, y], [2, 2, 3, 2, 2, 2], 2, true)");
+  }
+
+  @Test
+  void cumulativesWithARepeatedStartIsFoundUnsatisfiableAtOnce() throws IOException {
+    // two tasks on one machine with the same start variable overlap there (UNKNOWN before)
+    assertUnsatisfiableAtOnce(
+        "jacop_cumulatives([s, t, s], [5, 3, 5], [1, 1, 1], [1, 1, 1], [1], true, 1)");
+  }
+
+  // a model over s, y and t with constraint c is found unsatisfiable, with and without LCG
+  private void assertUnsatisfiableAtOnce(String... constraints) throws IOException {
+    String vars =
+        "var 0..100000005: s :: output_var;\nvar 0..100000005: y :: output_var;\n"
+            + "var 0..536870000: t :: output_var;\n";
+    for (String c : constraints) {
+      String model = vars + "constraint " + c + ";\nsolve satisfy;\n";
+      for (String lcg : new String[] {"on", "off"}) {
+        String out = run(model, "--lcg", lcg, "-t", "20000")[0];
+        assertTrue(out.contains("=====UNSATISFIABLE====="), c + "\n" + out);
+      }
+    }
+  }
+
+  @Test
+  void annotationSearchThatDecidesAfterFreeSearchFirstClaimsTheOptimum() throws IOException {
+    // under -f with a balancing objective (squares), free search first stopped at its time limit
+    // of 1 ms without a solution, and the annotation's search after it (fixedSearchFirst) found
+    // obj = 24 and proved it optimal; the status came from free search alone, which printed
+    // =====UNKNOWN===== and a time-out after the solution instead of ==========
+    int[] a = {7, 21, 5, 11, 6, 18, 17, 18, 23, 15, 9, 6};
+    StringBuilder model = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    StringBuilder ss = new StringBuilder();
+    StringBuilder cs = new StringBuilder();
+    StringBuilder ones = new StringBuilder();
+    for (int i = 0; i < a.length; i++) {
+      model.append("var 0..9: x").append(i).append(" :: output_var;\n");
+      model.append("var 0..81: s").append(i).append(";\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+      ss.append('s').append(i).append(',');
+      cs.append(i == 0 ? "" : ",").append(a[i]);
+      ones.append("1,");
+    }
+    model.append("var 0..972: obj :: output_var;\n");
+    for (int i = 0; i < a.length; i++) {
+      model.append("constraint int_times(x").append(i).append(",x").append(i);
+      model.append(",s").append(i).append(");\n");
+    }
+    model.append("constraint int_lin_eq([").append(cs).append("],[").append(xs).append("],235);\n");
+    model.append("constraint int_lin_eq([").append(ones).append("-1],[").append(ss);
+    model.append("obj],0);\n");
+    model.append("solve :: int_search([").append(xs);
+    model.append("],input_order,indomain_min,complete) minimize obj;\n");
+    String out =
+        run(
+            model.toString(),
+            "-f",
+            "--lcg",
+            "on",
+            "-s",
+            "-t",
+            "600000",
+            "--free-config",
+            "free-first=0.000001,fixed-first=0.1,fixed-first-max=600000")[0];
+    assertTrue(out.contains("fixedFirst=decided"), out);
+    assertTrue(out.contains("obj = 24;\n----------\n"), out);
+    assertTrue(out.contains("=========="), out);
+    assertFalse(out.contains("=====UNKNOWN====="), out);
+    assertFalse(out.contains("TIME-OUT"), out);
+  }
+
+  // minimize sum c[i] * x[i] subject to sum a[i] * x[i] >= r, 0 <= x[i] <= d, with the given
+  // exploration of the annotation (indomain_max, so the first dive finds x[i] = d)
+  private static String coverModel(int[] a, int[] c, int r, int d, String exploration) {
+    StringBuilder model = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    StringBuilder as = new StringBuilder();
+    StringBuilder cs = new StringBuilder();
+    int total = 0;
+    for (int i = 0; i < a.length; i++) {
+      model.append("var 0..").append(d).append(": x").append(i).append(" :: output_var;\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+      as.append(i == 0 ? "" : ",").append(-a[i]);
+      cs.append(c[i]).append(',');
+      total += c[i] * d;
+    }
+    model.append("var 0..").append(total).append(": obj :: output_var;\n");
+    model.append("constraint int_lin_le([").append(as).append("],[").append(xs).append("],");
+    model.append(-r).append(");\n");
+    model.append("constraint int_lin_eq([").append(cs).append("-1],[").append(xs);
+    model.append(",obj],0);\n");
+    model.append("solve :: int_search([").append(xs).append("],input_order,indomain_max,");
+    model.append(exploration).append(") minimize obj;\n");
+    return model.toString();
+  }
+
+  // the optimum of coverModel by dynamic programming over the covered amount
+  private static int coverOptimum(int[] a, int[] c, int r, int d) {
+    int[] f = new int[r + 1];
+    Arrays.fill(f, Integer.MAX_VALUE / 2);
+    f[0] = 0;
+    for (int i = 0; i < a.length; i++) {
+      int[] g = f.clone();
+      for (int need = 0; need <= r; need++) {
+        for (int k = 1; k <= d; k++) {
+          g[need] = Math.min(g[need], f[Math.max(0, need - k * a[i])] + k * c[i]);
+        }
+      }
+      f = g;
+    }
+    return f[r];
+  }
+
+  @Test
+  void annotationSearchWithLdsDoesNotDecideTheModelBeforeLcg() throws IOException {
+    // the annotation's search without learning before LCG (fixedSearchFirst) ended its LDS
+    // exploration within its slice and was taken to have decided the model: LCG never ran, and the
+    // run ended at obj = 1659 of the partial tree instead of the optimum 264
+    int[] a = {7, 21, 5, 11, 6, 18, 17, 18};
+    int[] c = {23, 15, 9, 6, 18, 3, 15, 16};
+    int opt = coverOptimum(a, c, 686, 20);
+    assertEquals(264, opt);
+    String out =
+        run(
+            coverModel(a, c, 686, 20, "lds(2)"),
+            "--lcg",
+            "on",
+            "-s",
+            "-t",
+            "60000",
+            "--free-config",
+            "fixed-first=0.5,fixed-first-max=1000")[0];
+    assertFalse(out.contains("fixedFirst=decided"), out);
+    assertTrue(out.contains("obj = " + opt + ";\n----------\n"), out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void annotationSearchWithLdsAfterLcgGaveWayClaimsNoOptimum() throws IOException {
+    // LCG gave way to the annotation's search without learning (fixedFirstUntilStall), whose LDS
+    // exploration under the best cost then ended: it was taken as a proof, and the run printed
+    // ========== after obj = 4717 while the optimum is 492
+    int[] a = {7, 21, 5, 11, 6, 18, 17, 18, 23, 15, 9, 6};
+    int[] c = {18, 3, 15, 16, 22, 3, 25, 17, 11, 10, 21, 6};
+    int opt = coverOptimum(a, c, 2080, 40);
+    assertEquals(492, opt);
+    String out =
+        run(
+            coverModel(a, c, 2080, 40, "lds(3)"),
+            "--lcg",
+            "on",
+            "-s",
+            "-t",
+            "60000",
+            "--free-config",
+            "fixed-first=0.5,fixed-first-max=60,fixed-first-lcg=0,fixed-first-lcg-min=1,"
+                + "fixed-first-rate=0")[0];
+    Matcher m = Pattern.compile("obj = (\\d+);").matcher(out);
+    int last = -1;
+    while (m.find()) {
+      last = Integer.parseInt(m.group(1));
+    }
+    assertEquals(opt, last, out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void tasteOfAnLdsSearchWithoutLearningProvesNoUnsatisfiability() throws IOException {
+    // the taste of fixed satisfaction search (lcg-fixed-at) ran the annotation's search without
+    // learning; its LDS exploration of 0 discrepancies ended without a solution and was taken as
+    // the whole tree: =====UNSATISFIABLE===== for a graph with a planted 3-colouring
+    Random random = new Random(1);
+    int n = 40;
+    int[] colour = new int[n];
+    for (int i = 0; i < n; i++) {
+      colour[i] = 1 + random.nextInt(3);
+    }
+    StringBuilder model = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      model.append("var 1..3: x").append(i).append(" :: output_var;\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+    }
+    Set<String> edges = new TreeSet<>();
+    while (edges.size() < 92) {
+      int a = random.nextInt(n);
+      int b = random.nextInt(n);
+      if (colour[a] != colour[b]) {
+        edges.add("constraint int_ne(x" + Math.min(a, b) + ",x" + Math.max(a, b) + ");\n");
+      }
+    }
+    edges.forEach(model::append);
+    model.append("solve :: int_search([").append(xs);
+    model.append("],input_order,indomain_min,lds(0)) satisfy;\n");
+    String out =
+        run(
+            model.toString(),
+            "--lcg",
+            "on",
+            "-s",
+            "-t",
+            "60000",
+            "--free-config",
+            "lcg-fixed-at=0,lcg-fixed-ratio=-1")[0];
+    assertFalse(out.contains("=====UNSATISFIABLE====="), out);
+    assertTrue(out.contains("----------"), out);
+  }
+
+  @Test
+  void tasteOfAnLdsSearchWithoutLearningProvesNoOptimum() throws IOException {
+    // the taste of fixed optimisation without a solution (lcg-fixed-at) ran the annotation's
+    // search without learning; its LDS exploration of 1 discrepancy found obj = 4248 and ended, and
+    // was taken as the whole tree: ========== while the optimum is 1404
+    int[] a = {
+      7, 21, 5, 11, 6, 18, 17, 18, 23, 15, 9, 6, 18, 3, 15, 16, 22, 3, 25, 17, 11, 10, 21, 6, 13
+    };
+    int[] c = {
+      3, 3, 3, 23, 20, 3, 15, 24, 9, 16, 3, 19, 10, 17, 18, 20, 10, 14, 10, 24, 10, 17, 12, 3, 16
+    };
+    int opt = coverOptimum(a, c, 4480, 40);
+    assertEquals(1404, opt);
+    String out =
+        run(
+            coverModel(a, c, 4480, 40, "lds(1)").replace("indomain_max", "indomain_min"),
+            "--lcg",
+            "on",
+            "-s",
+            "-t",
+            "60000",
+            "--free-config",
+            "fixed-first=0,lcg-fixed-at=0,lcg-fixed-ratio=-1")[0];
+    Matcher m = Pattern.compile("obj = (\\d+);").matcher(out);
+    int last = -1;
+    while (m.find()) {
+      last = Integer.parseInt(m.group(1));
+    }
+    assertEquals(opt, last, out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void geostObjectsOnOneOriginWhoseShapesDoNotMeetKeepTheirSolutions()
+      throws IOException, ParseException {
+    // the rule that fails two objects on the same coordinate variables compared the variables
+    // only: shapes with different offsets, kinds that may pick such shapes, and boxes of size 0
+    // (separated by the MiniZinc decomposition) do not overlap, and the models were UNSAT
+    String header =
+        "predicate jacop_geost(int: k, array [int] of int: rs, array [int] of int: ro,"
+            + " array [int] of set of int: sh, array [int] of var int: x,"
+            + " array [int] of var int: kind);\n"
+            + "var 0..3: a :: output_var;\nvar 0..3: b :: output_var;\n";
+    assertEquals(
+        16,
+        allSolutions(
+            header
+                + "constraint jacop_geost(2, [1,1, 1,1], [0,0, 5,5], [{1},{2}], [a,b, a,b], [1,2]);\n"
+                + "solve satisfy;\n"));
+    assertEquals(
+        32,
+        allSolutions(
+            header
+                + "var 1..2: k1 :: output_var;\nvar 1..2: k2 :: output_var;\n"
+                + "constraint jacop_geost(2, [1,1, 1,1], [0,0, 5,5], [{1},{2}], [a,b, a,b], [k1,k2]);\n"
+                + "solve satisfy;\n"));
+    assertEquals(
+        16,
+        allSolutions(
+            header
+                + "constraint jacop_geost(2, [0,0, 1,1, 1,1], [0,0, 0,0, 5,5], [{1,3},{2}], [a,b, a,b], [1,2]);\n"
+                + "solve satisfy;\n"));
+    // the same objects on shapes that meet still fail at once
+    assertEquals(
+        0,
+        allSolutions(
+            header
+                + "constraint jacop_geost(2, [1,1, 2,2], [0,0, -1,0], [{1},{2}], [a,b, a,b], [1,2]);\n"
+                + "solve satisfy;\n"));
+  }
+
+  @Test
+  void geostWithTwoObjectsOnOneOriginIsFoundUnsatisfiableAtOnce() throws IOException {
+    // two objects with the same coordinate variables overlap, as every box has a positive size,
+    // but Geost got the repeated variables as copies tied by equalities and the search walked their
+    // width (UNKNOWN)
+    assertUnsatisfiableAtOnce(
+        "jacop_geost(2, [1, 1], [0, 0], [{1}], [s, y, t, y, s, y], [1, 1, 1])",
+        "jacop_geost_bb(1, [2], [0], [{1}], [s, t, s], [1, 1, 1], [0], [100000010])");
+  }
+
+  @Test
+  void elementsOfALargeUnboundedArrayLoadInLinearTime() throws IOException, ParseException {
+    // the checks of the domains narrowed to JaCoP's range (ClampedBounds, SaturatedProducts,
+    // ObjectiveScaling) took an element v[i] of a constraint as the whole array v, so n
+    // constraints over the elements of an array of n variables declared var int loaded in
+    // quadratic time: here 18 s to load (or out of memory) against 1 s
+    int n = 10_000;
+    StringBuilder model = new StringBuilder();
+    model.append("array [1..%d] of var int: v :: output_array([1..%d]);\n".formatted(n, n));
+    for (int i = 1; i < n; i++) {
+      model.append("constraint int_le(v[%d],v[%d]);\n".formatted(i, i + 1));
+    }
+    model.append("constraint int_le(0,v[1]);\nsolve satisfy;\n");
+    Path fzn = tmp.resolve("large-unbounded-array.fzn");
+    Files.writeString(fzn, model.toString(), StandardCharsets.UTF_8);
+    String out =
+        runInThisJvm(new Options(new String[] {"-s", "--lcg", "off", fzn.toString()}), fzn);
+    assertTrue(out.contains("----------"), out.substring(Math.max(0, out.length() - 2000)));
+    String stat = "%%%mzn-stat: initTime=";
+    int at = out.indexOf(stat);
+    assertTrue(at >= 0);
+    double init = Double.parseDouble(out.substring(at + stat.length(), out.indexOf('\n', at)));
+    assertTrue(init < 8, "the model took " + init + " s to load");
+  }
+
+  @Test
+  void tasksAndBoxesWhoseStartsAreTiedByAnEqualityAreFoundUnsatisfiableAtOnce() throws IOException {
+    // two starts tied by int_eq were not aliased, as both occur in the cumulative or diffn, so the
+    // rules for tasks or boxes on one start variable did not see them and the search walked the
+    // width of the starts (UNKNOWN after the time-out, default and --lcg off)
+    assertUnsatisfiableAtOnce(
+        "int_eq(s, t);\nconstraint jacop_cumulative([s, y, t], [5, 3, 5], [1, 1, 1], 1)",
+        "int_lin_eq([1, -1], [s, t], 0);\nconstraint jacop_diff2_strict([s, y, t], [y, s, y], "
+            + "[2, 3, 2], [2, 2, 2])",
+        "int_eq(t, s);\nconstraint jacop_diffn_k([s, y, y, s, t, y], [2, 2, 3, 2, 2, 2], 2, false)");
+  }
+
+  @Test
+  void mddByEdgesKeepsOnlyTheValuesOfOpenEdges() throws IOException {
+    // posted by its edges, jacop_mdd tied a value to an edge only once the search tried it: the
+    // two open edges {0, 50000000} and {5, 99999995} made the search walk every value of y between
+    // them (out of memory or time-out under -a)
+    String model =
+        "var 0..1: b :: output_var;\nvar 0..100000000: y :: output_var;\n"
+            + "constraint jacop_mdd([b, y], [1, 2, 2], [1, 1, 2, 3, 3], [{0}, {1}, 0..100000000, "
+            + "{0, 50000000}, {5, 99999995}], [2, 3, 0, 0, 0]);\n"
+            + "constraint int_le(1, b);\n";
+    for (String solve :
+        new String[] {
+          "solve satisfy;\n",
+          "solve :: int_search([b, y], input_order, indomain_min, complete) satisfy;\n"
+        }) {
+      for (String lcg : new String[] {"off", "on"}) {
+        String out = run(model + solve, "--lcg", lcg, "-a", "-t", "5000")[0];
+        assertEquals(
+            "b = 1;\ny = 0;\n----------\nb = 1;\ny = 5;\n----------\nb = 1;\ny = 50000000;\n"
+                + "----------\nb = 1;\ny = 99999995;\n----------\n==========\n",
+            out,
+            solve + lcg);
+      }
+    }
+  }
+
+  @Test
+  void mddByEdgesReadsItsThresholdForEachModelAndCopiesNoRepeatedVariable() throws IOException {
+    // the threshold was read once when the class was loaded, and a repeated variable was copied
+    // for the layered graph (a variable tied by XeqY) also when the diagram was posted by its edges
+    String model =
+        "var 0..3: a :: output_var;\nvar 0..3: c :: output_var;\n"
+            + "constraint jacop_mdd([a, c, a], [1, 2, 3], [1, 2, 3], [0..2, {1, 3}, 1..2], "
+            + "[2, 3, 0]);\nsolve satisfy;\n";
+    String out = run(model, "-a", "-s")[0];
+    assertMddSolutions(out);
+    assertTrue(out.contains("%%%mzn-stat: variables=3\n"), out);
+    String old = System.getProperty("org.jacop.fz.mddWideLabels");
+    System.setProperty("org.jacop.fz.mddWideLabels", "-1000");
+    try {
+      for (String lcg : new String[] {"off", "on"}) {
+        out = run(model, "--lcg", lcg, "-a", "-s")[0];
+        assertMddSolutions(out);
+        assertTrue(out.contains("%%%mzn-stat: variables=2\n"), out);
+      }
+    } finally {
+      if (old == null) {
+        System.clearProperty("org.jacop.fz.mddWideLabels");
+      } else {
+        System.setProperty("org.jacop.fz.mddWideLabels", old);
+      }
+    }
+  }
+
+  private static void assertMddSolutions(String out) {
+    assertEquals(4, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+    for (String solution :
+        new String[] {"a = 1;\nc = 1;", "a = 1;\nc = 3;", "a = 2;\nc = 1;", "a = 2;\nc = 3;"}) {
+      assertTrue(out.contains(solution + "\n----------"), out);
+    }
+  }
+
+  @Test
+  void mddWithWideLabelsIsSolved() throws IOException {
+    // the layered graph of jacop_mdd has an edge for each value of a label: labels of two million
+    // values overflowed the edge counts of a node ("too many edges per node") and a label 0..10^8
+    // ran out of memory
+    String model =
+        "array [1..3] of var -1000000..1000000: x :: output_array([1..3]);\n"
+            + "constraint jacop_mdd(x, [1, 2, 3], [1, 2, 3], [-1000000..1000000, {0, 5}, "
+            + "-1000000..1000000], [2, 3, 0]);\n"
+            + "constraint int_lin_eq([1, 1], [x[1], x[3]], 7);\n"
+            + "constraint int_le(x[2], 4);\nconstraint int_le(999999, x[1]);\n"
+            + "solve satisfy;\n";
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(model, "--lcg", lcg, "-a", "-t", "20000")[0];
+      assertTrue(out.contains("=========="), out);
+      assertEquals(2, out.split("----------", -1).length - 1, out);
+      assertTrue(out.contains("x = array1d(1..3, [1000000, 0, -999993]);"), out);
+    }
+    String wide =
+        "var 0..1: b :: output_var;\nvar 0..100000000: y :: output_var;\n"
+            + "constraint jacop_mdd([b, y], [1, 2, 2], [1, 1, 2, 3], [{0}, {1}, 0..100000000, "
+            + "{5, 99999995}], [2, 3, 0, 0]);\n"
+            + "constraint int_le(1, b);\nconstraint int_le(y, 6);\nsolve satisfy;\n";
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(wide, "--lcg", lcg, "-a", "-t", "20000")[0];
+      assertTrue(out.contains("b = 1;\ny = 5;\n----------\n=========="), out);
+    }
+  }
+
+  @Test
+  void cliqueTakesItsNodesFromCAndAcceptsAGraphWithoutEdges() throws IOException {
+    // clique asserted that the first edge row equals the first node of c, so nodes numbered from 0
+    // with edges in rows 1.. were rejected, and a graph without edges took the min of an empty set
+    String graph = "src/main/minizinc/org/jacop/minizinc/graph/";
+    String clique = Files.readString(Path.of(graph + "clique.mzn"), StandardCharsets.UTF_8);
+    assertFalse(clique.contains("index_set_1of2(graph)"), clique);
+    assertFalse(clique.contains("lg = lc"), clique);
+    assertTrue(clique.contains("if length(c) = 0 then 1 else min(index_set(c)) endif"), clique);
+    for (String file : new String[] {"fzn_clique.mzn", "fzn_clique_decomposed.mzn"}) {
+      String text = Files.readString(Path.of(graph + file), StandardCharsets.UTF_8);
+      assertTrue(text.contains("bool: no_edges = length("), file + "\n" + text);
+      assertTrue(text.contains("if no_edges then 1 else min(index_set_2of2("), file + "\n" + text);
+      assertTrue(text.contains("if no_edges then 2 else max(index_set_2of2("), file + "\n" + text);
+    }
+    String decomposed =
+        Files.readString(Path.of(graph + "fzn_clique_decomposed.mzn"), StandardCharsets.UTF_8);
+    assertTrue(
+        decomposed.contains("index_set_edges = if no_edges then {} else index_set_1of2(a) endif"),
+        decomposed);
+    // the FlatZinc the decomposition emits for clique([| |], c) with c over nodes 1..3, maximising
+    // |c|: no two nodes are adjacent
+    String model =
+        "array [1..3] of var bool: c :: output_array([1..3]);\n"
+            + "var 0..3: n :: output_var;\n"
+            + "constraint bool_clause([],[c[1],c[2]]);\n"
+            + "constraint bool_clause([],[c[1],c[3]]);\n"
+            + "constraint bool_clause([],[c[2],c[3]]);\n"
+            + "constraint bool_lin_eq([1,1,1],c,n);\n"
+            + "solve maximize n;\n";
+    String out = run(model)[0];
+    assertTrue(out.contains("n = 1;"), out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void graphMatchDecompositionsTakeTheirNodesFromTheIndexSets() throws IOException {
+    // the graph match decompositions took their nodes from the smallest and largest edge ends, so
+    // a node above them (an isolated last node) read pt[i] out of its index set and could not be
+    // matched; the predicates compared the first edge row with the first node and took the min of
+    // the empty index sets of a graph without edges
+    String graph = "src/main/minizinc/org/jacop/minizinc/graph/";
+    String[] files = {
+      "fzn_graph_match_decomposed.mzn",
+      "fzn_digraph_match_decomposed.mzn",
+      "fzn_sub_graph_match_decomposed.mzn",
+      "fzn_sub_digraph_match_decomposed.mzn",
+      "graph_match.mzn",
+      "digraph_match.mzn",
+      "sub_graph_match.mzn",
+      "sub_digraph_match.mzn",
+      "graph_isomorphism.mzn"
+    };
+    for (String file : files) {
+      String text = Files.readString(Path.of(graph + file), StandardCharsets.UTF_8);
+      assertFalse(text.contains("lb_array("), file + "\n" + text);
+      assertFalse(text.contains("index_set_1of2(pattern))"), file + "\n" + text);
+      assertFalse(text.contains("index_set_1of2(target))"), file + "\n" + text);
+      if (file.startsWith("fzn_") || file.startsWith("graph_iso")) {
+        assertTrue(text.contains("an edge has an end that is not a node"), file + "\n" + text);
+        assertTrue(text.contains("bool: no_t_edges = length("), file + "\n" + text);
+        assertTrue(text.contains("bool: no_p_edges = length("), file + "\n" + text);
+      }
+    }
+    String sub =
+        Files.readString(
+            Path.of(graph + "fzn_sub_graph_match_decomposed.mzn"), StandardCharsets.UTF_8);
+    assertTrue(sub.contains("set of int: t_nodes = index_set(target_type)"), sub);
+    assertTrue(sub.contains("set of int: p_nodes = index_set(match)"), sub);
+    String full =
+        Files.readString(Path.of(graph + "fzn_graph_match_decomposed.mzn"), StandardCharsets.UTF_8);
+    assertTrue(full.contains("set of int: t_nodes = index_set(match)"), full);
+    assertTrue(full.contains("set of int: p_nodes = index_set(pattern_type)"), full);
+    // the FlatZinc the decomposition emits for sub_graph_match([|1,2|], [|1,2|], [1,1,1], [1,1,1],
+    // m): pattern node 3 and target node 3 are isolated, so m = [1,2,3] or [2,1,3]
+    String model =
+        "array [1..3] of var 1..3: m :: output_array([1..3]);\n"
+            + "var set of 1..3: e1;\nvar set of 1..3: e2;\nvar set of 1..3: e3;\n"
+            + "constraint array_set_element(m[1], [{2}, {1}, {}], e1);\n"
+            + "constraint array_set_element(m[2], [{2}, {1}, {}], e2);\n"
+            + "constraint array_set_element(m[3], [{2}, {1}, {}], e3);\n"
+            + "constraint jacop_alldiff(m);\n"
+            + "constraint set_in(m[2], e1);\n"
+            + "constraint set_in(m[1], e2);\n"
+            + "constraint set_in_reif(m[3], e1, false);\n"
+            + "constraint set_in_reif(m[3], e2, false);\n"
+            + "constraint set_in_reif(m[1], e3, false);\n"
+            + "constraint set_in_reif(m[2], e3, false);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(2, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("m = array1d(1..3, [1, 2, 3]);"), out);
+    assertTrue(out.contains("m = array1d(1..3, [2, 1, 3]);"), out);
+    assertTrue(out.contains("=========="), out);
   }
 }
