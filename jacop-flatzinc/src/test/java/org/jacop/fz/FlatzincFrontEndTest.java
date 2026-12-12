@@ -17027,4 +17027,44 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("x1 = 1;\nx2 = 0;\np1 = 2;\np2 = 1;\nb = true;"), out);
     assertTrue(out.contains("x1 = 0;\nx2 = 0;\np1 = 2;\np2 = 1;\nb = false;"), out);
   }
+
+  @Test
+  void maximumAndMinimumLibraryHaveAReification() throws IOException {
+    // array_int_maximum and the other extrema are JaCoP built-ins without a reified version:
+    // b -> maximum(m, x), which the standard library flattens, aborted flattening with
+    // "'jacop_maximum' is used in a reified context but no reified version is available"
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/redefinitions-2.0.mzn"),
+            StandardCharsets.UTF_8);
+    for (String[] f :
+        new String[][] {
+          {"array_int_maximum_reif", "jacop_maximum(e, x)"},
+          {"array_float_maximum_reif", "jacop_float_maximum(x, e)"},
+          {"array_int_minimum_reif", "jacop_minimum(e, x)"},
+          {"array_float_minimum_reif", "jacop_float_minimum(x, e)"}
+        }) {
+      int at = text.indexOf("predicate " + f[0] + "(");
+      assertTrue(at >= 0, f[0] + "\n" + text);
+      int end = text.indexOf("endif;", at);
+      String body = text.substring(at, end);
+      assertTrue(body.contains("if length(x) = 0 then\n      not b"), body);
+      assertTrue(body.contains("constraint " + f[1] + "; } in (b <-> m = e)"), body);
+    }
+    // the FlatZinc of that library for b -> maximum(m, [x1, x2, x1])
+    String model =
+        "predicate jacop_maximum(var int: m, array [int] of var int: x);\n"
+            + "var 0..1: x1 :: output_var;\nvar 0..2: x2 :: output_var;\n"
+            + "var 0..2: m :: output_var;\nvar bool: b :: output_var;\n"
+            + "var bool: r;\nvar int: e;\n"
+            + "constraint bool_clause([r], [b]);\n"
+            + "constraint jacop_maximum(e, [x1, x2, x1]);\n"
+            + "constraint int_eq_reif(m, e, r);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(24, out.split("----------", -1).length - 1, out);
+    assertEquals(6, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 1;\nx2 = 0;\nm = 1;\nb = true;"), out);
+    assertFalse(out.contains("x1 = 1;\nx2 = 0;\nm = 0;\nb = true;"), out);
+  }
 }
