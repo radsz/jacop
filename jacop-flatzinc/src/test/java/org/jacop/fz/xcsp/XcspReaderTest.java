@@ -1682,4 +1682,77 @@ class XcspReaderTest {
           return s.equals("c");
         });
   }
+
+  /** The loads of the bins lo..hi of the items of t with the given sizes. */
+  private static int[] binLoads(int[] t, int[] sizes, int lo, int hi) {
+    int[] load = new int[hi - lo + 1];
+    for (int i = 0; i < sizes.length; i++) {
+      if (t[i] >= lo && t[i] <= hi) {
+        load[t[i] - lo] += sizes[i];
+      }
+    }
+    return load;
+  }
+
+  /**
+   * A binPacking with negative sizes keeps the solutions of its loads: the bins were given loads
+   * 0..(sum of the sizes), empty when that sum is negative (no solution reported), or passed to the
+   * bin packing constraint, which accepts no negative size.
+   */
+  @Test
+  void binPackingWithNegativeSizes() throws IOException {
+    int[] sizes = {-2, 1, 2};
+    String list = "<list> x[] </list><sizes> -2 1 2 </sizes>";
+    check(
+        vars(3, 0, 2),
+        "<binPacking>" + list + "<condition> (eq,-1) </condition></binPacking>",
+        3,
+        0,
+        2,
+        t -> {
+          int[] load = binLoads(t, sizes, 0, 2);
+          for (int i = 0; i < 3; i++) {
+            if (load[t[i]] != -1) {
+              return false;
+            }
+          }
+          return true;
+        });
+    check(
+        vars(3, 0, 2),
+        "<binPacking>" + list + "<condition> (le,0) </condition></binPacking>",
+        3,
+        0,
+        2,
+        t -> {
+          int[] load = binLoads(t, sizes, 0, 2);
+          for (int i = 0; i < 3; i++) {
+            if (load[t[i]] > 0) {
+              return false;
+            }
+          }
+          return true;
+        });
+    check(
+        vars(3, 0, 1),
+        "<binPacking>" + list + "<loads> -1 2 </loads></binPacking>",
+        3,
+        0,
+        1,
+        t -> Arrays.equals(binLoads(t, sizes, 0, 1), new int[] {-1, 2}));
+    check(
+        vars(3, 0, 1),
+        "<binPacking>" + list + "<limits> 0 1 </limits></binPacking>",
+        3,
+        0,
+        1,
+        t -> binLoads(t, sizes, 0, 1)[0] <= 0 && binLoads(t, sizes, 0, 1)[1] <= 1);
+    check(
+        vars(3, 0, 1),
+        "<binPacking>" + list + "<conditions> (lt,0) (ge,1) </conditions></binPacking>",
+        3,
+        0,
+        1,
+        t -> binLoads(t, sizes, 0, 1)[0] < 0 && binLoads(t, sizes, 0, 1)[1] >= 1);
+  }
 }

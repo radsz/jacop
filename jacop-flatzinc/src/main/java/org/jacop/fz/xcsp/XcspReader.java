@@ -2545,12 +2545,21 @@ public final class XcspReader {
       hi = Math.max(hi, v.max());
     }
     long total = 0;
+    // the bin packing constraints and the loads 0..total take no negative size
+    boolean negative = false;
     for (long s : sizes) {
       total += s;
+      negative |= s < 0;
     }
     if (loads != null) {
       for (Expr x : xs) {
         m.restrict(ec.var(x), Dom.range(0, loads.size() - 1L));
+      }
+      if (negative) {
+        for (int b = 0; b < loads.size(); b++) {
+          m.post("eq", ExprCompiler.diff(binLoad(xs, sizes, b), ec.lin(loads.get(b))));
+        }
+        return;
       }
       m.constraint(BIN_PACKING + array(xs) + "," + array(loads) + "," + ints(sizes) + ",0)");
       return;
@@ -2568,6 +2577,12 @@ public final class XcspReader {
       for (Expr x : xs) {
         m.restrict(ec.var(x), Dom.range(start, start + conds.size() - 1L));
       }
+      if (negative) {
+        for (int b = 0; b < conds.size(); b++) {
+          post(binLoad(xs, sizes, start + b), conds.get(b));
+        }
+        return;
+      }
       for (int b = 0; b < conds.size(); b++) {
         load.add(Expr.of(m.aux(0, total)));
       }
@@ -2581,6 +2596,12 @@ public final class XcspReader {
     if (limits != null) {
       for (Expr x : xs) {
         m.restrict(ec.var(x), Dom.range(0, limits.size() - 1L));
+      }
+      if (negative) {
+        for (int b = 0; b < limits.size(); b++) {
+          m.post("le", ExprCompiler.diff(binLoad(xs, sizes, b), ec.lin(limits.get(b))));
+        }
+        return;
       }
       if (allConstant(limits)) {
         m.constraint(
@@ -2602,9 +2623,9 @@ public final class XcspReader {
       m.constraint(BIN_PACKING + array(xs) + "," + array(load) + "," + ints(sizes) + ",0)");
       return;
     }
-    if (xs.isEmpty() || hi - lo < 0 || hi - lo >= BIN_LIMIT) {
-      // too many bins for a load each: the condition holds on the load of the bin of each item,
-      // the sum of the sizes of the items placed with it
+    if (xs.isEmpty() || hi - lo < 0 || hi - lo >= BIN_LIMIT || negative) {
+      // too many bins for a load each, or negative sizes: the condition holds on the load of the
+      // bin of each item, the sum of the sizes of the items placed with it
       for (int i = 0; i < xs.size(); i++) {
         Lin l = Lin.constant(sizes[i]);
         for (int j = 0; j < xs.size(); j++) {
@@ -2649,6 +2670,17 @@ public final class XcspReader {
       Lit ok = condLit(ec.lin(load.get((int) (b - lo))), cond);
       m.clause(List.of(u.not(), ok));
     }
+  }
+
+  // the load of bin b, the sum of the sizes of the items placed in it
+  private Lin binLoad(List<Expr> xs, long[] sizes, long b) {
+    Lin l = new Lin();
+    for (int i = 0; i < xs.size(); i++) {
+      if (sizes[i] != 0) {
+        l.add(m.lin(ec.lit(Expr.op("eq", xs.get(i), Expr.of(b)))), sizes[i]);
+      }
+    }
+    return l;
   }
 
   private Lit condLit(Lin value, Condition c) {
