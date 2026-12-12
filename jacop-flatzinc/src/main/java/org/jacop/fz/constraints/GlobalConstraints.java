@@ -4181,6 +4181,24 @@ class GlobalConstraints implements ParserTreeConstants {
       support.pose(new XeqC(d, 0));
       return;
     }
+    if (a == 0) {
+      // every term costs g(-b): the sum of x is s and d is n * g(b)
+      long term = squares ? (long) b * b : Math.abs((long) b);
+      long cost = x.length * term;
+      if (term > Long.MAX_VALUE / x.length || cost > IntDomain.MAX_INT) {
+        throw Store.failException;
+      }
+      int[] ones = new int[x.length];
+      Arrays.fill(ones, 1);
+      support.pose(new LinearInt(x, ones, "==", s));
+      support.pose(new XeqC(d, (int) cost));
+      return;
+    }
+    if (a < 0 && a != Integer.MIN_VALUE && b != Integer.MIN_VALUE) {
+      // g(a * v - b) = g(-a * v + b), since g is |.| or the square
+      a = -a;
+      b = -b;
+    }
     // repeated variables and constants are treated as independent, which stays correct
     support.pose(squares ? new Spread(x, a, b, s, d) : new Deviation(x, a, b, s, d));
   }

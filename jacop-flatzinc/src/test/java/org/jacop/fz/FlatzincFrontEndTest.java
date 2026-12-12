@@ -17646,4 +17646,39 @@ class FlatzincFrontEndTest {
       assertTrue(out.contains("=====UNSATISFIABLE====="), p + out);
     }
   }
+
+  @Test
+  void deviationAndSpreadAcceptAMultiplierThatIsNotPositive() throws IOException {
+    // the general forms deviation(x, a, b, s, d) and spread(x, a, b, s, d) stopped with
+    // "Balancing constraint needs a positive multiplier a" for a <= 0; |a x - b| is |-a x + b|,
+    // and with a = 0 every term costs |b| (or b^2); brute force: x1 + x2 = 2 over -1..3 has 5
+    // solutions, with costs 8, 6, 6, 6, 8 for a = -2, b = 1 (spread 50, 26, 18, 26, 50), and all 8
+    // (spread 32) for a = 0, b = -4
+    String[][] cases = {
+      {"jacop_deviation", "-2", "1", "7"}, {"jacop_spread", "-2", "1", "26"},
+      {"jacop_deviation", "0", "-4", "8"}, {"jacop_spread", "0", "-4", "32"}
+    };
+    int[] solutions = {2, 4, 5, 5};
+    for (int k = 0; k < cases.length; k++) {
+      String model =
+          "predicate "
+              + cases[k][0]
+              + "(array [int] of var int: x, int: a, int: b, int: s, var int: d);\n"
+              + "var -1..3: x1 :: output_var;\nvar -1..3: x2 :: output_var;\n"
+              + "var 0..100: d :: output_var;\n"
+              + "constraint int_le("
+              + cases[k][3]
+              + ", d);\nconstraint "
+              + cases[k][0]
+              + "([x1, x2], "
+              + cases[k][1]
+              + ", "
+              + cases[k][2]
+              + ", 2, d);\nsolve satisfy;\n";
+      String out = run(model, "-a")[0];
+      assertEquals(
+          solutions[k] + 1, out.split("----------", -1).length, String.join(" ", cases[k]) + out);
+      assertTrue(out.contains("=========="), out);
+    }
+  }
 }
