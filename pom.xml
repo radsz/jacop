@@ -324,6 +324,8 @@ setup to run configuration. -->
                                 <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
+                        <include>**/ImpactSelectTest.java</include>
+                                <include>**/ImpactSelectTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
                                 <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
@@ -507,6 +509,7 @@ setup to run configuration. -->
                                 <include>**/LocalSearchFlatzincTest.java</include>
                                 <include>**/LcgSlowFallbackFlatzincTest.java</include>
                                 <include>**/FreeFirstFlatzincTest.java</include>
+                                <include>**/ImpactSearchFlatzincTest.java</include>
                                 <include>**/FixedFirstFlatzincTest.java</include>
                                 <include>**/NValueBlocksFlatzincTest.java</include>
                                 <include>**/EntailedDisequalitiesFlatzincTest.java</include>
@@ -675,6 +678,8 @@ setup to run configuration. -->
                                 <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
+                        <include>**/ImpactSelectTest.java</include>
+                                <include>**/ImpactSelectTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
                                 <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
@@ -864,6 +869,7 @@ setup to run configuration. -->
                                 <include>**/LocalSearchFlatzincTest.java</include>
                                 <include>**/LcgSlowFallbackFlatzincTest.java</include>
                                 <include>**/FreeFirstFlatzincTest.java</include>
+                                <include>**/ImpactSearchFlatzincTest.java</include>
                                 <include>**/FixedFirstFlatzincTest.java</include>
                                 <include>**/NValueBlocksFlatzincTest.java</include>
                                 <include>**/EntailedDisequalitiesFlatzincTest.java</include>
@@ -1002,6 +1008,8 @@ setup to run configuration. -->
                                 <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
+                        <include>**/ImpactSelectTest.java</include>
+                                <include>**/ImpactSelectTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
                                 <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
@@ -1191,6 +1199,7 @@ setup to run configuration. -->
                                 <include>**/LocalSearchFlatzincTest.java</include>
                                 <include>**/LcgSlowFallbackFlatzincTest.java</include>
                                 <include>**/FreeFirstFlatzincTest.java</include>
+                                <include>**/ImpactSearchFlatzincTest.java</include>
                                 <include>**/FixedFirstFlatzincTest.java</include>
                                 <include>**/NValueBlocksFlatzincTest.java</include>
                                 <include>**/EntailedDisequalitiesFlatzincTest.java</include>
@@ -1328,6 +1337,8 @@ setup to run configuration. -->
                                 <include>**/SetReimposeTest.java</include>
                                 <include>**/AccumulatedFailureCountTest.java</include>
                                 <include>**/SimpleSelectTieBreakTest.java</include>
+                        <include>**/ImpactSelectTest.java</include>
+                                <include>**/ImpactSelectTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
                                 <include>**/SgmpcsSearchTest.java</include>
                                 <include>**/FreeSearchTest.java</include>
@@ -1966,6 +1977,7 @@ setup to run configuration. -->
                         <include>**/OrBoolWatchedTest.java</include>
                         <include>**/AccumulatedFailureCountTest.java</include>
                         <include>**/SimpleSelectTieBreakTest.java</include>
+                        <include>**/ImpactSelectTest.java</include>
                                 <include>**/SearchBoundTest.java</include>
                                 <include>**/SgmpcsSearchTest.java</include>
                         <include>**/FreeSearchTest.java</include>
