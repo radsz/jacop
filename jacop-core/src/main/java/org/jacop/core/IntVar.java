@@ -145,6 +145,11 @@ public class IntVar extends Var {
 
   private void commonInitialization(Store store, String name, IntDomain dom) {
 
+    if (dom.isSharedConstant()) {
+      // the variable owns its domain; a shared constant such as IntervalDomain.EMPTY stays intact
+      dom = dom.cloneLight();
+    }
+
     dom.searchConstraints = new ArrayList<>();
     dom.modelConstraints = new Constraint[IntDomain.eventsInclusion.length][];
     dom.modelConstraintsToEvaluate = new int[IntDomain.eventsInclusion.length];

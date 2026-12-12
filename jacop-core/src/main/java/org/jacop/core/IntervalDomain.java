@@ -47,8 +47,13 @@ import org.jacop.constraints.Constraint;
 @Slf4j
 public class IntervalDomain extends IntDomain {
 
-  /** An empty domain, so no constant creation of empty domains is required. */
-  public static final IntervalDomain emptyDomain = new IntervalDomain(0);
+  /**
+   * An empty domain, so no constant creation of empty domains is required. It is shared by the
+   * whole JVM and is returned by operations whose result is empty, so it cannot be changed: an
+   * operation that would add a value to it throws UnsupportedOperationException, and a variable
+   * created with it gets a fresh empty domain.
+   */
+  public static final IntervalDomain emptyDomain = new SharedEmpty();
 
   /** It specifies an empty integer domain. */
   public static final IntDomain EMPTY = emptyDomain;
@@ -3787,5 +3792,80 @@ public class IntervalDomain extends IntDomain {
     }
     // Only to satisfy java compiler, should not be reached
     return Integer.MAX_VALUE;
+  }
+
+  /** The shared empty domain: operations that would add values to it are refused. */
+  private static final class SharedEmpty extends IntervalDomain {
+
+    SharedEmpty() {
+      super(0);
+    }
+
+    private static UnsupportedOperationException refused() {
+      return new UnsupportedOperationException(
+          "The shared empty domain IntervalDomain.emptyDomain can not be changed; copy it first");
+    }
+
+    @Override
+    public boolean isSharedConstant() {
+      return true;
+    }
+
+    @Override
+    public void unionAdapt(Interval i) {
+      throw refused();
+    }
+
+    @Override
+    public void unionAdapt(int min, int max) {
+      throw refused();
+    }
+
+    @Override
+    public void unionAdapt(int value) {
+      throw refused();
+    }
+
+    @Override
+    public int unionAdapt(IntDomain union) {
+      if (union.isEmpty()) {
+        return NONE;
+      }
+      throw refused();
+    }
+
+    @Override
+    public void addLastElement(int i) {
+      throw refused();
+    }
+
+    @Override
+    public void addDom(IntDomain domain) {
+      if (!domain.isEmpty()) {
+        throw refused();
+      }
+    }
+
+    @Override
+    public void setDomain(IntDomain domain) {
+      if (!domain.isEmpty()) {
+        throw refused();
+      }
+    }
+
+    @Override
+    public void setDomain(int min, int max) {
+      throw refused();
+    }
+
+    @Override
+    public void removeInterval(int position) {
+      throw refused();
+    }
+
+    @Override
+    public void clear() {
+      // it is empty already
+    }
   }
 }

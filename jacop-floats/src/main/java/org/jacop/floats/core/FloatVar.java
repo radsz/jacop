@@ -142,6 +142,12 @@ public class FloatVar extends Var {
 
   private void commonInitialization(Store store, String name, FloatDomain dom) {
 
+    if (dom.isSharedConstant()) {
+      // the variable owns its domain; a shared constant such as FloatIntervalDomain.EMPTY stays
+      // intact
+      dom = dom.cloneLight();
+    }
+
     dom.searchConstraints = new ArrayList<>();
     dom.modelConstraints = new Constraint[FloatDomain.eventsInclusion.length][];
     dom.modelConstraintsToEvaluate = new int[FloatDomain.eventsInclusion.length];

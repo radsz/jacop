@@ -2488,4 +2488,34 @@ class SingleConstraintTest {
       }
     }
   }
+
+  /**
+   * FloatIntervalDomain.emptyDomain, returned by subtract, intersect and recentDomainPruning, is
+   * shared by the whole JVM: unionAdapt on such a result, or a float variable created with
+   * FloatIntervalDomain.EMPTY and given values by addDom, changed it for every later caller.
+   */
+  @Test
+  void sharedEmptyFloatDomainStaysEmpty() {
+    FloatDomain empty = new FloatIntervalDomain(1, 3).intersect(new FloatIntervalDomain());
+    try {
+      assertThat(empty.isEmpty()).isTrue();
+      assertThatThrownBy(() -> empty.unionAdapt(7, 8))
+          .isInstanceOf(UnsupportedOperationException.class);
+      assertThatThrownBy(() -> empty.addDom(new FloatIntervalDomain(7, 8)))
+          .isInstanceOf(UnsupportedOperationException.class);
+
+      Store store = new Store();
+      FloatVar v = new FloatVar(store, "v", FloatIntervalDomain.EMPTY);
+      v.addDom(1, 3);
+      assertThat(v.min()).isEqualTo(1.0);
+      assertThat(v.max()).isEqualTo(3.0);
+
+      assertThat(FloatIntervalDomain.EMPTY.isEmpty()).isTrue();
+      assertThat(new FloatIntervalDomain(1, 3).intersect(new FloatIntervalDomain()).isEmpty())
+          .isTrue();
+    } finally {
+      // without the protection, leave the shared domain empty for the other tests
+      FloatIntervalDomain.emptyDomain.clear();
+    }
+  }
 }

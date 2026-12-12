@@ -1808,4 +1808,38 @@ class SingleConstraintTest {
     assertThat(store.consistency()).isFalse();
     trail.detach();
   }
+
+  /**
+   * BoundSetDomain.emptyDomain, returned by intersect, is shared by the whole JVM: addDom on such a
+   * result, a change of its glb or lub, or a set variable created with BoundSetDomain.EMPTY and
+   * given elements by addDom, changed it for every later caller.
+   */
+  @Test
+  void sharedEmptySetDomainStaysEmpty() {
+    SetDomain empty = new BoundSetDomain(1, 3).intersect(new IntervalDomain(5, 6));
+    try {
+      assertThat(empty.isEmpty()).isTrue();
+      assertThatThrownBy(() -> empty.addDom(new IntervalDomain(7, 8)))
+          .isInstanceOf(UnsupportedOperationException.class);
+      assertThatThrownBy(() -> empty.lub().unionAdapt(7, 8))
+          .isInstanceOf(UnsupportedOperationException.class);
+      assertThatThrownBy(() -> empty.glb().unionAdapt(7, 8))
+          .isInstanceOf(UnsupportedOperationException.class);
+      empty.card().unionAdapt(3, 4);
+
+      Store store = new Store();
+      SetVar s = new SetVar(store, "s", BoundSetDomain.EMPTY);
+      s.addDom(1, 3);
+      assertThat(s.dom().lub().eq(new IntervalDomain(1, 3))).isTrue();
+
+      assertThat(BoundSetDomain.EMPTY.isEmpty()).isTrue();
+      assertThat(BoundSetDomain.EMPTY.card().eq(new IntervalDomain(0, 0))).isTrue();
+      assertThat(new BoundSetDomain(1, 3).intersect(new IntervalDomain(5, 6)).isEmpty()).isTrue();
+    } finally {
+      // without the protection, leave the shared domain empty for the other tests
+      BoundSetDomain.emptyDomain.glbDomain = new IntervalDomain();
+      BoundSetDomain.emptyDomain.lubDomain = new IntervalDomain();
+      BoundSetDomain.emptyDomain.cardDomain = new IntervalDomain(0, 0);
+    }
+  }
 }
