@@ -17591,4 +17591,36 @@ class FlatzincFrontEndTest {
     assertEquals(9, out.split("----------", -1).length, out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void circuitCostBoundBeyondMaxIntIsNotCut() throws IOException {
+    // a circuit of 3 whose costs add up to 400M + 20 or to 600M, at most 700M: the circuit cost
+    // detector bounded the new cost variable by min(700M, MAX_INT) and lost the tour of 600M
+    String model =
+        "predicate jacop_circuit(array [int] of var int: x);\n"
+            + "array [1..3] of int: w1 = [0,200000000,10];\n"
+            + "array [1..3] of int: w2 = [10,0,200000000];\n"
+            + "array [1..3] of int: w3 = [200000000,10,0];\n"
+            + "var 1..3: s1 :: output_var;\nvar 1..3: s2 :: output_var;\n"
+            + "var 1..3: s3 :: output_var;\n"
+            + "var 0..200000000: c1;\nvar 0..200000000: c2;\nvar 0..200000000: c3;\n"
+            + "constraint jacop_circuit([s1,s2,s3]);\n"
+            + "constraint array_int_element(s1,w1,c1);\n"
+            + "constraint array_int_element(s2,w2,c2);\n"
+            + "constraint array_int_element(s3,w3,c3);\n"
+            + "constraint int_lin_le([1,1,1],[c1,c2,c3],700000000);\nsolve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(3, out.split("----------", -1).length, out);
+    assertTrue(out.contains("=========="), out);
+    // the same with costs of -200M and a bound of -100: the lower end of the new variable was
+    // clamped at MIN_INT, which cut the tour of -600M (UNSAT instead of 1 solution)
+    String negative =
+        model
+            .replace("200000000", "-200000000")
+            .replace("var 0..-200000000", "var -200000000..10")
+            .replace("700000000", "-100");
+    out = run(negative, "-a")[0];
+    assertEquals(2, out.split("----------", -1).length, out);
+    assertTrue(out.contains("=========="), out);
+  }
 }
