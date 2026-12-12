@@ -1817,7 +1817,21 @@ public final class XcspReader {
         }
         return;
       }
-      m.constraint("jacop_member_int(" + array(xs) + "," + ec.atom(v) + ")");
+      // an item beyond JaCoP's range cannot be written: it is left out, which marks the domains
+      // cut when v may take it
+      List<Expr> items = new ArrayList<>();
+      for (Expr x : xs) {
+        if (x.kind == Expr.Kind.INT && (x.value < FznModel.MIN || x.value > FznModel.MAX)) {
+          m.clipped |= v.kind != Expr.Kind.VAR || v.var.dom.contains(x.value);
+        } else {
+          items.add(x);
+        }
+      }
+      if (items.isEmpty()) {
+        m.fail();
+        return;
+      }
+      m.constraint("jacop_member_int(" + array(items) + "," + ec.atom(v) + ")");
       return;
     }
     String rank = index.attrs.getOrDefault("rank", "any");
@@ -2113,8 +2127,12 @@ public final class XcspReader {
     for (Expr x : xs) {
       beyond |= x.kind == Expr.Kind.INT && (x.value < FznModel.MIN || x.value > FznModel.MAX);
     }
-    if (!beyond || m.inconsistent) {
+    if (!beyond) {
       return xs;
+    }
+    if (m.inconsistent) {
+      // nothing to post, and the entries beyond the range cannot be written
+      return null;
     }
     boolean valueVar = v != null && v.kind == Expr.Kind.VAR && !v.var.bool;
     if (allConstant(xs) && !valueVar) {
@@ -2430,9 +2448,37 @@ public final class XcspReader {
     Elem key = c.child("transitions");
     String[] params = mddCache.get(key);
     if (params == null) {
-      params = mddParams(cachedTransitions(c));
+      List<Transition> ts = cachedTransitions(c);
+      // a label beyond JaCoP's range cannot be written: it is left out, which marks the domains
+      // cut when a variable may take it
+      Dom beyond = Dom.EMPTY;
+      for (Transition t : ts) {
+        if (t.value < FznModel.MIN || t.value > FznModel.MAX) {
+          beyond = beyond.union(Dom.value(t.value));
+        }
+      }
+      mddBeyond.put(key, beyond);
+      params = mddParams(ts);
       mddCache.put(key, params);
       transitionCache.remove(key);
+    }
+    Dom beyond = mddBeyond.get(key);
+    for (Expr x : xs) {
+      if (beyond.isEmpty()) {
+        break;
+      }
+      if (x.kind == Expr.Kind.INT) {
+        m.clipped |= beyond.contains(x.value);
+      } else if (x.kind == Expr.Kind.VAR) {
+        m.clipped |= !ec.var(x).dom.intersect(beyond).isEmpty();
+      } else {
+        m.clipped = true;
+      }
+    }
+    if (params.length == 0) {
+      // every label beyond the range: no path is left
+      m.fail();
+      return;
     }
     m.constraint(
         "jacop_mdd("
@@ -2509,17 +2555,31 @@ public final class XcspReader {
       StringBuilder to = new StringBuilder("[");
       StringBuilder label = new StringBuilder("[");
       boolean first = true;
+      int kept = 0;
       for (Map.Entry<Long, List<Long>> e : edges.entrySet()) {
+        // labels beyond JaCoP's range left out (mdd marks the domains cut), and with them an edge
+        // that has no label left
+        long[] v =
+            e.getValue().stream()
+                .mapToLong(Long::longValue)
+                .filter(x -> x >= FznModel.MIN && x <= FznModel.MAX)
+                .toArray();
+        if (v.length == 0) {
+          continue;
+        }
         if (!first) {
           from.append(',');
           to.append(',');
           label.append(',');
         }
         first = false;
+        kept++;
         from.append(e.getKey() >>> 32);
         to.append(e.getKey() & 0xffffffffL);
-        long[] v = e.getValue().stream().mapToLong(Long::longValue).toArray();
         label.append(Dom.of(v, v.length).toFzn());
+      }
+      if (kept == 0) {
+        return new String[0];
       }
       params =
           new String[] {
@@ -2531,10 +2591,9 @@ public final class XcspReader {
       try {
         Writer w = m.params();
         w.write("array [1.." + lv.length + "] of int: " + params[0] + " = " + ints(lv) + ";\n");
-        w.write("array [1.." + edges.size() + "] of int: " + params[1] + " = " + from + "];\n");
-        w.write(
-            "array [1.." + edges.size() + "] of set of int: " + params[2] + " = " + label + "];\n");
-        w.write("array [1.." + edges.size() + "] of int: " + params[3] + " = " + to + "];\n");
+        w.write("array [1.." + kept + "] of int: " + params[1] + " = " + from + "];\n");
+        w.write("array [1.." + kept + "] of set of int: " + params[2] + " = " + label + "];\n");
+        w.write("array [1.." + kept + "] of int: " + params[3] + " = " + to + "];\n");
       } catch (IOException e) {
         throw new UncheckedIOException(e);
       }
@@ -2544,6 +2603,7 @@ public final class XcspReader {
 
   private final Map<Elem, List<Transition>> transitionCache = new java.util.IdentityHashMap<>();
   private final Map<Elem, String[]> mddCache = new java.util.IdentityHashMap<>();
+  private final Map<Elem, Dom> mddBeyond = new java.util.IdentityHashMap<>();
 
   private List<Transition> cachedTransitions(Elem c) {
     return transitionCache.computeIfAbsent(c.child("transitions"), k -> transitions(c));

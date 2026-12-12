@@ -1998,4 +1998,41 @@ class XcspReaderTest {
     String out = competitionOutput(cop);
     assertFalse(out.contains("s OPTIMUM FOUND"), out);
   }
+
+  /**
+   * An mdd label, a member item and an element entry beyond JaCoP's range are left out instead of
+   * written into the FlatZinc model, whose parser stopped on them (UNKNOWN): the label 3000000000
+   * of an mdd, the item 4294967297 of an element without index, and an element entry after the
+   * model was found inconsistent.
+   */
+  @Test
+  void mddLabelsAndElementItemsBeyondJaCoPsRangeAreLeftOut() throws IOException {
+    int[] d = {0, 5};
+    check(
+        "<array id=\"x\" size=\"[2]\"> 0 5 </array>",
+        "<mdd><list> x[] </list><transitions> (r,0,a)(r,5,b)(a,5,t)(b,3000000000,t)(b,5,t)"
+            + " </transitions></mdd>",
+        new int[][] {d, d},
+        t -> t[1] == 5);
+    check(
+        "<array id=\"x\" size=\"[2]\"> 0 5 </array>",
+        "<mdd><list> x[] </list><transitions> (r,0,a)(r,3000000000,b)(a,5,t)(b,5,t)"
+            + " </transitions></mdd>",
+        new int[][] {d, d},
+        t -> t[0] == 0 && t[1] == 5);
+    int[] x = {0, 1, 2};
+    check(
+        "<array id=\"x\" size=\"[2]\"> 0..2 </array><var id=\"v\"> 0..9 </var>",
+        "<element><list> 4294967297 x[0] 3 </list><value> v </value></element>",
+        new int[][] {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, x, x},
+        t -> t[0] == t[1] || t[0] == 3);
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><array id=\"x\" size=\"[2]\">"
+                + " 0 5 </array><var id=\"e\"> 7 </var><var id=\"k\"> 1..3 </var></variables>"
+                + "<constraints><intension> eq(e,8) </intension><element><list> 5 -3000000000"
+                + " x[0] </list><index> k </index><value> x[1] </value></element></constraints>"
+                + "</instance>");
+    assertTrue(out.contains("s UNSATISFIABLE"), out);
+  }
 }
