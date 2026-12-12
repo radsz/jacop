@@ -17495,4 +17495,22 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("x1 = 0;\nc1 = 1;\nc2 = 1;\nb = true;"), out);
     assertTrue(out.contains("x1 = 1;\nc1 = 0;\nc2 = 0;\nb = true;"), out);
   }
+
+  @Test
+  void satClausesAddedAfterTheFirstPropagationAreChecked() throws IOException {
+    // -sat: posting not c0 -> 6 v1 - 2 v0 <= 1 (the control e0 inlined) fixes c0 before the xor is
+    // translated, so the xor of four c0 became the unit clauses t and not t of a fresh Boolean t;
+    // the SAT wrapper had already run and nothing woke it, so c0 = true was printed as a solution
+    String model =
+        "var {-2,1}: v0 :: output_var;\nvar {1,2,4}: v1 :: output_var;\n"
+            + "var bool: c0 :: output_var;\nvar bool: e0;\n"
+            + "constraint int_lin_le_imp([6,-2], [v1,v0], 1, e0);\n"
+            + "constraint bool_clause([e0,c0], []);\n"
+            + "constraint array_bool_xor([c0,c0,c0,c0]);\n"
+            + "solve satisfy;\n";
+    for (String[] options : new String[][] {{"-sat"}, {"-sat", "-f"}, {}}) {
+      String[] out = run(model, options);
+      assertEquals("[] =====UNSATISFIABLE=====", normalised(out[0], false), out[1]);
+    }
+  }
 }
