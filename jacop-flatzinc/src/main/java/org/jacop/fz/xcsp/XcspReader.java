@@ -1923,7 +1923,7 @@ public final class XcspReader {
   // a cell beyond JaCoP's range of an element whose value is a constant or a condition: kept when
   // it meets them for every value of their variables and so does the end of the range, which
   // takes its place; else left out (NO_CELL), with the domains marked cut unless it meets them
-  // for no value
+  // for no value (a cell that meets them for every value is a solution whatever the rest does)
   private long inRange(long x, Expr v, Condition cond) {
     if (x >= FznModel.MIN && x <= FznModel.MAX) {
       return x;
@@ -1933,7 +1933,7 @@ public final class XcspReader {
     if (Boolean.TRUE.equals(meets) && Boolean.TRUE.equals(meets(end, v, cond))) {
       return end;
     }
-    if (meets == null) {
+    if (!Boolean.FALSE.equals(meets)) {
       m.clipped = true;
     }
     return NO_CELL;

@@ -29,6 +29,7 @@
 package org.jacop.fz.xcsp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -1962,5 +1963,39 @@ class XcspReaderTest {
             (t[0] == 2000000 ? 1 : 0) + (t[1] == 2000000 ? 1 : 0) + (t[2] == 2000000 ? 1 : 0) == 1);
     String fzn = Files.readString(tmp.resolve("model.fzn"), StandardCharsets.UTF_8);
     assertTrue(fzn.length() < 5000, "FlatZinc of " + fzn.length() + " characters");
+  }
+
+  /**
+   * An element cell beyond JaCoP's range that meets the value or the condition for every value
+   * while the end of the range does not marks the domains cut: it was left out unmarked, so i = 0
+   * was lost and UNSATISFIABLE or a wrong OPTIMUM FOUND was claimed.
+   */
+  @Test
+  void anElementCellBeyondJaCoPsRangeThatAlwaysMeetsItsConditionClaimsNoUnsatisfiability()
+      throws IOException {
+    String head = "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"i\"> 0..1 </var>";
+    String[] csp = {
+      "<var id=\"y\"> 0..3 </var></variables><constraints><element><list> 536870910 y </list>"
+          + "<index> i </index><condition> (gt,536870909) </condition></element>",
+      "<var id=\"y\"> 0..3 </var></variables><constraints><element><list> 5000000000 y </list>"
+          + "<index> i </index><value> 5000000000 </value></element>",
+      "<var id=\"w\"> 0 536870909 </var></variables><constraints><element><list> 5000000000 1"
+          + " </list><index> i </index><condition> (gt,w) </condition></element>"
+          + "<intension> eq(w,536870909) </intension>",
+      "<var id=\"j\"> 0..1 </var><var id=\"w\"> 0 536870909 </var></variables><constraints>"
+          + "<element><matrix> (5000000000,1)(2,3) </matrix><index> i j </index>"
+          + "<condition> (gt,w) </condition></element><intension> eq(w,536870909) </intension>"
+    };
+    for (String c : csp) {
+      String out = competitionOutput(head + c + "</constraints></instance>");
+      assertFalse(out.contains("s UNSATISFIABLE"), c + "\n" + out);
+    }
+    String cop =
+        head.replace("CSP", "COP")
+            + "<var id=\"w\"> 0 536870909 </var></variables><constraints><element><list> 5000000000"
+            + " 1 </list><index> i </index><condition> (gt,w) </condition></element></constraints>"
+            + "<objectives><maximize> w </maximize></objectives></instance>";
+    String out = competitionOutput(cop);
+    assertFalse(out.contains("s OPTIMUM FOUND"), out);
   }
 }
