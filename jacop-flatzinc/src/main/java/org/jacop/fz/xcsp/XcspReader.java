@@ -2625,11 +2625,14 @@ public final class XcspReader {
     // labels spread too widely for a table over their range are renumbered 1..n in order, with
     // x = labels[y] linking each variable to its number
     Map<Long, Long> code = null;
-    if (hi - lo < 0 || hi - lo >= 50_000_000L / q) {
-      java.util.TreeSet<Long> labels = new java.util.TreeSet<>();
-      for (Transition t : ts) {
-        labels.add(t.value);
-      }
+    java.util.TreeSet<Long> labels = new java.util.TreeSet<>();
+    for (Transition t : ts) {
+      labels.add(t.value);
+    }
+    // or when the table would be large and mostly empty
+    if (hi - lo < 0
+        || hi - lo >= 50_000_000L / q
+        || (hi - lo + 1) * q > 1_000_000L && labels.size() < (hi - lo + 1) / 16) {
       if (labels.size() >= 50_000_000L / q) {
         throw new XcspException("regular automaton too large");
       }

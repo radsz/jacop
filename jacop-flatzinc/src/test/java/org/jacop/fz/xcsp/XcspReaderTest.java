@@ -1946,4 +1946,21 @@ class XcspReaderTest {
     String fzn = Files.readString(tmp.resolve("model.fzn"), StandardCharsets.UTF_8);
     assertTrue(fzn.length() < 5000, "FlatZinc of " + fzn.length() + " characters");
   }
+
+  /**
+   * A regular whose few labels spread over a wide span numbers them in order: below the size limit
+   * its table was written over the whole span (labels 0 and 40000000: 40 million entries, 4.6 s).
+   */
+  @Test
+  void regularNumbersFewLabelsOverAWideSpan() throws IOException {
+    check(
+        "<array id=\"x\" size=\"[3]\"> 0 2000000 </array>",
+        "<regular><list> x[] </list><transitions> (a,0,a)(a,2000000,b)(b,0,b) </transitions>"
+            + "<start> a </start><final> b </final></regular>",
+        new int[][] {{0, 2000000}, {0, 2000000}, {0, 2000000}},
+        t ->
+            (t[0] == 2000000 ? 1 : 0) + (t[1] == 2000000 ? 1 : 0) + (t[2] == 2000000 ? 1 : 0) == 1);
+    String fzn = Files.readString(tmp.resolve("model.fzn"), StandardCharsets.UTF_8);
+    assertTrue(fzn.length() < 5000, "FlatZinc of " + fzn.length() + " characters");
+  }
 }
