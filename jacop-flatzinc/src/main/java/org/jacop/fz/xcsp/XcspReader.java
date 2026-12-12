@@ -2881,7 +2881,30 @@ public final class XcspReader {
       m.constraint(BIN_PACKING + array(xs) + "," + array(load) + "," + ints(sizes) + ",0)");
       return;
     }
-    if (xs.isEmpty() || hi - lo < 0 || hi - lo >= BIN_LIMIT || negative) {
+    // the bins the items may take: a bin per value of the span is made only when they fill it
+    Dom bins = Dom.EMPTY;
+    for (Expr x : xs) {
+      bins = bins.union(ec.var(x).dom);
+    }
+    boolean sparse = hi - lo >= 0 && bins.size() < (hi - lo + 1) / 16;
+    if (!xs.isEmpty()
+        && !negative
+        && (hi - lo < 0 || hi - lo >= BIN_LIMIT || sparse)
+        && bins.size() <= xs.size()
+        && bins.min() >= FznModel.MIN
+        && bins.max() <= FznModel.MAX) {
+      // few bins over a wide span: the condition holds on the load of each bin that receives an
+      // item, the sum of the sizes of the items placed in it
+      for (long b : bins.values()) {
+        List<Lit> used = new ArrayList<>();
+        for (Expr x : xs) {
+          used.add(ec.lit(Expr.op("eq", x, Expr.of(b))));
+        }
+        m.clause(List.of(m.or(used).not(), condLit(binLoad(xs, sizes, b), cond)));
+      }
+      return;
+    }
+    if (xs.isEmpty() || hi - lo < 0 || hi - lo >= BIN_LIMIT || sparse || negative) {
       // too many bins for a load each, or negative sizes: the condition holds on the load of the
       // bin of each item, the sum of the sizes of the items placed with it
       for (int i = 0; i < xs.size(); i++) {

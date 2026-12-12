@@ -1928,4 +1928,22 @@ class XcspReaderTest {
         new int[][] {bit, bit, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}},
         t -> m[t[0]][t[1]] > t[2]);
   }
+
+  /**
+   * A binPacking with one condition chooses its decomposition by the number of bins the items may
+   * take, not by their span: 3 items over {0, 99998} made a load variable and a clause for each of
+   * the 99999 values between (7 s), and 400 items over {0, 200000} a reified equality for each pair
+   * of items.
+   */
+  @Test
+  void binPackingWithOneConditionMakesALoadPerBinTheItemsMayTake() throws IOException {
+    check(
+        "<array id=\"x\" size=\"[3]\"> 0 99998 </array>",
+        "<binPacking><list> x[] </list><sizes> 1 1 1 </sizes><condition> (ge,2) </condition>"
+            + "</binPacking>",
+        new int[][] {{0, 99998}, {0, 99998}, {0, 99998}},
+        t -> t[0] == t[1] && t[1] == t[2]);
+    String fzn = Files.readString(tmp.resolve("model.fzn"), StandardCharsets.UTF_8);
+    assertTrue(fzn.length() < 5000, "FlatZinc of " + fzn.length() + " characters");
+  }
 }
