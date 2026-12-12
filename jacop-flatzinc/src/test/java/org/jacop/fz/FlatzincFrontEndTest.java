@@ -16902,4 +16902,22 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  @Test
+  void aSumOfHugeBoundsBeyondTheExactRangeCutsNoBoundOfItsTerms() throws IOException {
+    // the bound propagation over the declared domains clamped the sum of the least terms of
+    // a + b + c = 0 (-6e18) to -2.3e18 and took a <= 3e17 from it, so a = 1e9 * d >= 5e17 looked
+    // impossible: =====UNSATISFIABLE===== for a model with the solution d = 1e9, a = 1e18,
+    // b = c = -5e17, which narrowing to JaCoP's range cuts
+    String model =
+        "var -2000000000000000000..2000000000000000000: a :: output_var;\n"
+            + "var -2000000000000000000..2000000000000000000: b :: output_var;\n"
+            + "var -2000000000000000000..2000000000000000000: c :: output_var;\n"
+            + "var 500000000..2000000000: d :: output_var;\n"
+            + "constraint int_lin_eq([1,1,1],[a,b,c],0);\n"
+            + "constraint int_lin_eq([1,-1000000000],[a,d],0);\n"
+            + "solve satisfy;\n";
+    String out = run(model)[0];
+    assertFalse(out.contains("=====UNSATISFIABLE====="), out);
+  }
 }
