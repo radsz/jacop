@@ -1892,4 +1892,40 @@ class XcspReaderTest {
         new int[][] {bit, bit, digit},
         t -> t[0] == 0 && t[1] == 0 || t[0] == 1 && t[2] == t[1] + 1);
   }
+
+  /**
+   * An element over a constant matrix with a constant value or a condition decides a cell beyond
+   * JaCoP's range: the cell was left out with the domains marked cut, so (gt,7) over (5,
+   * 3000000000)(1,2) was answered UNKNOWN and (gt,8) over (600000000,7)(9,8) lost i = 0, j = 0.
+   */
+  @Test
+  void elementMatrixDecidesCellsBeyondJaCoPsRange() throws IOException {
+    String ij = "<var id=\"i\"> 0..1 </var><var id=\"j\"> 0..1 </var>";
+    int[] bit = {0, 1};
+    long[][] m = {{5, 3000000000L}, {1, 2}};
+    check(
+        ij,
+        "<element><matrix> (5,3000000000)(1,2) </matrix><index> i j </index>"
+            + "<condition> (gt,7) </condition></element>",
+        new int[][] {bit, bit},
+        t -> m[t[0]][t[1]] > 7);
+    check(
+        ij,
+        "<element><matrix> (5,3000000000)(1,2) </matrix><index> i j </index>"
+            + "<value> 3000000000 </value></element>",
+        new int[][] {bit, bit},
+        t -> m[t[0]][t[1]] == 3000000000L);
+    check(
+        ij,
+        "<element><matrix> (600000000,7)(9,8) </matrix><index> i j </index>"
+            + "<condition> (gt,8) </condition></element>",
+        new int[][] {bit, bit},
+        t -> t[1] == 0);
+    check(
+        ij + "<var id=\"v\"> 0..9 </var>",
+        "<element><matrix> (5,3000000000)(1,2) </matrix><index> i j </index>"
+            + "<condition> (gt,v) </condition></element>",
+        new int[][] {bit, bit, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}},
+        t -> m[t[0]][t[1]] > t[2]);
+  }
 }

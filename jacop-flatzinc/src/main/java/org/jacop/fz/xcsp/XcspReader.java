@@ -1842,14 +1842,31 @@ public final class XcspReader {
       Condition cond) {
     long[] vals = constants(flat);
     FznVar result;
-    if (v != null && v.kind == Expr.Kind.VAR && !v.var.bool) {
+    boolean valueVar = v != null && v.kind == Expr.Kind.VAR && !v.var.bool;
+    if (!valueVar && beyondRange(vals)) {
+      // the value is a constant or a condition: a cell beyond JaCoP's range is decided here, the
+      // cells of (i, j) meeting them making a table, or replaced by the end of the range
+      if (decidedCells(vals, cols, i, startRow, j, startCol, v, cond)) {
+        return;
+      }
+      for (int k = 0; k < vals.length; k++) {
+        vals[k] = inRange(vals[k], v, cond);
+      }
+    }
+    if (valueVar) {
       result = v.var;
     } else {
       long lo = Long.MAX_VALUE;
       long hi = Long.MIN_VALUE;
       for (long x : vals) {
-        lo = Math.min(lo, x);
-        hi = Math.max(hi, x);
+        if (x != NO_CELL) {
+          lo = Math.min(lo, x);
+          hi = Math.max(hi, x);
+        }
+      }
+      if (lo > hi) {
+        m.fail();
+        return;
       }
       result = m.aux(lo, hi);
     }
@@ -1858,7 +1875,7 @@ public final class XcspReader {
     for (long a : i.dom.values()) {
       for (long b : j.dom.values()) {
         long x = vals[(int) ((a - startRow) * cols + (b - startCol))];
-        if (!result.dom.contains(x)) {
+        if (!result.dom.contains(x) || x == NO_CELL) {
           continue;
         }
         if (x < FznModel.MIN || x > FznModel.MAX) {
@@ -1894,6 +1911,15 @@ public final class XcspReader {
   // a cell left out of an element: beyond the range of every domain
   private static final long NO_CELL = Long.MIN_VALUE;
 
+  private static boolean beyondRange(long[] vals) {
+    for (long x : vals) {
+      if (x < FznModel.MIN || x > FznModel.MAX) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // a cell beyond JaCoP's range of an element whose value is a constant or a condition: kept when
   // it meets them for every value of their variables and so does the end of the range, which
   // takes its place; else left out (NO_CELL), with the domains marked cut unless it meets them
@@ -1911,6 +1937,44 @@ public final class XcspReader {
       m.clipped = true;
     }
     return NO_CELL;
+  }
+
+  // when every cell of a constant matrix with a constant value or a condition meets them or not
+  // for every value of their variables, the element is a table of the cells (i, j) that do
+  private boolean decidedCells(
+      long[] vals,
+      int cols,
+      FznVar i,
+      int startRow,
+      FznVar j,
+      int startCol,
+      Expr v,
+      Condition cond) {
+    int[] cells = new int[(int) (2 * i.dom.size() * j.dom.size())];
+    int n = 0;
+    for (long a : i.dom.values()) {
+      for (long b : j.dom.values()) {
+        Boolean meets = meets(vals[(int) ((a - startRow) * cols + (b - startCol))], v, cond);
+        if (meets == null) {
+          return false;
+        }
+        if (meets) {
+          cells[n++] = (int) a;
+          cells[n++] = (int) b;
+        }
+      }
+    }
+    if (n == 0) {
+      m.fail();
+      return true;
+    }
+    Table t = Table.of(java.util.Arrays.copyOf(cells, n), n, 2, false);
+    List<Expr> scope = List.of(Expr.of(i), Expr.of(j));
+    t = supported(scope, t);
+    if (t != null) {
+      m.constraint("jacop_table_int(" + array(scope) + "," + tableParam(t, 0) + ")");
+    }
+    return true;
   }
 
   // whether a constant x meets the value v (a constant or a variable) and the condition for every
