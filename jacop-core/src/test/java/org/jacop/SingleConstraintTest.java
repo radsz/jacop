@@ -23295,4 +23295,35 @@ class SingleConstraintTest extends TestHelper {
       assertThat(noOfAllSolutions(store, new IntVar[] {x[0], hard[0], cost})).isEqualTo(2);
     }
   }
+
+  @Test
+  void variableBasedSoftGccDecompositionAcceptsASoftLowerBoundNearMinValue() {
+    // the soft lower bound counts as 0, so no variable must change: 4 solutions with cost 0, as
+    // with the network; the decomposition computed softLower - count in int, which wrapped to a
+    // shortage above n for count 1 and 2 and left only x0 = x1 = 0
+    for (int lower : new int[] {Integer.MIN_VALUE, Integer.MIN_VALUE + 1}) {
+      for (boolean primitive : new boolean[] {true, false}) {
+        Store store = new Store();
+        IntVar[] x = {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+        IntVar h = new IntVar(store, "h", 0, 2);
+        IntVar cost = new IntVar(store, "cost", 0, IntDomain.MAX_INT);
+        SoftGCC softGcc =
+            new SoftGCC(
+                x,
+                new IntVar[] {h},
+                new int[] {1},
+                new int[] {lower},
+                new int[] {1},
+                cost,
+                ViolationMeasure.VARIABLE_BASED);
+        if (primitive) {
+          softGcc.primitiveDecomposition(store).forEach(store::impose);
+        } else {
+          store.imposeDecomposition(softGcc);
+        }
+        assertThat(store.consistency()).isTrue();
+        assertThat(noOfAllSolutions(store, new IntVar[] {x[0], x[1], h, cost})).isEqualTo(4);
+      }
+    }
+  }
 }

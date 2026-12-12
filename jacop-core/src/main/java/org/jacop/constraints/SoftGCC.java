@@ -484,9 +484,13 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
       List<int[]> tuples = new ArrayList<>();
       if (softCounters == null) {
         for (int c = 0; c <= n; c++) {
+          // in long: a bound near Integer.MIN_VALUE or MAX_VALUE wraps in int; a shortage or
+          // excess above n is n + 1, which the variables 0..n do not hold
           tuples.add(
               new int[] {
-                c, Math.max(0, softLowerBound[i] - c), Math.max(0, c - softUpperBound[i])
+                c,
+                (int) Math.min(n + 1L, Math.max(0, (long) softLowerBound[i] - c)),
+                (int) Math.min(n + 1L, Math.max(0, (long) c - softUpperBound[i]))
               });
         }
         target.add(
