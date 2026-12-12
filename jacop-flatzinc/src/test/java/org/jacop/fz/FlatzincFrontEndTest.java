@@ -16989,4 +16989,42 @@ class FlatzincFrontEndTest {
     assertEquals(9, out.split("c = true;", -1).length - 1, out);
     assertTrue(out.contains("x1 = 2;\nx2 = 2;\nb = true;"), out);
   }
+
+  @Test
+  void argSortLibraryKeepsTheStandardReification() throws IOException {
+    // arg_sort.mzn includes fzn_arg_sort_int.mzn but not its _reif, and the JaCoP fzn_arg_sort_int
+    // introduces free variables (the sorted copy and the positions): b <-> arg_sort(x, p) and
+    // not arg_sort(x, p) aborted flattening with "free variable in non-positive context"
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_arg_sort_int.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("include \"fzn_arg_sort_int_reif.mzn\";"), text);
+    // the FlatZinc of that library for b <-> arg_sort([x1, x2], [p1, p2])
+    String model =
+        "predicate jacop_array_var_int_element_nonshifted(var int: idx, array [int] of var int: xs,"
+            + " var int: y, int: min_index);\n"
+            + "predicate bool_clause_reif(array [int] of var bool: as, array [int] of var bool: bs,"
+            + " var bool: b);\n"
+            + "var 0..1: x1 :: output_var;\nvar 0..1: x2 :: output_var;\n"
+            + "var 1..2: p1 :: output_var;\nvar 1..2: p2 :: output_var;\n"
+            + "var bool: b :: output_var;\n"
+            + "var 0..1: y1;\nvar 0..1: y2;\nvar bool: r1;\nvar bool: r2;\nvar bool: r3;\n"
+            + "var bool: r4;\nvar bool: r5;\n"
+            + "array [1..2] of var int: x = [x1, x2];\n"
+            + "constraint jacop_array_var_int_element_nonshifted(p1, x, y1, 1);\n"
+            + "constraint jacop_array_var_int_element_nonshifted(p2, x, y2, 1);\n"
+            + "constraint array_bool_and([r5, r1, r4], b);\n"
+            + "constraint int_lin_le_reif([1, -1], [y1, y2], 0, r1);\n"
+            + "constraint int_lin_le_reif([1, -1], [p1, p2], -1, r2);\n"
+            + "constraint int_lin_ne_reif([1, -1], [y1, y2], 0, r3);\n"
+            + "constraint bool_clause_reif([r2, r3], [], r4);\n"
+            + "constraint int_lin_ne_reif([1, -1], [p1, p2], 0, r5);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(16, out.split("----------", -1).length - 1, out);
+    assertEquals(4, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 1;\nx2 = 0;\np1 = 2;\np2 = 1;\nb = true;"), out);
+    assertTrue(out.contains("x1 = 0;\nx2 = 0;\np1 = 2;\np2 = 1;\nb = false;"), out);
+  }
 }
