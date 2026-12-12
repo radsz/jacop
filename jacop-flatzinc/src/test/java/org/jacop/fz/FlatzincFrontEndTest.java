@@ -17274,4 +17274,26 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("x1 = 0;\nx2 = 2;\nb = false;"), out);
     assertTrue(out.contains("x1 = 2;\nx2 = 1;\nb = true;"), out);
   }
+
+  @Test
+  void argSortLibraryReifiesTheRangeOfThePositions() throws IOException {
+    // the standard fzn_arg_sort_int_reif implies p[j] in index_set(x) only through x[p[j]], which
+    // it does not use for one element: b <-> arg_sort([x1], [p1]) was true for every p1 and not
+    // arg_sort([x1], [p1]) had no solution, while the JaCoP positive predicate requires p1 = 1
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_arg_sort_int_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("b <-> (forall (j in index_set(p)) (p[j] in index_set(x)) /\\"), text);
+    // the FlatZinc of that library for b <-> arg_sort([x1], [p1])
+    String model =
+        "var 0..2: x1 :: output_var;\nvar 0..2: p1 :: output_var;\nvar bool: b :: output_var;\n"
+            + "constraint set_in_reif(p1, 1..1, b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(9, out.split("----------", -1).length - 1, out);
+    assertEquals(3, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 2;\np1 = 0;\nb = false;"), out);
+    assertTrue(out.contains("x1 = 2;\np1 = 1;\nb = true;"), out);
+  }
 }
