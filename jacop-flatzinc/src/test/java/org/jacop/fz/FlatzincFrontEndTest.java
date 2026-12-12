@@ -16875,4 +16875,31 @@ class FlatzincFrontEndTest {
           Integer.parseInt(graph[k + 1]), out.split("----------", -1).length - 1, graph[k] + out);
     }
   }
+
+  @Test
+  void aSpanningTreeOfAGraphWithoutNodesIsUnsatisfiable() throws IOException {
+    // steiner and dsteiner with no node, and weighted_spanning_tree with N = 0, flatten to these
+    // with JaCoP's library; the standard decomposition has a root in 1..0 and no solution, while
+    // the front end stopped on "A linear constraint with a constant sum needs at least one
+    // variable"; with one node the tree is that node alone (r is free for jacop_wst)
+    String[] calls = {"jacop_wst(N,[],[],[],es,K)", "jacop_dwst(N,[],[],[],r,es,K)"};
+    for (String call : calls) {
+      for (int n = 0; n < 2; n++) {
+        String model =
+            "predicate jacop_wst(int: N, array [int] of int: from, array [int] of int: to,"
+                + " array [int] of int: w, array [int] of var bool: es, var int: K);\n"
+                + "predicate jacop_dwst(int: N, array [int] of int: from, array [int] of int: to,"
+                + " array [int] of int: w, var int: r, array [int] of var bool: es, var int: K);\n"
+                + "var 0..3: r :: output_var;\nvar 0..5: K :: output_var;\n"
+                + "array [1..0] of var bool: es = [];\n"
+                + "constraint "
+                + call.replace("N", String.valueOf(n))
+                + ";\nsolve satisfy;\n";
+        String out = run(model, "-a")[0];
+        int solutions = out.split("----------", -1).length - 1;
+        assertEquals(n == 0, solutions == 0, call + " " + n + "\n" + out);
+        assertTrue(n > 0 || out.contains("=====UNSATISFIABLE====="), out);
+      }
+    }
+  }
 }
