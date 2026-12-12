@@ -35,6 +35,7 @@ import java.util.Arrays;
 import java.util.List;
 import org.jacop.constraints.netflow.DomainStructure;
 import org.jacop.constraints.netflow.NetworkBuilder;
+import org.jacop.constraints.netflow.NetworkFlow;
 import org.jacop.constraints.netflow.simplex.Arc;
 import org.jacop.constraints.netflow.simplex.Node;
 import org.jacop.core.Domain;
@@ -60,8 +61,9 @@ import org.jacop.core.ValueEnumeration;
  * counted can be taken by any number of variables, so the measure is max(shortage, excess), where
  * shortage sums max(0, softLower - count) and excess sums max(0, count - softUpper) (with a soft
  * counter s, both bounds are s). It is defined when the soft lower bounds (soft counters) sum to at
- * most the number of variables; otherwise the constraint fails. A value counted twice is only
- * supported with VALUE_BASED.
+ * most the number of variables and no soft upper bound (soft counter) is negative, since no count
+ * can meet it; otherwise the constraint fails (a negative soft lower bound counts as 0). A value
+ * counted twice is only supported with VALUE_BASED.
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -477,6 +479,10 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
           for (ValueEnumeration e = softCounters[i].domain.valueEnumeration();
               e.hasMoreElements(); ) {
             int soft = e.nextElement();
+            if (soft < 0) {
+              // no count meets a negative soft counter
+              continue;
+            }
             tuples.add(new int[] {c, soft, Math.max(0, soft - c), Math.max(0, c - soft)});
           }
         }
@@ -486,9 +492,11 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
                 tuples.toArray(new int[0][])));
       }
     }
-    // the measure is defined when the soft lower bounds (soft counters) sum to at most n
+    // the measure is defined when the soft lower bounds (soft counters) sum to at most n and no
+    // soft upper bound (soft counter) is negative
     if (softCounters == null) {
-      if (Arrays.stream(softLowerBound).asLongStream().sum() > n) {
+      if (Arrays.stream(softLowerBound).asLongStream().map(b -> Math.max(0, b)).sum() > n
+          || Arrays.stream(softUpperBound).anyMatch(b -> b < 0)) {
         target.add(new XeqC(new IntVar(store, 0, 0), 1));
       }
     } else {
@@ -512,9 +520,21 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
       return decomposition;
     }
 
-    if (decomposition == null || decomposition.size() > 1) {
+    if (decomposition == null || !(decomposition.get(0) instanceof NetworkFlow)) {
       decomposition = new ArrayList<>();
       decomposition.add(buildSoftGCCConstraint());
+      if (violationMeasure == ViolationMeasure.VARIABLE_BASED) {
+        // no count can meet a negative soft counter or soft upper bound
+        if (softCounters != null) {
+          for (IntVar soft : softCounters) {
+            if (soft.min() < 0) {
+              decomposition.add(new XgteqC(soft, 0));
+            }
+          }
+        } else if (Arrays.stream(softUpperBound).anyMatch(b -> b < 0)) {
+          decomposition.add(new XeqC(new IntVar(store, 0, 0), 1));
+        }
+      }
     }
 
     return decomposition;
@@ -683,7 +703,9 @@ public class SoftGCC extends DecomposedConstraint<Constraint> {
           addArc(valueNodes[i], countNodes[i], 0, hardLowerBound[i], hardUpperBound[i]);
         }
         if (softLowerBound != null) {
-          addArc(countNodes[i], t, 0, softLowerBound[i], softUpperBound[i]);
+          // a negative soft lower bound is met by every count; a negative upper bound fails
+          int lower = Math.max(0, softLowerBound[i]);
+          addArc(countNodes[i], t, 0, lower, Math.max(lower, softUpperBound[i]));
         } else {
           addArc(countNodes[i], t, 0, softCounters[i]);
         }

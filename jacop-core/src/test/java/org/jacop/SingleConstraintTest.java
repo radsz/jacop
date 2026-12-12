@@ -23208,4 +23208,62 @@ class SingleConstraintTest extends TestHelper {
     assertThat(cost.min()).isEqualTo(6);
     assertThat(noOfAllSolutions(store, new IntVar[] {x0, hard[0], hard[1], cost})).isEqualTo(2);
   }
+
+  @Test
+  void variableBasedSoftGccNeverMeetsANegativeSoftCounter() {
+    // the counts (0, 1, 1 or 3) can meet s0 = 0 only: x1 = 0 with s = (0, 1, 1) costs 0 and with
+    // s = (0, 2, 1) costs 1 (one variable moves to value 1 and leaves the uncounted values)
+    for (boolean primitive : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", 2, 2);
+      IntVar x1 = new IntVar(store, "x1", -1, 0);
+      IntVar x2 = new IntVar(store, "x2", 1, 1);
+      IntVar h0 = new IntVar(store, "h0", 0, 0);
+      IntVar h1 = new IntVar(store, "h1", 1, 1);
+      IntVar h2 = new IntVar(store, "h2", 1, 1);
+      h2.addDom(3, 3);
+      IntVar s0 = new IntVar(store, "s0", -3, -3);
+      s0.addDom(0, 0);
+      s0.addDom(3, 3);
+      IntVar s1 = new IntVar(store, "s1", 1, 2);
+      IntVar s2 = new IntVar(store, "s2", 0, 1);
+      s2.addDom(3, 3);
+      IntVar cost = new IntVar(store, "cost", 0, 0);
+      cost.addDom(2, 3);
+      cost.addDom(8, 9);
+      cost.addDom(14, 14);
+      SoftGCC softGcc =
+          new SoftGCC(
+              new IntVar[] {x0, x1, x2},
+              new IntVar[] {h0, h1, h2},
+              new int[] {4, 1, 2},
+              new IntVar[] {s0, s1, s2},
+              cost,
+              ViolationMeasure.VARIABLE_BASED);
+      if (primitive) {
+        softGcc.primitiveDecomposition(store).forEach(store::impose);
+      } else {
+        store.imposeDecomposition(softGcc);
+      }
+      IntVar[] vars = {x1, h2, s0, s1, s2, cost};
+      assertThat(store.consistency()).isTrue();
+      assertThat(noOfAllSolutions(store, vars)).isEqualTo(2);
+    }
+
+    // jacop_softgcc_var([x1, x2], [1], [h1], [s1], c) with s1 in -2..-1 has no solution
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x1", 1, 2), new IntVar(store, "x2", 1, 2)};
+    IntVar h1 = new IntVar(store, "h1", 0, 2);
+    IntVar s1 = new IntVar(store, "s1", -2, -1);
+    IntVar c = new IntVar(store, "c", 0, 10);
+    store.imposeDecomposition(
+        new SoftGCC(
+            x,
+            new IntVar[] {h1},
+            new int[] {1},
+            new IntVar[] {s1},
+            c,
+            ViolationMeasure.VARIABLE_BASED));
+    assertThat(store.consistency()).isFalse();
+  }
 }
