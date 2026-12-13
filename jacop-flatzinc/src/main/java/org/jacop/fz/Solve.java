@@ -680,6 +680,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       budget = 3_600_000L;
     }
     long start = timer.getCpuTime();
+    // the symmetries are those of the parsed model, so they may move variables that a detector
+    // left without constraints (the singletons of the set unions of gt-sort 2025)
+    List<Var> unconstrained =
+        dictionary.unusedVariables.stream().filter(v -> v.sizeConstraints() == 0).toList();
     symmetry = new SymmetryBreaking(store, dictionary);
     SymmetryBreaking.Outcome o =
         symmetry
@@ -696,6 +700,15 @@ public class Solve<T extends Var> implements ParserTreeConstants {
                 order,
                 budget * 1_000_000L);
     long time = timer.getCpuTime() - start;
+    // a variable that symmetry breaking constrained is used: LCG must have literals for it (a set
+    // without its mirror failed LcgSolver) and branch on it. It stays in unusedVariables: its value
+    // in the store is not that of its definition in the parsed model, so the CNF must not be given
+    // it and the objective presolve must not read the items over it
+    for (Var v : unconstrained) {
+      if (v.sizeConstraints() > 0) {
+        dictionary.symmetryConstrained.add(v);
+      }
+    }
     if (clausal
         && (!symmetry.clausalComplete()
             || "lcg".equals(clausalSymmetry) && o.constraints() + o.precedences() > 0)) {
@@ -3342,10 +3355,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     setsMirrored = true;
     List<SetVar> sets = new ArrayList<>();
-    // sets whose constraints a reformulation replaced need no literals
+    // sets whose constraints a reformulation replaced need no literals, unless a constraint was
+    // posted on them since
     Set<Var> unused = new HashSet<>(dictionary.unusedVariables);
     for (int i = 0; i < store.size(); i++) {
-      if (store.vars[i] instanceof SetVar s && !s.singleton() && !unused.contains(s)) {
+      if (store.vars[i] instanceof SetVar s
+          && !s.singleton()
+          && (!unused.contains(s) || s.sizeConstraints() > 0)) {
         sets.add(s);
       }
     }
@@ -3402,6 +3418,20 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    */
   private boolean enumerating(Var costVar) {
     return costVar == null && (options.getAll() || options.getNumberSolutions() > 1);
+  }
+
+  // the variables the detectors dropped that LCG skips: not those that symmetry breaking
+  // constrained since, which it must decide. The detectors took all of them out of the default
+  // search, so the completion search of depth-first search labels none of them either way, which
+  // is sound: their store values are not those of the parsed model, so the other variables form a
+  // solution whether or not a symmetry breaking constraint over them holds
+  private List<Var> lcgUnusedVariables() {
+    if (dictionary.symmetryConstrained.isEmpty()) {
+      return dictionary.unusedVariables;
+    }
+    Set<Var> constrained = Collections.newSetFromMap(new IdentityHashMap<>());
+    constrained.addAll(dictionary.symmetryConstrained);
+    return dictionary.unusedVariables.stream().filter(v -> !constrained.contains(v)).toList();
   }
 
   // the variables that became aliases of others (an equality of common subexpressions) and are in
@@ -3864,7 +3894,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     lcg = new LcgSolver(store);
     lcg.setSeed(options.getRandomSeed());
-    lcg.setUnusedVariables(dictionary.unusedVariables);
+    lcg.setUnusedVariables(lcgUnusedVariables());
     // an integer variable that became an alias of a Boolean is in no constraint, unless it is an
     // output, whose equality with the Boolean is posted
     lcg.setUnusedVariables(
@@ -10309,7 +10339,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // solutions printed before the probe (the annotation's first slice, free search first)
     int solutionsBefore = numberSolutions;
     probe.setSeed(options.getRandomSeed());
-    probe.setUnusedVariables(dictionary.unusedVariables);
+    probe.setUnusedVariables(lcgUnusedVariables());
     probe.setUnusedVariables(
         dictionary.binaryEqAliases.stream().filter(x -> x.dom().sizeConstraints() == 0).toList());
     probe.setUnusedVariables(unconstrainedAliases());

@@ -17831,4 +17831,106 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  @Test
+  void setsOfReplacedUnionsThatSymmetryBreakingChannelsAreMirroredForLcg() throws IOException {
+    // u = s1 union ... union s8 with s_i = {x_i}: the set union detector replaces the chain and
+    // leaves the s_i without constraints, then symmetry breaking (the x_i are interchangeable)
+    // channels them by Booleans; LCG had no mirror for them and stopped with "LcgSolver supports
+    // only integer variables and mirrored set variables, not s1" (gt-sort 2025)
+    StringBuilder model = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 1; i <= 8; i++) {
+      model.append("var 0..9: x").append(i).append(" :: output_var;\n");
+      model.append("var set of 0..9: s").append(i).append(";\n");
+      xs.append(i == 1 ? "" : ",").append('x').append(i);
+    }
+    for (int i = 2; i < 8; i++) {
+      model.append("var set of 0..9: u").append(i).append(";\n");
+    }
+    model.append("var set of 0..9: u :: output_var;\nvar 0..10: c :: output_var;\n");
+    for (int i = 1; i <= 8; i++) {
+      model.append("constraint set_in(x").append(i).append(",s").append(i).append(");\n");
+      model.append("constraint set_card(s").append(i).append(",1);\n");
+    }
+    String previous = "s1";
+    for (int i = 2; i <= 8; i++) {
+      String result = i < 8 ? "u" + i : "u";
+      model.append("constraint set_union(").append(previous).append(",s").append(i);
+      model.append(',').append(result).append(");\n");
+      previous = result;
+    }
+    model.append("constraint set_card(u,c);\nconstraint int_le(3,c);\n");
+    model.append("solve :: seq_search([set_search([u],input_order,indomain_min,complete),");
+    model.append("int_search([").append(xs).append("],input_order,indomain_min,complete)])");
+    model.append(" minimize c;\n");
+    for (String[] options :
+        new String[][] {
+          {"--lcg", "on", "--symmetry", "on"}, {"--lcg", "on", "--symmetry", "on", "-f"}
+        }) {
+      String out = run(model.toString(), options)[0];
+      assertFalse(out.contains("Error"), String.join(" ", options) + "\n" + out);
+      assertTrue(out.contains("c = 3;") && out.contains("=========="), out);
+    }
+  }
+
+  // x1, x2 with y_i = x_i + 1 (MiniZinc's defining equations), y1 + y2 <= 4, x1 != x2, and a
+  // chain over z beside them; the fields are the offset of y and the bound of y1 + y2
+  private static String foldedBlockSwapModel(int sign, int offset, int bound) {
+    StringBuilder model = new StringBuilder();
+    model.append("var 0..2: x1 :: output_var;\nvar 0..2: x2 :: output_var;\n");
+    model.append("var -30..30: y1 :: var_is_introduced :: is_defined_var;\n");
+    model.append("var -30..30: y2 :: var_is_introduced :: is_defined_var;\n");
+    for (int i = 1; i <= 7; i++) {
+      model.append("var 0..5: z").append(i).append(" :: output_var;\n");
+    }
+    for (int i = 1; i <= 2; i++) {
+      model.append("constraint int_lin_eq([1,").append(sign).append("],[y").append(i);
+      model.append(",x").append(i).append("],").append(offset).append(") :: defines_var(y");
+      model.append(i).append(");\n");
+    }
+    model.append("constraint int_lin_le([1,1],[y1,y2],").append(bound).append(");\n");
+    model.append("constraint int_ne(x1,x2);\nconstraint int_lt(z1,z2);\n");
+    model.append("constraint int_lt(z2,z3);\nconstraint int_lt(z3,z4);\n");
+    model.append("constraint int_lin_le([1,2],[z4,z5],9);\n");
+    model.append("constraint int_lin_le([2,1],[z5,z6],9);\n");
+    model.append("constraint int_lin_le([3,1],[z6,z7],9);\nsolve satisfy;\n");
+    return model.toString();
+  }
+
+  // the printed x1, x2 of a run of foldedBlockSwapModel, checked with y_i = offset - sign * x_i
+  private static void assertFoldedBlockSwapSolution(
+      String out, int sign, int offset, int bound, String context) {
+    Matcher x1 = Pattern.compile("(?m)^x1 = (-?\\d+);").matcher(out);
+    Matcher x2 = Pattern.compile("(?m)^x2 = (-?\\d+);").matcher(out);
+    assertTrue(x1.find() && x2.find(), context + "\n" + out);
+    int a = Integer.parseInt(x1.group(1));
+    int b = Integer.parseInt(x2.group(1));
+    assertTrue(a != b && 2 * offset - sign * (a + b) <= bound, context + "\n" + out);
+  }
+
+  @Test
+  void clausalModelImposesNoValueOfADroppedVariableThatSymmetryBreakingConstrains()
+      throws IOException {
+    // affine folding drops y1, y2 (y = x + 1); symmetry breaking posts the lex-leader of the block
+    // swap over [x1, y1], [x2, y2], which constrains them again. Removing them from the unused
+    // variables made the CNF of the whole model take the value y2 = 1 that the component split
+    // fixed in the store (where y is free), against y2 = x2 + 1 = 2 in the CNF: UNSAT
+    String model = foldedBlockSwapModel(-1, 1, 4);
+    System.setProperty("org.jacop.fz.clausal.symmetry", "all");
+    try {
+      for (String[] options :
+          new String[][] {
+            {"--symmetry", "on"},
+            {"--symmetry", "on", "-f"},
+            {"--symmetry", "on", "--lcg", "on"},
+            {"--symmetry", "on", "--lcg", "on", "-f"}
+          }) {
+        String out = run(model, options)[0];
+        assertFoldedBlockSwapSolution(out, -1, 1, 4, String.join(" ", options));
+      }
+    } finally {
+      System.clearProperty("org.jacop.fz.clausal.symmetry");
+    }
+  }
 }

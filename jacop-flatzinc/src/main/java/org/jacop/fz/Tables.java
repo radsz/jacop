@@ -204,6 +204,12 @@ public class Tables {
   // variables that no constraint uses any more, such as the sums merged into a minimum
   final ArrayList<Var> unusedVariables = new ArrayList<>();
 
+  // the unused variables that symmetry breaking constrained since (it works on the parsed model):
+  // LCG needs literals for them, while the readers of unusedVariables that compare the store with
+  // the parsed model (the CNF, the objective presolve, the printed values) still treat them as
+  // dropped
+  final ArrayList<Var> symmetryConstrained = new ArrayList<>();
+
   /** The variables that table variable elimination joined out of the model, or null. */
   TableVariableElimination tableElimination;
 
@@ -1190,6 +1196,7 @@ public class Tables {
     t.valueLiteralVariables.addAll(map.get(valueLiteralVariables));
     t.introducedFloatVariables.addAll(map.get(introducedFloatVariables));
     t.unusedVariables.addAll(map.get(unusedVariables));
+    t.symmetryConstrained.addAll(map.get(symmetryConstrained));
     t.auxiliaryVariables.addAll(map.get(auxiliaryVariables));
     t.splitSums.addAll(map.get(splitSums));
     t.splitCounts.addAll(map.get(splitCounts));
