@@ -402,7 +402,7 @@ public class NumberedPathDetector {
       distanceFilter(x, rows);
     }
     // node n + 1 is start and end; values are 1-based
-    IntVar[] s = new IntVar[n + 1];
+    IntervalDomain[] doms = new IntervalDomain[n];
     for (int c = 0; c < n; c++) {
       IntervalDomain dom = new IntervalDomain();
       Map<Integer, IntVar> row = rows.get(c);
@@ -414,13 +414,21 @@ public class NumberedPathDetector {
       if (x[c].domain.contains(n)) {
         dom.unionAdapt(n + 1, n + 1);
       }
-      s[c] = new IntVar(store, store.freshVariableId("path" + paths + "_s" + c), dom);
+      doms[c] = dom;
     }
     IntervalDomain firsts = new IntervalDomain();
     for (int c = 0; c < n; c++) {
       if (x[c].domain.contains(1)) {
         firsts.unionAdapt(c + 1, c + 1);
       }
+    }
+    if (firsts.isEmpty() || Arrays.stream(doms).anyMatch(IntervalDomain::isEmpty)) {
+      // a cell with neither a successor nor the value N, or no cell for 1: the model itself fails
+      return;
+    }
+    IntVar[] s = new IntVar[n + 1];
+    for (int c = 0; c < n; c++) {
+      s[c] = new IntVar(store, store.freshVariableId("path" + paths + "_s" + c), doms[c]);
     }
     s[n] = new IntVar(store, store.freshVariableId("path" + paths + "_start"), firsts);
     for (int c = 0; c < n; c++) {

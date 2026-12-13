@@ -18374,4 +18374,43 @@ class FlatzincFrontEndTest {
     assertEquals(288, out.split("----------", -1).length - 1, out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void numberedPathWithoutSuccessorOrFirstCellIsUnsatisfiable() throws IOException {
+    // a cell whose successor literals are all false and that cannot hold N, or no cell that can
+    // hold 1, gave the detector's successor variable an empty domain and ended the run with an
+    // internal error instead of UNSATISFIABLE; with lo = 1, x0 has no successor and cannot hold N,
+    // with lo = 2, x0 can hold N but no cell can hold 1
+    for (String lo : new String[] {"1", "2"}) {
+      StringBuilder v = new StringBuilder();
+      StringBuilder m = new StringBuilder("constraint jacop_alldiff([x0,x1,x2,x3]);\n");
+      v.append("var ").append(lo).append("..").append("1".equals(lo) ? 3 : 4);
+      v.append(": x0 :: output_var;\n");
+      for (int c = 1; c < 4; c++) {
+        v.append("var ").append(lo).append("..4: x").append(c).append(" :: output_var;\n");
+      }
+      for (int c = 0; c < 4; c++) {
+        v.append("var 0..2: a").append(c).append(";\nvar bool: q").append(c);
+        v.append(";\nvar bool: r").append(c).append(";\n");
+        if (c == 0) {
+          m.append("constraint jacop_among([0,0],{1},a0);\n");
+        } else {
+          int next = c == 3 ? 0 : c + 1;
+          v.append("var bool: b").append(c).append(";\nvar 0..1: i").append(c).append(";\n");
+          m.append("constraint bool2int(b").append(c).append(",i").append(c).append(");\n");
+          m.append("constraint int_lin_eq_reif([1,-1],[x").append(next).append(",x").append(c);
+          m.append("],1,b").append(c).append(");\n");
+          m.append("constraint jacop_among([i").append(c).append("],{1},a").append(c);
+          m.append(");\n");
+        }
+        m.append("constraint int_le_imp(1,a").append(c).append(",r").append(c).append(");\n");
+        m.append("constraint int_eq_imp(x").append(c).append(",4,q").append(c).append(");\n");
+        m.append("constraint bool_clause([q").append(c).append(",r").append(c);
+        m.append("],[]);\n");
+      }
+      String model = v + m.toString() + "solve satisfy;\n";
+      String out = run(model)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), model + "\n" + out);
+    }
+  }
 }
