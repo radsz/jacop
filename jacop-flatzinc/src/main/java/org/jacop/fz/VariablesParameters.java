@@ -81,6 +81,8 @@ public class VariablesParameters implements ParserTreeConstants {
   private ASTIntTiExprTail clampedInterval;
   // the narrowing of a declared domain {a, b, ...} with values beyond the range, without its ident
   private Tables.ClampedDomain clampedList;
+  // the type of the variable or array of variables being declared
+  private int declaredType;
   int highInterval;
   double lowFloatInterval;
   double highFloatInterval;
@@ -268,6 +270,51 @@ public class VariablesParameters implements ParserTreeConstants {
     }
   }
 
+  // whether the declared domain of the variable being read holds v, a value beyond JaCoP's integer
+  // range: it is declared without bounds, or with bounds narrowed to the range on v's side
+  private boolean declaredBeyondRange(long v) {
+    if (declaredType == 0 || declaredType == 4) {
+      return true;
+    }
+    boolean high = v > IntDomain.MAX_INT;
+    if (clampedInterval != null
+        && (high ? clampedInterval.highClamped() : clampedInterval.lowClamped())) {
+      return true;
+    }
+    return clampedList != null && (high ? clampedList.high() : clampedList.low());
+  }
+
+  // an initial value (or element of a set value) beyond JaCoP's integer range fails the
+  // declaration that holds it, because of the range and not of the model: it is noted before it is
+  // imposed, so that the failure proves no unsatisfiability
+  private void noteInitialValue(long min, long max) {
+    if ((min < IntDomain.MIN_INT && declaredBeyondRange(min))
+        || (max > IntDomain.MAX_INT && declaredBeyondRange(max))) {
+      dictionary.noteInitialValueBeyondRange();
+    }
+  }
+
+  private void noteInitialValue(IntVar v) {
+    noteInitialValue(v.min(), v.max());
+  }
+
+  private void noteInitialValue(IntDomain set) {
+    if (!set.isEmpty()) {
+      noteInitialValue(set.min(), set.max());
+    }
+  }
+
+  private void noteInitialValue(SetVar v) {
+    noteInitialValue(v.dom().lub());
+  }
+
+  // the same for a float beyond JaCoP's float range, given to a variable declared without bounds
+  private void noteInitialValue(double min, double max) {
+    if (declaredType == 8 && (min < MIN_FLOAT || max > MAX_FLOAT)) {
+      dictionary.noteNarrowedFloatDomain();
+    }
+  }
+
   private void noteClampedDomain(String ident) {
     if (clampedList != null) {
       dictionary.noteClampedDomain(
@@ -355,6 +402,7 @@ public class VariablesParameters implements ParserTreeConstants {
     boolean outputVar = false;
 
     int type = getType(node);
+    declaredType = type;
     int initChild = getAnnotations(node, 1);
     noteClampedDomain(((ASTVarDeclItem) node).getIdent());
     noteNarrowedSetDomain(type);
@@ -525,9 +573,11 @@ public class VariablesParameters implements ParserTreeConstants {
     if (initChild < node.jjtGetNumChildren()) {
       if (constant_int(node, initChild)) {
         int initVal = getScalarFlatExpr(node, initChild);
+        noteInitialValue(initVal, initVal);
         aVar.domain.inValue(store.level, aVar, initVal);
       } else {
         IntVar initVar = getScalarFlatExpr_var(store, node, initChild);
+        noteInitialValue(initVar);
         table.noteDeclaredEquality(aVar, initVar);
         pose(store, new XeqY(aVar, initVar));
       }
@@ -554,9 +604,11 @@ public class VariablesParameters implements ParserTreeConstants {
     if (initChild < node.jjtGetNumChildren()) {
       if (constant_set(node, initChild)) {
         IntDomain setValue = getSetLiteral(node, initChild);
+        noteInitialValue(setValue);
         pose(store, new AeqS(aVar, setValue));
       } else {
         SetVar initSetVar = getSetFlatExpr_var(store, node, initChild);
+        noteInitialValue(initSetVar);
         table.noteDeclaredEquality(aVar, initSetVar);
         pose(store, new AeqB(aVar, initSetVar));
       }
@@ -584,6 +636,7 @@ public class VariablesParameters implements ParserTreeConstants {
     if (initChild < node.jjtGetNumChildren()) {
       if (constant_float(node, initChild)) {
         double initValFloat = getScalarFlatExprFloat(node, initChild);
+        noteInitialValue(initValFloat, initValFloat);
         if (!Double.isFinite(initValFloat) || isShortDecimal(initValFloat)) {
           aVar.domain.in(store.level, aVar, initValFloat, initValFloat);
         } else {
@@ -593,6 +646,7 @@ public class VariablesParameters implements ParserTreeConstants {
         }
       } else {
         FloatVar initVarFloat = getScalarFlatExpr_varFloat(store, node, initChild);
+        noteInitialValue(initVarFloat.min(), initVarFloat.max());
         pose(store, new PeqQ(aVar, initVarFloat));
       }
     }
@@ -679,6 +733,7 @@ public class VariablesParameters implements ParserTreeConstants {
     initContext(table);
     indexBounds = new ArrayList<>();
     int type = getType(node);
+    declaredType = type;
     int initChild = getArrayAnnotations(node, 1);
     String ident = ((ASTVarDeclItem) node).getIdent();
     noteClampedDomain(ident);

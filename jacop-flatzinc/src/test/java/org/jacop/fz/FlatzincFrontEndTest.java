@@ -18104,4 +18104,52 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("z = 4;") && out.contains("=========="), out);
     assertTrue(out.contains("propagators=2\n"), out);
   }
+
+  @Test
+  void initialValueBeyondTheRangeProvesNoUnsatisfiability() throws IOException {
+    // a declaration whose initial value lies beyond JaCoP's range failed while the model was read,
+    // before its narrowing was noted, and the model printed UNSATISFIABLE although b = 600000000
+    // (or the set, the float) is a solution
+    String[] declarations = {
+      "var int: b :: output_var = 600000000;",
+      "var int: b :: output_var = -600000000;",
+      "var int: b :: output_var = 536870910;",
+      "int: k = 600000000;\nvar int: b :: output_var = k;",
+      "array [1..2] of int: k = [600000000, 1];\nvar int: b :: output_var = k[1];",
+      "array [1..1] of var int: ys = [600000000];\nvar int: b :: output_var = ys[1];",
+      "var -1000000000..1000000000: b :: output_var = 600000000;",
+      "var set of int: s :: output_var = {1, 600000000};",
+      "array [1..2] of var set of int: ss = [{600000000}, {1}];\n"
+          + "var set of int: s :: output_var = ss[1];",
+      "var float: f :: output_var = 1.0e300;",
+      "float: g = 1.0e300;\nvar float: f :: output_var = g;",
+      "array [1..2] of var float: fs = [1.0e300, 1.0];\nvar float: f :: output_var = fs[1];"
+    };
+    for (String d : declarations) {
+      String model = "var 0..3: q :: output_var;\n" + d + "\nsolve satisfy;\n";
+      String out = run(model)[0];
+      assertTrue(out.contains("=====UNKNOWN====="), model + "\n" + out);
+    }
+    // an array of variables holds such a value as a constant, which fails nothing: the answers
+    // stay complete
+    String[] arrays = {
+      "array [1..2] of var int: a :: output_array([1..2]) = [600000000, q];",
+      "array [1..2] of var set of int: a :: output_array([1..2]) = [{600000000}, {1}];",
+      "array [1..2] of var float: a :: output_array([1..2]) = [1.0e300, 1.0];"
+    };
+    for (String a : arrays) {
+      String model = "var 0..3: q :: output_var;\n" + a + "\n";
+      String all = run(model + "solve minimize q;\n")[0];
+      assertTrue(all.contains("q = 0;") && all.contains("=========="), model + "\n" + all);
+      String none = run(model + "constraint int_lt(q, 0);\nsolve satisfy;\n")[0];
+      assertTrue(none.contains("=====UNSATISFIABLE====="), model + "\n" + none);
+    }
+    String all = run("var 0..3: q :: output_var;\n" + arrays[0] + "\nsolve satisfy;\n", "-a")[0];
+    assertTrue(all.contains("q = 3;") && all.contains("=========="), all);
+    // the declared bounds exclude the value: the failure is the model's
+    String bounded = "var 0..3: b :: output_var = 600000000;\nsolve satisfy;\n";
+    assertTrue(run(bounded)[0].contains("=====UNSATISFIABLE====="), run(bounded)[0]);
+    String set = "var set of 1..3: s :: output_var = {1, 600000000};\nsolve satisfy;\n";
+    assertTrue(run(set)[0].contains("=====UNSATISFIABLE====="), run(set)[0]);
+  }
 }

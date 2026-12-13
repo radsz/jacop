@@ -400,17 +400,30 @@ public class Tables {
   // a constant beyond JaCoP's integer range was given to a constraint where a variable is expected
   private boolean constantBeyondRange;
 
+  // a value beyond JaCoP's integer range was given as the initial value of a variable whose
+  // declared domain holds it
+  private boolean initialValueBeyondRange;
+
   // above 0 while a constraint of the model is translated
   private int generatingConstraint;
 
   /**
    * Tells whether the model gives a constraint a constant beyond JaCoP's integer range where a
-   * variable is expected. A failure then proves no unsatisfiability.
+   * variable is expected, or a variable an initial value beyond it. A failure then proves no
+   * unsatisfiability.
    *
    * @return true if such a constant was met.
    */
   public boolean constantBeyondRange() {
-    return constantBeyondRange;
+    return constantBeyondRange || initialValueBeyondRange;
+  }
+
+  /**
+   * Notes an initial value beyond JaCoP's integer range given to a variable whose declared domain
+   * holds it: the declaration fails because of the range, which proves no unsatisfiability.
+   */
+  void noteInitialValueBeyondRange() {
+    initialValueBeyondRange = true;
   }
 
   /**
@@ -881,7 +894,7 @@ public class Tables {
     if (unsatisfiableByArguments) {
       return false;
     }
-    if (floatDomainsNarrowed || constantBeyondRange) {
+    if (floatDomainsNarrowed || constantBeyondRange()) {
       return true;
     }
     return !clampedDomains.isEmpty()
@@ -1235,6 +1248,7 @@ public class Tables {
     t.floatDomainsNarrowed = floatDomainsNarrowed;
     t.setDomainsNarrowed = setDomainsNarrowed;
     t.constantBeyondRange = constantBeyondRange;
+    t.initialValueBeyondRange = initialValueBeyondRange;
     // the reasoning over the rows of the loaded model, asked about the loaded objective
     t.clampedBounds = clampedBounds;
     if (clampedBounds != null) {
