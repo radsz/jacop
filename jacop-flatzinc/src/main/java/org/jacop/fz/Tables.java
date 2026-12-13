@@ -407,6 +407,28 @@ public class Tables {
   // above 0 while a constraint of the model is translated
   private int generatingConstraint;
 
+  // the arrays of variables whose value holds a constant beyond JaCoP's integer range
+  private final Set<String> arraysBeyondRange = new HashSet<>();
+
+  // a constraint of the model was given a variable fixed beyond JaCoP's integer range, as an
+  // element of the value of an array of variables ([600000000, x]): most translations expect the
+  // domains of their variables within the range, so a failure proves no unsatisfiability
+  private boolean variableBeyondRangeGiven;
+
+  /**
+   * Notes a variable given to a constraint of the model as it is translated, when it is fixed
+   * beyond JaCoP's integer range.
+   *
+   * @param v the variable
+   */
+  public void checkModelVariable(IntVar v) {
+    if (generatingConstraint > 0
+        && !variableBeyondRangeGiven
+        && (v.min() < IntDomain.MIN_INT || v.max() > IntDomain.MAX_INT)) {
+      variableBeyondRangeGiven = true;
+    }
+  }
+
   /**
    * Tells whether the model gives a constraint a constant beyond JaCoP's integer range where a
    * variable is expected, or a variable an initial value beyond it. A failure then proves no
@@ -929,7 +951,7 @@ public class Tables {
     if (unsatisfiableByArguments) {
       return false;
     }
-    if (floatDomainsNarrowed || constantBeyondRange()) {
+    if (floatDomainsNarrowed || constantBeyondRange() || variableBeyondRangeGiven) {
       return true;
     }
     return !clampedDomains.isEmpty()
@@ -1284,6 +1306,8 @@ public class Tables {
     t.floatDomainsNarrowed = floatDomainsNarrowed;
     t.setDomainsNarrowed = setDomainsNarrowed;
     t.constantBeyondRange = constantBeyondRange;
+    t.arraysBeyondRange.addAll(arraysBeyondRange);
+    t.variableBeyondRangeGiven = variableBeyondRangeGiven;
     t.initialValueBeyondRange = initialValueBeyondRange;
     // the reasoning over the rows of the loaded model, asked about the loaded objective
     t.clampedBounds = clampedBounds;
@@ -1702,6 +1726,12 @@ public class Tables {
    */
   public void addVariableArray(String ident, IntVar[] array) {
     variableArrayTable.put(ident, array);
+    for (IntVar v : array) {
+      if (v.min() < IntDomain.MIN_INT || v.max() > IntDomain.MAX_INT) {
+        arraysBeyondRange.add(ident);
+        break;
+      }
+    }
   }
 
   /**
@@ -1711,6 +1741,18 @@ public class Tables {
    * @return the variable array of the given identity.
    */
   public IntVar[] getVariableArray(String ident) {
+    return getVariableArray(ident, true);
+  }
+
+  /**
+   * It returns the variable array of the given identity.
+   *
+   * @param ident the identity of the returned variable array.
+   * @param whole false when only one element of the array is read, which the caller checks with
+   *     {@link #checkModelVariable(IntVar)}
+   * @return the variable array of the given identity.
+   */
+  public IntVar[] getVariableArray(String ident, boolean whole) {
     IntVar[] a = variableArrayTable.get(ident);
     if (a == null) {
       int[] intA = intArrayTable.get(ident);
@@ -1738,6 +1780,9 @@ public class Tables {
       }
     } else {
       resolveAliases(a);
+      if (whole && generatingConstraint > 0 && arraysBeyondRange.contains(ident)) {
+        variableBeyondRangeGiven = true;
+      }
     }
     return a;
   }

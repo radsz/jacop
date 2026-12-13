@@ -18199,4 +18199,30 @@ class FlatzincFrontEndTest {
             + "var int: b :: output_var = 536870910;\nsolve maximize b;\n";
     assertTrue(run(optimise)[0].contains("=====UNKNOWN====="), run(optimise)[0]);
   }
+
+  @Test
+  void constraintGivenAConstantBeyondTheRangeProvesNoUnsatisfiability() throws IOException {
+    // an element of an array of variables may be a constant beyond JaCoP's range: int_times kept
+    // only the products within the range, array_int_element dropped the index of such a value and
+    // alldifferent_except copied it into a variable over the range, so the satisfiable models
+    // failed while they were read and printed UNSATISFIABLE
+    String[] arrays = {"var int", "var -2000000000..2000000000"};
+    String[] models = {
+      "var 0..5: x :: output_var;\narray [1..2] of %s: a = [600000000, 1800000000];\n"
+          + "constraint int_times(a[1], x, a[2]);",
+      "var 1..4: i :: output_var;\narray [1..1] of %s: a = [600000000];\n"
+          + "constraint array_int_element(i, [5,600000000,7,8], a[1]);",
+      "var 0..5: x :: output_var;\narray [1..2] of %s: a = [600000000, 600000000];\n"
+          + "constraint jacop_alldifferent_except([a[1], a[2], x], {600000000});",
+      "var 0..5: x :: output_var;\narray [1..4] of %s: a = [600000000, 599999998, -600000000, x];\n"
+          + "constraint jacop_alldifferent_except([a[1], a[1], x], {600000000});"
+    };
+    for (String array : arrays) {
+      for (String model : models) {
+        String m = String.format(model, array) + "\nsolve satisfy;\n";
+        String out = run(m)[0];
+        assertTrue(!out.contains("=====UNSATISFIABLE====="), m + "\n" + out);
+      }
+    }
+  }
 }

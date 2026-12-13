@@ -380,13 +380,15 @@ public class Support implements ParserTreeConstants {
         int bInt = dictionary.getInt(node.getIdent());
         return dictionary.getModelConstant(bInt);
       }
+      dictionary.checkModelVariable(int_boolVar);
       return int_boolVar;
     } else if (node.getType() == 3) { // array access
-      IntVar[] a = dictionary.getVariableArray(node.getIdent());
+      IntVar[] a = dictionary.getVariableArray(node.getIdent(), false);
       if (node.getInt() >= a.length || node.getInt() < 0) {
         throw new IllegalArgumentException(
             "Index out of bound for " + node.getIdent() + "[" + (node.getInt() + 1) + "]");
       } else {
+        dictionary.checkModelVariable(a[node.getInt()]);
         return a[node.getInt()];
       }
     } else {
