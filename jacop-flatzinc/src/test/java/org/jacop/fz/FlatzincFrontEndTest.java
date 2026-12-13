@@ -83,6 +83,7 @@ import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.floats.core.FloatDomain;
 import org.jacop.fz.constraints.AlldifferentDetector;
+import org.jacop.fz.constraints.ClausalCompiler;
 import org.jacop.fz.constraints.CommonSubexpressions;
 import org.jacop.fz.constraints.LinearOverlapDetector;
 import org.jacop.fz.constraints.PartialCopyDetector;
@@ -18444,5 +18445,69 @@ class FlatzincFrontEndTest {
     long millis = (System.nanoTime() - start) / 1_000_000;
     assertTrue(out.contains("%%%mzn-stat: latticeVars=0\n"), out);
     assertTrue(millis < 10_000, "run took " + millis + " ms");
+  }
+
+  @Test
+  void clausalCompilationStopsAtTheTimeOut() throws IOException, ParseException {
+    // the CNF of a satisfaction model was compiled whatever the time-out: 150 sums of 300 terms
+    // over 0..9 took 7 s under -t 1000 in process, where no watchdog ends the run. The time-out
+    // passes here at the first check of one place in the compiler: before the first domain is
+    // read, before a constraint, before a product is narrowed, before a layer of a decision
+    // diagram and after 4096 clauses
+    StringBuilder model =
+        new StringBuilder("array [1..12] of var 0..9: x :: output_array([1..12]);\n");
+    model.append("var 0..81: p;\nconstraint int_times(x[1],x[2],p);\n");
+    model.append("constraint int_lin_eq([1,2,3,4,5,6,7,8,9,10,11,12],x,200);\nsolve satisfy;\n");
+    Path fzn = tmp.resolve("clausalTimeOut.fzn");
+    Files.writeString(fzn, model, StandardCharsets.UTF_8);
+    String[] places = {null, "first", "compile", "narrowProducts", "diagram", "addClause"};
+    for (String place : places) {
+      // the place of each check: the method of the compiler that called checkTimeOut, or "first"
+      List<String> checks = new ArrayList<>();
+      Options opt =
+          new Options(new String[] {"-t", "60000", fzn.toString()}) {
+            @Override
+            public boolean timeOutPassed() {
+              String caller =
+                  StackWalker.getInstance()
+                      .walk(
+                          frames ->
+                              frames
+                                  .dropWhile(
+                                      f ->
+                                          !f.getClassName().equals(ClausalCompiler.class.getName())
+                                              || !f.getMethodName().equals("checkTimeOut"))
+                                  .skip(1)
+                                  .findFirst()
+                                  .map(StackWalker.StackFrame::getMethodName)
+                                  .orElse(null));
+              if (caller == null) {
+                // a check of the front end outside the compiler
+                return false;
+              }
+              checks.add(checks.isEmpty() && caller.equals("compile") ? "first" : caller);
+              return checks.getLast().equals(place);
+            }
+          };
+      try (java.io.FileInputStream input = new java.io.FileInputStream(fzn.toFile())) {
+        Parser parser = new Parser(input);
+        parser.setOptions(opt);
+        parser.cc.setOptions(opt);
+        SimpleNode tree = parsedItems(parser);
+        Object cnf = ClausalCompiler.compile(parser.cc.support, tree);
+        if (place == null) {
+          // every place is checked on the way to the CNF
+          assertNotNull(cnf);
+          for (int i = 1; i < places.length; i++) {
+            assertTrue(checks.contains(places[i]), places[i] + " in " + checks);
+          }
+        } else {
+          // the optional CNF is given up at the first check after the time-out
+          assertNull(cnf, place);
+          assertEquals(place, checks.getLast(), place);
+          assertEquals(1, checks.stream().filter(place::equals).count(), place);
+        }
+      }
+    }
   }
 }

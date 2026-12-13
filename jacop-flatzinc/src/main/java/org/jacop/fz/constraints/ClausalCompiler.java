@@ -316,6 +316,15 @@ public final class ClausalCompiler {
     add(T);
   }
 
+  // stops the compilation once the time-out of the set-up has passed, as the CNF is optional: 150
+  // sums of 300 terms took 7 s to reach the clause limit under -t 1000 when run in process, without
+  // the watchdog
+  private void checkTimeOut() {
+    if (support.options != null && support.options.timeOutPassed()) {
+      throw new NotCompiled("time-out");
+    }
+  }
+
   /**
    * Compiles the constraints of a model into clauses, or returns null when the model has a
    * constraint the compiler does not encode or a variable with a larger domain than allowed.
@@ -344,6 +353,7 @@ public final class ClausalCompiler {
     }
     ClausalCompiler c = new ClausalCompiler(support);
     try {
+      c.checkTimeOut();
       // the variables no product narrows first: NumberPartitioning-260 of XCSP 2022 spent 6 s
       // narrowing 259 squares of 131-value factors before a factor was found too large
       c.checkDomains(items, c.productResults(items));
@@ -354,6 +364,7 @@ public final class ClausalCompiler {
         throw new NotCompiled("0/1 variables only");
       }
       for (ASTConstElem item : items) {
+        c.checkTimeOut();
         c.compile(item);
       }
       c.declaredEqualities();
@@ -432,6 +443,9 @@ public final class ClausalCompiler {
     size += k + 1;
     if (++clauses > maxClauses) {
       throw new NotCompiled("more than " + maxClauses + " clauses");
+    }
+    if ((clauses & 0xfff) == 0) {
+      checkTimeOut();
     }
   }
 
@@ -707,6 +721,7 @@ public final class ClausalCompiler {
         if (!"int_times".equals(item.getName())) {
           continue;
         }
+        checkTimeOut();
         IntVar a = var(item, 0);
         IntVar b = var(item, 1);
         IntVar z = var(item, 2);
@@ -1713,6 +1728,7 @@ public final class ClausalCompiler {
     layers.add(new long[] {0});
     long states = 1;
     for (int i = 0; i < n; i++) {
+      checkTimeOut();
       TreeSet<Long> next = new TreeSet<>();
       for (long s : layers.get(i)) {
         if (decided(s, i, op, k, mins, maxs, g) != 0) {
