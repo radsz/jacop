@@ -489,6 +489,9 @@ public class Tables {
   private boolean onlyBoundedAliasesNarrowed() {
     Set<IntVar> narrowed = Collections.newSetFromMap(new IdentityHashMap<>());
     for (ClampedDomain d : clampedDomains) {
+      if (exactClampedArrays.contains(d.ident())) {
+        continue;
+      }
       IntVar[] pair = unboundedEqualTo.get(d.ident());
       if (!d.unbounded() || pair == null) {
         return false;
@@ -496,11 +499,36 @@ public class Tables {
       narrowed.add(pair[0]);
     }
     for (ClampedDomain d : clampedDomains) {
-      if (narrowed.contains(unboundedEqualTo.get(d.ident())[1])) {
+      if (!exactClampedArrays.contains(d.ident())
+          && narrowed.contains(unboundedEqualTo.get(d.ident())[1])) {
         return false;
       }
     }
     return true;
+  }
+
+  // the initialised arrays of variables whose declared element domain was narrowed: the domain is
+  // imposed on the elements of the value as declared, so its narrowing cuts off no value
+  private final Set<String> exactClampedArrays = new HashSet<>();
+
+  /**
+   * Notes that the narrowed element domain of an initialised array of variables is imposed on its
+   * elements as declared, so that the narrowing cuts off no value of the model.
+   *
+   * @param ident the identifier of the array
+   */
+  void noteExactClampedArray(String ident) {
+    exactClampedArrays.add(ident);
+  }
+
+  // whether a narrowed declared domain may have cut off a value of the model
+  private boolean narrowingCutValues() {
+    for (ClampedDomain d : clampedDomains) {
+      if (!exactClampedArrays.contains(d.ident())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // pairs of variables a declaration makes equal (var int: x = y), with the bounds each had
@@ -954,7 +982,7 @@ public class Tables {
     if (floatDomainsNarrowed || constantBeyondRange() || variableBeyondRangeGiven) {
       return true;
     }
-    return !clampedDomains.isEmpty()
+    return narrowingCutValues()
         && !clampsHarmless(null, -ClampedBounds.INF, ClampedBounds.INF)
         && !onlyBoundedAliasesNarrowed();
   }
@@ -1303,6 +1331,7 @@ public class Tables {
     // the narrowing of declared domains cuts values off the model, whatever store is searched: a
     // completed search of the copy proves neither unsatisfiability nor optimality either
     t.clampedDomains.addAll(clampedDomains);
+    t.exactClampedArrays.addAll(exactClampedArrays);
     t.floatDomainsNarrowed = floatDomainsNarrowed;
     t.setDomainsNarrowed = setDomainsNarrowed;
     t.constantBeyondRange = constantBeyondRange;

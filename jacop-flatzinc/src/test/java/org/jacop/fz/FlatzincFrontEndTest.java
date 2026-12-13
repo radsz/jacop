@@ -18225,4 +18225,69 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  @Test
+  void initialisedVariableArrayKeepsItsDeclaredElementDomain() throws IOException {
+    // the value of an array of variables was taken as it was given, without the element domain of
+    // the declaration: x = 7 was printed although the array declares x within 0..3
+    String[] models = {
+      "var 0..9: x :: output_var;\narray [1..2] of var 0..3: ar = [x, 1];\n"
+          + "constraint int_eq(x, 7);",
+      "var 0..9: x :: output_var;\narray [1..2] of var {0,3}: ar = [x, 3];\n"
+          + "constraint int_eq(x, 2);",
+      "var 0..3: x :: output_var;\narray [1..3] of var 0..3: ar = [5, x, x];",
+      "var set of 0..9: x :: output_var;\narray [1..2] of var set of 0..3: ar = [x, {1}];\n"
+          + "constraint set_in(7, x);",
+      "var set of 0..9: x :: output_var;\narray [1..2] of var set of {0,3}: ar = [x, {3}];\n"
+          + "constraint set_in(2, x);",
+      "var 0.0..9.0: x :: output_var;\narray [1..2] of var 0.0..3.0: ar = [x, 1.0];\n"
+          + "constraint float_eq(x, 7.0);"
+    };
+    for (String m : models) {
+      String out = run(m + "\nsolve satisfy;\n")[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), m + "\n" + out);
+    }
+    String within =
+        "var 0..9: x :: output_var;\narray [1..2] of var 0..3: ar :: output_array([1..2]) = [x, 1];\n"
+            + "constraint int_le(2, x);\nsolve satisfy;\n";
+    String out = run(within, "-a")[0];
+    assertTrue(out.contains("x = 2;") && out.contains("x = 3;") && !out.contains("x = 4;"), out);
+    // a constant beyond JaCoP's range within the declared domain, whose bounds were narrowed to the
+    // range, is an element of it: the model has solutions
+    String[] beyond = {
+      "array [1..2] of var -1000000000..1000000000: a :: output_array([1..2]) = [600000000, q];",
+      "array [1..2] of var {1,3,600000000}: a :: output_array([1..2]) = [q, 600000000];",
+      "array [1..2] of var set of -1000000000..1000000000: a :: output_array([1..2]) = "
+          + "[{1}, {1,600000000}];",
+      "array [1..2] of var -1.0e200..1.0e200: a :: output_array([1..2]) = [1.0, 1.0e160];"
+    };
+    for (String a : beyond) {
+      String m = "var 1..3: q :: output_var;\n" + a + "\nsolve satisfy;\n";
+      out = run(m)[0];
+      assertTrue(out.contains("q = 1;") && out.contains("----------"), m + "\n" + out);
+    }
+    // a constant beyond the range outside the declared domain is no solution
+    String[] outside = {
+      "array [1..2] of var -1000000000..550000000: a :: output_array([1..2]) = [600000000, q];",
+      "array [1..2] of var {1,3,600000000}: a :: output_array([1..2]) = [q, 700000000];",
+      "array [1..2] of var -1.0e200..1.0e155: a :: output_array([1..2]) = [1.0, 1.0e160];"
+    };
+    for (String a : outside) {
+      String m = "var 1..3: q :: output_var;\n" + a + "\nsolve satisfy;\n";
+      out = run(m)[0];
+      assertTrue(!out.contains("----------"), m + "\n" + out);
+    }
+    // the narrowed element domain of an initialised array cuts off no value, so a failure proves
+    // unsatisfiability; a narrowed element (y) leaves it open
+    String exact =
+        "var {2,5}: x :: output_var;\narray [1..1] of var 0..1000000000: a = [x];\n"
+            + "array [1..1] of var 0..1: b = [x];\nconstraint int_le(x, 1);\nsolve satisfy;\n";
+    out = run(exact)[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+    String narrowed =
+        "var -1000000000..5: y :: output_var;\narray [1..1] of var {-600000000,7}: a = [y];\n"
+            + "solve satisfy;\n";
+    out = run(narrowed)[0];
+    assertTrue(out.contains("=====UNKNOWN====="), out);
+  }
 }

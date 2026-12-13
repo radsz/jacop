@@ -31,6 +31,7 @@
 package org.jacop.fz;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -82,6 +83,8 @@ public class VariablesParameters implements ParserTreeConstants {
   private ASTIntTiExprTail clampedInterval;
   // the narrowing of a declared domain {a, b, ...} with values beyond the range, without its ident
   private Tables.ClampedDomain clampedList;
+  // the declared domain {a, b, ...} before narrowIntList left out the values beyond the range
+  private ArrayList<Integer> declaredIntList;
   // the type of the variable or array of variables being declared
   private int declaredType;
   int highInterval;
@@ -259,6 +262,7 @@ public class VariablesParameters implements ParserTreeConstants {
               high > IntDomain.MAX_INT,
               false,
               true);
+      declaredIntList = intList;
       intList = within;
     }
   }
@@ -283,6 +287,20 @@ public class VariablesParameters implements ParserTreeConstants {
       return true;
     }
     return clampedList != null && (high ? clampedList.high() : clampedList.low());
+  }
+
+  // a bound of the declared interval as it was written, before it was narrowed to JaCoP's range
+  // (within the int range of the constants an element of an initialised array can hold): such a
+  // constant lies within the declared domain although it lies beyond the range
+  private int declaredBound(boolean high) {
+    if (clampedInterval == null
+        || !(high ? clampedInterval.highClamped() : clampedInterval.lowClamped())) {
+      return high ? highInterval : lowInterval;
+    }
+    BigInteger b = Parser.bigLiteral(clampedInterval.getClamped().split("\\.\\.")[high ? 1 : 0]);
+    return b.max(BigInteger.valueOf(Integer.MIN_VALUE))
+        .min(BigInteger.valueOf(Integer.MAX_VALUE))
+        .intValue();
   }
 
   // an initial value (or element of a set value) beyond JaCoP's integer range fails the
@@ -742,6 +760,10 @@ public class VariablesParameters implements ParserTreeConstants {
     int initChild = getArrayAnnotations(node, 1);
     String ident = ((ASTVarDeclItem) node).getIdent();
     noteClampedDomain(ident);
+    if (initChild < node.jjtGetNumChildren() && (type == 1 || type == 2 || type == 5)) {
+      // the declared element domain is imposed on the elements of the value as declared
+      dictionary.noteExactClampedArray(ident);
+    }
     noteNarrowedSetDomain(type);
     boolean outputArray = annotations.contains(OUTPUT_ARRAY);
     OutputArrayAnnotation outArrayAnn =
@@ -877,6 +899,10 @@ public class VariablesParameters implements ParserTreeConstants {
     IntVar[] varArrayInt;
     if (initChild < node.jjtGetNumChildren()) {
       varArrayInt = getScalarFlatExpr_ArrayVar(store, node, initChild);
+      // the declared element domain holds every element of the value
+      for (IntVar e : varArrayInt) {
+        e.domain.in(store.level, e, declaredBound(false), declaredBound(true));
+      }
     } else {
       varArrayInt = new IntVar[size];
       for (int i = 0; i < size; i++) {
@@ -903,6 +929,13 @@ public class VariablesParameters implements ParserTreeConstants {
     IntVar[] varArrayInt;
     if (initChild < node.jjtGetNumChildren()) {
       varArrayInt = getScalarFlatExpr_ArrayVar(store, node, initChild);
+      IntervalDomain dom = new IntervalDomain();
+      for (Integer e : declaredIntList != null ? declaredIntList : intList) {
+        dom.unionAdapt(e, e);
+      }
+      for (IntVar e : varArrayInt) {
+        e.domain.in(store.level, e, dom);
+      }
     } else {
       varArrayInt = new IntVar[size];
       for (int i = 0; i < size; i++) {
@@ -986,6 +1019,12 @@ public class VariablesParameters implements ParserTreeConstants {
     SetVar[] varArraySet;
     if (initChild < node.jjtGetNumChildren()) {
       varArraySet = getSetFlatExpr_ArrayVar(store, node, initChild);
+      inLub(
+          store,
+          varArraySet,
+          lowInterval > highInterval
+              ? new IntervalDomain()
+              : new IntervalDomain(declaredBound(false), declaredBound(true)));
     } else {
       varArraySet = new SetVar[size];
       for (int i = 0; i < size; i++) {
@@ -1016,6 +1055,11 @@ public class VariablesParameters implements ParserTreeConstants {
     SetVar[] varArraySet;
     if (initChild < node.jjtGetNumChildren()) {
       varArraySet = getSetFlatExpr_ArrayVar(store, node, initChild);
+      IntDomain sd = new IntervalDomain();
+      for (Integer e : intList) {
+        sd.unionAdapt(e, e);
+      }
+      inLub(store, varArraySet, sd);
     } else {
       varArraySet = new SetVar[size];
       for (int i = 0; i < size; i++) {
@@ -1044,6 +1088,7 @@ public class VariablesParameters implements ParserTreeConstants {
     SetVar[] varArraySet;
     if (initChild < node.jjtGetNumChildren()) {
       varArraySet = getSetFlatExpr_ArrayVar(store, node, initChild);
+      inLub(store, varArraySet, new IntervalDomain(0, 1));
     } else {
       varArraySet = new SetVar[size];
       for (int i = 0; i < size; i++) {
@@ -1067,6 +1112,7 @@ public class VariablesParameters implements ParserTreeConstants {
     SetVar[] varArraySet;
     if (initChild < node.jjtGetNumChildren()) {
       varArraySet = getSetFlatExpr_ArrayVar(store, node, initChild);
+      inLub(store, varArraySet, rangeDomain);
     } else {
       varArraySet = new SetVar[size];
       for (int i = 0; i < size; i++) {
@@ -1113,12 +1159,20 @@ public class VariablesParameters implements ParserTreeConstants {
       int initChild,
       boolean outputArray,
       OutputArrayAnnotation outArrayAnn) {
+    // the declared bounds hold a constant element beyond JaCoP's float range that lies within them
+    double declaredLow = lowFloatInterval;
+    double declaredHigh = highFloatInterval;
     validateFloatInterval(ident, "array float variable");
     widenDecimalFloatBounds();
     int size = computeArraySize(node);
     FloatVar[] varArrayFloat;
     if (initChild < node.jjtGetNumChildren()) {
       varArrayFloat = getScalarFlatExpr_ArrayVarFloat(store, node, initChild);
+      double low = declaredLow < MIN_FLOAT ? declaredLow : lowFloatInterval;
+      double high = declaredHigh > MAX_FLOAT ? declaredHigh : highFloatInterval;
+      for (FloatVar e : varArrayFloat) {
+        e.domain.in(store.level, e, low, high);
+      }
     } else {
       varArrayFloat = new FloatVar[size];
       for (int i = 0; i < size; i++) {
@@ -1129,6 +1183,13 @@ public class VariablesParameters implements ParserTreeConstants {
       numberFloatVariables += size;
     }
     registerFloatArray(table, ident, varArrayFloat, outputArray, outArrayAnn);
+  }
+
+  // the declared element domain holds every element of the value of an array of set variables
+  private static void inLub(Store store, SetVar[] value, IntDomain lub) {
+    for (SetVar e : value) {
+      e.domain.inLub(store.level, e, lub);
+    }
   }
 
   private void registerIntArray(
@@ -1178,6 +1239,7 @@ public class VariablesParameters implements ParserTreeConstants {
   int getType(SimpleNode node) {
     clampedInterval = null;
     clampedList = null;
+    declaredIntList = null;
     SimpleNode child = (SimpleNode) node.jjtGetChild(0);
     if (child.getId() == JJTINTTIEXPRTAIL) {
       return getTypeFromIntTail((ASTIntTiExprTail) child);
