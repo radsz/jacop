@@ -238,6 +238,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // the symmetry breaking that ran, or null: its constraints, which the model does not imply, may
   // differ between portfolio threads, so learnt clauses go only to threads that posted the same
   private SymmetryBreaking symmetry;
+  // the variables of the CNF that the store leaves free, taken before the first reduction that
+  // keeps only some solutions (clausalDropped), or null
+  private Set<Var> clausalDropped;
   // the variables covering dominance fixed to 0: like symmetry breaking it keeps only some optima,
   // so a thread whose symmetry search ran out of time and posted nothing does not share clauses
   // learnt under it with threads that posted lex-leader constraints
@@ -512,6 +515,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         throw new RuntimeException("Internal error; wrong restart type");
     }
 
+    if (dictionary.clausalModel != null) {
+      clausalDropped = clausalDropped(dictionary.clausalModel);
+    }
+
     int n = astTree.jjtGetNumChildren();
 
     for (int i = 0; i < n; i++) {
@@ -689,7 +696,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         symmetry
             .clausal(
                 "lcg".equals(clausalSymmetry) ? null : dictionary.clausalModel,
-                "all".equals(clausalSymmetry))
+                "all".equals(clausalSymmetry),
+                clausalDropped == null ? Set.of() : clausalDropped)
             .keepLargest(largestFirst(item))
             .branchesOnSets(branchesOnSets(item))
             .freeSearch(opt.freeSearch())
@@ -4767,6 +4775,38 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return numberSolutions > 0;
   }
 
+  // the variables of the CNF that the store leaves free once the model is built: those the
+  // detectors dropped, and those a detector freed without listing them (Tables.clausalFreed, the
+  // Boolean c of a copy that PartialCopyDetector merged) while unfixed and in no constraint and no
+  // collected clause. Not a variable of a replaced item that the replacement constrains as before
+  // (a duplicate, a clique of disequalities, merged tables, folded rows): when its constraints are
+  // posted as domain pruning or are entailed at the root, the store constrains it as the CNF does.
+  // The CNF still defines them, so the reductions that keep only some solutions of the store
+  // (symmetry breaking, dominance, the component split) may fix them to values that no solution of
+  // the clauses takes
+  private Set<Var> clausalDropped(ClausalModel cnf) {
+    Set<Var> dropped = Collections.newSetFromMap(new IdentityHashMap<>());
+    dropped.addAll(dictionary.unusedVariables);
+    Set<Var> inClauses = null;
+    for (IntVar x : cnf.variables()) {
+      if (x.singleton() || x.sizeConstraints() > 0 || !dictionary.clausalFreed.contains(x)) {
+        continue;
+      }
+      if (inClauses == null) {
+        inClauses = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (IntVar[][] clause : sat.collectedClauses()) {
+          for (IntVar[] side : clause) {
+            inClauses.addAll(Arrays.asList(side));
+          }
+        }
+      }
+      if (!inClauses.contains(x)) {
+        dropped.add(x);
+      }
+    }
+    return dropped;
+  }
+
   /**
    * Solves the CNF of a satisfaction model over small domains ({@link ClausalCompiler}) with JaSAT,
    * and prints its solution with the store's variables fixed to it, once the store's constraints
@@ -4776,9 +4816,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    *     rejected, and the model is then solved as without the compilation
    */
   private boolean executeClausalSearch(ClausalModel cnf) {
-    // the variables the detectors dropped: the store may have fixed them to values that are not
+    // the variables the store leaves free: the store may have fixed them to values that are not
     // those of a solution of the clauses
-    Set<Var> dropped = new HashSet<>(dictionary.unusedVariables);
+    Set<Var> dropped = clausalDropped != null ? clausalDropped : clausalDropped(cnf);
     CdclSolver solver = cnf.solver(dropped);
     if (options.debug()) {
       FzConsole.println("% clausal model: " + cnf.numVars() + " variables solved by JaSAT");

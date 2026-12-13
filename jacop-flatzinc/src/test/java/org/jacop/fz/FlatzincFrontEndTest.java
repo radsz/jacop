@@ -17957,4 +17957,100 @@ class FlatzincFrontEndTest {
       System.clearProperty("org.jacop.fz.clausal.symmetry");
     }
   }
+
+  @Test
+  void clausalModelTakesNoStoreValueOfAVariableAPartialCopyFreed() throws IOException {
+    // the partial copy detector merges the second copy (z2 an alias of z1) and leaves c2 without
+    // constraints in the store, while the CNF still defines it (c2 or b); the lex-leader c2 <= c1
+    // of the copy swap made the component split fix c2 = 0, which the CNF took as its domain:
+    // with b = false it needs c2, so JaSAT reported UNSAT; the chain of q is the main component.
+    // How the swap is broken varies between runs in one JVM (about 50 % of the runs failed), so it
+    // runs 24 times; without -f the search annotation keeps the CNF from being compiled
+    StringBuilder model =
+        new StringBuilder(
+            """
+            var 1..3: x :: output_var;
+            var bool: b :: output_var;
+            var 0..3: z1 :: var_is_introduced;
+            var 0..3: z2 :: var_is_introduced;
+            var bool: c1 :: var_is_introduced;
+            var bool: c2 :: var_is_introduced;
+            var 0..3: w :: output_var;
+            """);
+    for (int i = 0; i < 8; i++) {
+      model.append("var 0..3: q").append(i).append(" :: output_var;\n");
+    }
+    model.append(
+        """
+        constraint int_eq_imp(z1,x,b);
+        constraint int_eq_imp(z1,0,c1);
+        constraint bool_clause([c1,b],[]);
+        constraint int_eq_imp(z2,x,b);
+        constraint int_eq_imp(z2,0,c2);
+        constraint bool_clause([c2,b],[]);
+        constraint int_lin_le([1,1,-1],[z1,z2,w],0);
+        constraint bool_eq(b,false);
+        """);
+    for (int i = 0; i < 7; i++) {
+      model.append("constraint int_lin_le([1,-1],[q" + i + ",q" + (i + 1) + "]," + i % 2 + ");\n");
+    }
+    model.append("solve :: bool_search([c2,c1],input_order,indomain_min,complete) satisfy;\n");
+    System.setProperty("org.jacop.fz.clausal.symmetry", "all");
+    try {
+      for (int k = 0; k < 24; k++) {
+        String out = run(model.toString(), "--symmetry", "on", "--lcg", "on", "-f")[0];
+        assertFalse(out.contains("UNSATISFIABLE"), "run " + k + ": " + out);
+        assertTrue(
+            out.contains("b = false;\n") && out.contains("----------"), "run " + k + ": " + out);
+      }
+    } finally {
+      System.clearProperty("org.jacop.fz.clausal.symmetry");
+    }
+  }
+
+  @Test
+  void clausalModelIsKeptOverAVariableConstrainedOnlyAtTheRoot() throws IOException {
+    // x12's only constraint, x12 != x0 with x0 = 1, is entailed at the root, so it has no
+    // constraint in the store, as a variable a detector freed; the store constrains it as the CNF
+    // does, so the value precedence over 2..4 goes into the CNF and the CNF is kept
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i <= 12; i++) {
+      model.append("var 1..4: x").append(i).append(" :: output_var;\n");
+    }
+    int[][] edges = {
+      {0, 7}, {1, 2}, {1, 4}, {1, 7}, {1, 8}, {1, 9}, {2, 3}, {2, 5}, {2, 7}, {2, 8}, {2, 10},
+      {2, 11}, {3, 6}, {3, 10}, {4, 8}, {4, 9}, {4, 10}, {4, 11}, {5, 6}, {5, 7}, {5, 9}, {5, 11},
+      {6, 7}, {6, 10}, {7, 9}, {7, 11}, {8, 11}, {9, 11}, {12, 0}
+    };
+    for (int[] e : edges) {
+      model.append("constraint int_ne(x" + e[0] + ",x" + e[1] + ");\n");
+    }
+    model.append("constraint int_eq(x0,1);\nsolve satisfy;\n");
+    String out = run(model.toString(), "-s", "--symmetry", "on", "--lcg", "on", "-f")[0];
+    assertTrue(out.contains("clausalModel=true"), out);
+    assertTrue(out.contains("x0 = 1;") && out.contains("----------"), out);
+  }
+  @Test
+  void clausalModelIsKeptOverAVariableWhoseDuplicateConstraintWasRemoved() throws IOException {
+    // x12 != x0 is written twice: common subexpression elimination posts it once, which constrains
+    // x12 as before, and with x0 = 1 it is entailed at the root; x12 is free in the store only as
+    // any variable whose constraints hold at the root, so the value precedence over 2..4 goes into
+    // the CNF and the CNF is kept
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i <= 12; i++) {
+      model.append("var 1..4: x").append(i).append(" :: output_var;\n");
+    }
+    int[][] edges = {
+      {0, 7}, {1, 2}, {1, 4}, {1, 7}, {1, 8}, {1, 9}, {2, 3}, {2, 5}, {2, 7}, {2, 8}, {2, 10},
+      {2, 11}, {3, 6}, {3, 10}, {4, 8}, {4, 9}, {4, 10}, {4, 11}, {5, 6}, {5, 7}, {5, 9}, {5, 11},
+      {6, 7}, {6, 10}, {7, 9}, {7, 11}, {8, 11}, {9, 11}, {12, 0}, {12, 0}
+    };
+    for (int[] e : edges) {
+      model.append("constraint int_ne(x" + e[0] + ",x" + e[1] + ");\n");
+    }
+    model.append("constraint int_eq(x0,1);\nsolve satisfy;\n");
+    String out = run(model.toString(), "-s", "--symmetry", "on", "--lcg", "on", "-f")[0];
+    assertTrue(out.contains("clausalModel=true"), out);
+    assertTrue(out.contains("x0 = 1;") && out.contains("----------"), out);
+  }
 }

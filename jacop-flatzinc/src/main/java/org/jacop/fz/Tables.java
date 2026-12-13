@@ -227,6 +227,11 @@ public class Tables {
   // a satisfaction model over small domains compiled into one CNF, which Solve gives to JaSAT
   public org.jacop.fz.constraints.ClausalModel clausalModel;
 
+  // the variables a detector left without constraints in the store while the constraint items it
+  // replaced, which the CNF encodes, still define them, and which it does not list in
+  // unusedVariables: the Boolean c of a copy that PartialCopyDetector merged
+  final Set<IntVar> clausalFreed = Collections.newSetFromMap(new IdentityHashMap<>());
+
   /**
    * The constraints of the sequences that the sequence detector posts over windows that stay
    * posted: each is equivalent to its windows, so a model of clauses leaves them out.

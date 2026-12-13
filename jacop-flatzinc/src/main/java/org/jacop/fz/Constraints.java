@@ -345,7 +345,9 @@ public class Constraints implements ParserTreeConstants {
         }
       }
       if (PartialCopyDetector.enabled()) {
-        Set<SimpleNode> copies = new PartialCopyDetector(support).detect(astTree);
+        PartialCopyDetector partialCopies = new PartialCopyDetector(support);
+        Set<SimpleNode> copies = partialCopies.detect(astTree);
+        dictionary.clausalFreed.addAll(partialCopies.freed());
         if (replaced.isEmpty()) {
           replaced = copies;
         } else {

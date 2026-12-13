@@ -522,7 +522,7 @@ final class SymmetryBreaking implements ParserTreeConstants {
   // whether the CNF takes the lex-leader constraints, orbitopes and Schreier-Sims cuts of variable
   // symmetries too, or only value precedences
   private boolean clausalVariables;
-  // the variables the detectors dropped when the CNF was given
+  // the variables of the CNF that the store leaves free (Solve.clausalDropped) when it was given
   private final Set<Var> clausalDropped = Collections.newSetFromMap(new IdentityHashMap<>());
   // whether the search is free search (-f), which does not follow the search annotation
   private boolean free;
@@ -635,20 +635,22 @@ final class SymmetryBreaking implements ParserTreeConstants {
    * @param cnf the compiled model, or null
    * @param variables whether the CNF takes the constraints of variable symmetries too; when false,
    *     such a constraint leaves the CNF incomplete
+   * @param dropped the variables of the CNF that the store leaves free: a constraint over one of
+   *     them leaves the CNF incomplete
    * @return this
    */
-  SymmetryBreaking clausal(ClausalModel cnf, boolean variables) {
+  SymmetryBreaking clausal(ClausalModel cnf, boolean variables, Set<Var> dropped) {
     this.clausal = cnf;
     this.clausalVariables = variables;
     clausalDropped.clear();
     if (cnf != null) {
-      clausalDropped.addAll(dictionary.unusedVariables);
+      clausalDropped.addAll(dropped);
     }
     return this;
   }
 
   // whether the CNF can take a constraint over these variables: not when one of them is a variable
-  // a detector dropped, which the CNF still defines while the store leaves it free, so that the
+  // a detector dropped or freed, which the CNF still defines while the store leaves it free, so the
   // two would break the symmetry differently and a value fixed in the store (the component split)
   // could contradict the CNF's lex-leader
   private boolean clausalOver(IntVar... vars) {

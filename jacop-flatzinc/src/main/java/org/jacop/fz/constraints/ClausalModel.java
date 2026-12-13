@@ -32,6 +32,7 @@ package org.jacop.fz.constraints;
 import java.io.IOException;
 import java.io.Writer;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +72,15 @@ public final class ClausalModel {
     this.vars = vars;
     this.values = values;
     this.literals = literals;
+  }
+
+  /**
+   * Returns the variables of the model that the CNF encodes.
+   *
+   * @return the variables, unmodifiable
+   */
+  public List<IntVar> variables() {
+    return Collections.unmodifiableList(vars);
   }
 
   /**
