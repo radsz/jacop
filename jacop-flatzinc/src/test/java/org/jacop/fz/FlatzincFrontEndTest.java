@@ -18510,4 +18510,200 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  /**
+   * Free search bisects a float objective with a gap of the float_search precision times |best|,
+   * and took a refuted bound of best - gap as the proof of the optimum: with the precision 1.0 of a
+   * float_search over an unconstrained variable, -f printed o = 4.25 as the maximum of x + 2.25
+   * with x in 2..5 (gap 4.25, optimum 7.25), and o = 2.0 as the maximum of x / 2 (optimum 2.5).
+   */
+  @Test
+  void floatObjectiveUnderCoarseFloatSearchPrecisionIsProved() throws IOException {
+    String[][] cases = {{"-1.0], [o, g], 2.25", "o = 7.25;"}, {"-0.5], [o, g], 0.0", "o = 2.5;"}};
+    for (String[] c : cases) {
+      String model =
+          """
+          var 2..5: x :: output_var;
+          var -1000.0..1000.0: f :: output_var;
+          var -1000.0..1000.0: g;
+          var -1000.0..1000.0: o :: output_var;
+          constraint int2float(x, g);
+          constraint float_lin_eq([1.0, %s);
+          solve :: float_search([f], 1.0, input_order, indomain_split, complete) maximize o;
+          """
+              .formatted(c[0]);
+      for (String[] options : new String[][] {{"-f"}, {"-f", "--lcg", "on"}, {}}) {
+        String out = run(model, options)[0];
+        assertTrue(out.contains("=========="), out);
+        String last = out.substring(out.lastIndexOf("o = "));
+        assertTrue(last.startsWith(c[1]), String.join(" ", options) + ": " + out);
+      }
+    }
+  }
+
+  /**
+   * The branch and bound that checks a float optimum after the gap stop crawls on a cost that it
+   * improves by a few floats per solution: x >= 0 minimizing -x under float_search precision 1e-6
+   * stopped it at 1,001 solutions, the next gap stop started it again with a budget of its own, and
+   * the search ran to the time-out without ==========. The verification has one budget over all its
+   * starts, and best is optimal within the precision once it is spent.
+   */
+  @Test
+  void floatObjectiveVerificationThatCrawlsEnds() throws IOException {
+    String model =
+        """
+        var float: x :: output_var;
+        var float: o :: output_var;
+        constraint float_le(0.0, x);
+        constraint float_lin_eq([1.0, 1.0], [o, x], 0.0);
+        solve :: float_search([x], 1.0e-6, input_order, indomain_split, complete) minimize o;
+        """;
+    for (String[] options : new String[][] {{"-t", "20000"}, {"-f", "-t", "20000"}}) {
+      String out = run(model, options)[0];
+      assertTrue(out.contains("=========="), String.join(" ", options) + ": " + out);
+    }
+  }
+
+  /**
+   * The budget of the float optimum check counted only the nodes of the outermost search: when the
+   * float search is a child of an int search (seq_search, or -f with an int variable left), each
+   * start of the check cost it one node. With an int_search over b before the crawling float_search
+   * the check started about 5,000 times, 1,001 solutions each, and ran to the time-out; on product
+   * with the same int_search before its float_search, -f ran 1.4 million nodes of an unbounded
+   * check (18 s against 2 s). The budget counts the nodes of every search of the chain and each
+   * start costs at least the solutions of a crawl.
+   */
+  @Test
+  void floatObjectiveVerificationUnderIntSearchHasOneBudget() throws IOException {
+    String crawl =
+        """
+        var 0..1: b :: output_var;
+        var float: x :: output_var;
+        var float: o :: output_var;
+        constraint float_le(0.0, x);
+        constraint float_lin_eq([1.0, 1.0], [o, x], 0.0);
+        solve :: seq_search([int_search([b], input_order, indomain_min, complete),
+          float_search([x], 1.0e-6, input_order, indomain_split, complete)]) minimize o;
+        """;
+    String product =
+        """
+        var 0..1: b :: output_var;
+        var float: i1;
+        var float: i2;
+        var float: i3;
+        var float: o1;
+        var float: o2;
+        var float: o3;
+        var float: cost :: output_var;
+        constraint float_le(0.0, i1);
+        constraint float_le(0.0, i2);
+        constraint float_le(0.0, i3);
+        constraint float_le(0.0, o1);
+        constraint float_le(0.0, o2);
+        constraint float_le(0.0, o3);
+        constraint float_lin_le([0.5, 0.4, 0.3], [i1, i2, i3], 20.0);
+        constraint float_lin_le([0.2, 0.4, 0.6], [i1, i2, i3], 40.0);
+        constraint float_lin_le([-1.0, -1.0], [i1, o1], -100.0);
+        constraint float_lin_le([-1.0, -1.0], [i2, o2], -200.0);
+        constraint float_lin_le([-1.0, -1.0], [i3, o3], -300.0);
+        constraint float_lin_eq([0.6, 0.8, 0.8, 0.9, 0.3, 0.4, -1.0],
+          [i1, o1, i2, o2, i3, o3, cost], 0.0);
+        solve :: seq_search([int_search([b], input_order, indomain_min, complete),
+          float_search([cost, i1, i2, i3, o1, o2, o3], 0.01, anti_first_fail, indomain_split,
+          complete)]) minimize cost;
+        """;
+    String[][][] cases = {
+      {{crawl}, {"-t", "10000"}},
+      {{crawl}, {"-f", "-t", "10000"}},
+      {{product}, {"-f", "-t", "8000"}}
+    };
+    for (String[][] c : cases) {
+      String out = run(c[0][0], c[1])[0];
+      assertTrue(out.contains("=========="), String.join(" ", c[1]) + ": " + out);
+    }
+  }
+
+  /**
+   * A -t time-out during the branch and bound that checks a float optimum after the gap stop turned
+   * the ========== of the gap stop into a time-out: the gap stop had already proved best optimal
+   * within the precision, as the end of the check's node budget leaves it. On diet2 with each row
+   * repeated ten times scaled, the gap stop comes after about 0.3 s and the check needs about 15 s,
+   * so a time-out of 4 s falls inside the check.
+   */
+  @Test
+  void floatObjectiveVerificationCutByTimeOutKeepsTheGapStop() throws IOException {
+    // diet2: right-hand side, the indices of the foods and their coefficients
+    String[][] rows = {
+      {
+        "3.0",
+        "",
+        "44.7,36.0,8.4,20.6,7.4,15.7,41.7,2.2,4.4,5.8,2.4,2.6,5.8,14.3,1.1,9.6,8.5,12.8,17.4,26.9"
+      },
+      {"70.0", "6", "1411,897,422,17,448,661,333,249,705,138,125,166,336,106,138,87,99,1055,1691"},
+      {"0.8", "6,14", "2.0,1.7,15.1,0.6,16.4,1.0,0.2,0.3,6.8,3.7,4.0,3.8,1.8,2.7,1.7,2.5,3.7,11.4"},
+      {"12.0", "6", "365,99,9,6,19,48,139,37,45,80,36,59,118,138,54,173,154,459,792"},
+      {
+        "5.0",
+        "0,5,8,19",
+        "30.9,26.0,55.8,28.1,0.2,169.2,3.5,69.0,7.2,16.6,6.7,918.4,290.7,86.8,85.7,5.1"
+      },
+      {
+        "1.8",
+        "6",
+        "55.4,17.4,3.0,0.2,0.8,9.6,6.4,18.2,1.0,4.3,9.0,4.7,29.4,5.7,8.4,1.2,3.9,26.9,38.4"
+      },
+      {
+        "2.7",
+        "3",
+        "33.3,7.9,23.5,10.3,8.1,0.5,50.8,3.6,4.9,5.8,4.5,5.9,7.1,13.8,5.4,4.3,4.3,38.2,24.6"
+      },
+      {"18.0", "3", "441,106,11,4,471,5,316,79,209,37,26,21,198,33,83,55,65,93,217"},
+      {"75.0", "0,1,3,4,5,6,8,9,18,19", "60,525,862,5369,1184,2522,2755,1912,57,257"}
+    };
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i < 20; i++) {
+      model.append("var 0.0..1.0: x").append(i).append(";\n");
+    }
+    model.append("var 0.0..20.0: cost :: output_var;\n");
+    for (String[] row : rows) {
+      Set<String> missing = Set.of(row[1].split(","));
+      List<String> vars = new ArrayList<>();
+      for (int i = 0; i < 20; i++) {
+        if (!missing.contains(String.valueOf(i))) {
+          vars.add("x" + i);
+        }
+      }
+      String[] coefficients = row[2].split(",");
+      for (int k = 0; k <= 10; k++) {
+        double f = 1 + 0.5 * k;
+        model
+            .append("constraint float_lin_eq([")
+            .append(
+                Arrays.stream(coefficients)
+                    .map(c -> String.valueOf(Double.parseDouble(c) * f))
+                    .collect(Collectors.joining(",")))
+            .append("], [")
+            .append(String.join(",", vars))
+            .append("], ")
+            .append(Double.parseDouble(row[0]) * f)
+            .append(");\n");
+      }
+    }
+    List<String> all = new ArrayList<>();
+    for (int i = 0; i < 20; i++) {
+      all.add("x" + i);
+    }
+    model
+        .append("constraint float_lin_eq([")
+        .append("1.0,".repeat(20))
+        .append("-1.0], [")
+        .append(String.join(",", all))
+        .append(", cost], 0.0);\n")
+        .append("solve :: float_search([")
+        .append(String.join(",", all))
+        .append("], 0.01, anti_first_fail, indomain_split, complete) minimize cost;\n");
+    String out = run(model.toString(), "-t", "4000")[0];
+    assertTrue(out.contains("=========="), out);
+    assertFalse(out.contains("TIME-OUT"), out);
+  }
 }

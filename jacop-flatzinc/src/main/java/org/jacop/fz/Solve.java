@@ -363,6 +363,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // the node budget of a run of the bisection, at least the nodes so far
   private static final long STEP_NODES = Long.getLong("org.jacop.fz.floatStepNodes", 100_000);
 
+  // the node budget of the branch and bound that checks a float optimum within the precision
+  private static final long VERIFY_NODES = Long.getLong("org.jacop.fz.floatVerifyNodes", 5_000);
+
   // free search splits the float variables of the model before the ones MiniZinc introduced
   private static final boolean FLOAT_DECISION_FIRST =
       !"false".equals(System.getProperty("org.jacop.fz.floatDecisionFirst"));
@@ -10670,6 +10673,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // branch and bound goes on from the best solution and bisects again once it crawls
     boolean[] farOff = {false};
     boolean[] farRun = {false};
+    // the run that checks the optimum within the precision by branch and bound
+    boolean verify = false;
+    // the nodes left to the verification over all its starts (cluster: each start with a budget
+    // of its own ran to the time-out), counted over the label and its child searches: under
+    // seq_search(int_search, float_search), or -f with an int variable, the float search is a child
+    // and a verification cost the label one node (seqcrawl: 5,000 starts of 1,001 solutions each)
+    long verifyLeft = VERIFY_NODES;
+    // the nodes of the label and its child searches when the verification run started
+    long verifyStart = 0;
+    // the best cost at the last gap stop, which proved it optimal within the precision (NaN: none)
+    double gapBest = Double.NaN;
     // with a relaxation, its point probes give the solutions to bisect from at once (ex2_1_10
     // under -f: the probe found 49,400 and branch and bound nothing better in 17 s)
     // only with a finite bound to bisect from (mip2, unbounded columns: the points of the
@@ -10740,8 +10754,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       // goes on from where it found a solution stays in its subtree (ackley5, default search: 1001
       // solutions and then none under the middle bound in 18 s; with a restart 0.4 s)
       // a run under a step of the bisection, or far below the best cost, has a node budget
-      boolean budget = bisect[0] || farStep;
-      if (budget) {
+      boolean budget = bisect[0] || farStep || verify;
+      if (verify) {
+        // the run stops once the label or a child search has spent what is left of the budget
+        verifyStart = chainNodes(label);
+        setChainNodesOut(label, verifyLeft - 1);
+      } else if (budget) {
         label.setNodesOut(label.getNodes() + Math.max(STEP_NODES, label.getNodes()));
       }
       if (dives != null) {
@@ -10772,6 +10790,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       // found it
       result |= label.getCostValueFloat() < best;
       found |= result;
+      long verifySpent = 0;
+      if (verify) {
+        verifySpent = Math.max(1, chainNodes(label) - verifyStart);
+        verifyLeft -= verifySpent;
+        setChainNodesOut(label, Long.MAX_VALUE);
+      }
       if (dives != null && dives.endRun()) {
         continue;
       }
@@ -10781,6 +10805,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           // out of the node budget: branch and bound from the best solution, and bisect again
           // once it crawls
           label.timeOutOccured = false;
+          if (verify) {
+            // the child search that ran out is not a time-out of the label either
+            clearChainTimeOut(label);
+            break; // best stays optimal within the precision
+          }
           farOff[0] |= farStep;
           bisect[0] = false;
           solutions[0] = 0;
@@ -10791,8 +10820,18 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         break;
       }
       best = label.getCostValueFloat();
+      boolean stopped = stopAt >= 0 && stopAt <= solutionLimit && listener.solutionsNo() == stopAt;
+      // a verification that crawls (x >= 0, minimize -x under float_search precision 1e-6: each
+      // solution a few floats better) stops at FLOAT_CRAWL solutions: bisection goes on from its
+      // best, and the next gap stop starts it again with what is left of its budget
+      if (verify && (stopped || solutions[0] > FLOAT_CRAWL)) {
+        // a start costs at least FLOAT_CRAWL nodes, so the crawls are few however the nodes are
+        // counted
+        verifyLeft -= Math.max(0, FLOAT_CRAWL - verifySpent);
+        verify = false;
+      }
       // a search that does not stop at the solution limit (free search with -a) ran to its end
-      if (stopAt >= 0 && stopAt <= solutionLimit && listener.solutionsNo() == stopAt) {
+      if (stopped) {
         // stopped at a solution: bisect from it once the first run crawls, step down from it when
         // its cost is far above lo, and branch and bound from it otherwise
         bisect[0] |= solutions[0] > FLOAT_CRAWL;
@@ -10807,16 +10846,74 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       }
       double end = floatCostBound(lo[0], best, gap(best));
       if (end >= best - gap(best)) {
-        break; // nothing costs best - eps or less: best is optimal within the precision
+        if (verifyLeft <= 0) {
+          break; // best is optimal within the precision
+        }
+        // nothing costs best - eps or less, but the gap is relative to |best| and the precision of
+        // the annotation may be coarse: under float_search precision 1.0 over another variable,
+        // 4.25 was taken as the maximum of x + 2.25 with x in 2..5. Branch and bound from best,
+        // each solution one float better, checks the rest of [lo, best]: within VERIFY_NODES
+        // nodes it proves the optimum, beyond them best stays optimal within the precision
+        gapBest = best;
+        verify = true;
+        bisect[0] = false;
+        farOff[0] = true;
+        solutions[0] = 0;
+        continue;
       }
       // nothing costs at most end: the lowest cost left is above it
       lo[0] = Math.nextUp(end);
+    }
+    if (verify || label.getCostValueFloat() == gapBest) {
+      // a time-out during the verification, like the end of its budget, leaves best optimal
+      // within the precision, as the gap stop proved it (transp1, -t 1100: a time-out after the
+      // gap stop at 0.06 s)
+      clearChainTimeOut(label);
     }
     label.setFloatCostBound(null);
     if (listener != null) {
       listener.setSolutionLimit(solutionLimit);
     }
     return found;
+  }
+
+  /** The nodes of a search and of its child and sub-searches. */
+  private static long chainNodes(DepthFirstSearch<?> label) {
+    long nodes = label.getNodes();
+    // a priority search counts the nodes of its sub-searches and their child searches itself
+    List<Search<? extends Var>> subs = subSearches(label);
+    if (label instanceof PrioritySearch<?>) {
+      subs = label.childSearches == null ? List.of() : Arrays.asList(label.childSearches);
+    }
+    for (Search<? extends Var> child : subs) {
+      if (child instanceof DepthFirstSearch<?> d && d != label) {
+        nodes += chainNodes(d);
+      }
+    }
+    return nodes;
+  }
+
+  /** Clears the time-out flag of a search and of its child and sub-searches. */
+  private static void clearChainTimeOut(DepthFirstSearch<?> label) {
+    label.timeOutOccured = false;
+    for (Search<? extends Var> child : subSearches(label)) {
+      if (child instanceof DepthFirstSearch<?> d && d != label) {
+        clearChainTimeOut(d);
+      }
+    }
+  }
+
+  /**
+   * Stops a search, and each of its child and sub-searches, once it has visited more than the given
+   * number of nodes from now on (Long.MAX_VALUE: no limit).
+   */
+  private static void setChainNodesOut(DepthFirstSearch<?> label, long more) {
+    label.setNodesOut(more == Long.MAX_VALUE ? more : label.getNodes() + more);
+    for (Search<? extends Var> child : subSearches(label)) {
+      if (child instanceof DepthFirstSearch<?> d && d != label) {
+        setChainNodesOut(d, more);
+      }
+    }
   }
 
   /**
