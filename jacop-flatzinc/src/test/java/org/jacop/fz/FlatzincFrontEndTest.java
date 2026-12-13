@@ -17933,4 +17933,28 @@ class FlatzincFrontEndTest {
       System.clearProperty("org.jacop.fz.clausal.symmetry");
     }
   }
+
+  @Test
+  void clausalModelTakesNoSymmetryBreakingOverADroppedVariable() throws IOException {
+    // affine folding drops y1, y2 (y = 3 - x), and the lex-leader [y1, x1] <=lex [y2, x2] of the
+    // block swap leaves y free in the store, while the CNF, which defines y = 3 - x, broke the
+    // swap the other way; the component split fixed x1 = 0, x2 = 1 in the store, which the CNF's
+    // lex-leader (y1 = 3 > y2 = 2) rejected: UNSAT
+    String model = foldedBlockSwapModel(1, 3, 5);
+    System.setProperty("org.jacop.fz.clausal.symmetry", "all");
+    try {
+      for (String[] options :
+          new String[][] {
+            {"--symmetry", "on"},
+            {"--symmetry", "on", "-f"},
+            {"--symmetry", "on", "--lcg", "on"},
+            {"--symmetry", "on", "--lcg", "on", "-f"}
+          }) {
+        String out = run(model, options)[0];
+        assertFoldedBlockSwapSolution(out, 1, 3, 5, String.join(" ", options));
+      }
+    } finally {
+      System.clearProperty("org.jacop.fz.clausal.symmetry");
+    }
+  }
 }
