@@ -146,6 +146,10 @@ public final class LinearEqualities {
 
   private Predicate<List<Row>> reformulate = c -> false;
 
+  // the time, as given by System.currentTimeMillis(), after which no component is solved or
+  // reformulated; 0 for none
+  private long deadline;
+
   // the equalities, normalised, by variable index
   private final List<int[]> vars = new ArrayList<>();
   private final List<long[]> coefs = new ArrayList<>();
@@ -172,6 +176,9 @@ public final class LinearEqualities {
 
   /** Statistics: the values removed by congruences. */
   public long prunedValues;
+
+  /** Statistics: the lattice bases LLL-reduced for a reformulation. */
+  public int reductions;
 
   /** The variables λ of the reformulated components, each component's last basis vector first. */
   public final List<IntVar> lattice = new ArrayList<>();
@@ -217,6 +224,18 @@ public final class LinearEqualities {
    */
   public void setReformulate(Predicate<List<Row>> filter) {
     this.reformulate = filter;
+  }
+
+  /**
+   * It sets the time after which the reasoning is given up: the lattice reduction of a component of
+   * 15 or more equalities with coefficients of about 10^7 took 10 to 45 s, past the time-out of the
+   * run. A component not reduced by then is not reformulated, and a component reached after it is
+   * not solved, which is sound since both only add deductions.
+   *
+   * @param deadline the time as given by {@link System#currentTimeMillis()}, or 0 for none.
+   */
+  public void setDeadline(long deadline) {
+    this.deadline = deadline;
   }
 
   /**
@@ -388,6 +407,9 @@ public final class LinearEqualities {
   }
 
   private void solve(List<Integer> rows, Map<Integer, Integer> local) {
+    if (deadlinePassed()) {
+      return;
+    }
     int n = local.size();
     long[][] a = new long[rows.size()][n];
     long[] b = new long[rows.size()];
@@ -524,12 +546,23 @@ public final class LinearEqualities {
     }
   }
 
+  private boolean deadlinePassed() {
+    return deadline > 0 && System.currentTimeMillis() >= deadline;
+  }
+
   private void reformulate(IntLattice.Solutions s, int[] global) {
     BigInteger[][] basis = s.basis();
     BigInteger[] x0 = s.x0().clone();
     int n = x0.length;
     int d = basis.length;
-    IntLattice.reduce(basis, 100_000);
+    if (deadlinePassed()) {
+      return;
+    }
+    reductions++;
+    IntLattice.reduce(basis, 100_000, deadline);
+    if (deadlinePassed()) {
+      return;
+    }
     double[] centre = new double[n];
     double[] lo = new double[n];
     double[] hi = new double[n];

@@ -18413,4 +18413,36 @@ class FlatzincFrontEndTest {
       assertTrue(out.contains("=====UNSATISFIABLE====="), model + "\n" + out);
     }
   }
+
+  @Test
+  void latticeReformulationStopsAtTheTimeOut() throws IOException {
+    // 4 equalities over 300 binary variables with coefficients up to 7·10^6: the lattice reduction
+    // of the reformulation takes about 12 s and ignored -t in process, where no watchdog ends the
+    // run; at the time-out no lattice variable is made
+    Random r = new Random(1);
+    int n = 300;
+    int[] solution = new int[n];
+    for (int j = 0; j < n; j++) {
+      solution[j] = r.nextInt(2);
+    }
+    StringBuilder model = new StringBuilder();
+    model.append("array [1..").append(n).append("] of var 0..1: x :: output_array([1..");
+    model.append(n).append("]);\n");
+    for (int i = 0; i < 4; i++) {
+      StringBuilder a = new StringBuilder();
+      long b = 0;
+      for (int j = 0; j < n; j++) {
+        int c = 10 + r.nextInt(7_000_000);
+        a.append(j == 0 ? "" : ",").append(c);
+        b += (long) c * solution[j];
+      }
+      model.append("constraint int_lin_eq([").append(a).append("],x,").append(b).append(");\n");
+    }
+    model.append("solve satisfy;\n");
+    long start = System.nanoTime();
+    String out = run(model.toString(), "-s", "-v", "-t", "4000")[0];
+    long millis = (System.nanoTime() - start) / 1_000_000;
+    assertTrue(out.contains("%%%mzn-stat: latticeVars=0\n"), out);
+    assertTrue(millis < 10_000, "run took " + millis + " ms");
+  }
 }

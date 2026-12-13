@@ -275,9 +275,27 @@ public final class IntLattice {
    * @return false if it stopped at maxSteps or on entries too large for doubles.
    */
   public static boolean reduce(BigInteger[][] basis, int maxSteps) {
+    return reduce(basis, maxSteps, 0);
+  }
+
+  /**
+   * It LLL-reduces a lattice basis in place (δ = 0.99), as {@link #reduce(BigInteger[][], int)}
+   * does, until a deadline.
+   *
+   * @param basis the basis, one vector per row.
+   * @param maxSteps the most swaps made before it stops; the basis is a basis of the same lattice
+   *     whenever it stops.
+   * @param deadline the time, as given by {@link System#currentTimeMillis()}, at which it stops; 0
+   *     for none.
+   * @return false if it stopped at maxSteps, at the deadline or on entries too large for doubles.
+   */
+  public static boolean reduce(BigInteger[][] basis, int maxSteps, long deadline) {
     int d = basis.length;
     if (d <= 1) {
       return true;
+    }
+    if (deadline > 0 && System.currentTimeMillis() >= deadline) {
+      return false;
     }
     int n = basis[0].length;
     double[][] star = new double[d][n];
@@ -289,6 +307,9 @@ public final class IntLattice {
     int k = 1;
     int steps = 0;
     while (k < d) {
+      if (deadline > 0 && System.currentTimeMillis() >= deadline) {
+        return false;
+      }
       // size reduction, repeated since a large coefficient is only rounded to double precision
       for (int round = 0; round < 64; round++) {
         boolean changed = false;

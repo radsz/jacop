@@ -143,6 +143,7 @@ public class LinearSystemDetector {
     }
     LinearEqualities le = new LinearEqualities(support.store);
     le.setLimits(MAX_VARS, MAX_ROWS);
+    le.setDeadline(support.timeOutDeadline());
     if (relaxation && "on".equals(REFORMULATE)) {
       le.setReformulate(true);
     } else if (relaxation && "auto".equals(REFORMULATE)) {
