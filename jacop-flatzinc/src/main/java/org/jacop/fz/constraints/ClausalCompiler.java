@@ -289,6 +289,9 @@ public final class ClausalCompiler {
 
   // the encoding of each variable
   private final Map<IntVar, Enc> enc = new IdentityHashMap<>();
+  // the declared-equal variables outside the CNF, with the member of their class in it whose
+  // literals they share
+  private final Map<IntVar, IntVar> sharing = new IdentityHashMap<>();
   // the value sets narrowed by products
   private final Map<IntVar, int[]> narrowed = new IdentityHashMap<>();
 
@@ -353,6 +356,7 @@ public final class ClausalCompiler {
       for (ASTConstElem item : items) {
         c.compile(item);
       }
+      c.declaredEqualities();
     } catch (NotCompiled e) {
       if (support.options.debug()) {
         FzConsole.println("% clausal compilation: not taken, " + e.getMessage());
@@ -385,6 +389,13 @@ public final class ClausalCompiler {
       vars.add(e.getKey());
       values.add(e.getValue().vals);
       lits.add(e.getValue().eq);
+    }
+    // a declared-equal variable outside the CNF has the literals of the member of its class in
+    // the CNF, so that symmetry breaking over it can be encoded
+    for (Map.Entry<IntVar, IntVar> e : sharing.entrySet()) {
+      vars.add(e.getKey());
+      values.add(enc.get(e.getValue()).vals);
+      lits.add(enc.get(e.getValue()).eq);
     }
     return new ClausalModel(numVars, Arrays.copyOf(buf, size), vars, values, lits);
   }
@@ -1016,6 +1027,110 @@ public final class ClausalCompiler {
       case "jacop_regular_set" -> regular(n);
       default -> throw new NotCompiled(n.getName());
     }
+  }
+
+  // the equalities of declarations (var int: x = y), which are no constraint items: the store
+  // posts them, so without their clauses a solution of the CNF may break them. Only a class of
+  // declared-equal variables with two or more members in the CNF needs clauses linking them: a
+  // pair of the class is encoded once one of its variables is in the CNF, which brings the other in
+  // when its domain is small enough; otherwise only the values of the other's domain are left to
+  // the first. A class with one member in the CNF (an alias only printed) is left to the store's
+  // equality, which takes the member's value once its values outside the other members' domains
+  // are excluded
+  private void declaredEqualities() {
+    List<IntVar[]> pairs = support.dictionary.declaredEqualities();
+    if (pairs.isEmpty()) {
+      return;
+    }
+    Map<IntVar, IntVar> parent = new IdentityHashMap<>();
+    for (IntVar[] pair : pairs) {
+      IntVar a = root(parent, pair[0]);
+      IntVar b = root(parent, pair[1]);
+      if (a != b) {
+        parent.put(a, b);
+      }
+    }
+    // the members of each class that are in the CNF, by representative
+    Map<IntVar, List<IntVar>> encoded = new IdentityHashMap<>();
+    Set<IntVar> seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+    for (IntVar[] pair : pairs) {
+      for (IntVar v : pair) {
+        if (enc.containsKey(v) && seen.add(v)) {
+          encoded.computeIfAbsent(root(parent, v), r -> new ArrayList<>()).add(v);
+        }
+      }
+    }
+    boolean[] done = new boolean[pairs.size()];
+    for (int i = 0; i < pairs.size(); i++) {
+      List<IntVar> members = encoded.get(root(parent, pairs.get(i)[0]));
+      if (members == null || members.size() == 1) {
+        done[i] = true;
+        if (members != null) {
+          IntVar x = members.getFirst();
+          Enc ex = enc(x);
+          for (IntVar y : pairs.get(i)) {
+            for (int v : ex.vals) {
+              if (!y.domain.contains(v)) {
+                add(-ex.eq(v));
+              }
+            }
+            if (y != x) {
+              sharing.putIfAbsent(y, x);
+            }
+          }
+        }
+      }
+    }
+    for (boolean changed = true; changed; ) {
+      changed = false;
+      for (int i = 0; i < pairs.size(); i++) {
+        IntVar x = pairs.get(i)[0];
+        IntVar y = pairs.get(i)[1];
+        if (done[i] || !enc.containsKey(x) && !enc.containsKey(y)) {
+          continue;
+        }
+        done[i] = true;
+        changed = true;
+        if (!enc.containsKey(x)) {
+          IntVar t = x;
+          x = y;
+          y = t;
+        }
+        Enc ex = enc(x);
+        int[] dy = values(y);
+        if (!enc.containsKey(y)
+            && !y.singleton()
+            && (dy == null || dy.length > Math.max(maxDomain, 2))) {
+          for (int v : ex.vals) {
+            if (!y.domain.contains(v)) {
+              add(-ex.eq(v));
+            }
+          }
+          continue;
+        }
+        Enc ey = enc(y);
+        for (int v : ex.vals) {
+          add(-ex.eq(v), ey.eq(v));
+        }
+        for (int v : ey.vals) {
+          add(-ey.eq(v), ex.eq(v));
+        }
+      }
+    }
+  }
+
+  // the representative of v's class of declared-equal variables
+  private static IntVar root(Map<IntVar, IntVar> parent, IntVar v) {
+    IntVar r = v;
+    for (IntVar p = parent.get(r); p != null; p = parent.get(r)) {
+      r = p;
+    }
+    for (IntVar w = v; w != r; ) {
+      IntVar next = parent.get(w);
+      parent.put(w, r);
+      w = next;
+    }
+    return r;
   }
 
   private void equivalent(int a, int b) {

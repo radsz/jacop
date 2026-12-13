@@ -18052,5 +18052,31 @@ class FlatzincFrontEndTest {
     String out = run(model.toString(), "-s", "--symmetry", "on", "--lcg", "on", "-f")[0];
     assertTrue(out.contains("clausalModel=true"), out);
     assertTrue(out.contains("x0 = 1;") && out.contains("----------"), out);
+
+  @Test
+  void clausalModelHoldsDeclaredEqualities() throws IOException {
+    // q = b0 is a declaration, no constraint item: the CNF had no clause for it, so its solution
+    // could break the equality the store posts, and was then thrown away
+    String model =
+        """
+        var 1..3: x1;
+        var 1..3: x2;
+        var 1..3: x3;
+        var bool: b0;
+        var bool: b1;
+        var bool: b2;
+        var bool: q :: output_var = b0;
+        constraint int_ne(x1,x2);
+        constraint int_ne(x2,x3);
+        constraint int_ne_reif(x1,x3,b2);
+        constraint bool_clause([q,b1],[]);
+        constraint bool_clause([],[b0,b1]);
+        constraint bool_clause([b2],[b1]);
+        solve satisfy;
+        """;
+    String[] out = run(model, "-s", "--symmetry", "off", "--lcg", "on", "-f");
+    assertTrue(out[0].contains("clausalModel=true"), out[0] + out[1]);
+    assertFalse((out[0] + out[1]).contains("rejected"), out[0] + out[1]);
+    assertTrue(out[0].contains("----------"), out[0]);
   }
 }
