@@ -18348,4 +18348,15 @@ class FlatzincFrontEndTest {
       assertTrue(out.contains("=====UNSATISFIABLE====="), m + "\n" + out);
     }
   }
+
+  @Test
+  void hexadecimalBoundBeyondTheRangeIsRead() throws IOException {
+    // the rows that show a narrowed domain harmless read its declared bounds as decimal numbers, so
+    // a hexadecimal bound beyond JaCoP's range ended the run with an error
+    String model =
+        "var 0..3: x :: output_var;\nvar -0x40000000..0x40000000: y :: output_var;\n"
+            + "constraint int_lin_eq([1,-1],[x,y],0);\nsolve minimize y;\n";
+    String out = run(model)[0];
+    assertTrue(out.contains("y = 0;") && out.contains("=========="), out);
+  }
 }

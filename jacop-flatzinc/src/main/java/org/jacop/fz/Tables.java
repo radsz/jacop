@@ -773,8 +773,8 @@ public class Tables {
     }
     int dots = interval.indexOf("..");
     return new long[] {
-      saturated(new BigInteger(interval.substring(0, dots).trim())),
-      saturated(new BigInteger(interval.substring(dots + 2).trim()))
+      saturated(Parser.bigLiteral(interval.substring(0, dots).trim())),
+      saturated(Parser.bigLiteral(interval.substring(dots + 2).trim()))
     };
   }
 
