@@ -329,7 +329,8 @@ public class Constraints implements ParserTreeConstants {
         CommonSubexpressions cse = new CommonSubexpressions(support, pinned);
         cse.detect(astTree);
         if (!cse.replaced().isEmpty()) {
-          replaced = new HashSet<>(cse.replaced());
+          replaced = new HashSet<>(replaced);
+          replaced.addAll(cse.replaced());
         }
       }
       // variables that are affine functions of others and only terms of linear rows are folded

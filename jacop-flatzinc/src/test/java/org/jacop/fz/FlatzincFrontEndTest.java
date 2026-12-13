@@ -18030,6 +18030,7 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("clausalModel=true"), out);
     assertTrue(out.contains("x0 = 1;") && out.contains("----------"), out);
   }
+
   @Test
   void clausalModelIsKeptOverAVariableWhoseDuplicateConstraintWasRemoved() throws IOException {
     // x12 != x0 is written twice: common subexpression elimination posts it once, which constrains
@@ -18052,6 +18053,7 @@ class FlatzincFrontEndTest {
     String out = run(model.toString(), "-s", "--symmetry", "on", "--lcg", "on", "-f")[0];
     assertTrue(out.contains("clausalModel=true"), out);
     assertTrue(out.contains("x0 = 1;") && out.contains("----------"), out);
+  }
 
   @Test
   void clausalModelHoldsDeclaredEqualities() throws IOException {
@@ -18078,5 +18080,28 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("clausalModel=true"), out[0] + out[1]);
     assertFalse((out[0] + out[1]).contains("rejected"), out[0] + out[1]);
     assertTrue(out[0].contains("----------"), out[0]);
+  }
+
+  @Test
+  void maximumCliqueConflictsStayUnpostedWhenADuplicateIsRemoved() throws IOException {
+    // a model of maximum clique only leaves its conflicts to the bound; common subexpression
+    // elimination, which removes the duplicate conflict, replaced the set of skipped constraints,
+    // so the other conflicts were posted after all (28 propagators instead of 2)
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i < 12; i++) {
+      model.append("var 0..1: x").append(i).append(" :: output_var;\n");
+    }
+    model.append("var 0..12: z :: output_var;\n");
+    for (int i = 0; i < 12; i++) {
+      for (int d = 1; d <= 2; d++) {
+        model.append("constraint int_lin_le([1,1],[x" + i + ",x" + (i + d) % 12 + "],1);\n");
+      }
+    }
+    model.append("constraint int_lin_le([1,1],[x0,x1],1);\n");
+    model.append("constraint int_lin_eq([1,1,1,1,1,1,1,1,1,1,1,1,-1],");
+    model.append("[x0,x1,x2,x3,x4,x5,x6,x7,x8,x9,x10,x11,z],0);\nsolve maximize z;\n");
+    String out = run(model.toString(), "-s")[0];
+    assertTrue(out.contains("z = 4;") && out.contains("=========="), out);
+    assertTrue(out.contains("propagators=2\n"), out);
   }
 }
