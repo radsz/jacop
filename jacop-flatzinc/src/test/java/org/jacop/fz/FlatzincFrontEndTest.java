@@ -18359,4 +18359,19 @@ class FlatzincFrontEndTest {
     String out = run(model)[0];
     assertTrue(out.contains("y = 0;") && out.contains("=========="), out);
   }
+
+  @Test
+  void varSetElementOverElementsOfASetVariableArray() throws IOException {
+    // an element of an array of set variables in the array literal of array_var_set_element was
+    // read as an element of a set parameter array, which ended the run with a NullPointerException
+    String model =
+        "var 1..4: i :: output_var;\nvar set of 0..3: t :: output_var;\n"
+            + "var set of 0..3: u :: output_var;\n"
+            + "array [1..3] of var set of 0..3: ss :: output_array([1..3]) = [{1,3}, t, u];\n"
+            + "constraint array_var_set_element(i,[ss[3],ss[1],t],ss[1]);\nsolve satisfy;\n";
+    String out = run(model, "-a")[0];
+    // i = 2 with any t and u (256), i = 1 with u = {1,3} (16), i = 3 with t = {1,3} (16)
+    assertEquals(288, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+  }
 }

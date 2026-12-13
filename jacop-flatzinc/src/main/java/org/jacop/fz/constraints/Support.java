@@ -840,7 +840,11 @@ public class Support implements ParserTreeConstants {
       case 0, 1 ->
           throw new IllegalArgumentException("Set initialization fault; compilation aborted.");
       case 2 -> dictionary.getSet(child.getIdent());
-      case 3 -> dictionary.getSetArray(child.getIdent())[child.getInt()];
+      case 3 -> {
+        // an element of an array of set variables has no domain here, like a set variable (case 2)
+        IntDomain[] array = dictionary.getSetArray(child.getIdent());
+        yield array == null ? null : array[child.getInt()];
+      }
       case 4, 5 ->
           throw new IllegalArgumentException("Set initialization fault; compilation aborted.");
       default ->
