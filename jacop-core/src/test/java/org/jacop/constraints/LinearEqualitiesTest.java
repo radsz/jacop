@@ -542,4 +542,26 @@ class LinearEqualitiesTest {
     assertThat(IntLattice.reduce(basis, 100_000, System.currentTimeMillis() - 1)).isFalse();
     assertThat(basis).isDeepEqualTo(before);
   }
+
+  @Test
+  void noReductionWhenTheParticularSolutionStaysTooLong() {
+    // 16 equalities over 100 variables: the particular solution has 2,082 bits, which the closest
+    // vector step in doubles cannot shorten to 30, and the reduction of 9 s was thrown away
+    Store store = new Store();
+    IntVar[] x = vars(store, 100, 0, 1);
+    LinearEqualities le = new LinearEqualities(store);
+    le.setReformulate(true);
+    le.apply(wideMarketSplit(x, new Random(1)));
+    assertThat(le.components).isEqualTo(1);
+    assertThat(le.reductions).isZero();
+    assertThat(le.lattice).isEmpty();
+    // 5 equalities over 30 variables: 312 bits, still reduced and reformulated
+    store = new Store();
+    x = vars(store, 30, 0, 1);
+    le = new LinearEqualities(store);
+    le.setReformulate(true);
+    le.apply(marketSplit(x, 5, new Random(1)));
+    assertThat(le.reductions).isEqualTo(1);
+    assertThat(le.lattice).isNotEmpty();
+  }
 }

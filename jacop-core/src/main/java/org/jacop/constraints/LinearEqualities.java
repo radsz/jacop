@@ -146,6 +146,13 @@ public final class LinearEqualities {
 
   private Predicate<List<Row>> reformulate = c -> false;
 
+  // the longest particular solution worth a lattice reduction: IntLattice.closest moves it by
+  // projections in doubles, in 8 passes of about 53 bits each (52 measured at most, plus what the
+  // last pass rounds away within the basis vectors; the longest reformulated had 414 bits) and not
+  // at all beyond 1024 bits, and the reformulation needs it within 30 bits afterwards; 6 or more
+  // equalities with coefficients of about 10^7 spent 2 to 46 s in a reduction thrown away
+  private static final int MAX_X0_BITS = 30 + 8 * 64;
+
   // the time, as given by System.currentTimeMillis(), after which no component is solved or
   // reformulated; 0 for none
   private long deadline;
@@ -555,6 +562,11 @@ public final class LinearEqualities {
     BigInteger[] x0 = s.x0().clone();
     int n = x0.length;
     int d = basis.length;
+    for (BigInteger v : x0) {
+      if (v.abs().bitLength() > MAX_X0_BITS) {
+        return;
+      }
+    }
     if (deadlinePassed()) {
       return;
     }
