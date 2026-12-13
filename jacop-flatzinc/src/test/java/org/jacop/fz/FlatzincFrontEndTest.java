@@ -18290,4 +18290,43 @@ class FlatzincFrontEndTest {
     out = run(narrowed)[0];
     assertTrue(out.contains("=====UNKNOWN====="), out);
   }
+
+  @Test
+  void emptyArrayOfAnEmptyElementDomainConstrainsNothing() throws IOException {
+    // an array of variables over an empty element domain failed before its size was looked at, so
+    // an array without elements made the model unsatisfiable
+    String[] models = {
+      "array [1..0] of var 1..0: a :: output_array([1..0]);",
+      "array [1..0] of var 1..0: a :: output_array([1..0]) = [];\nconstraint int_lin_le([],a,0);",
+      "array [1..0] of var 5..3: a = [];",
+      "array [1..0] of var 700000000..600000000: a :: output_array([1..0]);",
+      "array [1..0] of var 700000000..600000000: a :: output_array([1..0]) = [];",
+      "array [1..0] of var set of 5..3: a :: output_array([1..0]);",
+      "array [1..0] of var set of 700000000..600000000: a :: output_array([1..0]) = [];",
+      "array [1..0] of var {1,3}: a :: output_array([1..0]) = [];",
+      "array [1..0] of var set of {1,3}: a :: output_array([1..0]);",
+      "array [1..0] of var 2.0..1.0: a :: output_array([1..0]);",
+      "array [1..0] of var 2.0..1.0: a :: output_array([1..0]) = [];",
+      "array [1..0] of var 1.0e300..2.0e300: a :: output_array([1..0]);",
+      "array [1..0] of 5..3: p = [];",
+      "array [1..0] of 2.0..1.0: p = [];"
+    };
+    for (String model : models) {
+      String m = "var 0..2: x :: output_var;\n" + model + "\nsolve satisfy;\n";
+      String out = run(m)[0];
+      assertTrue(out.contains("x = 0;") && out.contains("----------"), m + "\n" + out);
+    }
+    // with an element the empty domain still fails, and so does an empty scalar
+    String[] empty = {
+      "array [1..1] of var 1..0: a :: output_array([1..1]);",
+      "array [1..1] of var 2.0..1.0: a :: output_array([1..1]);",
+      "var 1..0: y;",
+      "var 2.0..1.0: y;"
+    };
+    for (String model : empty) {
+      String m = "var 0..2: x :: output_var;\n" + model + "\nsolve satisfy;\n";
+      String out = run(m)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), m + "\n" + out);
+    }
+  }
 }

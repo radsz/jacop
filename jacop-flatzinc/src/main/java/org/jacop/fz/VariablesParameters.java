@@ -892,10 +892,11 @@ public class VariablesParameters implements ParserTreeConstants {
       int initChild,
       boolean outputArray,
       OutputArrayAnnotation outArrayAnn) {
-    if (lowInterval > highInterval) {
+    int size = computeArraySize(node);
+    // an array without elements constrains nothing, whatever its element domain
+    if (lowInterval > highInterval && size > 0) {
       throw Store.failException;
     }
-    int size = computeArraySize(node);
     IntVar[] varArrayInt;
     if (initChild < node.jjtGetNumChildren()) {
       varArrayInt = getScalarFlatExpr_ArrayVar(store, node, initChild);
@@ -1162,9 +1163,12 @@ public class VariablesParameters implements ParserTreeConstants {
     // the declared bounds hold a constant element beyond JaCoP's float range that lies within them
     double declaredLow = lowFloatInterval;
     double declaredHigh = highFloatInterval;
-    validateFloatInterval(ident, "array float variable");
-    widenDecimalFloatBounds();
     int size = computeArraySize(node);
+    // an array without elements constrains nothing, whatever its element domain
+    if (size > 0) {
+      validateFloatInterval(ident, "array float variable");
+      widenDecimalFloatBounds();
+    }
     FloatVar[] varArrayFloat;
     if (initChild < node.jjtGetNumChildren()) {
       varArrayFloat = getScalarFlatExpr_ArrayVarFloat(store, node, initChild);
