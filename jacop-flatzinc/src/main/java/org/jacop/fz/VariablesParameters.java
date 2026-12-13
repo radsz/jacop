@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.XeqY;
@@ -428,6 +429,10 @@ public class VariablesParameters implements ParserTreeConstants {
           // an unbounded declaration is narrowed to JaCoP's range too, also when it is declared
           // equal to a variable that the narrowing left a single value
           dictionary.noteUnboundedDomain(ident);
+          List<IntVar[]> equal = dictionary.declaredEqualities();
+          if (!equal.isEmpty() && equal.getLast()[0] == varInt) {
+            dictionary.noteUnboundedEqualTo(ident, varInt, equal.getLast()[1]);
+          }
         }
         break;
       case 1: // int interval

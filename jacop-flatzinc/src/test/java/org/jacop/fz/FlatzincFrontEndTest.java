@@ -18106,6 +18106,25 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void infeasibleDeclaredEqualityNextToAnUnboundedAliasIsUnsatisfiable() throws IOException {
+    // a is narrowed to JaCoP's range, but it is declared equal to y over 0..3, so it takes none of
+    // the values cut off; b = x fails while the model is read, which proved nothing (UNKNOWN)
+    String model =
+        """
+        var 0..3: x :: output_var;
+        var 0..3: y :: output_var;
+        var int: a :: output_var = y;
+        var 5..6: b = x;
+        constraint int_ne(x,y);
+        solve satisfy;
+        """;
+    assertTrue(run(model)[0].contains("=====UNSATISFIABLE====="), run(model)[0]);
+    // with a declared equal to another unbounded variable the narrowing may matter
+    String unbounded = model.replace("var 0..3: y", "var int: y");
+    assertTrue(run(unbounded)[0].contains("=====UNKNOWN====="), run(unbounded)[0]);
+  }
+
+  @Test
   void initialValueBeyondTheRangeProvesNoUnsatisfiability() throws IOException {
     // a declaration whose initial value lies beyond JaCoP's range failed while the model was read,
     // before its narrowing was noted, and the model printed UNSATISFIABLE although b = 600000000
@@ -18151,5 +18170,33 @@ class FlatzincFrontEndTest {
     assertTrue(run(bounded)[0].contains("=====UNSATISFIABLE====="), run(bounded)[0]);
     String set = "var set of 1..3: s :: output_var = {1, 600000000};\nsolve satisfy;\n";
     assertTrue(run(set)[0].contains("=====UNSATISFIABLE====="), run(set)[0]);
+  }
+
+  @Test
+  void initialValueBeyondTheRangeNextToABoundedAliasProvesNoUnsatisfiability() throws IOException {
+    // a = q is narrowed to the range without cutting off a value, but the declaration of b fails
+    // because of the range before anything notes it: no proof of unsatisfiability either
+    String[] declarations = {
+      "var int: b :: output_var = 600000000;",
+      "var int: b :: output_var = -600000000;",
+      "var int: b :: output_var = 536870910;",
+      "int: k = 600000000;\nvar int: b :: output_var = k;",
+      "array [1..2] of int: k = [600000000, 1];\nvar int: b :: output_var = k[1];",
+      "array [1..1] of var int: ys = [600000000];\nvar int: b :: output_var = ys[1];",
+      "var set of int: s :: output_var = {1, 600000000};",
+      "array [1..2] of var set of int: ss = [{600000000}, {1}];\n"
+          + "var set of int: s :: output_var = ss[1];",
+      "var float: f :: output_var = 1.0e300;"
+    };
+    for (String d : declarations) {
+      String model =
+          "var 0..3: q :: output_var;\nvar int: a :: output_var = q;\n" + d + "\nsolve satisfy;\n";
+      String out = run(model)[0];
+      assertTrue(out.contains("=====UNKNOWN====="), model + "\n" + out);
+    }
+    String optimise =
+        "var 0..3: q :: output_var;\nvar int: a :: output_var = q;\n"
+            + "var int: b :: output_var = 536870910;\nsolve maximize b;\n";
+    assertTrue(run(optimise)[0].contains("=====UNKNOWN====="), run(optimise)[0]);
   }
 }

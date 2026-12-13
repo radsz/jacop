@@ -446,6 +446,41 @@ public class Tables {
     clampedDomains.add(new ClampedDomain(ident, "int", true, true, true, false));
   }
 
+  // the unbounded declarations equal to a variable (var int: a = y), by identifier: {a, y}
+  private final Map<String, IntVar[]> unboundedEqualTo = new HashMap<>();
+
+  /**
+   * Notes that an unbounded declaration (var int: a = y), noted by {@link #noteUnboundedDomain},
+   * makes its variable equal to another variable.
+   *
+   * @param ident the identifier of the declared variable
+   * @param a the declared variable
+   * @param y the variable it is declared equal to
+   */
+  void noteUnboundedEqualTo(String ident, IntVar a, IntVar y) {
+    unboundedEqualTo.put(ident, new IntVar[] {a, y});
+  }
+
+  // whether every narrowed domain is that of an unbounded declaration equal to a variable whose
+  // domain was not narrowed (var int: a = y, y declared over values in JaCoP's range): a takes
+  // only y's values in every solution of the model as declared, so the narrowing cuts off none
+  private boolean onlyBoundedAliasesNarrowed() {
+    Set<IntVar> narrowed = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (ClampedDomain d : clampedDomains) {
+      IntVar[] pair = unboundedEqualTo.get(d.ident());
+      if (!d.unbounded() || pair == null) {
+        return false;
+      }
+      narrowed.add(pair[0]);
+    }
+    for (ClampedDomain d : clampedDomains) {
+      if (narrowed.contains(unboundedEqualTo.get(d.ident())[1])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   // pairs of variables a declaration makes equal (var int: x = y), with the bounds each had
   // before the equality was imposed
   private final List<IntVar[]> declaredEqualities = new ArrayList<>();
@@ -898,7 +933,8 @@ public class Tables {
       return true;
     }
     return !clampedDomains.isEmpty()
-        && !clampsHarmless(null, -ClampedBounds.INF, ClampedBounds.INF);
+        && !clampsHarmless(null, -ClampedBounds.INF, ClampedBounds.INF)
+        && !onlyBoundedAliasesNarrowed();
   }
 
   /**
