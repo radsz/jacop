@@ -18329,4 +18329,23 @@ class FlatzincFrontEndTest {
       assertTrue(out.contains("=====UNSATISFIABLE====="), m + "\n" + out);
     }
   }
+
+  @Test
+  void emptyDeclaredDomainBeyondTheRangeStaysEmpty() throws IOException {
+    // both bounds of an empty domain beyond one end of JaCoP's range were narrowed to that end, so
+    // the declaration was read as a singleton and the models printed a solution
+    String[] models = {
+      "var 700000000..600000000: x :: output_var;",
+      "var -700000000..-800000000: x :: output_var;",
+      "array [1..2] of var 700000000..600000000: a :: output_array([1..2]) = "
+          + "[550000000, 550000000];",
+      "var set of 0..3: t :: output_var;\narray [1..2] of var set of 700000000..600000000: a :: "
+          + "output_array([1..2]) = [{550000000}, t];"
+    };
+    for (String model : models) {
+      String m = model + "\nsolve satisfy;\n";
+      String out = run(m)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), m + "\n" + out);
+    }
+  }
 }

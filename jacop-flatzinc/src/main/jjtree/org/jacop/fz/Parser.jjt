@@ -258,7 +258,13 @@ public class Parser {
 	BigInteger high = bigLiteral(t2.image);
 	BigInteger min = BigInteger.valueOf(IntDomain.MIN_INT);
 	BigInteger max = BigInteger.valueOf(IntDomain.MAX_INT);
-	if (low.compareTo(high) <= 0 && (low.compareTo(max) > 0 || high.compareTo(min) < 0)) {
+	if (low.compareTo(high) > 0) {
+	    // an empty domain stays empty: bounds both beyond one end of the range would otherwise
+	    // be narrowed to the same value, a singleton
+	    node.setLowHigh(1, 0);
+	    return;
+	}
+	if (low.compareTo(max) > 0 || high.compareTo(min) < 0) {
 	    throw new ParseException("domain " + t1.image + ".." + t2.image + " at line " + t1.beginLine
 				     + ", column " + t1.beginColumn + " lies outside the integer range "
 				     + IntDomain.MIN_INT + ".." + IntDomain.MAX_INT + " supported by JaCoP");
