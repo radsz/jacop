@@ -10050,6 +10050,34 @@ Version 5.0 (unreleased)
    total time 0.88. Magic squares of order 5 and 6 (--lcg off) take 92
    and 658 failures instead of 5,994 and 152,095.
 
+557. Impact-Based Search (Refalo, CP 2004, see 556) gets the parts of the
+   paper 556 left out, and the impact variable selection of float_search
+   and set_search is now impact-based too (it was ActivityMax). Random
+   tie breaking (Section 5.3): -Dorg.jacop.fz.impactTie=random breaks
+   ties between variables of equivalent impact at random, drawn anew at
+   each node (with -r the run is repeatable), degree-random by degree
+   first and the ties left at random; the default stays the most
+   constrained variable, then the annotation's order. Node impacts
+   (Section 4.4): -Dorg.jacop.search.impact.nodeImpacts=true; when
+   variables are within 5 % of the best estimate (nodeTie), the values of
+   up to 16 of them (nodeTies; a domain of more than 64 values in 64
+   parts, nodeSplit) are tried at the node and their impacts observed
+   before the choice; values that fail are not removed, since a heuristic
+   changes no domain. Both stay off: on the 60 instances of 556 at 240 s
+   with --lcg off, random ties gave 32 -> 29 solved (total time 1.077),
+   node impacts 32 -> 28 (1.106), degree-random 32 -> 32 (1.011), and
+   degree-random under LCG 42 -> 42 (1.016). For float and set variables,
+   whose values cannot be summed over, the impact of a variable is the
+   average impact of the decisions on it, the greatest first; the search
+   space is the product of the float widths in steps of the precision
+   and of 2^u for u undecided set elements, and the variables are probed
+   before search with the two halves of a float domain and with up to 16
+   undecided set elements put in the set. New classes
+   org.jacop.search.ImpactsBase, ImpactRandomTie, VarImpacts,
+   VarImpactSelect and ImpactAverage, org.jacop.floats.search.FloatImpacts
+   and org.jacop.set.search.SetImpacts; IndomainImpact breaks ties at
+   random.
+
 Version 4.11
 =============
 

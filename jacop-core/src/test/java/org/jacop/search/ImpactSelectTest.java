@@ -33,9 +33,11 @@ package org.jacop.search;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Random;
 import org.jacop.constraints.LinearInt;
 import org.jacop.constraints.Not;
+import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XneqY;
 import org.jacop.constraints.XplusCeqZ;
 import org.jacop.core.IntVar;
@@ -139,6 +141,40 @@ class ImpactSelectTest {
         new ImpactSelect<>(
             impacts, new SplitSelect<>(q, new ImpactBased<>(impacts), new IndomainMiddle<>()));
     assertEquals(40, allSolutions(store, split));
+    assertTrue(impacts.observations > 0, impacts.toString());
+  }
+
+  @Test
+  void findsEveryQueensSolutionWithNodeImpacts() {
+    Store store = new Store();
+    IntVar[] q = queens(store, 8);
+    Impacts impacts = new Impacts(q).setNodeImpacts(true);
+    assertEquals(
+        92, allSolutions(store, ImpactSelect.of(q, new IndomainImpact<>(impacts), impacts)));
+    assertTrue(impacts.nodeImpactNodes > 0, impacts.toString());
+    assertEquals(0, store.level);
+  }
+
+  @Test
+  void findsEveryQueensSolutionWithAverageImpacts() {
+    Store store = new Store();
+    IntVar[] q = queens(store, 7);
+    VarImpacts<IntVar> impacts =
+        new VarImpacts<>(
+            q,
+            x -> Math.log(x.getSize()),
+            x -> List.of(new XeqC(x, x.min()), new XeqC(x, x.max())));
+    SelectChoicePoint<IntVar> select =
+        new VarImpactSelect<>(
+            impacts,
+            new SimpleSelect<>(
+                q,
+                new ImpactAverage<IntVar>(impacts),
+                new ImpactRandomTie<IntVar>(impacts),
+                new IndomainMin<>()),
+            (x, a) -> x.singleton(a));
+    assertEquals(40, allSolutions(store, select));
+    assertTrue(impacts.probes > 0, impacts.toString());
     assertTrue(impacts.observations > 0, impacts.toString());
   }
 

@@ -47,9 +47,11 @@ import org.jacop.core.IntVar;
  * first decision it initialises the impacts by probing at the root (Section 4.3). At each decision
  * it records log P, the size of the search space; at the next call, the decision succeeded when its
  * variable lies in the decided values, and its impact is 1 - P<sub>now</sub> / P<sub>before</sub>;
- * otherwise it failed, impact 1 (Section 4.1). A decision x = a comes from {@link
- * #getChoiceVariable} and {@link #getChoiceValue}; a decision on a range from a {@link XlteqC},
- * {@link XltC}, {@link XgtC}, {@link XgteqC} or {@link XeqC} of {@link #getChoiceConstraint}.
+ * otherwise it failed, impact 1 (Section 4.1). At each node it draws the random order of the
+ * variables of equivalent impact and, when they are on, computes node impacts ({@link
+ * Impacts#nodeImpacts}). A decision x = a comes from {@link #getChoiceVariable} and {@link
+ * #getChoiceValue}; a decision on a range from a {@link XlteqC}, {@link XltC}, {@link XgtC}, {@link
+ * XgteqC} or {@link XeqC} of {@link #getChoiceConstraint}.
  *
  * <p>It needs no listener of the search, so it works the same under {@link DepthFirstSearch} and
  * when lazy clause generation takes the decisions of a search annotation: the next decision always
@@ -93,7 +95,7 @@ public class ImpactSelect<T extends IntVar> implements SelectChoicePoint<T> {
 
   /**
    * Creates the search with {@link ImpactBased} variable selection over the given variables, ties
-   * to the variable given first, and the given value heuristic.
+   * broken at random ({@link ImpactRandomTie}), and the given value heuristic.
    *
    * @param vars the search variables.
    * @param indomain the value heuristic, for example {@link IndomainImpact} over {@link
@@ -105,7 +107,9 @@ public class ImpactSelect<T extends IntVar> implements SelectChoicePoint<T> {
   public static <T extends IntVar> ImpactSelect<T> of(
       T[] vars, Indomain<T> indomain, Impacts impacts) {
     return new ImpactSelect<>(
-        impacts, new SimpleSelect<>(vars, new ImpactBased<T>(impacts), indomain));
+        impacts,
+        new SimpleSelect<>(
+            vars, new ImpactBased<T>(impacts), new ImpactRandomTie<T>(impacts), indomain));
   }
 
   /**
@@ -133,6 +137,10 @@ public class ImpactSelect<T extends IntVar> implements SelectChoicePoint<T> {
       impacts.observe(pending, pendingLo, pendingHi, pendingCount, impact);
     }
     pending = -1;
+    impacts.newNode();
+    if (any != null) {
+      impacts.nodeImpacts(any.getStore());
+    }
   }
 
   private IntVar anyVariable() {

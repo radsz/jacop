@@ -65,14 +65,16 @@ public class ImpactBased<T extends IntVar> implements ComparatorVariable<T> {
     return impacts;
   }
 
+  /** Equivalent estimates (within rounding, see {@link ImpactsBase}) compare equal. */
   @Override
   public int compare(double left, T v) {
-    return Double.compare(left, metric(v));
+    double right = metric(v);
+    return ImpactsBase.equivalent(left, right) ? 0 : Double.compare(left, right);
   }
 
   @Override
   public int compare(T leftVar, T rightVar) {
-    return Double.compare(metric(leftVar), metric(rightVar));
+    return compare(metric(leftVar), rightVar);
   }
 
   /** The larger, the greater the impact: minus the estimate of the variable's search tree. */
