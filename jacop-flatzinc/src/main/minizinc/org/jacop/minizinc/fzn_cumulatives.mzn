@@ -1,4 +1,5 @@
 include "fzn_cumulative_opt.mzn";
+include "fzn_cumulatives_reif.mzn";
 
 predicate jacop_cumulatives(array[int] of var int: start,
                             array[int] of var int: duration,

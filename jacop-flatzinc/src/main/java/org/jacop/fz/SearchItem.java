@@ -1322,7 +1322,10 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
       SimpleNode n = (SimpleNode) node.jjtGetChild(0).jjtGetChild(0);
 
       if (((ASTScalarFlatExpr) n).getType() == 2) { // ident
-        return dictionary.getVariableArray(((ASTScalarFlatExpr) n).getIdent());
+        String ident = ((ASTScalarFlatExpr) n).getIdent();
+        IntVar[] a = dictionary.getVariableArray(ident);
+        // an empty array of another type stands for an empty one of this type
+        return a == null && dictionary.isEmptyArray(ident) ? new IntVar[0] : a;
       } else {
         throw new IllegalArgumentException("Wrong type of variable array; compilation aborted.");
       }

@@ -640,6 +640,10 @@ final class ConstraintArguments {
       return -1;
     }
     String ident = e.getIdent();
+    if (table.isEmptyArray(ident)) {
+      // one empty array for all the empty arrays of a call, of whatever type
+      return 0;
+    }
     return switch (t.base()) {
       case INT -> {
         int[] p = table.intArrayTable.get(ident);

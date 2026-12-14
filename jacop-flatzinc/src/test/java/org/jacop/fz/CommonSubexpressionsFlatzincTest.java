@@ -46,6 +46,8 @@ import java.util.Random;
 import java.util.TreeSet;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -57,6 +59,8 @@ import org.junit.jupiter.api.io.TempDir;
  * solution and every optimum.
  */
 class CommonSubexpressionsFlatzincTest {
+
+  private static final Pattern OBJECTIVE = Pattern.compile("solve (?:minimize|maximize) (v\\d+);");
 
   private static final String PROPERTY = "org.jacop.fz.cse";
 
@@ -337,8 +341,9 @@ class CommonSubexpressionsFlatzincTest {
             new String[] {"--lcg", "on", "--symmetry", "on"});
     for (int trial = 0; trial < trials; trial++) {
       String model = schedulingModel(random, trial % 9);
-      String objective = model.replaceAll("(?s).*solve (?:minimize|maximize) (v\\d+);.*", "$1");
-      boolean optimise = !objective.equals(model);
+      Matcher solve = OBJECTIVE.matcher(model);
+      boolean optimise = solve.find();
+      String objective = optimise ? solve.group(1) : model;
       String expected = null;
       for (String[] configuration : configurations) {
         String[] options = optimise ? configuration : concat(configuration, "-a");

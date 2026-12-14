@@ -64,13 +64,22 @@ public class MultivariateIntervalNewton {
   final FloatVar[][] fprime;
   final Stack<Constraint> eval;
 
+  // the store of the derivatives, apart from the model's (see Derivative.Scratch)
+  final Derivative.Scratch derivatives;
+
   // the number of the init of the store for this system: the constraints posted for its
   // derivatives, and later ones, are not model constraints
   final long init;
   double[] xInit;
   FloatInterval[][] A;
   FloatInterval[] b;
-  Map<FloatVar, Double> map;
+  Map<FloatVar, FloatIntervalDomain> map;
+
+  // while the functions are evaluated over the whole box: the depth of the evaluation and whether
+  // a variable the functions are made of took values beyond its domain
+  private int depth;
+  private boolean checkingBox;
+  private boolean beyondDomain;
 
   /**
    * Constructs a multivariate interval Newton solver for a system of non-linear equations.
@@ -93,6 +102,7 @@ public class MultivariateIntervalNewton {
     fprime = new FloatVar[f.length][x.length];
     Derivative.init(store);
     init = Derivative.lastInit(store);
+    derivatives = new Derivative.Scratch(store);
     for (int i = 0; i < f.length; i++) {
       for (int j = 0; j < x.length; j++) {
 
@@ -100,7 +110,7 @@ public class MultivariateIntervalNewton {
           log.info("Derivative of " + f[i] + " on " + x[j] + " primitive variables = " + vars);
         }
 
-        fprime[i][j] = Derivative.getDerivative(store, f[i], vars, x[j]);
+        fprime[i][j] = Derivative.getDerivative(derivatives, f[i], vars, x[j]);
 
         if (DEBUG) {
           log.info("\t derivate = " + fprime[i][j]);
@@ -117,17 +127,22 @@ public class MultivariateIntervalNewton {
    */
   public FloatInterval[] solve() {
 
-    A = new FloatInterval[fprime.length][];
-    for (int i = 0; i < fprime.length; i++) {
-      A[i] = new FloatInterval[fprime[i].length];
-      for (int j = 0; j < fprime[i].length; j++) {
-        A[i][j] = new FloatInterval(fprime[i][j].min(), fprime[i][j].max());
-      }
+    if (!derivativesOverDomains()) {
+      // a derivative has no value over the domains (a quotient by a root at 0): no Newton step
+      return null;
     }
 
     xInit = new double[x.length];
     for (int i = 0; i < x.length; i++) {
       xInit[i] = (x[i].max() + x[i].min()) / 2.0;
+    }
+
+    if (!withinDomains()) {
+      // a variable the functions are made of takes values beyond its domain within the box (a
+      // root of a square root, narrowed to its non-negative values): the derivatives, computed
+      // over the domains, do not enclose those of the functions over the box, and a Newton step
+      // could cut a root
+      return null;
     }
 
     try {
@@ -180,6 +195,32 @@ public class MultivariateIntervalNewton {
     return result;
   }
 
+  // propagates the derivatives over the domains of the model, one level above that of their store,
+  // and sets A to them; false when they fail
+  private boolean derivativesOverDomains() {
+    int level = derivatives.level;
+    derivatives.setLevel(level + 1);
+    try {
+      derivatives.takeDomains();
+      if (!derivatives.consistency()) {
+        return false;
+      }
+      A = new FloatInterval[fprime.length][];
+      for (int i = 0; i < fprime.length; i++) {
+        A[i] = new FloatInterval[fprime[i].length];
+        for (int j = 0; j < fprime[i].length; j++) {
+          A[i][j] = new FloatInterval(fprime[i][j].min(), fprime[i][j].max());
+        }
+      }
+      return true;
+    } catch (FailException e) {
+      return false;
+    } finally {
+      derivatives.removeLevel(level + 1);
+      derivatives.setLevel(level);
+    }
+  }
+
   /**
    * Evaluates the functions once at the middle of the box, so that a function defined by a
    * constraint whose value the method does not compute is reported when the system is built.
@@ -200,6 +241,32 @@ public class MultivariateIntervalNewton {
     }
   }
 
+  // whether the functions evaluated over the whole box keep each variable they are made of within
+  // its domain, over which the derivatives are computed
+  private boolean withinDomains() {
+    map = Var.createEmptyPositioning();
+    for (FloatVar v : x) {
+      map.put(v, new FloatIntervalDomain(v.min(), v.max()));
+    }
+    checkingBox = true;
+    beyondDomain = false;
+    try {
+      for (FloatVar v : f) {
+        depth = 0;
+        value(v);
+        if (beyondDomain) {
+          return false;
+        }
+      }
+      return true;
+    } catch (FailException | IllegalArgumentException e) {
+      return false;
+    } finally {
+      checkingBox = false;
+      eval.clear();
+    }
+  }
+
   // computes -f(xInit), RHS of equation for Gauss-Seidler method, as intervals that hold the
   // exact values: a value rounded to nearest may move the roots off the box
   FloatInterval[] values() {
@@ -210,7 +277,7 @@ public class MultivariateIntervalNewton {
 
     // need also -f(xInit)
     for (int i = 0; i < xInit.length; i++) {
-      map.put(x[i], xInit[i]);
+      map.put(x[i], new FloatIntervalDomain(xInit[i], xInit[i]));
     }
 
     for (int i = 0; i < f.length; i++) {
@@ -223,9 +290,9 @@ public class MultivariateIntervalNewton {
 
   FloatIntervalDomain value(FloatVar f) {
 
-    if (map.get(f) != null) {
-      double v = map.get(f);
-      return new FloatIntervalDomain(v, v);
+    FloatIntervalDomain known = map.get(f);
+    if (known != null) {
+      return known;
     }
 
     Constraint c = constraint(f);
@@ -235,8 +302,17 @@ public class MultivariateIntervalNewton {
       return new FloatIntervalDomain(f.min(), f.max());
     }
 
+    depth++;
     FloatIntervalDomain result = computeValueForConstraint(f, c);
+    depth--;
     eval.pop();
+    // a few ulps beyond the domain are the rounding of the evaluation, wider than propagation's
+    if (checkingBox
+        && depth > 0
+        && (result.min() < f.min() - 16 * Math.ulp(f.min())
+            || result.max() > f.max() + 16 * Math.ulp(f.max()))) {
+      beyondDomain = true;
+    }
     return result;
   }
 
@@ -272,26 +348,29 @@ public class MultivariateIntervalNewton {
         }
         throw valueError(f, c);
       }
-      case PminusQeqR qeqR -> {
-        if (f.equals(qeqR.r)) {
-          FloatIntervalDomain p = value(qeqR.p);
-          FloatIntervalDomain q = value(qeqR.q);
-          return FloatDomain.subBounds(p.min(), p.max(), q.min(), q.max());
-        }
-        throw valueError(f, c);
-      }
       case PplusQeqR qeqR1 -> {
+        // p + q = r, also PminusQeqR(a, b, d) as d + b = a: the sum r, or an addend p or q
         if (f.equals(qeqR1.r)) {
           FloatIntervalDomain p = value(qeqR1.p);
           FloatIntervalDomain q = value(qeqR1.q);
           return FloatDomain.addBounds(p.min(), p.max(), q.min(), q.max());
         }
+        if (f.equals(qeqR1.p) || f.equals(qeqR1.q)) {
+          FloatIntervalDomain r = value(qeqR1.r);
+          FloatIntervalDomain o = value(f.equals(qeqR1.p) ? qeqR1.q : qeqR1.p);
+          return FloatDomain.subBounds(r.min(), r.max(), o.min(), o.max());
+        }
         throw valueError(f, c);
       }
       case PplusCeqR ceqR -> {
+        // p + c = r, also PminusCeqR(a, c, d) as d + c = a: the sum r or the addend p
         if (f.equals(ceqR.r)) {
           FloatIntervalDomain p = value(ceqR.p);
           return FloatDomain.addBounds(p.min(), p.max(), ceqR.c, ceqR.c);
+        }
+        if (f.equals(ceqR.p)) {
+          FloatIntervalDomain r = value(ceqR.r);
+          return FloatDomain.subBounds(r.min(), r.max(), ceqR.c, ceqR.c);
         }
         throw valueError(f, c);
       }
@@ -390,7 +469,7 @@ public class MultivariateIntervalNewton {
     if (list.size() == 1) {
       return list.getFirst();
     }
-    return Derivative.resolveConstraint(v, list);
+    return Derivative.resolveConstraint(v, list, new HashSet<>(Arrays.asList(x)), init);
   }
 
   private boolean shouldIncludeConstraint(Constraint c, FloatVar v) {

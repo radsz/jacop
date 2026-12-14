@@ -779,7 +779,11 @@ public final class ClampedBounds {
           return false; // a row over c and a variable that is not fixed
         }
         // c takes its least value, the other variables are fixed
-        sum = add(sum, multiply(a[i], lo[x[i]]));
+        long term = multiply(a[i], lo[x[i]]);
+        sum += term;
+        if (Math.abs(term) >= INF || Math.abs(sum) > 2 * INF) {
+          return false; // beyond what is summed exactly
+        }
       }
       long b = rhs.get(r)[0];
       if (equal.get(r) ? sum != b : sum > b) {
@@ -891,14 +895,18 @@ public final class ClampedBounds {
           if (moved.contains(x[i])) {
             return false; // another variable of the row moves too
           }
-          rest = add(rest, termMax(c[i], lo[x[i]], hi[x[i]]));
+          long term = termMax(c[i], lo[x[i]], hi[x[i]]);
+          rest += term;
+          if (term >= INF || Math.abs(rest) > 2 * INF) {
+            return false; // the other terms reach no bound summed exactly
+          }
         }
       }
       // moving towards the cut side must not raise the row: a <= 0 when cut high, a >= 0 when low
       if (cutHigh ? a > 0 : a < 0) {
         return false;
       }
-      if (add(multiply(a, to), rest) > rhs.get(r)[0]) {
+      if (multiply(a, to) + rest > rhs.get(r)[0]) {
         return false;
       }
     }
@@ -916,6 +924,8 @@ public final class ClampedBounds {
         long b = rhs.get(r)[0];
         int k = x.length;
         // sums of the finite term bounds and the number of infinite ones
+        // exact sums while they stay within 2 * INF; a sum beyond that counts as infinite, since a
+        // sum clamped to INF minus one of its terms is no bound on the other terms
         long minSum = 0;
         long maxSum = 0;
         int minInf = 0;
@@ -927,13 +937,19 @@ public final class ClampedBounds {
           tMax[i] = termMax(c[i], lo[x[i]], hi[x[i]]);
           if (tMin[i] <= -INF) {
             minInf++;
-          } else {
-            minSum = add(minSum, tMin[i]);
+          } else if (minInf < k + 1) {
+            minSum += tMin[i];
+            if (Math.abs(minSum) > 2 * INF) {
+              minInf = k + 1;
+            }
           }
           if (tMax[i] >= INF) {
             maxInf++;
-          } else {
-            maxSum = add(maxSum, tMax[i]);
+          } else if (maxInf < k + 1) {
+            maxSum += tMax[i];
+            if (Math.abs(maxSum) > 2 * INF) {
+              maxInf = k + 1;
+            }
           }
         }
         for (int i = 0; i < k; i++) {
@@ -943,8 +959,8 @@ public final class ClampedBounds {
           // c[i] * x[i] <= b - (min of the other terms)
           int othersInf = minInf - (tMin[i] <= -INF ? 1 : 0);
           if (othersInf == 0) {
-            long others = tMin[i] <= -INF ? minSum : add(minSum, -tMin[i]);
-            long bound = add(b, -others);
+            long others = tMin[i] <= -INF ? minSum : minSum - tMin[i];
+            long bound = b - others;
             if (bound < INF && bound > -INF) {
               changed |=
                   c[i] > 0
@@ -956,8 +972,8 @@ public final class ClampedBounds {
             // c[i] * x[i] >= b - (max of the other terms)
             int othersMaxInf = maxInf - (tMax[i] >= INF ? 1 : 0);
             if (othersMaxInf == 0) {
-              long others = tMax[i] >= INF ? maxSum : add(maxSum, -tMax[i]);
-              long bound = add(b, -others);
+              long others = tMax[i] >= INF ? maxSum : maxSum - tMax[i];
+              long bound = b - others;
               if (bound < INF && bound > -INF) {
                 changed |=
                     c[i] > 0

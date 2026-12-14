@@ -16792,4 +16792,707 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("m = array1d(1..3, [2, 1, 3]);"), out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void dagLibraryHoldsForAGraphWithoutNodes() throws IOException {
+    // fzn_dag passed min(index_set(ns)), which MiniZinc leaves undefined for an empty ns, so
+    // dag([], [], [], []) made the model unsatisfiable, while the standard decomposition (forall
+    // over the nodes and edges) holds
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_dag.mzn"), StandardCharsets.UTF_8);
+    int guard = text.indexOf("if length(ns) = 0 then\n    true\n  else");
+    assertTrue(guard >= 0 && guard < text.indexOf("min(index_set(ns))"), text);
+  }
+
+  @Test
+  void diffnKLibraryOverlapsAnyTwoBoxesOfNoDimension() throws IOException {
+    // diffn_k over array[1..3, 1..0] (boxes without a dimension) went to geost with k = 0, which
+    // the front end rejects (jacop_geost: kind has 3 elements, not one kind per object), and
+    // diffn_nonstrict_k took lb_array of no size, an evaluation error; in the standard
+    // decompositions two boxes overlap unless they are apart in some dimension, so at most one
+    // box holds
+    Path lib = Path.of("src/main/minizinc/org/jacop/minizinc");
+    for (String file : List.of("fzn_diffn_k.mzn", "fzn_diffn_nonstrict_k.mzn")) {
+      String text = Files.readString(lib.resolve(file), StandardCharsets.UTF_8);
+      int guard = text.indexOf("elseif card(DIMS) = 0 then");
+      int body = text.indexOf("card(BOXES) <= 1", guard);
+      assertTrue(guard >= 0 && body > guard, file + "\n" + text);
+      assertTrue(body < text.indexOf("lb_array(box_size)"), file + "\n" + text);
+      int geost = text.indexOf("is_fixed(box_size)");
+      assertTrue(geost < 0 || body < geost, file + "\n" + text);
+    }
+  }
+
+  @Test
+  void dagLibraryLeavesTheTailOfASelectedEdgeFree() throws IOException {
+    // the standard fzn_dag has not ns[n] -> dist[n] = 0 and es[e] -> dist[from[e]] + 1 <=
+    // dist[to[e]]: a selected edge selects its head but not its tail, while jacop_dag (Dag) selects
+    // both, so dag([1], [2], [n1, n2], [e]) lost n1 = false, n2 = e = true (5 solutions, not 6)
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_dag.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("forall (e in index_set(es)) (es[e] -> ns[to[e]])"), text);
+    assertTrue(
+        text.contains("ns[n] \\/ exists (e in index_set(es) where from[e] = n) (es[e])"), text);
+    assertTrue(text.contains("jacop_dag(from, to, tails, es, min(index_set(ns)))"), text);
+    // the FlatZinc of that library for the example
+    String model =
+        "predicate jacop_dag(array [int] of int: from, array [int] of int: to,"
+            + " array [int] of var bool: ns, array [int] of var bool: es, int: base);\n"
+            + "var bool: n1 :: output_var;\nvar bool: n2 :: output_var;\nvar bool: e :: output_var;\n"
+            + "var bool: t1;\n"
+            + "constraint array_bool_or([n1, e], t1);\n"
+            + "constraint bool_clause([n2], [e]);\n"
+            + "constraint jacop_dag([1], [2], [t1, n2], [e], 1);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(6, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("n1 = false;\nn2 = true;\ne = true;"), out);
+  }
+
+  @Test
+  void anEmptyArrayOfVariablesStandsForAnEmptyArrayOfIntegers() throws IOException {
+    // MiniZinc 2.9.3 writes one empty array for all the empty arrays of a call: dag and connected
+    // over two nodes and no edge stopped with "Argument 1 of constraint jacop_dag is not of type
+    // array of int"; the standard decompositions have 4 and 2 solutions
+    String[] graph = {"jacop_dag", "4", "jacop_connected", "2"};
+    for (int k = 0; k < graph.length; k += 2) {
+      String model =
+          "predicate "
+              + graph[k]
+              + "(array [int] of int: from, array [int] of int: to,"
+              + " array [int] of var bool: ns, array [int] of var bool: es, int: base);\n"
+              + "var bool: a;\nvar bool: b;\n"
+              + "array [1..2] of var bool: ns :: output_array([1..2]) = [a, b];\n"
+              + "array [1..0] of var bool: es = [];\n"
+              + "constraint "
+              + graph[k]
+              + "(es, [], ns, es, 1);\n"
+              + "solve satisfy;\n";
+      String out = run(model, "-a")[0];
+      assertEquals(
+          Integer.parseInt(graph[k + 1]), out.split("----------", -1).length - 1, graph[k] + out);
+    }
+  }
+
+  @Test
+  void aSpanningTreeOfAGraphWithoutNodesIsUnsatisfiable() throws IOException {
+    // steiner and dsteiner with no node, and weighted_spanning_tree with N = 0, flatten to these
+    // with JaCoP's library; the standard decomposition has a root in 1..0 and no solution, while
+    // the front end stopped on "A linear constraint with a constant sum needs at least one
+    // variable"; with one node the tree is that node alone (r is free for jacop_wst)
+    String[] calls = {"jacop_wst(N,[],[],[],es,K)", "jacop_dwst(N,[],[],[],r,es,K)"};
+    for (String call : calls) {
+      for (int n = 0; n < 2; n++) {
+        String model =
+            "predicate jacop_wst(int: N, array [int] of int: from, array [int] of int: to,"
+                + " array [int] of int: w, array [int] of var bool: es, var int: K);\n"
+                + "predicate jacop_dwst(int: N, array [int] of int: from, array [int] of int: to,"
+                + " array [int] of int: w, var int: r, array [int] of var bool: es, var int: K);\n"
+                + "var 0..3: r :: output_var;\nvar 0..5: K :: output_var;\n"
+                + "array [1..0] of var bool: es = [];\n"
+                + "constraint "
+                + call.replace("N", String.valueOf(n))
+                + ";\nsolve satisfy;\n";
+        String out = run(model, "-a")[0];
+        int solutions = out.split("----------", -1).length - 1;
+        assertEquals(n == 0, solutions == 0, call + " " + n + "\n" + out);
+        assertTrue(n > 0 || out.contains("=====UNSATISFIABLE====="), out);
+      }
+    }
+  }
+
+  @Test
+  void aSumOfHugeBoundsBeyondTheExactRangeCutsNoBoundOfItsTerms() throws IOException {
+    // the bound propagation over the declared domains clamped the sum of the least terms of
+    // a + b + c = 0 (-6e18) to -2.3e18 and took a <= 3e17 from it, so a = 1e9 * d >= 5e17 looked
+    // impossible: =====UNSATISFIABLE===== for a model with the solution d = 1e9, a = 1e18,
+    // b = c = -5e17, which narrowing to JaCoP's range cuts
+    String model =
+        "var -2000000000000000000..2000000000000000000: a :: output_var;\n"
+            + "var -2000000000000000000..2000000000000000000: b :: output_var;\n"
+            + "var -2000000000000000000..2000000000000000000: c :: output_var;\n"
+            + "var 500000000..2000000000: d :: output_var;\n"
+            + "constraint int_lin_eq([1,1,1],[a,b,c],0);\n"
+            + "constraint int_lin_eq([1,-1000000000],[a,d],0);\n"
+            + "solve satisfy;\n";
+    String out = run(model)[0];
+    assertFalse(out.contains("=====UNSATISFIABLE====="), out);
+  }
+
+  @Test
+  void anEmptyArrayOfAnotherTypeStandsForAnEmptyFloatOrSetArray() throws IOException {
+    // an empty array of var bool, int or float stood for an empty array of float or set
+    // variables only as the literal []: "Array identifier does not exist" for float arrays, a
+    // NullPointerException for set arrays and "is not of its type" in a search annotation
+    String head =
+        "array [1..0] of var bool: ev = [];\narray [1..0] of int: ei = [];\n"
+            + "array [1..0] of float: ef = [];\nvar 0.0..2.0: f :: output_var;\n"
+            + "var set of 1..2: s :: output_var;\nvar 1..2: x :: output_var;\n"
+            + "constraint set_card(s, x);\n";
+    String[] calls = {
+      "jacop_float_maximum(A, f)", "jacop_all_disjoint(A)", "float_lin_le(ef, A, 1.0)"
+    };
+    for (String call : calls) {
+      for (String a : new String[] {"ev", "ei"}) {
+        String withLiteral =
+            run(head + "constraint " + call.replace("A", "[]") + ";\nsolve satisfy;\n")[0];
+        String withArray =
+            run(head + "constraint " + call.replace("A", a) + ";\nsolve satisfy;\n")[0];
+        assertEquals(withLiteral, withArray, call + " " + a);
+      }
+    }
+    String out =
+        run(
+            head
+                + "solve :: seq_search([int_search(ef, input_order, indomain_min),"
+                + " set_search(ev, input_order, indomain_min),"
+                + " float_search(ei, 0.1, input_order, indomain_min),"
+                + " int_search([x], input_order, indomain_min)]) satisfy;\n")[0];
+    assertTrue(out.contains("x = 1;"), out);
+  }
+
+  @Test
+  void increasingLibraryReifiesAnEmptyArrayAsTrue() throws IOException {
+    // fzn_increasing_int, fzn_increasing_bool and fzn_strictly_increasing_int are JaCoP built-ins,
+    // so a reified or negated use took the standard _reif predicates, which take
+    // min(index_set(x)): undefined (false) for an empty array, so b <-> increasing([]) had no
+    // solution with b = true and not increasing([]) held; the standard decompositions hold
+    String[][] files = {
+      {"fzn_increasing_int_reif.mzn", "x[i - 1] <= x[i]", "var int"},
+      {"fzn_increasing_bool_reif.mzn", "x[i - 1] <= x[i]", "var bool"},
+      {"fzn_strictly_increasing_int_reif.mzn", "x[i - 1] < x[i]", "var int"}
+    };
+    for (String[] f : files) {
+      String text =
+          Files.readString(
+              Path.of("src/main/minizinc/org/jacop/minizinc/" + f[0]), StandardCharsets.UTF_8);
+      assertTrue(
+          text.contains(
+              "b <-> forall (i in index_set(x) where i > min(index_set(x))) (" + f[1] + ");"),
+          f[0] + "\n" + text);
+      assertTrue(text.contains("array[int] of " + f[2] + ": x, var bool: b"), f[0] + "\n" + text);
+    }
+    // the FlatZinc of that library for b <-> increasing([x1, x2, x1]) /\ c <-> increasing([])
+    String model =
+        "var 0..2: x1 :: output_var;\nvar 0..2: x2 :: output_var;\n"
+            + "var bool: b :: output_var;\nvar bool: c :: output_var = true;\n"
+            + "var bool: r1;\nvar bool: r2;\n"
+            + "constraint int_lin_le_reif([1, -1], [x1, x2], 0, r1);\n"
+            + "constraint int_lin_le_reif([1, -1], [x2, x1], 0, r2);\n"
+            + "constraint array_bool_and([r1, r2], b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(9, out.split("----------", -1).length - 1, out);
+    assertEquals(3, out.split("b = true;", -1).length - 1, out);
+    assertEquals(9, out.split("c = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 2;\nx2 = 2;\nb = true;"), out);
+  }
+
+  @Test
+  void argSortLibraryKeepsTheStandardReification() throws IOException {
+    // arg_sort.mzn includes fzn_arg_sort_int.mzn but not its _reif, and the JaCoP fzn_arg_sort_int
+    // introduces free variables (the sorted copy and the positions): b <-> arg_sort(x, p) and
+    // not arg_sort(x, p) aborted flattening with "free variable in non-positive context"
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_arg_sort_int.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("include \"fzn_arg_sort_int_reif.mzn\";"), text);
+    // the FlatZinc of that library for b <-> arg_sort([x1, x2], [p1, p2])
+    String model =
+        "predicate jacop_array_var_int_element_nonshifted(var int: idx, array [int] of var int: xs,"
+            + " var int: y, int: min_index);\n"
+            + "predicate bool_clause_reif(array [int] of var bool: as, array [int] of var bool: bs,"
+            + " var bool: b);\n"
+            + "var 0..1: x1 :: output_var;\nvar 0..1: x2 :: output_var;\n"
+            + "var 1..2: p1 :: output_var;\nvar 1..2: p2 :: output_var;\n"
+            + "var bool: b :: output_var;\n"
+            + "var 0..1: y1;\nvar 0..1: y2;\nvar bool: r1;\nvar bool: r2;\nvar bool: r3;\n"
+            + "var bool: r4;\nvar bool: r5;\n"
+            + "array [1..2] of var int: x = [x1, x2];\n"
+            + "constraint jacop_array_var_int_element_nonshifted(p1, x, y1, 1);\n"
+            + "constraint jacop_array_var_int_element_nonshifted(p2, x, y2, 1);\n"
+            + "constraint array_bool_and([r5, r1, r4], b);\n"
+            + "constraint int_lin_le_reif([1, -1], [y1, y2], 0, r1);\n"
+            + "constraint int_lin_le_reif([1, -1], [p1, p2], -1, r2);\n"
+            + "constraint int_lin_ne_reif([1, -1], [y1, y2], 0, r3);\n"
+            + "constraint bool_clause_reif([r2, r3], [], r4);\n"
+            + "constraint int_lin_ne_reif([1, -1], [p1, p2], 0, r5);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(16, out.split("----------", -1).length - 1, out);
+    assertEquals(4, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 1;\nx2 = 0;\np1 = 2;\np2 = 1;\nb = true;"), out);
+    assertTrue(out.contains("x1 = 0;\nx2 = 0;\np1 = 2;\np2 = 1;\nb = false;"), out);
+  }
+
+  @Test
+  void maximumAndMinimumLibraryHaveAReification() throws IOException {
+    // array_int_maximum and the other extrema are JaCoP built-ins without a reified version:
+    // b -> maximum(m, x), which the standard library flattens, aborted flattening with
+    // "'jacop_maximum' is used in a reified context but no reified version is available"
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/redefinitions-2.0.mzn"),
+            StandardCharsets.UTF_8);
+    for (String[] f :
+        new String[][] {
+          {"array_int_maximum_reif", "jacop_maximum(e, x)"},
+          {"array_float_maximum_reif", "jacop_float_maximum(x, e)"},
+          {"array_int_minimum_reif", "jacop_minimum(e, x)"},
+          {"array_float_minimum_reif", "jacop_float_minimum(x, e)"}
+        }) {
+      int at = text.indexOf("predicate " + f[0] + "(");
+      assertTrue(at >= 0, f[0] + "\n" + text);
+      int end = text.indexOf("endif;", at);
+      String body = text.substring(at, end);
+      assertTrue(body.contains("if length(x) = 0 then\n      not b"), body);
+      assertTrue(body.contains("constraint " + f[1] + "; } in (b <-> m = e)"), body);
+    }
+    // the FlatZinc of that library for b -> maximum(m, [x1, x2, x1])
+    String model =
+        "predicate jacop_maximum(var int: m, array [int] of var int: x);\n"
+            + "var 0..1: x1 :: output_var;\nvar 0..2: x2 :: output_var;\n"
+            + "var 0..2: m :: output_var;\nvar bool: b :: output_var;\n"
+            + "var bool: r;\nvar int: e;\n"
+            + "constraint bool_clause([r], [b]);\n"
+            + "constraint jacop_maximum(e, [x1, x2, x1]);\n"
+            + "constraint int_eq_reif(m, e, r);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(24, out.split("----------", -1).length - 1, out);
+    assertEquals(6, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 1;\nx2 = 0;\nm = 1;\nb = true;"), out);
+    assertFalse(out.contains("x1 = 1;\nx2 = 0;\nm = 0;\nb = true;"), out);
+  }
+
+  @Test
+  void regularSetLibraryHasAReification() throws IOException {
+    // jacop_regular_set (regular over an input set, also the form of the DFA regular with enum
+    // states and values) had no reified version: b -> regular(x, Q, S, d, q0, F), which the
+    // standard library flattens, aborted with "'jacop_regular_set' is used in a reified context"
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_regular_set_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("predicate fzn_regular_set_reif("), text);
+    assertTrue(text.contains("b <-> q0 in F"), text);
+    assertTrue(text.contains("table([a[i], y, s], t) /\\ a[i + 1] = s * bool2int(in_s)"), text);
+    assertTrue(text.contains("b <-> a[n] in F"), text);
+    // the FlatZinc of that library for b <-> regular([x1, x2], 2, 2..3, d, 1, {1}) with
+    // d = [|2, 0 |1, 2|]: only 2 2 is accepted
+    String model =
+        "predicate int_eq_imp(var int: a, var int: b, var bool: r);\n"
+            + "predicate jacop_table_int(array [int] of var int: x, array [int] of int: t);\n"
+            + "array [1..18] of int: t = [0,2,0,0,3,0,1,2,2,1,3,0,2,2,1,2,3,2];\n"
+            + "var 1..3: x1 :: output_var;\nvar 1..3: x2 :: output_var;\n"
+            + "var bool: b :: output_var;\n"
+            + "var bool: in1;\nvar 2..3: y1;\nvar 0..2: s1;\nvar bool: d1;\nvar 0..1: i1;\n"
+            + "var 0..2: a2;\n"
+            + "var bool: in2;\nvar 2..3: y2;\nvar 0..2: s2;\nvar bool: d2;\nvar 0..1: i2;\n"
+            + "var 0..2: a3;\n"
+            + "constraint bool_clause([in1, d1], []);\n"
+            + "constraint jacop_table_int([1, y1, s1], t);\n"
+            + "constraint bool_clause([in2, d2], []);\n"
+            + "constraint jacop_table_int([a2, y2, s2], t);\n"
+            + "constraint int_eq_imp(y1, x1, in1);\n"
+            + "constraint int_eq_imp(y2, x2, in2);\n"
+            + "constraint set_in_reif(a3, 1..1, b);\n"
+            + "constraint set_in_reif(x1, 2..3, in1);\n"
+            + "constraint int_eq_imp(y1, 2, d1);\n"
+            + "constraint bool2int(in1, i1);\n"
+            + "constraint int_times(s1, i1, a2);\n"
+            + "constraint set_in_reif(x2, 2..3, in2);\n"
+            + "constraint int_eq_imp(y2, 2, d2);\n"
+            + "constraint bool2int(in2, i2);\n"
+            + "constraint int_times(s2, i2, a3);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(9, out.split("----------", -1).length - 1, out);
+    assertEquals(1, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 2;\nx2 = 2;\nb = true;"), out);
+  }
+
+  @Test
+  void argMaxAndArgMinLibraryHaveAReification() throws IOException {
+    // jacop_maximum_arg_int and the other arg extrema had no reified version: b -> maximum_arg(x,
+    // i) and b <-> maximum_arg(x, i), which the standard library flattens, aborted flattening
+    String[][] files = {
+      {"fzn_arg_max_int.mzn", "fzn_maximum_arg_int_reif", "jacop_maximum_arg_int"},
+      {"fzn_arg_max_bool.mzn", "fzn_maximum_arg_bool_reif", "jacop_maximum_arg_bool"},
+      {"fzn_arg_min_int.mzn", "fzn_minimum_arg_int_reif", "jacop_minimum_arg_int"},
+      {"fzn_arg_min_bool.mzn", "fzn_minimum_arg_bool_reif", "jacop_minimum_arg_bool"}
+    };
+    for (String[] f : files) {
+      String text =
+          Files.readString(
+              Path.of("src/main/minizinc/org/jacop/minizinc/" + f[0]), StandardCharsets.UTF_8);
+      assertTrue(text.contains("predicate " + f[1] + "("), f[0] + "\n" + text);
+      assertTrue(
+          text.contains("constraint " + f[2] + "(x, j, min(index_set(x)));"), f[0] + "\n" + text);
+      assertTrue(text.contains("} in (b <-> i = j)"), f[0] + "\n" + text);
+    }
+    // the FlatZinc of that library for b <-> maximum_arg([x1, x2], i)
+    String model =
+        "predicate jacop_maximum_arg_int(array [int] of var int: x, var int: i, int: offset);\n"
+            + "var 0..1: x1 :: output_var;\nvar 0..1: x2 :: output_var;\n"
+            + "var 1..2: i :: output_var;\nvar bool: b :: output_var;\nvar 1..2: j;\n"
+            + "constraint jacop_maximum_arg_int([x1, x2], j, 1);\n"
+            + "constraint int_eq_reif(i, j, b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(8, out.split("----------", -1).length - 1, out);
+    assertEquals(4, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 0;\nx2 = 1;\ni = 2;\nb = true;"), out);
+    assertTrue(out.contains("x1 = 1;\nx2 = 1;\ni = 1;\nb = true;"), out);
+  }
+
+  @Test
+  void cumulativesLibraryHasAReification() throws IOException {
+    // cumulatives.mzn has no reified version and the JaCoP fzn_cumulatives calls
+    // jacop_cumulatives or jacop_cumulative_optional: b -> cumulatives(...) and
+    // b <-> cumulatives(...), which the standard library flattens, aborted flattening
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_cumulatives.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("include \"fzn_cumulatives_reif.mzn\";"), text);
+    String reif =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_cumulatives_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        reif.contains(
+            "b <-> fzn_cumulatives_decomp(start, duration, resource, machine, bound,"
+                + " is_upper_bound);"),
+        reif);
+    // the FlatZinc of that library for b <-> cumulatives([s1, s2], [2, 1], [1, 1], [1, m2],
+    // [1, 1], true): the tasks overlap iff s1 <= s2 <= s1 + 1, which only machine 2 allows
+    String model =
+        "predicate jacop_array_var_int_element_nonshifted(var int: idx, array [int] of var int: xs,"
+            + " var int: y, int: min_index);\n"
+            + "var 0..1: s1 :: output_var;\nvar 0..1: s2 :: output_var;\n"
+            + "var 1..2: m2 :: output_var;\n"
+            + "var bool: r1;\nvar bool: r2;\nvar bool: r3;\nvar bool: r4;\nvar 0..1: i4;\n"
+            + "var bool: r5;\nvar bool: r6;\nvar bool: r7;\nvar bool: r8;\nvar 0..1: i8;\n"
+            + "var bool: r9;\nvar bool: b :: output_var;\n"
+            + "constraint jacop_array_var_int_element_nonshifted(m2, [1, 1], 1, 1);\n"
+            + "constraint int_lin_le_reif([1, -1], [s2, s1], 0, r1);\n"
+            + "constraint int_lin_le_reif([-1, 1], [s2, s1], 0, r2);\n"
+            + "constraint int_eq_reif(m2, 1, r3);\n"
+            + "constraint array_bool_and([r1, r2, r3], r4);\n"
+            + "constraint bool2int(r4, i4);\n"
+            + "constraint int_le_reif(i4, 0, r5);\n"
+            + "constraint int_lin_le_reif([1, -1], [s1, s2], 0, r6);\n"
+            + "constraint int_lin_le_reif([-1, 1], [s1, s2], 1, r7);\n"
+            + "constraint array_bool_and([r3, r6, r7], r8);\n"
+            + "constraint bool2int(r8, i8);\n"
+            + "constraint int_le_reif(i8, 0, r9);\n"
+            + "constraint array_bool_and([r5, r9], b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(8, out.split("----------", -1).length - 1, out);
+    assertEquals(5, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("s1 = 0;\ns2 = 1;\nm2 = 1;\nb = false;"), out);
+    assertTrue(out.contains("s1 = 1;\ns2 = 0;\nm2 = 1;\nb = true;"), out);
+  }
+
+  @Test
+  void allDifferentOfOptionalIntegersLibraryHasAReification() throws IOException {
+    // all_different.mzn includes no reified version for optional integers and the JaCoP
+    // fzn_all_different_int_opt calls jacop_alldifferent_opt: b -> all_different(x) and
+    // b <-> all_different(x) with absent values, which the standard library flattens, aborted
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_all_different_int_opt.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("include \"fzn_all_different_int_opt_reif.mzn\";"), text);
+    String reif =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_all_different_int_opt_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(reif.contains("} in b <-> alldifferent_except(xx, {dummy})"), reif);
+    assertTrue(reif.contains("} in b <-> alldifferent_except_0(xx)"), reif);
+    // the FlatZinc of that library for b <-> all_different([o, x]) with o an optional 0..1
+    // (occurs oc, value ov; an absent o takes -1)
+    String model =
+        "predicate int_eq_imp(var int: a, var int: b, var bool: r);\n"
+            + "predicate jacop_if_then_else_int(array [int] of var bool: c,"
+            + " array [int] of var int: x, var int: y);\n"
+            + "var 0..1: x :: output_var;\nvar bool: oc :: output_var;\n"
+            + "var 0..1: ov :: output_var;\nvar bool: z;\nvar -1..1: y;\n"
+            + "var bool: b :: output_var;\n"
+            + "constraint bool_clause([oc, z], []);\n"
+            + "constraint jacop_if_then_else_int([oc, true], [ov, -1], y);\n"
+            + "constraint int_eq_imp(ov, 0, z);\n"
+            + "constraint int_lin_ne_reif([1, -1], [y, x], 0, b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(6, out.split("----------", -1).length - 1, out);
+    assertEquals(4, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x = 1;\noc = true;\nov = 1;\nb = false;"), out);
+    assertTrue(out.contains("x = 1;\noc = false;\nov = 0;\nb = true;"), out);
+  }
+
+  @Test
+  void symmetricAllDifferentLibraryReifiesTheRangeOfTheValues() throws IOException {
+    // fzn_symmetric_all_different is a JaCoP built-in, so a reified or negated use took the
+    // standard _reif, which leaves out that every x[i] is an index of x: not
+    // symmetric_all_different([0]) had no solution, and b <-> symmetric_all_different([x1, x2])
+    // made b true for x1 = 0, x2 = 2
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_symmetric_all_different_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains(
+            "b <-> (forall (i in index_set(x)) (x[i] in index_set(x)) /\\ all_different(x) /\\"),
+        text);
+    // the FlatZinc of that library for b <-> symmetric_all_different([x1, x2])
+    String model =
+        "predicate bool_clause_reif(array [int] of var bool: as, array [int] of var bool: bs,"
+            + " var bool: b);\n"
+            + "var 0..2: x1 :: output_var;\nvar 1..2: x2 :: output_var;\n"
+            + "var bool: b :: output_var;\n"
+            + "var bool: r1;\nvar bool: r2;\nvar bool: r3;\nvar bool: r4;\nvar bool: r5;\n"
+            + "var bool: r6;\nvar bool: r7;\nvar bool: r8;\n"
+            + "constraint array_bool_and([r1, r8, r4, r7], b);\n"
+            + "constraint set_in_reif(x1, 1..2, r1);\n"
+            + "constraint int_eq_reif(x2, 1, r2);\n"
+            + "constraint int_ne_reif(x1, 2, r3);\n"
+            + "constraint bool_clause_reif([r2, r3], [], r4);\n"
+            + "constraint int_eq_reif(x1, 2, r5);\n"
+            + "constraint int_ne_reif(x2, 1, r6);\n"
+            + "constraint bool_clause_reif([r5, r6], [], r7);\n"
+            + "constraint int_lin_ne_reif([1, -1], [x1, x2], 0, r8);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(6, out.split("----------", -1).length - 1, out);
+    assertEquals(2, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 0;\nx2 = 2;\nb = false;"), out);
+    assertTrue(out.contains("x1 = 2;\nx2 = 1;\nb = true;"), out);
+  }
+
+  @Test
+  void argSortLibraryReifiesTheRangeOfThePositions() throws IOException {
+    // the standard fzn_arg_sort_int_reif implies p[j] in index_set(x) only through x[p[j]], which
+    // it does not use for one element: b <-> arg_sort([x1], [p1]) was true for every p1 and not
+    // arg_sort([x1], [p1]) had no solution, while the JaCoP positive predicate requires p1 = 1
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_arg_sort_int_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("b <-> (forall (j in index_set(p)) (p[j] in index_set(x)) /\\"), text);
+    // the FlatZinc of that library for b <-> arg_sort([x1], [p1])
+    String model =
+        "var 0..2: x1 :: output_var;\nvar 0..2: p1 :: output_var;\nvar bool: b :: output_var;\n"
+            + "constraint set_in_reif(p1, 1..1, b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(9, out.split("----------", -1).length - 1, out);
+    assertEquals(3, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 2;\np1 = 0;\nb = false;"), out);
+    assertTrue(out.contains("x1 = 2;\np1 = 1;\nb = true;"), out);
+  }
+
+  @Test
+  void floatAndSetIncreasingLibraryHoldsForAnEmptyArray() throws IOException {
+    // the standard increasing and strictly_increasing of floats and sets (positive, except
+    // increasing of floats, and reified) take min(index_set(x)), undefined for an empty array:
+    // strictly_increasing of an empty float or set array and b <-> increasing([]) were
+    // unsatisfiable
+    String dir = "src/main/minizinc/org/jacop/minizinc/";
+    for (String name :
+        new String[] {
+          "fzn_increasing_float_reif",
+          "fzn_strictly_increasing_float",
+          "fzn_strictly_increasing_float_reif",
+          "fzn_increasing_set",
+          "fzn_increasing_set_reif",
+          "fzn_strictly_increasing_set",
+          "fzn_strictly_increasing_set_reif"
+        }) {
+      String text = Files.readString(Path.of(dir + name + ".mzn"), StandardCharsets.UTF_8);
+      assertTrue(text.contains("forall (i in index_set(x) where i > min(index_set(x)))"), text);
+    }
+    // the FlatZinc of that library for b <-> strictly_increasing([s1, s2]),
+    // e <-> strictly_increasing of an empty set array and g <-> increasing of an empty float array
+    String model =
+        "var set of 1..2: s1 :: output_var;\nvar set of 0..2: s2 :: output_var;\n"
+            + "var bool: r;\nvar bool: e :: output_var = true;\nvar bool: g :: output_var = true;\n"
+            + "var bool: b :: output_var = r;\n"
+            + "constraint set_lt_reif(s1, s2, r);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(32, out.split("----------", -1).length - 1, out);
+    assertEquals(10, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("s1 = 1..1;\ns2 = 0..0;\ne = true;\ng = true;\nb = false;"), out);
+    assertTrue(out.contains("s1 = 1..1;\ns2 = 2..2;\ne = true;\ng = true;\nb = true;"), out);
+  }
+
+  @Test
+  void slidingSumLibraryReifiesTheWindowsOnly() throws IOException {
+    // the standard fzn_sliding_sum_reif reads S[lx - 1] = 0 /\\ (definition of S) /\\ b <->
+    // windows,
+    // and /\\ binds tighter than <->: the partial sums S were free to make b anything, so
+    // b <-> sliding_sum(1, 2, 2, [a, c]) had all 18 assignments and not sliding_sum(...) all 9;
+    // sliding_sum of an empty array, which has no window, was unsatisfiable
+    String dir = "src/main/minizinc/org/jacop/minizinc/";
+    String text =
+        Files.readString(Path.of(dir + "fzn_sliding_sum_reif.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("(b <-> forall (i in lx - 1..ux - seq)"), text);
+    assertTrue(text.contains("if length(vs) = 0 then\n      b\n"), text);
+    text = Files.readString(Path.of(dir + "fzn_sliding_sum.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("if length(vs) = 0 then\n      true\n"), text);
+    // the FlatZinc of that library for b <-> sliding_sum(1, 2, 2, [a, c])
+    String model =
+        "var 0..2: a :: output_var;\nvar 0..2: c :: output_var;\nvar 0..4: s;\n"
+            + "var bool: r1;\nvar bool: r2;\nvar bool: r3;\nvar bool: b :: output_var = r3;\n"
+            + "constraint int_lin_eq([1, -1, -1], [s, c, a], 0);\n"
+            + "constraint int_lin_le_reif([-1], [s], -1, r1);\n"
+            + "constraint int_lin_le_reif([1], [s], 2, r2);\n"
+            + "constraint array_bool_and([r1, r2], r3);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(9, out.split("----------", -1).length - 1, out);
+    assertEquals(5, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("a = 0;\nc = 0;\nb = false;"), out);
+    assertTrue(out.contains("a = 2;\nc = 0;\nb = true;"), out);
+    assertTrue(out.contains("a = 2;\nc = 1;\nb = false;"), out);
+  }
+
+  @Test
+  void allDifferentOptLibraryReifiesUnboundedValues() throws IOException {
+    // the reified all_different of optional integers stood absent values in for lb_array(x) - 1,
+    // which aborted flattening ("arithmetic operation on infinite value") for var opt int
+    // without bounds, while the positive constraint flattens; such values are compared pairwise
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_all_different_int_opt_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("if had_zero(x) /\\ lb_array(x) = -infinity then"), text);
+    assertTrue(
+        text.contains("(occurs(x[i]) /\\ occurs(x[j]) -> deopt(x[i]) != deopt(x[j]))"), text);
+    // the FlatZinc of that library for b <-> all_different([x1, x2]) over var opt int, with the
+    // values narrowed to -1..1 to enumerate them
+    String model =
+        "predicate int_eq_imp(var int: a, var int: b, var bool: r);\n"
+            + "predicate bool_clause_reif(array [int] of var bool: as, array [int] of var bool: bs,"
+            + " var bool: b);\n"
+            + "var bool: o1 :: output_var;\nvar -1..1: v1 :: output_var;\n"
+            + "var bool: o2 :: output_var;\nvar -1..1: v2 :: output_var;\n"
+            + "var bool: a1;\nvar bool: a2;\nvar bool: r;\nvar bool: s;\n"
+            + "var bool: b :: output_var = s;\n"
+            + "constraint bool_clause([o1, a1], []);\n"
+            + "constraint bool_clause([o2, a2], []);\n"
+            + "constraint int_eq_imp(v1, 0, a1);\n"
+            + "constraint int_eq_imp(v2, 0, a2);\n"
+            + "constraint int_lin_ne_reif([1, -1], [v1, v2], 0, r);\n"
+            + "constraint bool_clause_reif([r], [o1, o2], s);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(16, out.split("----------", -1).length - 1, out);
+    assertEquals(13, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("o1 = true;\nv1 = 1;\no2 = true;\nv2 = 1;\nb = false;"), out);
+    assertTrue(out.contains("o1 = false;\nv1 = 0;\no2 = true;\nv2 = 1;\nb = true;"), out);
+  }
+
+  @Test
+  void spanAndAlternativeLibraryReifyAllTasksAbsent() throws IOException {
+    // the standard fzn_span_reif and fzn_alternative_reif take min(s) and max(...), which are not
+    // absent when every task is absent, so b <-> span(s0, d0, [s1], [1]) was false for s0 and s1
+    // absent and d0 = 0, where the positive span holds (and they abort for no task)
+    String dir = "src/main/minizinc/org/jacop/minizinc/";
+    String text = Files.readString(Path.of(dir + "fzn_span_reif.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("b <-> jacop_spans(s0, d0, s, d);"), text);
+    text = Files.readString(Path.of(dir + "fzn_alternative_reif.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("= occurs(s0) /\\ jacop_spans(s0, d0, s, d));"), text);
+    // the FlatZinc of that library for b <-> span(s0, d0, [s1], [1]) over var opt 0..1, where
+    // pi says si occurs and vi is its value (0 when absent)
+    String model =
+        "predicate int_eq_imp(var int: a,var int: b,var bool: r);\n"
+            + "predicate bool_clause_reif(array [int] of var bool: as,array [int] of var bool: bs,var bool: b);\n"
+            + "array [1..2] of int: c2 = [1,-1];\n"
+            + "array [1..3] of int: c3 = [1,-1,-1];\n"
+            + "var 0..1: d0 :: output_var;\n"
+            + "var bool: p0  :: output_var;\n"
+            + "var 0..1: v0  :: output_var;\n"
+            + "var bool: r21;\n"
+            + "var bool: p1  :: output_var;\n"
+            + "var 0..1: v1  :: output_var;\n"
+            + "var bool: r25;\n"
+            + "var bool: r27;\n"
+            + "var bool: r29;\n"
+            + "var bool: r30;\n"
+            + "var bool: r32;\n"
+            + "var bool: r37;\n"
+            + "var bool: r38;\n"
+            + "var bool: r39;\n"
+            + "var bool: r40;\n"
+            + "var bool: r42;\n"
+            + "var bool: r44;\n"
+            + "var bool: r45;\n"
+            + "var bool: r46;\n"
+            + "var bool: b :: output_var = r46;\n"
+            + "constraint bool_clause([p0,r21],[]);\n"
+            + "constraint bool_clause([p1,r25],[]);\n"
+            + "constraint int_eq_imp(v0,0,r21);\n"
+            + "constraint int_eq_imp(v1,0,r25);\n"
+            + "constraint bool_eq_reif(p0,p1,r27);\n"
+            + "constraint int_eq_reif(d0,0,r29);\n"
+            + "constraint bool_clause_reif([p0,r29],[],r30);\n"
+            + "constraint int_lin_le_reif(c2,[v0,v1],0,r32);\n"
+            + "constraint int_lin_le_reif(c3,[v1,v0,d0],-1,r37);\n"
+            + "constraint array_bool_and([r32,r37],r38);\n"
+            + "constraint bool_clause_reif([r38],[p1],r39);\n"
+            + "constraint int_eq_reif(v1,v0,r40);\n"
+            + "constraint int_lin_eq_reif(c3,[v1,v0,d0],-1,r42);\n"
+            + "constraint array_bool_and([p1,r39,r40,r42],r44);\n"
+            + "constraint bool_clause_reif([r44],[p0],r45);\n"
+            + "constraint array_bool_and([r27,r30,r45],r46);\n"
+            + "solve  satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(18, out.split("----------", -1).length - 1, out);
+    assertEquals(3, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("d0 = 0;\np0 = false;\nv0 = 0;\np1 = false;\nv1 = 0;\nb = true;"), out);
+    assertTrue(out.contains("d0 = 1;\np0 = true;\nv0 = 0;\np1 = true;\nv1 = 0;\nb = true;"), out);
+    assertTrue(
+        out.contains("d0 = 1;\np0 = false;\nv0 = 0;\np1 = false;\nv1 = 0;\nb = false;"), out);
+  }
+
+  @Test
+  void globalCardinalityLibraryReifiesARepeatedCoverValue() throws IOException {
+    // the standard reified global_cardinality adds length(x) >= sum(counts) and the reified
+    // global_cardinality_low_up_closed length(x) in sum(lbound)..sum(ubound), which are false
+    // when a value is repeated in cover: b <-> global_cardinality([x1], [0, 0], [1, 1]) was false
+    // for x1 = 0, where JaCoP's positive constraint, which counts the value once, holds
+    String dir = "src/main/minizinc/org/jacop/minizinc/";
+    String text =
+        Files.readString(Path.of(dir + "fzn_global_cardinality_reif.mzn"), StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains("b <-> forall (i in index_set(cover)) (count(x, cover[i], counts[i]));"),
+        text);
+    text =
+        Files.readString(
+            Path.of(dir + "fzn_global_cardinality_low_up_closed_reif.mzn"), StandardCharsets.UTF_8);
+    assertTrue(text.contains("global_cardinality_low_up(x, cover, lbound, ubound));"), text);
+    assertFalse(text.contains("length(x) in sum(lbound)..sum(ubound)\n"), text);
+    // the FlatZinc of that library for b <-> global_cardinality([x1], [0, 0], [c1, c2])
+    String model =
+        "predicate jacop_count_reif(array [int] of var int: x, int: y, var int: c, var bool: b);\n"
+            + "var 0..1: x1 :: output_var;\nvar 0..2: c1 :: output_var;\n"
+            + "var 0..2: c2 :: output_var;\nvar bool: b :: output_var;\n"
+            + "var bool: r1;\nvar bool: r2;\n"
+            + "constraint jacop_count_reif([x1], 0, c1, r1);\n"
+            + "constraint jacop_count_reif([x1], 0, c2, r2);\n"
+            + "constraint array_bool_and([r1, r2], b);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(18, out.split("----------", -1).length - 1, out);
+    assertEquals(2, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x1 = 0;\nc1 = 1;\nc2 = 1;\nb = true;"), out);
+    assertTrue(out.contains("x1 = 1;\nc1 = 0;\nc2 = 0;\nb = true;"), out);
+  }
 }

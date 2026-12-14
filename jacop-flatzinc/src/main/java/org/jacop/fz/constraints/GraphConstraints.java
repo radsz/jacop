@@ -226,7 +226,9 @@ class GraphConstraints implements ParserTreeConstants {
       throw new IllegalArgumentException(name + ": the number of nodes is negative");
     }
     int edges = ints(node, 1).length;
-    if (n - 1L > edges && ints(node, 2).length == edges) {
+    // a spanning tree has a root, so a graph without nodes has none (as in the standard
+    // decomposition, whose root ranges over 1..N)
+    if (n == 0 || n - 1L > edges && ints(node, 2).length == edges) {
       throw Store.failException;
     }
   }
