@@ -98,6 +98,7 @@ import org.jacop.fz.constraints.MinOfSumsDetector;
 import org.jacop.fz.constraints.NumberedPathDetector;
 import org.jacop.fz.constraints.ObjectiveScaling;
 import org.jacop.fz.constraints.PairCoverDetector;
+import org.jacop.fz.constraints.PairwiseDiffnDetector;
 import org.jacop.fz.constraints.PartialCopyDetector;
 import org.jacop.fz.constraints.PermutedTasksDetector;
 import org.jacop.fz.constraints.PrecedenceCostDetector;
@@ -803,6 +804,11 @@ public class Constraints implements ParserTreeConstants {
       // transportation view of facility location), redundant; --proof does not encode it
       if (TokenAggregationDetector.enabled() && options.proof() == null) {
         new TokenAggregationDetector(support).detect(astTree);
+      }
+
+      // rectangles kept apart pair by pair by four-literal clauses of differences, redundant diffn
+      if (PairwiseDiffnDetector.enabled() && options.proof() == null) {
+        new PairwiseDiffnDetector(support).detect(astTree);
       }
 
       // the least number of bins of each item whose pairs must share a bin (SONET rings),

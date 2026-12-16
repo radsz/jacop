@@ -10100,6 +10100,23 @@ Version 5.0 (unreleased)
    primal of the three largest generated models is worse under -f. Off
    by default.
 
+559. Pairwise diffn (opt-in, -Dorg.jacop.fz.pairwiseDiffn=true): a
+   FlatZinc detector for rectangles kept apart pair by pair, as
+   MiniZinc flattens x[i] + w[i] <= x[j] \/ x[j] + w[j] <= x[i] \/
+   y[i] + h[i] <= y[j] \/ y[j] + h[j] <= y[i] into four half-reified
+   differences and a clause. The differences are paired into axes, the
+   axes into x and y by their shared variables, and every clique of at
+   least three boxes that are pairwise apart gets a Diffn over
+   constant sizes, so the packing is propagated as a whole (the
+   detection of globals in decomposed models as in Leo, Mears, Tack
+   and Garcia de la Banda, Globalizer, Artificial Intelligence 2022;
+   the propagator of Beldiceanu and Carlsson, Sweep as a generic
+   pruning technique applied to the non-overlapping rectangles
+   constraint, CP 2001). At 240 s on four generated packing models
+   (20-32 boxes), 7 of 8 runs (default and -f) are proved instead of
+   none; it also fires on the nine MiniZinc Challenge 2009
+   rectangle-packing instances, with the same answers. Off by default.
+
 Version 4.11
 =============
 
