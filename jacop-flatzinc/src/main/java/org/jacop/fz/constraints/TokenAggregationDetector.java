@@ -98,16 +98,62 @@ public class TokenAggregationDetector {
   private int counters;
 
   /** The cost c[x] of an index variable x, read by an element constraint. */
-  private record Cost(IntVar value, int[] array, int first) {}
+  private static final class Cost {
+    private final IntVar value;
+    private final int[] array;
+    private final int first;
+
+    Cost(IntVar value, int[] array, int first) {
+      this.value = value;
+      this.array = array;
+      this.first = first;
+    }
+
+    IntVar value() {
+      return value;
+    }
+
+    int[] array() {
+      return array;
+    }
+
+    int first() {
+      return first;
+    }
+  }
 
   /** A cardinality constraint: counter[k] is the number of x equal to values[k]. */
-  private record Count(IntVar[] x, int[] values, IntVar[] counter) {}
+  private static final class Count {
+    private final IntVar[] x;
+    private final int[] values;
+    private final IntVar[] counter;
+
+    Count(IntVar[] x, int[] values, IntVar[] counter) {
+      this.x = x;
+      this.values = values;
+      this.counter = counter;
+    }
+
+    IntVar[] x() {
+      return x;
+    }
+
+    int[] values() {
+      return values;
+    }
+
+    IntVar[] counter() {
+      return counter;
+    }
+  }
 
   /** The key of a cost array: equal arrays with equal first indices are one key. */
   private record ArrayKey(int[] array, int first) {
     @Override
     public boolean equals(Object o) {
-      return o instanceof ArrayKey k && first == k.first && Arrays.equals(array, k.array);
+      return o instanceof ArrayKey(int[] otherArray, int otherFirst)
+          && first == otherFirst
+          && Arrays.equals(array, otherArray);
     }
 
     @Override
@@ -239,14 +285,14 @@ public class TokenAggregationDetector {
     // add counts that no row prices
     if (g < 2
         || g == x.length
-        || (long) x.length < (long) MIN_GROUP * g
+        || x.length < (long) MIN_GROUP * g
         || byArray.keySet().stream().allMatch(k -> k == null)) {
       return;
     }
     if ((long) g * values.length > MAX_COUNTERS) {
       return;
     }
-    if (!costsFit(byArray, values)) {
+    if (!costsFit(byArray)) {
       return;
     }
     List<List<IntVar>> perValue = new ArrayList<>();
@@ -273,7 +319,7 @@ public class TokenAggregationDetector {
   }
 
   // whether every row of costs times counts stays within int
-  private static boolean costsFit(Map<ArrayKey, List<IntVar>> byArray, int[] values) {
+  private static boolean costsFit(Map<ArrayKey, List<IntVar>> byArray) {
     for (Map.Entry<ArrayKey, List<IntVar>> e : byArray.entrySet()) {
       ArrayKey key = e.getKey();
       if (key == null) {
