@@ -511,6 +511,7 @@ public class VariablesParameters implements ParserTreeConstants {
       case 8: // float
         ident = ((ASTVarDeclItem) node).getIdent();
         varFloat = new FloatVar(store, ident, MIN_FLOAT, MAX_FLOAT);
+        table.addUnboundedFloatVar(varFloat);
         initAndRegisterFloatVar(store, ident, varFloat, node, initChild, table, outputVar);
         break;
       case 9: // float interval
@@ -1145,6 +1146,7 @@ public class VariablesParameters implements ParserTreeConstants {
       varArrayFloat = new FloatVar[size];
       for (int i = 0; i < size; i++) {
         varArrayFloat[i] = new FloatVar(store, ident + "[" + i + "]", MIN_FLOAT, MAX_FLOAT);
+        table.addUnboundedFloatVar(varArrayFloat[i]);
       }
       table.addSearchFloatArray(varArrayFloat);
       numberFloatVariables += size;

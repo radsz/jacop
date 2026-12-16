@@ -11510,7 +11510,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * found is still the optimum of the model when only the objective was cut, on its worse side.
    */
   private boolean clampedDomainsKeepOptimum() {
-    if (dictionary.floatDomainsNarrowed() || dictionary.constantBeyondRange()) {
+    if (floatAtRangeEnd || dictionary.floatDomainsNarrowed() || dictionary.constantBeyondRange()) {
       return false;
     }
     if (!dictionary.domainsClamped()
@@ -11549,6 +11549,39 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               : dictionary.clampsHarmless(objective, -(long) best + 1, ClampedBounds.INF);
     }
     return clampHarmless;
+  }
+
+  // whether the best solution printed has a float variable declared without bounds at the end of
+  // the float range
+  private volatile boolean floatAtRangeEnd;
+
+  // The magnitude beyond which a var float declared without bounds counts as at the end of JaCoP's
+  // float range (1e150): its square root. The search reaches such values only from the end: the
+  // default split halves from +-1e150 and needs 250 halvings to come below 1e75, and the gap stop
+  // of a float_search precision p ends within a factor 1 + p of the end (precision 0.1 stopped at
+  // 9.98e149, beyond any fixed relative distance from it). Rows through such a value hold only
+  // within its rounding error, an ulp of 1e59 times their weights, so a solution there may hold
+  // only by cancellation (x0 = -7.5e149, x1 = 7.5e149 printed obj = -1e9 for the optimum -1.43e8,
+  // and an LP infeasible by 1e-8 printed a solution), and a product of two such values leaves the
+  // range. A bound declared by the model is its own and never counts.
+  private static final double RANGE_END = Math.sqrt(VariablesParameters.MAX_FLOAT);
+
+  /**
+   * Tells whether, in the current solution, the objective or a constrained float variable declared
+   * without bounds (var float) lies beyond RANGE_END, the square root of JaCoP's float range, in
+   * magnitude. The end of the range is no bound of the model, so the better solutions beyond it are
+   * not refuted, and a solution near it may hold only within rounding errors. A bound declared at
+   * the end of the range (var -1.0e150..2.5) is the model's own and does not count.
+   */
+  private boolean unboundedFloatAtRangeEnd() {
+    for (FloatVar v : dictionary.unboundedFloatVariables()) {
+      if (v != null
+          && (v.min() < -RANGE_END || v.max() > RANGE_END)
+          && (v == objectiveVariable || v == costVariable || v.sizeConstraintsOriginal() > 0)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // the best cost for which clampHarmless was computed
@@ -13421,6 +13454,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         }
       }
       bestPrintedCost.accumulateAndGet(cost.value(), Math::min);
+    }
+    if (costVariable != null) {
+      // a variable declared without bounds at the end of JaCoP's float range, which is no bound
+      // of the model, in the best solution: the objective (g4 = -6 / g1^3 maximised as g1 tends
+      // to 0), or a variable it depends on (o = 0.5 * x minimised), may have better values beyond
+      // the range. A better solution within the range clears it (maximize y1 with atanh(y1)
+      // first at y1 = -1)
+      floatAtRangeEnd = unboundedFloatAtRangeEnd();
     }
 
     if (presolve != null) {

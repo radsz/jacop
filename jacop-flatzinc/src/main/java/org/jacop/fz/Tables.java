@@ -201,6 +201,9 @@ public class Tables {
   // float variables declared var_is_introduced or is_defined_var: MiniZinc's intermediate results
   final ArrayList<Var> introducedFloatVariables = new ArrayList<>();
 
+  // float variables declared without bounds (var float), whose domain JaCoP caps at its float range
+  final ArrayList<FloatVar> unboundedFloatVariables = new ArrayList<>();
+
   // variables that no constraint uses any more, such as the sums merged into a minimum
   final ArrayList<Var> unusedVariables = new ArrayList<>();
 
@@ -1299,6 +1302,7 @@ public class Tables {
     t.valueLiterals.addAll(map.get(valueLiterals));
     t.valueLiteralVariables.addAll(map.get(valueLiteralVariables));
     t.introducedFloatVariables.addAll(map.get(introducedFloatVariables));
+    t.unboundedFloatVariables.addAll(map.get(unboundedFloatVariables));
     t.unusedVariables.addAll(map.get(unusedVariables));
     t.symmetryConstrained.addAll(map.get(symmetryConstrained));
     t.auxiliaryVariables.addAll(map.get(auxiliaryVariables));
@@ -2286,6 +2290,26 @@ public class Tables {
    */
   public List<Var> introducedFloatVariables() {
     return introducedFloatVariables;
+  }
+
+  /**
+   * Records a float variable declared without bounds (var float): its domain is JaCoP's float
+   * range, whose ends are no bound of the model.
+   *
+   * @param v the float variable declared without bounds
+   */
+  void addUnboundedFloatVar(FloatVar v) {
+    unboundedFloatVariables.add(v);
+  }
+
+  /**
+   * Returns the float variables declared without bounds (var float), whose domains JaCoP caps at
+   * its float range.
+   *
+   * @return the float variables declared without bounds
+   */
+  public List<FloatVar> unboundedFloatVariables() {
+    return unboundedFloatVariables;
   }
 
   /**

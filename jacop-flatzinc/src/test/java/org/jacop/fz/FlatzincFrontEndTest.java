@@ -18560,6 +18560,18 @@ class FlatzincFrontEndTest {
         """;
     for (String[] options : new String[][] {{"-t", "20000"}, {"-f", "-t", "20000"}}) {
       String out = run(model, options)[0];
+      // the search ends before the time-out; o has no minimum, and its best solution at the end of
+      // the float range is not claimed optimal
+      assertTrue(out.contains("----------"), String.join(" ", options) + ": " + out);
+      assertFalse(out.contains("TIME-OUT"), String.join(" ", options) + ": " + out);
+      assertFalse(out.contains("=========="), String.join(" ", options) + ": " + out);
+    }
+    // with x bounded the check reaches the bound and proves it (a budget for each start of the
+    // check took 9 to 13 s to get there)
+    String bounded = model.replace("var float: x", "var 0.0..1.0e6: x");
+    for (String[] options : new String[][] {{"-t", "5000"}, {"-f", "-t", "5000"}}) {
+      String out = run(bounded, options)[0];
+      assertFalse(out.contains("TIME-OUT"), String.join(" ", options) + ": " + out);
       assertTrue(out.contains("=========="), String.join(" ", options) + ": " + out);
     }
   }
@@ -18612,14 +18624,21 @@ class FlatzincFrontEndTest {
           float_search([cost, i1, i2, i3, o1, o2, o3], 0.01, anti_first_fail, indomain_split,
           complete)]) minimize cost;
         """;
+    // with x bounded the check reaches the bound and proves it
+    String boundedCrawl = crawl.replace("var float: x", "var 0.0..1.0e6: x");
     String[][][] cases = {
       {{crawl}, {"-t", "10000"}},
       {{crawl}, {"-f", "-t", "10000"}},
+      {{boundedCrawl}, {"-t", "5000"}},
+      {{boundedCrawl}, {"-f", "-t", "5000"}},
       {{product}, {"-f", "-t", "8000"}}
     };
     for (String[][] c : cases) {
       String out = run(c[0][0], c[1])[0];
-      assertTrue(out.contains("=========="), String.join(" ", c[1]) + ": " + out);
+      assertFalse(out.contains("TIME-OUT"), String.join(" ", c[1]) + ": " + out);
+      // the crawl has no minimum: its best solution, at the end of the float range, is not optimal
+      assertEquals(
+          c[0][0] != crawl, out.contains("=========="), String.join(" ", c[1]) + ": " + out);
     }
   }
 
@@ -18705,5 +18724,153 @@ class FlatzincFrontEndTest {
     String out = run(model.toString(), "-t", "4000")[0];
     assertTrue(out.contains("=========="), out);
     assertFalse(out.contains("TIME-OUT"), out);
+  }
+
+  @Test
+  void floatObjectiveAtTheEndOfTheFloatRangeIsNotClaimedOptimal() throws IOException {
+    // g4 = -6 / g1^3 has no maximum (g1 -> 0 from below); its best solution lies at the end of
+    // JaCoP's float range 1e150, which cut off the better values: no proof of optimality
+    String unboundedQuotient =
+        """
+        var 4.0..8.0: y0 :: output_var;
+        var -3.0..4.0: y1 :: output_var;
+        var float: g1;
+        var float: g2;
+        var float: g4 :: output_var;
+        constraint float_lin_eq([0.25,-1.0,-1.0],[y0,y1,g1],-1.0);
+        constraint float_pow(g1,3.0,g2);
+        constraint float_div(-6.0,g2,g4);
+        solve maximize g4;
+        """;
+    for (String[] options : new String[][] {{}, {"-f"}}) {
+      String out = run(unboundedQuotient, options)[0];
+      assertTrue(out.contains("----------"), out);
+      assertFalse(out.contains("=========="), out);
+    }
+    String unbounded = "var float: x :: output_var;\nsolve minimize x;\n";
+    String out = run(unbounded)[0];
+    assertTrue(out.contains("----------"), out);
+    assertFalse(out.contains("=========="), out);
+    // a bounded objective is still proved optimal
+    out = run("var -1.0e100..2.5: x :: output_var;\nsolve maximize x;\n")[0];
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void floatSolutionWithAnUnboundedVariableAtTheEndOfTheFloatRangeIsNotClaimedOptimal()
+      throws IOException {
+    // the objective is capped through another var float at the end of JaCoP's float range, which
+    // is no bound of the model: o = 0.5 * x, o = sqrt(x) and o = x + 1e149 have no optimum
+    String[] unbounded = {
+      "constraint float_lin_eq([0.5,-1.0],[x,o],0.0);\nsolve minimize o;\n",
+      "constraint float_sqrt(x,o);\nsolve maximize o;\n",
+      "constraint float_lin_eq([1.0,-1.0],[x,o],-1.0e149);\nsolve minimize o;\n"
+    };
+    for (String c : unbounded) {
+      String out = run("var float: x :: output_var;\nvar float: o :: output_var;\n" + c)[0];
+      assertTrue(out.contains("----------"), out);
+      assertFalse(out.contains("=========="), out);
+      // with x declared bounded its bound is the model's own and the optimum is proved, unless o,
+      // declared without bounds, lies beyond 1e75, the square root of the float range, where the
+      // search reaches only from the end of the range (o = x + 1e149)
+      out = run("var -1.0e60..1.0e60: x :: output_var;\nvar float: o :: output_var;\n" + c)[0];
+      assertEquals(!c.contains("1.0e149"), out.contains("=========="), out);
+    }
+    // the optimum is -7 (x2 = -7); the search fixed x0 = -1e150 and x1 = -5e149, where the rows
+    // hold only within their magnitude, and printed obj = -24 as optimal
+    String lp =
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var float: x2 :: output_var;
+        var -24.0..24.0: obj :: output_var;
+        constraint float_le(x0,8.5);
+        constraint float_le(-7.0,x2);
+        constraint float_lin_le([0.5,-1.0,2.0],[x0,x1,x2],0.0);
+        constraint float_lin_le([1.0,0.5,-1.0],[x0,x1,x2],8.0);
+        constraint float_lin_le([-1.0,3.0],[x0,x1],5.0);
+        constraint float_lin_eq([-0.5,1.0,-1.0,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """;
+    String out = run(lp)[0];
+    assertFalse(out.contains("==========") && out.contains("obj = -24.0;"), out);
+    // with x0 and x1 bounded the optimum is found and proved
+    out =
+        run(
+            lp.replace("var float: x0", "var -100.0..100.0: x0")
+                .replace("var float: x1", "var -100.0..100.0: x1"))[0];
+    assertTrue(out.contains("=========="), out);
+    String last = out.substring(out.lastIndexOf("obj = ") + 6);
+    assertEquals(-7.0, Double.parseDouble(last.substring(0, last.indexOf(';'))), 1e-6, out);
+  }
+
+  @Test
+  void floatObjectiveDeclaredToTheEndOfTheFloatRangeIsProvedOptimal() throws IOException {
+    // a bound declared at the end of the float range is the model's own: the optimum on it is
+    // proved
+    String[] declared = {
+      "var -1.0e150..2.5: x :: output_var;\nsolve minimize x;\n",
+      "var -2.5..1.0e150: x :: output_var;\nsolve maximize x;\n",
+      // a coarse float_search precision does not widen the end of the range: the costs near it
+      // are proved too
+      "var -9.9999e149..2.5: x :: output_var;\n"
+          + "solve :: float_search([x],0.5,input_order,indomain_split,complete) minimize x;\n",
+      "var -1.0e149..2.5: x :: output_var;\n"
+          + "solve :: float_search([x],100.0,input_order,indomain_split,complete) minimize x;\n",
+      "var 0.0..2.5: x :: output_var;\n"
+          + "solve :: float_search([x],1.0e160,input_order,indomain_split,complete) minimize x;\n"
+    };
+    for (String model : declared) {
+      String out = run(model)[0];
+      assertTrue(out.contains("=========="), model + out);
+    }
+  }
+
+  @Test
+  void floatSolutionWithAnUnboundedVariableFarFromZeroIsNotClaimedOptimal() throws IOException {
+    // the optimum is -1e10 / 70 (x2 = 10, 700 (x0 + x1) = -10); the search printed x0 = -7.5e149,
+    // x1 = 7.5e149, where the rows hold only within their rounding errors, and obj = -1e9 as
+    // optimal: x0 is not within 1e-5 of the end of the float range, but far beyond any value of
+    // the model
+    String cancel =
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var 0.0..10.0: x2 :: output_var;
+        var -1.0e9..1.0e9: obj :: output_var;
+        constraint float_lin_le([-700.0,-700.0,-1.0],[x0,x1,x2],0.0);
+        constraint float_lin_eq([1.0e10,1.0e10,-1.0],[x0,x1,obj],0.0);
+        solve minimize obj;
+        """;
+    String out = run(cancel, "-t", "8000")[0];
+    assertFalse(out.contains("==========") && out.contains("obj = -1.0E9;"), out);
+    // x0 + x1 + x2 <= 1 and >= 1 + 1e-8 have no solution: one was printed at x0 = -7.5e149 as
+    // optimal
+    String infeasible =
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var 0.0..10.0: x2 :: output_var;
+        var -100.0..100.0: obj :: output_var;
+        constraint float_lin_le([1.0,1.0,1.0],[x0,x1,x2],1.0);
+        constraint float_lin_le([-1.0,-1.0,-1.0],[x0,x1,x2],-1.00000001);
+        constraint float_lin_eq([1.0,1.0,2.0,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """;
+    out = run(infeasible, "-t", "8000")[0];
+    assertFalse(out.contains("=========="), out);
+    // obj = x0 has no maximum; the gap stop of the precision 0.1 ended at 9.98e149, not within 1e-5
+    // of the end of the float range, which was claimed optimal
+    String coarse =
+        """
+        var float: x0 :: output_var;
+        var float: obj :: output_var;
+        constraint float_lin_le([-0.5],[x0],11.0);
+        constraint float_lin_eq([1.0,-1.0],[x0,obj],0.0);
+        solve :: float_search([x0],0.1,first_fail,indomain_split,complete) maximize obj;
+        """;
+    out = run(coarse, "-t", "5000")[0];
+    assertTrue(out.contains("----------"), out);
+    assertFalse(out.contains("=========="), out);
   }
 }
