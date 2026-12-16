@@ -10078,6 +10078,28 @@ Version 5.0 (unreleased)
    and org.jacop.set.search.SetImpacts; IndomainImpact breaks ties at
    random.
 
+558. Token aggregation (opt-in, -Dorg.jacop.fz.tokenAggregation=true): a
+   FlatZinc detector for cardinality constraints (jacop_count_values)
+   over unit "tokens", each paying a cost through an element constraint
+   on a constant array, as in facility location models that split a
+   customer's demand into one variable per unit (MiniZinc Challenge 2026
+   warehouse). The tokens are grouped by their cost array, and for every
+   group g and counted value v a counter y[g,v] is posted (CountValues)
+   with the rows sum_v y[g,v] = |g|, sum of the group's costs =
+   sum_v c[v] y[g,v] and N[v] = sum_g y[g,v]: the transportation
+   relaxation, which lets the linear relaxation see the capacities
+   (parallel columns aggregated as in Achterberg, Bixby, Gu, Rothberg and
+   Weninger, Presolve reductions in mixed integer programming, INFORMS
+   Journal on Computing 32, 2020; the occurrence representation of a
+   multiset in Essence, Frisch, Harvey, Jefferson, Martinez-Hernandez
+   and Miguel, Constraints 13, 2008). Root LP bound on the five 2026
+   warehouse instances +8 to +14 % (wlp02 43,502 -> 49,480). At 240 s on
+   ten generated facility models (10-60 facilities, 30-150 customers)
+   with -f, five are proved optimal in 10-115 s instead of none, and the
+   final bound is higher on all fifteen instances in both modes; the
+   primal of the three largest generated models is worse under -f. Off
+   by default.
+
 Version 4.11
 =============
 

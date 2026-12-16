@@ -117,6 +117,7 @@ import org.jacop.fz.constraints.SymmetricGCCDetector;
 import org.jacop.fz.constraints.TableCoverDetector;
 import org.jacop.fz.constraints.TableScopeMerger;
 import org.jacop.fz.constraints.TableVariableElimination;
+import org.jacop.fz.constraints.TokenAggregationDetector;
 import org.jacop.fz.constraints.TranslationTilingDetector;
 import org.jacop.fz.constraints.WeightedCompletionDetector;
 import org.jacop.fz.constraints.XorSystemDetector;
@@ -796,6 +797,12 @@ public class Constraints implements ParserTreeConstants {
       // constraints count, redundant; --proof does not encode it
       if (RegularFlowDetector.enabled() && options.proof() == null) {
         new RegularFlowDetector(support).detect(astTree);
+      }
+
+      // the counts of tokens with one cost array per value of a cardinality constraint (the
+      // transportation view of facility location), redundant; --proof does not encode it
+      if (TokenAggregationDetector.enabled() && options.proof() == null) {
+        new TokenAggregationDetector(support).detect(astTree);
       }
 
       // the least number of bins of each item whose pairs must share a bin (SONET rings),
