@@ -2880,4 +2880,62 @@ class SingleConstraintTest {
     }
     assertThat(printed.toString(StandardCharsets.UTF_8)).isEmpty();
   }
+
+  /**
+   * f = 3.5 (x + 0.25) x - 1.3125 vanishes at x = 0.5 and x = -0.75. At the stationary point x =
+   * -0.125 the derivative is 0, so interval Newton does not narrow the box, and the system accepted
+   * x = -0.125 with f = -1.3671875 as a solution.
+   */
+  @Test
+  void equationSystemRejectsANonRootWhereTheJacobianIsSingular() {
+    double precision = FloatDomain.precision();
+    FloatDomain.setPrecision(1e-10);
+    try {
+      for (int k = 0; k < 2; k++) {
+        Store store = new Store();
+        FloatVar x =
+            k == 0
+                ? new FloatVar(store, "x", -0.125, -0.125)
+                : new FloatVar(store, "x", -0.625, 1.25);
+        FloatVar t = new FloatVar(store, "t", -1e150, 1e150);
+        store.impose(new PplusCeqR(x, 0.25, t));
+        FloatVar u = new FloatVar(store, "u", -1e150, 1e150);
+        store.impose(new PmulQeqR(t, x, u));
+        FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+        store.impose(new LinearFloat(new FloatVar[] {u, f}, new double[] {3.5, -1}, "==", 1.3125));
+        if (k == 0) {
+          boolean consistent;
+          try {
+            store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+            consistent = store.consistency();
+          } catch (FailException e) {
+            consistent = false;
+          }
+          assertThat(consistent).isFalse();
+          continue;
+        }
+        store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+        DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+        search.setPrintInfo(false);
+        List<Double> found = new ArrayList<>();
+        search.setSolutionListener(
+            new SimpleSolutionListener<FloatVar>() {
+              @Override
+              public boolean executeAfterSolution(
+                  Search<FloatVar> s, SelectChoicePoint<FloatVar> select) {
+                found.add(x.min());
+                return super.executeAfterSolution(s, select);
+              }
+            });
+        search.getSolutionListener().searchAll(true);
+        assertThat(search.labeling(store, new SplitSelectFloat<>(store, new FloatVar[] {x}, null)))
+            .isTrue();
+        assertThat(found)
+            .isNotEmpty()
+            .allSatisfy(v -> assertThat(Math.abs(v - 0.5)).isLessThan(1e-6));
+      }
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
+  }
 }
