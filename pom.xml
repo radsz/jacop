@@ -236,6 +236,7 @@ setup to run configuration. -->
                                 <presolve.elimination.trials>300</presolve.elimination.trials>
                                 <presolve.dominance.trials>500</presolve.dominance.trials>
                                 <wakeup.trials>1000</wakeup.trials>
+                                <globalwakeup.instances>50</globalwakeup.instances>
                                 <sgmpcs.trials>100</sgmpcs.trials>
                                 <consistency.instances>50</consistency.instances>
                                 <symmetry.default.models>200</symmetry.default.models>
@@ -346,6 +347,7 @@ setup to run configuration. -->
                                 <include>**/NegativeAndReifiedTableTest.java</include>
                                 <include>**/PropagationStrengthTest.java</include>
                                 <include>**/WakeUpFixpointTest.java</include>
+                                <include>**/GlobalWakeUpTest.java</include>
                                 <include>**/ComposedTightnessTest.java</include>
                                 <include>**/ConsistencyChecker.java</include>
                                 <include>**/MutationGapsTest.java</include>
@@ -586,6 +588,7 @@ setup to run configuration. -->
                                      runs) for the slowest generators, so the CI build stays well
                                      under its 120-minute limit on slow runners; same checks -->
                                 <consistency.instances>100</consistency.instances>
+                                <globalwakeup.instances>100</globalwakeup.instances>
                                 <globals.bruteforce.trials>100</globals.bruteforce.trials>
                                 <floats.fuzz.trials>200</floats.fuzz.trials>
                                 <floats.fuzz.opt.trials>8</floats.fuzz.opt.trials>
@@ -700,6 +703,7 @@ setup to run configuration. -->
                                 <include>**/NegativeAndReifiedTableTest.java</include>
                                 <include>**/PropagationStrengthTest.java</include>
                                 <include>**/WakeUpFixpointTest.java</include>
+                                <include>**/GlobalWakeUpTest.java</include>
                                 <include>**/ComposedTightnessTest.java</include>
                                 <include>**/ConsistencyChecker.java</include>
                                 <include>**/MutationGapsTest.java</include>
@@ -1030,6 +1034,7 @@ setup to run configuration. -->
                                 <include>**/NegativeAndReifiedTableTest.java</include>
                                 <include>**/PropagationStrengthTest.java</include>
                                 <include>**/WakeUpFixpointTest.java</include>
+                                <include>**/GlobalWakeUpTest.java</include>
                                 <include>**/ComposedTightnessTest.java</include>
                                 <include>**/ConsistencyChecker.java</include>
                                 <include>**/MutationGapsTest.java</include>
@@ -1359,6 +1364,7 @@ setup to run configuration. -->
                                 <include>**/NegativeAndReifiedTableTest.java</include>
                                 <include>**/PropagationStrengthTest.java</include>
                                 <include>**/WakeUpFixpointTest.java</include>
+                                <include>**/GlobalWakeUpTest.java</include>
                                 <include>**/ComposedTightnessTest.java</include>
                                 <include>**/ConsistencyChecker.java</include>
                                 <include>**/MutationGapsTest.java</include>

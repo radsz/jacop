@@ -74,6 +74,9 @@ public class PartialCopyDetector implements ParserTreeConstants {
   // the implications b -> z = x between two variables, by z
   private record VarImp(IntVar x, IntVar b, SimpleNode node) {}
 
+  // the Booleans c of the merged copies
+  private final Set<IntVar> freed = new HashSet<>();
+
   // the implications c -> z = k, by z
   private record ConstImp(int k, IntVar c, SimpleNode node) {}
 
@@ -161,12 +164,23 @@ public class PartialCopyDetector implements ParserTreeConstants {
       skipped.add(v.node());
       skipped.add(ci.node());
       skipped.add(clause);
+      freed.add(ci.c());
       merged++;
     }
     if (support.options.debug()) {
       FzConsole.println("% partial function copies merged: " + merged);
     }
     return skipped;
+  }
+
+  /**
+   * It returns the Boolean c of each merged copy: its constraints are skipped and it occurs in no
+   * other, so the store leaves it free while the constraints of the model define it.
+   *
+   * @return the variables freed by merging.
+   */
+  public Set<IntVar> freed() {
+    return freed;
   }
 
   /**

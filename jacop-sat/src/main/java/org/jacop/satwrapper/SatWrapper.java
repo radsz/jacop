@@ -408,6 +408,12 @@ public final class SatWrapper extends Constraint implements Stateful, SatisfiedP
   public void addModelClause(int[] clause) {
     empty = false;
     modelClausesToAdd.add(clause);
+    // a clause added after a propagation of the wrapper waits for its next run, which a change of
+    // its variables alone would start: a clause over fresh variables (a unit clause of a Boolean
+    // the model building introduced) would never be checked
+    if (store != null) {
+      store.addChanged(this);
+    }
   }
 
   @Override

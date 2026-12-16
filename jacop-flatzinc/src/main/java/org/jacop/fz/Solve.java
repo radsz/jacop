@@ -238,6 +238,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // the symmetry breaking that ran, or null: its constraints, which the model does not imply, may
   // differ between portfolio threads, so learnt clauses go only to threads that posted the same
   private SymmetryBreaking symmetry;
+  // the variables of the CNF that the store leaves free, taken before the first reduction that
+  // keeps only some solutions (clausalDropped), or null
+  private Set<Var> clausalDropped;
   // the variables covering dominance fixed to 0: like symmetry breaking it keeps only some optima,
   // so a thread whose symmetry search ran out of time and posted nothing does not share clauses
   // learnt under it with threads that posted lex-leader constraints
@@ -359,6 +362,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // the solutions of a float objective's branch and bound before it turns to bisection
   // the node budget of a run of the bisection, at least the nodes so far
   private static final long STEP_NODES = Long.getLong("org.jacop.fz.floatStepNodes", 100_000);
+
+  // the node budget of the branch and bound that checks a float optimum within the precision
+  private static final long VERIFY_NODES = Long.getLong("org.jacop.fz.floatVerifyNodes", 5_000);
 
   // free search splits the float variables of the model before the ones MiniZinc introduced
   private static final boolean FLOAT_DECISION_FIRST =
@@ -510,6 +516,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         break;
       default:
         throw new RuntimeException("Internal error; wrong restart type");
+    }
+
+    if (dictionary.clausalModel != null) {
+      clausalDropped = clausalDropped(dictionary.clausalModel);
     }
 
     int n = astTree.jjtGetNumChildren();
@@ -680,12 +690,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       budget = 3_600_000L;
     }
     long start = timer.getCpuTime();
+    // the symmetries are those of the parsed model, so they may move variables that a detector
+    // left without constraints (the singletons of the set unions of gt-sort 2025)
+    List<Var> unconstrained =
+        dictionary.unusedVariables.stream().filter(v -> v.sizeConstraints() == 0).toList();
     symmetry = new SymmetryBreaking(store, dictionary);
     SymmetryBreaking.Outcome o =
         symmetry
             .clausal(
                 "lcg".equals(clausalSymmetry) ? null : dictionary.clausalModel,
-                "all".equals(clausalSymmetry))
+                "all".equals(clausalSymmetry),
+                clausalDropped == null ? Set.of() : clausalDropped)
             .keepLargest(largestFirst(item))
             .branchesOnSets(branchesOnSets(item))
             .freeSearch(opt.freeSearch())
@@ -696,6 +711,15 @@ public class Solve<T extends Var> implements ParserTreeConstants {
                 order,
                 budget * 1_000_000L);
     long time = timer.getCpuTime() - start;
+    // a variable that symmetry breaking constrained is used: LCG must have literals for it (a set
+    // without its mirror failed LcgSolver) and branch on it. It stays in unusedVariables: its value
+    // in the store is not that of its definition in the parsed model, so the CNF must not be given
+    // it and the objective presolve must not read the items over it
+    for (Var v : unconstrained) {
+      if (v.sizeConstraints() > 0) {
+        dictionary.symmetryConstrained.add(v);
+      }
+    }
     if (clausal
         && (!symmetry.clausalComplete()
             || "lcg".equals(clausalSymmetry) && o.constraints() + o.precedences() > 0)) {
@@ -3342,10 +3366,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     setsMirrored = true;
     List<SetVar> sets = new ArrayList<>();
-    // sets whose constraints a reformulation replaced need no literals
+    // sets whose constraints a reformulation replaced need no literals, unless a constraint was
+    // posted on them since
     Set<Var> unused = new HashSet<>(dictionary.unusedVariables);
     for (int i = 0; i < store.size(); i++) {
-      if (store.vars[i] instanceof SetVar s && !s.singleton() && !unused.contains(s)) {
+      if (store.vars[i] instanceof SetVar s
+          && !s.singleton()
+          && (!unused.contains(s) || s.sizeConstraints() > 0)) {
         sets.add(s);
       }
     }
@@ -3402,6 +3429,20 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    */
   private boolean enumerating(Var costVar) {
     return costVar == null && (options.getAll() || options.getNumberSolutions() > 1);
+  }
+
+  // the variables the detectors dropped that LCG skips: not those that symmetry breaking
+  // constrained since, which it must decide. The detectors took all of them out of the default
+  // search, so the completion search of depth-first search labels none of them either way, which
+  // is sound: their store values are not those of the parsed model, so the other variables form a
+  // solution whether or not a symmetry breaking constraint over them holds
+  private List<Var> lcgUnusedVariables() {
+    if (dictionary.symmetryConstrained.isEmpty()) {
+      return dictionary.unusedVariables;
+    }
+    Set<Var> constrained = Collections.newSetFromMap(new IdentityHashMap<>());
+    constrained.addAll(dictionary.symmetryConstrained);
+    return dictionary.unusedVariables.stream().filter(v -> !constrained.contains(v)).toList();
   }
 
   // the variables that became aliases of others (an equality of common subexpressions) and are in
@@ -3864,7 +3905,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     lcg = new LcgSolver(store);
     lcg.setSeed(options.getRandomSeed());
-    lcg.setUnusedVariables(dictionary.unusedVariables);
+    lcg.setUnusedVariables(lcgUnusedVariables());
     // an integer variable that became an alias of a Boolean is in no constraint, unless it is an
     // output, whose equality with the Boolean is posted
     lcg.setUnusedVariables(
@@ -4737,6 +4778,38 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return numberSolutions > 0;
   }
 
+  // the variables of the CNF that the store leaves free once the model is built: those the
+  // detectors dropped, and those a detector freed without listing them (Tables.clausalFreed, the
+  // Boolean c of a copy that PartialCopyDetector merged) while unfixed and in no constraint and no
+  // collected clause. Not a variable of a replaced item that the replacement constrains as before
+  // (a duplicate, a clique of disequalities, merged tables, folded rows): when its constraints are
+  // posted as domain pruning or are entailed at the root, the store constrains it as the CNF does.
+  // The CNF still defines them, so the reductions that keep only some solutions of the store
+  // (symmetry breaking, dominance, the component split) may fix them to values that no solution of
+  // the clauses takes
+  private Set<Var> clausalDropped(ClausalModel cnf) {
+    Set<Var> dropped = Collections.newSetFromMap(new IdentityHashMap<>());
+    dropped.addAll(dictionary.unusedVariables);
+    Set<Var> inClauses = null;
+    for (IntVar x : cnf.variables()) {
+      if (x.singleton() || x.sizeConstraints() > 0 || !dictionary.clausalFreed.contains(x)) {
+        continue;
+      }
+      if (inClauses == null) {
+        inClauses = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (IntVar[][] clause : sat.collectedClauses()) {
+          for (IntVar[] side : clause) {
+            inClauses.addAll(Arrays.asList(side));
+          }
+        }
+      }
+      if (!inClauses.contains(x)) {
+        dropped.add(x);
+      }
+    }
+    return dropped;
+  }
+
   /**
    * Solves the CNF of a satisfaction model over small domains ({@link ClausalCompiler}) with JaSAT,
    * and prints its solution with the store's variables fixed to it, once the store's constraints
@@ -4746,9 +4819,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    *     rejected, and the model is then solved as without the compilation
    */
   private boolean executeClausalSearch(ClausalModel cnf) {
-    // the variables the detectors dropped: the store may have fixed them to values that are not
+    // the variables the store leaves free: the store may have fixed them to values that are not
     // those of a solution of the clauses
-    Set<Var> dropped = new HashSet<>(dictionary.unusedVariables);
+    Set<Var> dropped = clausalDropped != null ? clausalDropped : clausalDropped(cnf);
     CdclSolver solver = cnf.solver(dropped);
     if (options.debug()) {
       FzConsole.println("% clausal model: " + cnf.numVars() + " variables solved by JaSAT");
@@ -5878,6 +5951,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private volatile boolean lcgCopSliceDue;
   // the slices of free search without learning that an optimisation search alternated with LCG
   private int lcgCopSlices;
+  // set while the free search of the slices of alternateOptimisationWithoutLearning is built
+  private boolean copSlicing;
 
   /**
    * Turns the hand-over of a slow LCG search that has a solution into slices (lcg-cop-slices=1):
@@ -5953,10 +6028,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       hintFrom(solver);
     }
     freeSearchBuildOnly = true;
+    copSlicing = true;
     try {
       executeFreeSearch(cost);
     } finally {
       freeSearchBuildOnly = false;
+      copSlicing = false;
     }
     FreeSearch sliceSearch = freeSearch;
     solver.setSharedBound(bestPrintedCost::get);
@@ -6408,6 +6485,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     slowLcg = SlowLcg.of(lcg);
     lcg.release();
     lcg = null;
+    // LCG's blocking clauses printed each output once; the search without learning prints an output
+    // once through distinctOutputs, as without LCG, or through free search's own distinctOn
+    printsDistinct = false;
     postCollectedClauses();
     for (int k = 0; k < enumRecordedCount; k++) {
       printed.add(enumRecordedVars, enumRecorded[k], enumRecordedVars.length);
@@ -9688,7 +9768,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           Double.parseDouble(options.freeConfig("probe", "0.05")),
           Long.parseLong(options.freeConfig("probe-fails", "100")));
     }
-    if (costVar != null && ((slowLcg != null && numberSolutions > 0) || localSearchFound())) {
+    if (costVar != null && copSlicing && numberSolutions > 0) {
+      // the slices improve on the best solution printed, by LCG before and between them
+      builder.sharedBound(bestPrintedCost::get);
+    } else if (costVar != null
+        && ((slowLcg != null && numberSolutions > 0) || localSearchFound())) {
       // free search improves on the best solution printed, by LCG before it gave way or by local
       // search, which may run after LCG gave way and do better than it
       int best = bestPrintedCost.get();
@@ -10298,7 +10382,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // solutions printed before the probe (the annotation's first slice, free search first)
     int solutionsBefore = numberSolutions;
     probe.setSeed(options.getRandomSeed());
-    probe.setUnusedVariables(dictionary.unusedVariables);
+    probe.setUnusedVariables(lcgUnusedVariables());
     probe.setUnusedVariables(
         dictionary.binaryEqAliases.stream().filter(x -> x.dom().sizeConstraints() == 0).toList());
     probe.setUnusedVariables(unconstrainedAliases());
@@ -10589,6 +10673,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // branch and bound goes on from the best solution and bisects again once it crawls
     boolean[] farOff = {false};
     boolean[] farRun = {false};
+    // the run that checks the optimum within the precision by branch and bound
+    boolean verify = false;
+    // the nodes left to the verification over all its starts (cluster: each start with a budget
+    // of its own ran to the time-out), counted over the label and its child searches: under
+    // seq_search(int_search, float_search), or -f with an int variable, the float search is a child
+    // and a verification cost the label one node (seqcrawl: 5,000 starts of 1,001 solutions each)
+    long verifyLeft = VERIFY_NODES;
+    // the nodes of the label and its child searches when the verification run started
+    long verifyStart = 0;
+    // the best cost at the last gap stop, which proved it optimal within the precision (NaN: none)
+    double gapBest = Double.NaN;
     // with a relaxation, its point probes give the solutions to bisect from at once (ex2_1_10
     // under -f: the probe found 49,400 and branch and bound nothing better in 17 s)
     // only with a finite bound to bisect from (mip2, unbounded columns: the points of the
@@ -10659,8 +10754,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       // goes on from where it found a solution stays in its subtree (ackley5, default search: 1001
       // solutions and then none under the middle bound in 18 s; with a restart 0.4 s)
       // a run under a step of the bisection, or far below the best cost, has a node budget
-      boolean budget = bisect[0] || farStep;
-      if (budget) {
+      boolean budget = bisect[0] || farStep || verify;
+      if (verify) {
+        // the run stops once the label or a child search has spent what is left of the budget
+        verifyStart = chainNodes(label);
+        setChainNodesOut(label, verifyLeft - 1);
+      } else if (budget) {
         label.setNodesOut(label.getNodes() + Math.max(STEP_NODES, label.getNodes()));
       }
       if (dives != null) {
@@ -10691,6 +10790,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       // found it
       result |= label.getCostValueFloat() < best;
       found |= result;
+      long verifySpent = 0;
+      if (verify) {
+        verifySpent = Math.max(1, chainNodes(label) - verifyStart);
+        verifyLeft -= verifySpent;
+        setChainNodesOut(label, Long.MAX_VALUE);
+      }
       if (dives != null && dives.endRun()) {
         continue;
       }
@@ -10700,6 +10805,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           // out of the node budget: branch and bound from the best solution, and bisect again
           // once it crawls
           label.timeOutOccured = false;
+          if (verify) {
+            // the child search that ran out is not a time-out of the label either
+            clearChainTimeOut(label);
+            break; // best stays optimal within the precision
+          }
           farOff[0] |= farStep;
           bisect[0] = false;
           solutions[0] = 0;
@@ -10710,8 +10820,18 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         break;
       }
       best = label.getCostValueFloat();
+      boolean stopped = stopAt >= 0 && stopAt <= solutionLimit && listener.solutionsNo() == stopAt;
+      // a verification that crawls (x >= 0, minimize -x under float_search precision 1e-6: each
+      // solution a few floats better) stops at FLOAT_CRAWL solutions: bisection goes on from its
+      // best, and the next gap stop starts it again with what is left of its budget
+      if (verify && (stopped || solutions[0] > FLOAT_CRAWL)) {
+        // a start costs at least FLOAT_CRAWL nodes, so the crawls are few however the nodes are
+        // counted
+        verifyLeft -= Math.max(0, FLOAT_CRAWL - verifySpent);
+        verify = false;
+      }
       // a search that does not stop at the solution limit (free search with -a) ran to its end
-      if (stopAt >= 0 && stopAt <= solutionLimit && listener.solutionsNo() == stopAt) {
+      if (stopped) {
         // stopped at a solution: bisect from it once the first run crawls, step down from it when
         // its cost is far above lo, and branch and bound from it otherwise
         bisect[0] |= solutions[0] > FLOAT_CRAWL;
@@ -10726,16 +10846,74 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       }
       double end = floatCostBound(lo[0], best, gap(best));
       if (end >= best - gap(best)) {
-        break; // nothing costs best - eps or less: best is optimal within the precision
+        if (verifyLeft <= 0) {
+          break; // best is optimal within the precision
+        }
+        // nothing costs best - eps or less, but the gap is relative to |best| and the precision of
+        // the annotation may be coarse: under float_search precision 1.0 over another variable,
+        // 4.25 was taken as the maximum of x + 2.25 with x in 2..5. Branch and bound from best,
+        // each solution one float better, checks the rest of [lo, best]: within VERIFY_NODES
+        // nodes it proves the optimum, beyond them best stays optimal within the precision
+        gapBest = best;
+        verify = true;
+        bisect[0] = false;
+        farOff[0] = true;
+        solutions[0] = 0;
+        continue;
       }
       // nothing costs at most end: the lowest cost left is above it
       lo[0] = Math.nextUp(end);
+    }
+    if (verify || label.getCostValueFloat() == gapBest) {
+      // a time-out during the verification, like the end of its budget, leaves best optimal
+      // within the precision, as the gap stop proved it (transp1, -t 1100: a time-out after the
+      // gap stop at 0.06 s)
+      clearChainTimeOut(label);
     }
     label.setFloatCostBound(null);
     if (listener != null) {
       listener.setSolutionLimit(solutionLimit);
     }
     return found;
+  }
+
+  /** The nodes of a search and of its child and sub-searches. */
+  private static long chainNodes(DepthFirstSearch<?> label) {
+    long nodes = label.getNodes();
+    // a priority search counts the nodes of its sub-searches and their child searches itself
+    List<Search<? extends Var>> subs = subSearches(label);
+    if (label instanceof PrioritySearch<?>) {
+      subs = label.childSearches == null ? List.of() : Arrays.asList(label.childSearches);
+    }
+    for (Search<? extends Var> child : subs) {
+      if (child instanceof DepthFirstSearch<?> d && d != label) {
+        nodes += chainNodes(d);
+      }
+    }
+    return nodes;
+  }
+
+  /** Clears the time-out flag of a search and of its child and sub-searches. */
+  private static void clearChainTimeOut(DepthFirstSearch<?> label) {
+    label.timeOutOccured = false;
+    for (Search<? extends Var> child : subSearches(label)) {
+      if (child instanceof DepthFirstSearch<?> d && d != label) {
+        clearChainTimeOut(d);
+      }
+    }
+  }
+
+  /**
+   * Stops a search, and each of its child and sub-searches, once it has visited more than the given
+   * number of nodes from now on (Long.MAX_VALUE: no limit).
+   */
+  private static void setChainNodesOut(DepthFirstSearch<?> label, long more) {
+    label.setNodesOut(more == Long.MAX_VALUE ? more : label.getNodes() + more);
+    for (Search<? extends Var> child : subSearches(label)) {
+      if (child instanceof DepthFirstSearch<?> d && d != label) {
+        setChainNodesOut(d, more);
+      }
+    }
   }
 
   /**
@@ -11477,11 +11655,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           freeSearch.limitReached() && !decided,
           complete && !interrupted);
       if (options.getStatistics()) {
+        // the solutions printed, as for the other searches: LCG or local search before free search
+        // printed solutions that free search did not find (an enumeration LCG handed over)
         printStatisticsOutput(
             searchNodes(),
             (int) freeSearch.getFailures(),
             freeSearch.getMaxDepth(),
-            (int) freeSearch.getSolutions());
+            numberSolutions);
         if (slowLcg != null && options.searchStatistics()) {
           // the conflicts of LCG free search before it gave way
           IO.println("%%%mzn-stat: lcgSlowConflicts=" + slowLcg.sat().conflicts);

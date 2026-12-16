@@ -380,13 +380,15 @@ public class Support implements ParserTreeConstants {
         int bInt = dictionary.getInt(node.getIdent());
         return dictionary.getModelConstant(bInt);
       }
+      dictionary.checkModelVariable(int_boolVar);
       return int_boolVar;
     } else if (node.getType() == 3) { // array access
-      IntVar[] a = dictionary.getVariableArray(node.getIdent());
+      IntVar[] a = dictionary.getVariableArray(node.getIdent(), false);
       if (node.getInt() >= a.length || node.getInt() < 0) {
         throw new IllegalArgumentException(
             "Index out of bound for " + node.getIdent() + "[" + (node.getInt() + 1) + "]");
       } else {
+        dictionary.checkModelVariable(a[node.getInt()]);
         return a[node.getInt()];
       }
     } else {
@@ -838,7 +840,11 @@ public class Support implements ParserTreeConstants {
       case 0, 1 ->
           throw new IllegalArgumentException("Set initialization fault; compilation aborted.");
       case 2 -> dictionary.getSet(child.getIdent());
-      case 3 -> dictionary.getSetArray(child.getIdent())[child.getInt()];
+      case 3 -> {
+        // an element of an array of set variables has no domain here, like a set variable (case 2)
+        IntDomain[] array = dictionary.getSetArray(child.getIdent());
+        yield array == null ? null : array[child.getInt()];
+      }
       case 4, 5 ->
           throw new IllegalArgumentException("Set initialization fault; compilation aborted.");
       default ->

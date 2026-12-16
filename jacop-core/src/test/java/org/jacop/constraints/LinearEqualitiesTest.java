@@ -36,6 +36,7 @@ import java.io.PrintStream;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
@@ -449,5 +450,118 @@ class LinearEqualitiesTest {
       }
     }
     assertThat(err.toString(StandardCharsets.UTF_8)).isEmpty();
+  }
+
+  // m equalities over binary variables with coefficients up to 2·10^7, with a solution: with 16
+  // rows over 100 variables the lattice reduction of the reformulation took 10 s and more at the
+  // root, past the time-out of the run (35-45 s with 270 variables)
+  private static List<LinearEqualities.Row> marketSplit(IntVar[] x, int m, Random r) {
+    int[] solution = new int[x.length];
+    for (int j = 0; j < x.length; j++) {
+      solution[j] = r.nextInt(2);
+    }
+    List<LinearEqualities.Row> rows = new ArrayList<>();
+    for (int i = 0; i < m; i++) {
+      int[] a = new int[x.length];
+      int b = 0;
+      for (int j = 0; j < x.length; j++) {
+        a[j] = 10 + r.nextInt(20_000_000);
+        b += a[j] * solution[j];
+      }
+      rows.add(new LinearEqualities.Row(x, a, b));
+    }
+    return rows;
+  }
+
+  private static List<LinearEqualities.Row> wideMarketSplit(IntVar[] x, Random r) {
+    return marketSplit(x, 16, r);
+  }
+
+  @Test
+  void reformulationIsSkippedAtAPassedDeadline() {
+    for (boolean passed : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar[] x = vars(store, 40, 0, 1);
+      LinearEqualities le = new LinearEqualities(store);
+      le.setReformulate(true);
+      if (passed) {
+        le.setDeadline(System.currentTimeMillis() - 1);
+      }
+      le.apply(marketSplit(x, 4, new Random(1)));
+      if (passed) {
+        // neither the Hermite normal form nor the reduction is computed
+        assertThat(le.components).isZero();
+        assertThat(le.reductions).isZero();
+        assertThat(le.lattice).isEmpty();
+        assertThat(le.posted).isEmpty();
+      } else {
+        assertThat(le.components).isEqualTo(1);
+        assertThat(le.reductions).isEqualTo(1);
+        assertThat(le.lattice).isNotEmpty();
+      }
+    }
+  }
+
+  @Test
+  void reductionStopsAtTheDeadline() {
+    Store store = new Store();
+    IntVar[] x = vars(store, 100, 0, 1);
+    List<LinearEqualities.Row> rows = wideMarketSplit(x, new Random(1));
+    long[][] a = new long[rows.size()][];
+    long[] b = new long[rows.size()];
+    for (int i = 0; i < rows.size(); i++) {
+      a[i] = Arrays.stream(rows.get(i).a()).asLongStream().toArray();
+      b[i] = rows.get(i).b();
+    }
+    BigInteger[][] basis = IntLattice.solve(a, b, x.length).basis();
+    long start = System.nanoTime();
+    boolean reduced = IntLattice.reduce(basis, 100_000, System.currentTimeMillis() + 100);
+    long millis = (System.nanoTime() - start) / 1_000_000;
+    assertThat(reduced).isFalse();
+    // about 0.1 s; the whole reduction takes 9 s
+    assertThat(millis).as("reduce took %d ms", millis).isLessThan(4_000);
+  }
+
+  @Test
+  void reductionStopsAtAPassedDeadline() {
+    Store store = new Store();
+    IntVar[] x = vars(store, 100, 0, 1);
+    List<LinearEqualities.Row> rows = wideMarketSplit(x, new Random(1));
+    long[][] a = new long[rows.size()][];
+    long[] b = new long[rows.size()];
+    for (int i = 0; i < rows.size(); i++) {
+      a[i] = Arrays.stream(rows.get(i).a()).asLongStream().toArray();
+      b[i] = rows.get(i).b();
+    }
+    IntLattice.Solutions s = IntLattice.solve(a, b, x.length);
+    BigInteger[][] basis = s.basis();
+    BigInteger[][] before = new BigInteger[basis.length][];
+    for (int k = 0; k < basis.length; k++) {
+      before[k] = basis[k].clone();
+    }
+    assertThat(IntLattice.reduce(basis, 100_000, System.currentTimeMillis() - 1)).isFalse();
+    assertThat(basis).isDeepEqualTo(before);
+  }
+
+  @Test
+  void noReductionWhenTheParticularSolutionStaysTooLong() {
+    // 16 equalities over 100 variables: the particular solution has 2,082 bits, which the closest
+    // vector step in doubles cannot shorten to 30, and the reduction of 9 s was thrown away
+    Store store = new Store();
+    IntVar[] x = vars(store, 100, 0, 1);
+    LinearEqualities le = new LinearEqualities(store);
+    le.setReformulate(true);
+    le.apply(wideMarketSplit(x, new Random(1)));
+    assertThat(le.components).isEqualTo(1);
+    assertThat(le.reductions).isZero();
+    assertThat(le.lattice).isEmpty();
+    // 5 equalities over 30 variables: 312 bits, still reduced and reformulated
+    store = new Store();
+    x = vars(store, 30, 0, 1);
+    le = new LinearEqualities(store);
+    le.setReformulate(true);
+    le.apply(marketSplit(x, 5, new Random(1)));
+    assertThat(le.reductions).isEqualTo(1);
+    assertThat(le.lattice).isNotEmpty();
   }
 }

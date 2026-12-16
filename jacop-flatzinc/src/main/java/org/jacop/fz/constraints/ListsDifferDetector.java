@@ -158,6 +158,14 @@ public class ListsDifferDetector implements ParserTreeConstants {
       }
     }
     int n = size / 2;
+    boolean same = true;
+    for (int k = 0; k < n && same; k++) {
+      same = v[k] == v[k + n];
+    }
+    if (same) {
+      // a list of constants compared with itself: no pair of lists, the table decides alone
+      return NO_LISTS;
+    }
     int[] tbl = support.getIntArray((SimpleNode) node.jjtGetChild(1));
     int star = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
     // the pairs (a, b) each position k allows, as a * 2^32 + b

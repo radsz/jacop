@@ -522,6 +522,8 @@ final class SymmetryBreaking implements ParserTreeConstants {
   // whether the CNF takes the lex-leader constraints, orbitopes and Schreier-Sims cuts of variable
   // symmetries too, or only value precedences
   private boolean clausalVariables;
+  // the variables of the CNF that the store leaves free (Solve.clausalDropped) when it was given
+  private final Set<Var> clausalDropped = Collections.newSetFromMap(new IdentityHashMap<>());
   // whether the search is free search (-f), which does not follow the search annotation
   private boolean free;
   // whether set variables are vertices of the variable graph that symmetries may move
@@ -633,12 +635,40 @@ final class SymmetryBreaking implements ParserTreeConstants {
    * @param cnf the compiled model, or null
    * @param variables whether the CNF takes the constraints of variable symmetries too; when false,
    *     such a constraint leaves the CNF incomplete
+   * @param dropped the variables of the CNF that the store leaves free: a constraint over one of
+   *     them leaves the CNF incomplete
    * @return this
    */
-  SymmetryBreaking clausal(ClausalModel cnf, boolean variables) {
+  SymmetryBreaking clausal(ClausalModel cnf, boolean variables, Set<Var> dropped) {
     this.clausal = cnf;
     this.clausalVariables = variables;
+    clausalDropped.clear();
+    if (cnf != null) {
+      clausalDropped.addAll(dropped);
+    }
     return this;
+  }
+
+  // whether the CNF can take a constraint over these variables: not when one of them is a variable
+  // a detector dropped or freed, which the CNF still defines while the store leaves it free, so the
+  // two would break the symmetry differently and a value fixed in the store (the component split)
+  // could contradict the CNF's lex-leader
+  private boolean clausalOver(IntVar... vars) {
+    for (IntVar v : vars) {
+      if (clausalDropped.contains(v)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private boolean clausalOver(IntVar[][] columns) {
+    for (IntVar[] c : columns) {
+      if (!clausalOver(c)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -987,7 +1017,7 @@ final class SymmetryBreaking implements ParserTreeConstants {
       recordChain(chain, columns);
       canonicalizer.chain(chain, columns);
       if (clausal != null) {
-        toClausal(clausalVariables && clausal.lexChain(columns));
+        toClausal(clausalVariables && clausalOver(columns) && clausal.lexChain(columns));
       }
       note("chain", columns);
       orbitopes++;
@@ -1006,7 +1036,7 @@ final class SymmetryBreaking implements ParserTreeConstants {
       recordChain(chain, columns);
       canonicalizer.chain(chain, columns);
       if (clausal != null) {
-        toClausal(clausalVariables && clausal.lexChain(columns));
+        toClausal(clausalVariables && clausalOver(columns) && clausal.lexChain(columns));
       }
       note("chain", columns);
       orbitopes++;
@@ -1057,7 +1087,11 @@ final class SymmetryBreaking implements ParserTreeConstants {
       store.impose(lex);
       recordLex(lex, descending, x, y);
       if (clausal != null) {
-        toClausal(clausalVariables && (descending ? clausal.lexLe(y, x) : clausal.lexLe(x, y)));
+        toClausal(
+            clausalVariables
+                && clausalOver(x)
+                && clausalOver(y)
+                && (descending ? clausal.lexLe(y, x) : clausal.lexLe(x, y)));
       }
       canonicalizer.lex(
           lex,
@@ -1184,7 +1218,7 @@ final class SymmetryBreaking implements ParserTreeConstants {
           XlteqY cut = new XlteqY(lo, hi);
           store.impose(cut);
           if (clausal != null) {
-            toClausal(clausalVariables && clausal.le(lo, hi));
+            toClausal(clausalVariables && clausalOver(lo, hi) && clausal.le(lo, hi));
           }
           if (tree == null) {
             tree = schreierTree(b, below, varAt, orbit.size());
@@ -2826,7 +2860,7 @@ final class SymmetryBreaking implements ParserTreeConstants {
       store.impose(precede);
       canonicalizer.precedence(precede, xs, chain);
       if (clausal != null) {
-        toClausal(clausal.precede(xs, chain));
+        toClausal(clausalOver(xs) && clausal.precede(xs, chain));
       }
       note("precede" + Arrays.toString(chain), xs);
       posted++;

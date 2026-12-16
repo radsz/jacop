@@ -255,12 +255,45 @@ public class NetworkFlow extends Constraint
     }
   }
 
+  /**
+   * Tells whether the balances the network simplex keeps at the nodes stay within int: at every
+   * node the absolute balance plus, over the arcs at the node with a lower capacity or a variable,
+   * the largest absolute flow is at most Integer.MAX_VALUE. A node's balance starts as its own
+   * balance less the lower capacities of its arcs and moves with their flows, so five arcs of flow
+   * -5e8 or 5e8 out of a node of balance 5e8 overflowed it and lost every solution.
+   *
+   * @param nodes the nodes of the network.
+   * @param arcs the arcs of the network, as built (before any flow is computed).
+   * @return true when the balances fit in int.
+   */
+  public static boolean balancesFitInt(List<Node> nodes, List<Arc> arcs) {
+    Map<Node, Long> bound = new IdentityHashMap<>();
+    for (Node node : nodes) {
+      bound.put(node, Math.abs((long) node.initialBalance));
+    }
+    for (Arc arc : arcs) {
+      if (arc.companion == null) {
+        continue;
+      }
+      long lower = arc.companion.flowOffset;
+      long upper = lower + arc.capacity + arc.sister.capacity;
+      long flow = Math.max(Math.abs(lower), Math.abs(upper));
+      bound.merge(arc.tail(), flow, Long::sum);
+      bound.merge(arc.head, flow, Long::sum);
+    }
+    return bound.values().stream().allMatch(b -> b <= Integer.MAX_VALUE);
+  }
+
   /* Initialization */
 
   // It can handle duplicates of variables thanks to using MultiVarHandler that takes care of this.
   private NetworkFlow(
       List<Node> nodes, List<Arc> arcs, List<VarHandler> flowVariables, IntVar cost) {
 
+    if (!balancesFitInt(nodes, arcs)) {
+      throw new IllegalArgumentException(
+          "NetworkFlow: the flows at a node may sum beyond Integer.MAX_VALUE");
+    }
     // the network of the caller, before separateRoles gives variables in two roles a copy
     this.definition = Definition.of(nodes, arcs, flowVariables, cost);
     this.network = new Pruning(nodes, arcs, statistics);

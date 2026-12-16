@@ -2019,4 +2019,80 @@ class LcgSlowFallbackFlatzincTest {
     }
     assertEquals(removed.get(0), removed.get(1));
   }
+
+  /**
+   * The free search of the slices that alternate with LCG after it gave way with a solution
+   * (lcg-cop-slices=1) had no bound on the best cost printed: under -a it printed LCG's best
+   * solution again.
+   */
+  @Test
+  void copSlicesImproveOnTheSolutionsOfLcg() throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("slices.fzn");
+    String model =
+        ""
+            + "var bool: b0 :: output_var;\n"
+            + "var bool: b1 :: output_var;\n"
+            + "var bool: b2 :: output_var;\n"
+            + "var bool: b3 :: output_var;\n"
+            + "var bool: b4 :: output_var;\n"
+            + "var bool: b5 :: output_var;\n"
+            + "var bool: b6 :: output_var;\n"
+            + "var -1..7: obj :: output_var;\n"
+            + "var 0..1: i_b6;\n"
+            + "var 0..1: i_b5;\n"
+            + "var 0..1: i_b2;\n"
+            + "var 0..1: i_b3;\n"
+            + "constraint bool_clause([b5,b4],[b2]);\n"
+            + "constraint bool_clause([],[b6,b2]);\n"
+            + "constraint bool_clause([b2,b0],[]);\n"
+            + "constraint bool_clause([b4,b6],[b3]);\n"
+            + "constraint bool_clause([b0],[b2,b1]);\n"
+            + "constraint bool_clause([b4],[b0,b1]);\n"
+            + "constraint bool_clause([],[b6,b1,b0]);\n"
+            + "constraint bool_clause([b4,b1],[b2]);\n"
+            + "constraint bool_clause([b5],[b3,b6]);\n"
+            + "constraint array_bool_xor([b0,b4]);\n"
+            + "constraint array_bool_xor([b2,b3,b5]);\n"
+            + "constraint array_bool_xor([b3,b2,b0,b4]);\n"
+            + "constraint bool_lin_le([3,3,1,1],[b2,b5,b4,b0],7);\n"
+            + "constraint bool_lin_le([3,1,1,2],[b4,b6,b1,b0],5);\n"
+            + "constraint bool_lin_le([2,3,2,1],[b3,b5,b1,b4],6);\n"
+            + "constraint bool2int(b6,i_b6);\n"
+            + "constraint bool2int(b5,i_b5);\n"
+            + "constraint bool2int(b2,i_b2);\n"
+            + "constraint bool2int(b3,i_b3);\n"
+            + "constraint int_lin_eq([1,2,-1,4,-1],[i_b6,i_b5,i_b2,i_b3,obj],0);\n"
+            + "solve minimize obj;\n";
+    Files.writeString(fzn, model, StandardCharsets.UTF_8);
+    String out =
+        runInJvm(
+            List.of(
+                "-Djacop.virtualClock=true",
+                "-Djacop.lcg.workPerMs=1",
+                "-Djacop.virtualClock.propagationsPerMs=1"),
+            List.of(
+                "org.jacop.fz.Fz2jacop",
+                "--lcg",
+                "on",
+                "-f",
+                "-a",
+                "-s",
+                "--search-statistics",
+                "-t",
+                "1000",
+                "--free-config",
+                "lcg-slow-rate=1e9,lcg-slow-at=0.001,lcg-slow-stall=0,lcg-core=0,lcg-cop-slices=1,"
+                    + "lcg-slow-gain=1e9,lcg-slow-bound-gain=1e9",
+                fzn.toString()));
+    assertTrue(out.contains("%%mzn-stat: lcgCopSlices=1\n"), out);
+    assertTrue(out.contains("=========="), out);
+    Matcher m = Pattern.compile("(?m)^obj = (-?\\d+);").matcher(out);
+    List<Integer> costs = new ArrayList<>();
+    while (m.find()) {
+      costs.add(Integer.parseInt(m.group(1)));
+    }
+    for (int k = 1; k < costs.size(); k++) {
+      assertTrue(costs.get(k) < costs.get(k - 1), costs + "\n" + out);
+    }
+  }
 }

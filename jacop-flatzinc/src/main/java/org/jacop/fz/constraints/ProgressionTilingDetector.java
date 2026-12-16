@@ -245,21 +245,32 @@ public class ProgressionTilingDetector {
     }
   }
 
-  /** cover[t] = c with a constant c: the index t is one of the cells progression c covers. */
-  private record Cover(IntVar[] cover, int value) {
+  /**
+   * cover[t] = c with a constant c, first the index of cover[0]: the index t is one of the cells
+   * progression c covers.
+   */
+  private record Cover(IntVar[] cover, int first, int value) {
     @Override
     public boolean equals(Object o) {
-      return o instanceof Cover c && value == c.value && Arrays.equals(cover, c.cover);
+      return o instanceof Cover c
+          && value == c.value
+          && first == c.first
+          && Arrays.equals(cover, c.cover);
     }
 
     @Override
     public int hashCode() {
-      return 31 * Arrays.hashCode(cover) + value;
+      return 31 * (31 * Arrays.hashCode(cover) + first) + value;
     }
 
     @Override
     public String toString() {
-      return "Cover" + Arrays.toString(cover) + " = " + value;
+      return "Cover" + Arrays.toString(cover) + " from " + first + " = " + value;
+    }
+
+    // the same array with the same first index: equal indices are the same cell
+    boolean sameCells(Cover c) {
+      return first == c.first && Arrays.equals(cover, c.cover);
     }
   }
 
@@ -269,8 +280,13 @@ public class ProgressionTilingDetector {
     IntVar index = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
     IntVar[] cover = support.getVarArray((SimpleNode) node.jjtGetChild(1));
     IntVar value = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+    // array_var_int_element counts from 1, the nonshifted element from its fourth argument
+    int first =
+        node.jjtGetNumChildren() > 3 ? support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3)) : 1;
     if (index != null && cover != null && value != null && value.singleton()) {
-      covers.computeIfAbsent(index, k -> new ArrayList<>()).add(new Cover(cover, value.value()));
+      covers
+          .computeIfAbsent(index, k -> new ArrayList<>())
+          .add(new Cover(cover, first, value.value()));
     }
   }
 
@@ -368,7 +384,7 @@ public class ProgressionTilingDetector {
         return false;
       }
     }
-    IntVar[] cover = null;
+    Cover cover = null;
     Set<Integer> values = new HashSet<>();
     for (int i = 0; i < positions.size(); i += k) {
       Integer progression = null;
@@ -376,9 +392,9 @@ public class ProgressionTilingDetector {
         Integer v = null;
         for (Cover c : covers.getOrDefault(positions.get(j), List.of())) {
           if (cover == null) {
-            cover = c.cover();
+            cover = c;
           }
-          if (Arrays.equals(cover, c.cover())) {
+          if (cover.sameCells(c)) {
             v = c.value();
             break;
           }

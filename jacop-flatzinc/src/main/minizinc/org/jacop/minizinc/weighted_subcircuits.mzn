@@ -1,3 +1,6 @@
+% JaCoP posts this predicate as a global constraint that has no reified form: used in a
+% reified or negated context, MiniZinc stops with "... is used in a reified context but no
+% reified version is available".
 %-----------------------------------------------------------------------------%
 % JaCoP predicate weighted_subcircuits (Vismara and Briot, CP 2018): up to
 % length(tour_cost) disjoint circuits cover part of the nodes.

@@ -204,6 +204,12 @@ public class Tables {
   // variables that no constraint uses any more, such as the sums merged into a minimum
   final ArrayList<Var> unusedVariables = new ArrayList<>();
 
+  // the unused variables that symmetry breaking constrained since (it works on the parsed model):
+  // LCG needs literals for them, while the readers of unusedVariables that compare the store with
+  // the parsed model (the CNF, the objective presolve, the printed values) still treat them as
+  // dropped
+  final ArrayList<Var> symmetryConstrained = new ArrayList<>();
+
   /** The variables that table variable elimination joined out of the model, or null. */
   TableVariableElimination tableElimination;
 
@@ -220,6 +226,11 @@ public class Tables {
 
   // a satisfaction model over small domains compiled into one CNF, which Solve gives to JaSAT
   public org.jacop.fz.constraints.ClausalModel clausalModel;
+
+  // the variables a detector left without constraints in the store while the constraint items it
+  // replaced, which the CNF encodes, still define them, and which it does not list in
+  // unusedVariables: the Boolean c of a copy that PartialCopyDetector merged
+  final Set<IntVar> clausalFreed = Collections.newSetFromMap(new IdentityHashMap<>());
 
   /**
    * The constraints of the sequences that the sequence detector posts over windows that stay
@@ -389,17 +400,52 @@ public class Tables {
   // a constant beyond JaCoP's integer range was given to a constraint where a variable is expected
   private boolean constantBeyondRange;
 
+  // a value beyond JaCoP's integer range was given as the initial value of a variable whose
+  // declared domain holds it
+  private boolean initialValueBeyondRange;
+
   // above 0 while a constraint of the model is translated
   private int generatingConstraint;
 
+  // the arrays of variables whose value holds a constant beyond JaCoP's integer range
+  private final Set<String> arraysBeyondRange = new HashSet<>();
+
+  // a constraint of the model was given a variable fixed beyond JaCoP's integer range, as an
+  // element of the value of an array of variables ([600000000, x]): most translations expect the
+  // domains of their variables within the range, so a failure proves no unsatisfiability
+  private boolean variableBeyondRangeGiven;
+
+  /**
+   * Notes a variable given to a constraint of the model as it is translated, when it is fixed
+   * beyond JaCoP's integer range.
+   *
+   * @param v the variable
+   */
+  public void checkModelVariable(IntVar v) {
+    if (generatingConstraint > 0
+        && !variableBeyondRangeGiven
+        && (v.min() < IntDomain.MIN_INT || v.max() > IntDomain.MAX_INT)) {
+      variableBeyondRangeGiven = true;
+    }
+  }
+
   /**
    * Tells whether the model gives a constraint a constant beyond JaCoP's integer range where a
-   * variable is expected. A failure then proves no unsatisfiability.
+   * variable is expected, or a variable an initial value beyond it. A failure then proves no
+   * unsatisfiability.
    *
    * @return true if such a constant was met.
    */
   public boolean constantBeyondRange() {
-    return constantBeyondRange;
+    return constantBeyondRange || initialValueBeyondRange;
+  }
+
+  /**
+   * Notes an initial value beyond JaCoP's integer range given to a variable whose declared domain
+   * holds it: the declaration fails because of the range, which proves no unsatisfiability.
+   */
+  void noteInitialValueBeyondRange() {
+    initialValueBeyondRange = true;
   }
 
   /**
@@ -420,6 +466,69 @@ public class Tables {
    */
   void noteUnboundedDomain(String ident) {
     clampedDomains.add(new ClampedDomain(ident, "int", true, true, true, false));
+  }
+
+  // the unbounded declarations equal to a variable (var int: a = y), by identifier: {a, y}
+  private final Map<String, IntVar[]> unboundedEqualTo = new HashMap<>();
+
+  /**
+   * Notes that an unbounded declaration (var int: a = y), noted by {@link #noteUnboundedDomain},
+   * makes its variable equal to another variable.
+   *
+   * @param ident the identifier of the declared variable
+   * @param a the declared variable
+   * @param y the variable it is declared equal to
+   */
+  void noteUnboundedEqualTo(String ident, IntVar a, IntVar y) {
+    unboundedEqualTo.put(ident, new IntVar[] {a, y});
+  }
+
+  // whether every narrowed domain is that of an unbounded declaration equal to a variable whose
+  // domain was not narrowed (var int: a = y, y declared over values in JaCoP's range): a takes
+  // only y's values in every solution of the model as declared, so the narrowing cuts off none
+  private boolean onlyBoundedAliasesNarrowed() {
+    Set<IntVar> narrowed = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (ClampedDomain d : clampedDomains) {
+      if (exactClampedArrays.contains(d.ident())) {
+        continue;
+      }
+      IntVar[] pair = unboundedEqualTo.get(d.ident());
+      if (!d.unbounded() || pair == null) {
+        return false;
+      }
+      narrowed.add(pair[0]);
+    }
+    for (ClampedDomain d : clampedDomains) {
+      if (!exactClampedArrays.contains(d.ident())
+          && narrowed.contains(unboundedEqualTo.get(d.ident())[1])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // the initialised arrays of variables whose declared element domain was narrowed: the domain is
+  // imposed on the elements of the value as declared, so its narrowing cuts off no value
+  private final Set<String> exactClampedArrays = new HashSet<>();
+
+  /**
+   * Notes that the narrowed element domain of an initialised array of variables is imposed on its
+   * elements as declared, so that the narrowing cuts off no value of the model.
+   *
+   * @param ident the identifier of the array
+   */
+  void noteExactClampedArray(String ident) {
+    exactClampedArrays.add(ident);
+  }
+
+  // whether a narrowed declared domain may have cut off a value of the model
+  private boolean narrowingCutValues() {
+    for (ClampedDomain d : clampedDomains) {
+      if (!exactClampedArrays.contains(d.ident())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // pairs of variables a declaration makes equal (var int: x = y), with the bounds each had
@@ -664,8 +773,8 @@ public class Tables {
     }
     int dots = interval.indexOf("..");
     return new long[] {
-      saturated(new BigInteger(interval.substring(0, dots).trim())),
-      saturated(new BigInteger(interval.substring(dots + 2).trim()))
+      saturated(Parser.bigLiteral(interval.substring(0, dots).trim())),
+      saturated(Parser.bigLiteral(interval.substring(dots + 2).trim()))
     };
   }
 
@@ -870,11 +979,12 @@ public class Tables {
     if (unsatisfiableByArguments) {
       return false;
     }
-    if (floatDomainsNarrowed || constantBeyondRange) {
+    if (floatDomainsNarrowed || constantBeyondRange() || variableBeyondRangeGiven) {
       return true;
     }
-    return !clampedDomains.isEmpty()
-        && !clampsHarmless(null, -ClampedBounds.INF, ClampedBounds.INF);
+    return narrowingCutValues()
+        && !clampsHarmless(null, -ClampedBounds.INF, ClampedBounds.INF)
+        && !onlyBoundedAliasesNarrowed();
   }
 
   /**
@@ -1190,6 +1300,7 @@ public class Tables {
     t.valueLiteralVariables.addAll(map.get(valueLiteralVariables));
     t.introducedFloatVariables.addAll(map.get(introducedFloatVariables));
     t.unusedVariables.addAll(map.get(unusedVariables));
+    t.symmetryConstrained.addAll(map.get(symmetryConstrained));
     t.auxiliaryVariables.addAll(map.get(auxiliaryVariables));
     t.splitSums.addAll(map.get(splitSums));
     t.splitCounts.addAll(map.get(splitCounts));
@@ -1220,9 +1331,13 @@ public class Tables {
     // the narrowing of declared domains cuts values off the model, whatever store is searched: a
     // completed search of the copy proves neither unsatisfiability nor optimality either
     t.clampedDomains.addAll(clampedDomains);
+    t.exactClampedArrays.addAll(exactClampedArrays);
     t.floatDomainsNarrowed = floatDomainsNarrowed;
     t.setDomainsNarrowed = setDomainsNarrowed;
     t.constantBeyondRange = constantBeyondRange;
+    t.arraysBeyondRange.addAll(arraysBeyondRange);
+    t.variableBeyondRangeGiven = variableBeyondRangeGiven;
+    t.initialValueBeyondRange = initialValueBeyondRange;
     // the reasoning over the rows of the loaded model, asked about the loaded objective
     t.clampedBounds = clampedBounds;
     if (clampedBounds != null) {
@@ -1640,6 +1755,12 @@ public class Tables {
    */
   public void addVariableArray(String ident, IntVar[] array) {
     variableArrayTable.put(ident, array);
+    for (IntVar v : array) {
+      if (v.min() < IntDomain.MIN_INT || v.max() > IntDomain.MAX_INT) {
+        arraysBeyondRange.add(ident);
+        break;
+      }
+    }
   }
 
   /**
@@ -1649,6 +1770,18 @@ public class Tables {
    * @return the variable array of the given identity.
    */
   public IntVar[] getVariableArray(String ident) {
+    return getVariableArray(ident, true);
+  }
+
+  /**
+   * It returns the variable array of the given identity.
+   *
+   * @param ident the identity of the returned variable array.
+   * @param whole false when only one element of the array is read, which the caller checks with
+   *     {@link #checkModelVariable(IntVar)}
+   * @return the variable array of the given identity.
+   */
+  public IntVar[] getVariableArray(String ident, boolean whole) {
     IntVar[] a = variableArrayTable.get(ident);
     if (a == null) {
       int[] intA = intArrayTable.get(ident);
@@ -1676,6 +1809,9 @@ public class Tables {
       }
     } else {
       resolveAliases(a);
+      if (whole && generatingConstraint > 0 && arraysBeyondRange.contains(ident)) {
+        variableBeyondRangeGiven = true;
+      }
     }
     return a;
   }

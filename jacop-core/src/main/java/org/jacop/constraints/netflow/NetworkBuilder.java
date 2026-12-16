@@ -391,7 +391,13 @@ public class NetworkBuilder {
       in.add(balance);
     }
 
+    if (in.isEmpty() && out.isEmpty()) {
+      return;
+    }
+
     if (in.isEmpty() || out.isEmpty()) {
+      // the flows on the one side of the node (with its balance) sum to zero
+      sumC(result, store, in.isEmpty() ? out : in, new IntVar(store, 0, 0));
       return;
     }
 
@@ -400,9 +406,15 @@ public class NetworkBuilder {
     } else if (out.size() == 1) {
       sumC(result, store, in, out.getFirst());
     } else {
-      IntVar sum = new IntVar(store, IntDomain.MIN_INT, IntDomain.MAX_INT);
-      sumC(result, store, in, sum);
-      sumC(result, store, out, sum);
+      // in - out = 0 without a variable for the sum, which may leave the integer range
+      IntVar[] vs = new IntVar[in.size() + out.size()];
+      int[] ws = new int[vs.length];
+      for (int i = 0; i < vs.length; i++) {
+        boolean inflow = i < in.size();
+        vs[i] = inflow ? in.get(i) : out.get(i - in.size());
+        ws[i] = inflow ? 1 : -1;
+      }
+      result.add(new LinearInt(vs, ws, "==", 0));
     }
   }
 
@@ -451,8 +463,29 @@ public class NetworkBuilder {
 
     for (Arc arc : arcList) {
       if (arc.getCompanion().wVar != null) {
-        IntVar v = new IntVar(store, IntDomain.MIN_INT, IntDomain.MAX_INT);
-        result.add(new XmulYeqZ(arc.getCompanion().xVar, arc.getCompanion().wVar, v));
+        IntVar x = arc.getCompanion().xVar;
+        IntVar w = arc.getCompanion().wVar;
+        long[] corners = {
+          (long) x.min() * w.min(),
+          (long) x.min() * w.max(),
+          (long) x.max() * w.min(),
+          (long) x.max() * w.max()
+        };
+        long lo = Math.min(Math.min(corners[0], corners[1]), Math.min(corners[2], corners[3]));
+        long hi = Math.max(Math.max(corners[0], corners[1]), Math.max(corners[2], corners[3]));
+        if (lo < IntDomain.MIN_INT || hi > IntDomain.MAX_INT) {
+          // the cost of the arc has no variable of its own; a cut domain would lose flows
+          throw new IllegalArgumentException(
+              "The cost of arc "
+                  + arc
+                  + " ranges over "
+                  + lo
+                  + ".."
+                  + hi
+                  + ", beyond the integer range of the decomposition");
+        }
+        IntVar v = new IntVar(store, (int) lo, (int) hi);
+        result.add(new XmulYeqZ(x, w, v));
         costVars.add(v);
         costWeights.add(1);
       } else if (arc.cost == 1) {

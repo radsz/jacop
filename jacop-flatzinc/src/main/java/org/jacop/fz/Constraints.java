@@ -329,7 +329,8 @@ public class Constraints implements ParserTreeConstants {
         CommonSubexpressions cse = new CommonSubexpressions(support, pinned);
         cse.detect(astTree);
         if (!cse.replaced().isEmpty()) {
-          replaced = new HashSet<>(cse.replaced());
+          replaced = new HashSet<>(replaced);
+          replaced.addAll(cse.replaced());
         }
       }
       // variables that are affine functions of others and only terms of linear rows are folded
@@ -345,7 +346,9 @@ public class Constraints implements ParserTreeConstants {
         }
       }
       if (PartialCopyDetector.enabled()) {
-        Set<SimpleNode> copies = new PartialCopyDetector(support).detect(astTree);
+        PartialCopyDetector partialCopies = new PartialCopyDetector(support);
+        Set<SimpleNode> copies = partialCopies.detect(astTree);
+        dictionary.clausalFreed.addAll(partialCopies.freed());
         if (replaced.isEmpty()) {
           replaced = copies;
         } else {

@@ -423,10 +423,11 @@ public class BalanceDetector implements ParserTreeConstants {
       support.delayedConstraints.add(new XplusCeqZ(other, (int) shift, v).setDegreeWeight(0));
       return v;
     }
-    if (shift < 0) {
+    // the sum of the terms can exceed JaCoP's range although every term lies within it: a bound
+    // beyond the range would cut the new variable, and with it the sum, at IntDomain.MAX_INT
+    if (shift < 0 || shift > IntDomain.MAX_INT) {
       return null;
     }
-    long max = Math.min(shift, IntDomain.MAX_INT);
-    return new IntVar(support.store, equation ? (int) max : 0, (int) max);
+    return new IntVar(support.store, equation ? (int) shift : 0, (int) shift);
   }
 }

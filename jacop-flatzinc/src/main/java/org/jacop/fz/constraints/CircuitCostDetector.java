@@ -690,12 +690,20 @@ public class CircuitCostDetector implements ParserTreeConstants {
       }
       // sum <= rhs: a new variable for the sum, at most rhs
       long lo = 0;
+      long most = 0;
       for (long[] row : costs) {
         long min = Long.MAX_VALUE;
+        long max = 0;
         for (long w : row) {
           min = Math.min(min, w);
+          max = Math.max(max, w);
         }
         lo += min;
+        most += max;
+      }
+      // the new variable would cut the sum at JaCoP's range when the sum can leave it
+      if (lo < IntDomain.MIN_INT || rhs > IntDomain.MAX_INT && most > IntDomain.MAX_INT) {
+        return null;
       }
       long hi = Math.min(rhs, IntDomain.MAX_INT);
       lo = Math.max(Math.min(lo, hi), IntDomain.MIN_INT);

@@ -23107,4 +23107,378 @@ class SingleConstraintTest extends TestHelper {
     assertThat(shapes.get(0).area()).isZero();
     assertThat(noOfAllSolutions(store, x)).isEqualTo(81);
   }
+
+  @Test
+  void valueBasedSoftGccDecompositionCostsASoftLowerBoundAboveTheNumberOfVariables() {
+    // one variable, value 2 counted once, soft bounds 3..4: x0 = 2 costs 3 - 1 = 2
+    for (boolean primitive : new boolean[] {true, false}) {
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", -1, 3);
+      IntVar h0 = new IntVar(store, "h0", 1, 1);
+      IntVar h1 = new IntVar(store, "h1", 0, 1);
+      IntVar cost = new IntVar(store, "cost", 2, 8);
+      IntVar[] x = {x0};
+      SoftGCC softGcc;
+      if (primitive) {
+        softGcc =
+            new SoftGCC(
+                x,
+                new IntVar[] {h0},
+                new int[] {2},
+                new int[] {3},
+                new int[] {4},
+                cost,
+                ViolationMeasure.VALUE_BASED);
+        softGcc.primitiveDecomposition(store).forEach(store::impose);
+      } else {
+        // a value counted twice takes the primitive decomposition
+        softGcc =
+            new SoftGCC(
+                x,
+                new IntVar[] {h0, h1},
+                new int[] {2, 2},
+                new int[] {3, 0},
+                new int[] {4, 1},
+                cost,
+                ViolationMeasure.VALUE_BASED);
+        store.imposeDecomposition(softGcc);
+      }
+      assertThat(store.consistency()).isTrue();
+      IntVar[] vars = primitive ? new IntVar[] {x0, cost} : new IntVar[] {x0, h1, cost};
+      assertThat(noOfAllSolutions(store, vars)).isEqualTo(1);
+    }
+  }
+
+  @Test
+  void valueBasedSoftGccAcceptsNegativeSoftCountersAndBounds() {
+    // jacop_softgcc([x1, x2], [1], [h1], [s1], c) with s1 in -2..-1: c = h1 - s1, 8 solutions
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 1, 2);
+    IntVar x2 = new IntVar(store, "x2", 1, 2);
+    IntVar h1 = new IntVar(store, "h1", 0, 2);
+    IntVar s1 = new IntVar(store, "s1", -2, -1);
+    IntVar c = new IntVar(store, "c", 0, 10);
+    store.imposeDecomposition(
+        new SoftGCC(
+            new IntVar[] {x1, x2},
+            new IntVar[] {h1},
+            new int[] {1},
+            new IntVar[] {s1},
+            c,
+            ViolationMeasure.VALUE_BASED));
+    assertThat(store.consistency()).isTrue();
+    assertThat(noOfAllSolutions(store, new IntVar[] {x1, x2, h1, s1, c})).isEqualTo(8);
+    assertThat(c.min()).isEqualTo(1);
+
+    // a soft lower bound near Integer.MIN_VALUE never binds: x0 = 0 costs 0, x0 = 1 costs 1 (the
+    // capacity range -2147483647..0 of the zero-cost arc made the network fail at the root)
+    for (int lower : new int[] {Integer.MIN_VALUE + 1, Integer.MIN_VALUE}) {
+      store = new Store();
+      IntVar y = new IntVar(store, "y", 0, 1);
+      IntVar h = new IntVar(store, "h", 0, 1);
+      IntVar yCost = new IntVar(store, "yCost", 0, IntDomain.MAX_INT);
+      store.imposeDecomposition(
+          new SoftGCC(
+              new IntVar[] {y},
+              new IntVar[] {h},
+              new int[] {1},
+              new int[] {lower},
+              new int[] {0},
+              yCost,
+              ViolationMeasure.VALUE_BASED));
+      assertThat(store.consistency()).isTrue();
+      assertThat(noOfAllSolutions(store, new IntVar[] {y, h, yCost})).isEqualTo(2);
+    }
+
+    // soft bounds 5..5 and -3..-2: x0 = 1 costs 4 + 2, x0 = 2 costs 5 + 3
+    store = new Store();
+    IntVar x0 = new IntVar(store, "x0", 1, 2);
+    IntVar[] hard = {new IntVar(store, "h0", 0, 1), new IntVar(store, "h1", 0, 1)};
+    IntVar cost = new IntVar(store, "cost", 0, 20);
+    store.imposeDecomposition(
+        new SoftGCC(
+            new IntVar[] {x0},
+            hard,
+            new int[] {1, 2},
+            new int[] {5, -3},
+            new int[] {5, -2},
+            cost,
+            ViolationMeasure.VALUE_BASED));
+    assertThat(store.consistency()).isTrue();
+    assertThat(cost.min()).isEqualTo(6);
+    assertThat(noOfAllSolutions(store, new IntVar[] {x0, hard[0], hard[1], cost})).isEqualTo(2);
+  }
+
+  @Test
+  void variableBasedSoftGccNeverMeetsANegativeSoftCounter() {
+    // the counts (0, 1, 1 or 3) can meet s0 = 0 only: x1 = 0 with s = (0, 1, 1) costs 0 and with
+    // s = (0, 2, 1) costs 1 (one variable moves to value 1 and leaves the uncounted values)
+    for (boolean primitive : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x0 = new IntVar(store, "x0", 2, 2);
+      IntVar x1 = new IntVar(store, "x1", -1, 0);
+      IntVar x2 = new IntVar(store, "x2", 1, 1);
+      IntVar h0 = new IntVar(store, "h0", 0, 0);
+      IntVar h1 = new IntVar(store, "h1", 1, 1);
+      IntVar h2 = new IntVar(store, "h2", 1, 1);
+      h2.addDom(3, 3);
+      IntVar s0 = new IntVar(store, "s0", -3, -3);
+      s0.addDom(0, 0);
+      s0.addDom(3, 3);
+      IntVar s1 = new IntVar(store, "s1", 1, 2);
+      IntVar s2 = new IntVar(store, "s2", 0, 1);
+      s2.addDom(3, 3);
+      IntVar cost = new IntVar(store, "cost", 0, 0);
+      cost.addDom(2, 3);
+      cost.addDom(8, 9);
+      cost.addDom(14, 14);
+      SoftGCC softGcc =
+          new SoftGCC(
+              new IntVar[] {x0, x1, x2},
+              new IntVar[] {h0, h1, h2},
+              new int[] {4, 1, 2},
+              new IntVar[] {s0, s1, s2},
+              cost,
+              ViolationMeasure.VARIABLE_BASED);
+      if (primitive) {
+        softGcc.primitiveDecomposition(store).forEach(store::impose);
+      } else {
+        store.imposeDecomposition(softGcc);
+      }
+      IntVar[] vars = {x1, h2, s0, s1, s2, cost};
+      assertThat(store.consistency()).isTrue();
+      assertThat(noOfAllSolutions(store, vars)).isEqualTo(2);
+    }
+
+    // jacop_softgcc_var([x1, x2], [1], [h1], [s1], c) with s1 in -2..-1 has no solution
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x1", 1, 2), new IntVar(store, "x2", 1, 2)};
+    IntVar h1 = new IntVar(store, "h1", 0, 2);
+    IntVar s1 = new IntVar(store, "s1", -2, -1);
+    IntVar c = new IntVar(store, "c", 0, 10);
+    store.imposeDecomposition(
+        new SoftGCC(
+            x,
+            new IntVar[] {h1},
+            new int[] {1},
+            new IntVar[] {s1},
+            c,
+            ViolationMeasure.VARIABLE_BASED));
+    assertThat(store.consistency()).isFalse();
+  }
+
+  @Test
+  void softGccRejectsASoftLowerBoundAboveItsSoftUpperBound() {
+    // no count meets the soft bounds 1..0, yet the variable-based network costed x0 = 0 at 1 and
+    // x0 = 1 at 0, the primitive decompositions answered other costs, and the value-based network
+    // threw only when imposed
+    for (ViolationMeasure measure :
+        new ViolationMeasure[] {ViolationMeasure.VALUE_BASED, ViolationMeasure.VARIABLE_BASED}) {
+      Store store = new Store();
+      IntVar[] x = {new IntVar(store, "x0", 0, 1)};
+      IntVar[] hard = {new IntVar(store, "h", 0, 1)};
+      IntVar cost = new IntVar(store, "cost", 0, 10);
+      assertThatThrownBy(
+              () ->
+                  new SoftGCC(x, hard, new int[] {1}, new int[] {1}, new int[] {0}, cost, measure))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("soft lower bound 1 above soft upper bound 0");
+      // without countedValue the values 0 and 1 of x0 are counted
+      IntVar[] hards = {hard[0], new IntVar(store, "h0", 0, 1)};
+      assertThatThrownBy(
+              () -> new SoftGCC(x, hards, new int[] {0, 2}, new int[] {1, 1}, cost, measure))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("soft lower bound 2 above soft upper bound 1");
+      store.imposeDecomposition(
+          new SoftGCC(x, hard, new int[] {1}, new int[] {1}, new int[] {1}, cost, measure));
+      assertThat(store.consistency()).isTrue();
+      assertThat(noOfAllSolutions(store, new IntVar[] {x[0], hard[0], cost})).isEqualTo(2);
+    }
+  }
+
+  @Test
+  void variableBasedSoftGccDecompositionAcceptsASoftLowerBoundNearMinValue() {
+    // the soft lower bound counts as 0, so no variable must change: 4 solutions with cost 0, as
+    // with the network; the decomposition computed softLower - count in int, which wrapped to a
+    // shortage above n for count 1 and 2 and left only x0 = x1 = 0
+    for (int lower : new int[] {Integer.MIN_VALUE, Integer.MIN_VALUE + 1}) {
+      for (boolean primitive : new boolean[] {true, false}) {
+        Store store = new Store();
+        IntVar[] x = {new IntVar(store, "x0", 0, 1), new IntVar(store, "x1", 0, 1)};
+        IntVar h = new IntVar(store, "h", 0, 2);
+        IntVar cost = new IntVar(store, "cost", 0, IntDomain.MAX_INT);
+        SoftGCC softGcc =
+            new SoftGCC(
+                x,
+                new IntVar[] {h},
+                new int[] {1},
+                new int[] {lower},
+                new int[] {1},
+                cost,
+                ViolationMeasure.VARIABLE_BASED);
+        if (primitive) {
+          softGcc.primitiveDecomposition(store).forEach(store::impose);
+        } else {
+          store.imposeDecomposition(softGcc);
+        }
+        assertThat(store.consistency()).isTrue();
+        assertThat(noOfAllSolutions(store, new IntVar[] {x[0], x[1], h, cost})).isEqualTo(4);
+      }
+    }
+  }
+
+  @Test
+  void softGccNetworkAcceptsSoftBoundsNearMaxValue() {
+    // soft bounds 4..6 and 2147483646..2147483646 over two variables: no count meets them (and
+    // the value-based cost exceeds MAX_INT), so there is no solution; the flows of the network
+    // overflowed instead ("Bad capacity" with checks on), as they did for the soft bounds
+    // Integer.MIN_VALUE..Integer.MIN_VALUE of the value-based network.
+    for (ViolationMeasure measure :
+        new ViolationMeasure[] {ViolationMeasure.VALUE_BASED, ViolationMeasure.VARIABLE_BASED}) {
+      for (int[] bounds :
+          new int[][] {
+            {Integer.MAX_VALUE - 1, Integer.MAX_VALUE - 1}, {Integer.MIN_VALUE, Integer.MIN_VALUE}
+          }) {
+        Store store = new Store();
+        IntVar[] x = new IntVar[2];
+        for (int i = 0; i < 2; i++) {
+          x[i] = new IntVar(store, "x" + i, 0, 0);
+          x[i].addDom(2, 3);
+        }
+        IntVar[] hard = {new IntVar(store, "h0", 1, 1), new IntVar(store, "h1", 0, 0)};
+        IntVar cost = new IntVar(store, "cost", 0, 1);
+        cost.addDom(3, 7);
+        store.imposeDecomposition(
+            new SoftGCC(
+                x,
+                hard,
+                new int[] {1, 2},
+                new int[] {4, bounds[0]},
+                new int[] {6, bounds[1]},
+                cost,
+                measure));
+        if (store.consistency()) {
+          assertThat(noOfAllSolutions(store, new IntVar[] {x[0], x[1], cost})).isZero();
+        }
+      }
+    }
+  }
+
+  @Test
+  void networkDecompositionKeepsAZeroFlowOnArcsOfNodesWithoutInOrOutArcs() {
+    // C -> D with flow z in 0..3, both nodes of balance 0: the only flow is z = 0, which the
+    // network flow keeps; the decomposition skipped nodes with arcs on one side only, so z was free
+    for (boolean decomposed : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar z = new IntVar(store, "z", 0, 3);
+      NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", 0, 0));
+      Node c = net.addNode("C", 0);
+      Node d = net.addNode("D", 0);
+      net.addArc(c, d, 0, z);
+      if (decomposed) {
+        net.primitiveDecomposition(store).forEach(store::impose);
+      } else {
+        store.impose(net.build());
+      }
+      assertThat(noOfAllSolutions(store, new IntVar[] {z})).as("decomposed " + decomposed).isOne();
+    }
+  }
+
+  @Test
+  void networkDecompositionBalancesFlowsWhoseSumLeavesTheIntegerRange() {
+    // two arcs each way between S and A with flows 0 or 3e8: in = out at each node has 6 solutions,
+    // one of them with 6e8 through each node; the decomposition summed the flows into a variable
+    // of MIN_INT..MAX_INT and lost it
+    int big = 300_000_000;
+    for (boolean decomposed : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar[] f = new IntVar[4];
+      for (int i = 0; i < 4; i++) {
+        f[i] = new IntVar(store, "f" + i, 0, 0);
+        f[i].addDom(big, big);
+      }
+      NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", 0, 0));
+      Node s = net.addNode("S", 0);
+      Node a = net.addNode("A", 0);
+      net.addArc(s, a, 0, f[0]);
+      net.addArc(s, a, 0, f[1]);
+      net.addArc(a, s, 0, f[2]);
+      net.addArc(a, s, 0, f[3]);
+      if (decomposed) {
+        net.primitiveDecomposition(store).forEach(store::impose);
+      } else {
+        store.impose(net.build());
+      }
+      assertThat(noOfAllSolutions(store, f)).as("decomposed " + decomposed).isEqualTo(6);
+    }
+  }
+
+  @Test
+  void networkDecompositionCostsArcsWhoseWeightedFlowLeavesTheIntegerRange() {
+    // S -> A with flow x in {0, 3e8} at weight w in 1..2 and A -> S with flow y at weight -1:
+    // x = y and the cost is x * w - y, 4 solutions, one with x * w = 6e8; the decomposition made
+    // x * w a variable of MIN_INT..MAX_INT and lost it, and now refuses the arc instead
+    int big = 300_000_000;
+    for (boolean decomposed : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 0);
+      x.addDom(big, big);
+      IntVar y = new IntVar(store, "y", 0, 0);
+      y.addDom(big, big);
+      IntVar w = new IntVar(store, "w", 1, 2);
+      IntVar cost = new IntVar(store, "cost", -10, big + 10);
+      NetworkBuilder net = new NetworkBuilder(cost);
+      Node s = net.addNode("S", 0);
+      Node a = net.addNode("A", 0);
+      net.addArc(s, a, w, x);
+      net.addArc(a, s, -1, y);
+      if (decomposed) {
+        assertThatThrownBy(() -> net.primitiveDecomposition(store))
+            .isInstanceOf(IllegalArgumentException.class);
+      } else {
+        store.impose(net.build());
+        assertThat(noOfAllSolutions(store, new IntVar[] {x, y, w, cost})).isEqualTo(4);
+      }
+    }
+    // with x in {0, 2e8} the products fit: the decomposition keeps the 4 solutions
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 0);
+    x.addDom(200_000_000, 200_000_000);
+    IntVar y = new IntVar(store, "y", 0, 0);
+    y.addDom(200_000_000, 200_000_000);
+    IntVar w = new IntVar(store, "w", 1, 2);
+    IntVar cost = new IntVar(store, "cost", -10, big);
+    NetworkBuilder net = new NetworkBuilder(cost);
+    Node s = net.addNode("S", 0);
+    Node a = net.addNode("A", 0);
+    net.addArc(s, a, w, x);
+    net.addArc(a, s, -1, y);
+    net.primitiveDecomposition(store).forEach(store::impose);
+    assertThat(noOfAllSolutions(store, new IntVar[] {x, y, w, cost})).isEqualTo(4);
+  }
+
+  @Test
+  void networkFlowRefusesBalancesBeyondInt() {
+    // five arcs S -> A with flows -5e8 or 5e8 and balances 5e8, -5e8 have ten solutions; the
+    // network simplex started S at 5e8 + 5 * 5e8, beyond int, and found none: the network is now
+    // refused, as with four arcs (2.5e9), while three arcs (2e9) keep their three solutions
+    for (int k = 3; k <= 5; k++) {
+      Store store = new Store();
+      NetworkBuilder net = new NetworkBuilder(new IntVar(store, "cost", 0, 0));
+      Node s = net.addNode("S", 500_000_000);
+      Node a = net.addNode("A", -500_000_000);
+      IntVar[] f = new IntVar[k];
+      for (int i = 0; i < k; i++) {
+        f[i] = new IntVar(store, "f" + i, -500_000_000, -500_000_000);
+        f[i].addDom(500_000_000, 500_000_000);
+        net.addArc(s, a, 0, f[i]);
+      }
+      if (k > 3) {
+        assertThatThrownBy(net::build).isInstanceOf(IllegalArgumentException.class);
+      } else {
+        store.impose(net.build());
+        assertThat(noOfAllSolutions(store, f)).isEqualTo(3);
+      }
+    }
+  }
 }
