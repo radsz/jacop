@@ -18873,4 +18873,172 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("----------"), out);
     assertFalse(out.contains("=========="), out);
   }
+
+  @Test
+  void floatRelaxationBoundsRowsThatCancelOverVarFloatsWithoutBounds() throws IOException {
+    // the optimum is -7 (x2 = -7, x1 - 0.5 x0 = -14): the relaxation's bound, padded by an ulp at
+    // each step, was worthless over the range 1e150 of x0 and x1, and the search printed obj = -24
+    // as optimal with x0 = -1e150 and x1 = -5e149, where the rows hold only by cancellation
+    String lp =
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var float: x2 :: output_var;
+        var -24.0..24.0: obj :: output_var;
+        constraint float_le(x0,8.5);
+        constraint float_le(-7.0,x2);
+        constraint float_lin_le([0.5,-1.0,2.0],[x0,x1,x2],0.0);
+        constraint float_lin_le([1.0,0.5,-1.0],[x0,x1,x2],8.0);
+        constraint float_lin_le([-1.0,3.0],[x0,x1],5.0);
+        constraint float_lin_eq([-0.5,1.0,-1.0,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """;
+    // the search still fixes x0 at the end of the float range, which refuses the claim unless the
+    // relaxation's bound at the root, which takes no bound beyond 1e12, reaches the cost: it is -7
+    String out = run(lp)[0];
+    assertTrue(out.contains("=========="), out);
+    Matcher m = Pattern.compile("obj = (\\S+);").matcher(out);
+    double last = Double.NaN;
+    while (m.find()) {
+      last = Double.parseDouble(m.group(1));
+    }
+    assertEquals(-7.0, last, 1e-6, out);
+    // 0.75 (x0 + x2) <= -2.5 and x0 + x2 >= 10 have no solution; the Farkas proof had the same
+    // padding, and a solution with x0 = 5e149 and x2 = -5e149 was printed
+    String infeasible =
+        """
+        var float: x0 :: output_var;
+        var float: x2 :: output_var;
+        var float: obj :: output_var;
+        constraint float_lin_le([0.75,0.75],[x0,x2],-2.5);
+        constraint float_lin_le([-1.0,-1.0],[x0,x2],-10.0);
+        constraint float_lin_eq([1.0,3.0,-1.0],[x0,x2,obj],0.0);
+        solve minimize obj;
+        """;
+    out = run(infeasible)[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+    assertFalse(out.contains("----------"), out);
+    // 0.2 and 0.6 are no doubles, so these rows (infeasible: 3 times the first contradicts the
+    // second) do not cancel exactly and the search prints x0 = -1e150, obj = -19: that solution at
+    // the end of the float range is not claimed optimal, although -19 is the declared bound of obj
+    String decimal =
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var float: x2 :: output_var;
+        var -19.0..19.0: obj :: output_var;
+        constraint float_lin_le([-0.2,-2.0],[x0,x2],-0.75);
+        constraint float_lin_le([0.6,6.0],[x0,x2],1.6);
+        constraint float_lin_eq([0.02,2.2,-1.4,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """;
+    out = run(decimal)[0];
+    assertFalse(out.contains("=========="), out);
+  }
+
+  @Test
+  void floatRelaxationProvesOnlyTheOptimumOfTheModel() throws IOException {
+    // {model, options, optimum}: a claim of optimality must print the optimum
+    String[][] cases = {
+      // x1 - x0 = 0.4, so obj = 4 in every solution; under -f the relaxation's boxes are widened by
+      // the float_search precision, 0.4 became [0.39, 0.41], and obj = 4.11 was claimed optimal
+      {
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var float: obj :: output_var;
+        constraint float_lin_eq([-1.0,1.0],[x0,x1],0.4);
+        constraint float_lin_eq([-10.0,10.0,-1.0],[x0,x1,obj],0.0);
+        solve :: float_search([x0],0.01,input_order,indomain_split,complete) maximize obj;
+        """,
+        "-f",
+        "4.0"
+      },
+      // the optimum -1e10 / 70 is the relaxation's bound; the search printed obj = -1e9 with x0 =
+      // -1e150, below the bound, and the one-sided test claimed it
+      {
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var 0.0..10.0: x2 :: output_var;
+        var -1.0e9..1.0e9: obj :: output_var;
+        constraint float_lin_le([-700.0,-1400.0,-1.0],[x0,x1,x2],0.0);
+        constraint float_lin_eq([1.0e10,2.0e10,-1.0],[x0,x1,obj],0.0);
+        solve minimize obj;
+        """,
+        "-s",
+        Double.toString(-1e10 / 70)
+      },
+      // the optimum is -2339 / 180 (x0 = -22 / 3, x1 = -3.5, x2 = -389 / 90); with the float_search
+      // precision 10 the gap 10 * 1e150 admitted obj = -1e150
+      {
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var float: x2 :: output_var;
+        var float: obj :: output_var;
+        constraint float_le(x1,-3.5);
+        constraint float_lin_le([0.75,-1.0],[x0,x1],7.0);
+        constraint float_lin_le([1.5,-2.0],[x0,x1],-4.0);
+        constraint float_lin_le([-0.5,-3.0,0.5],[x0,x1,x2],18.0);
+        constraint float_lin_le([-0.5,-0.25,0.75],[x0,x1,x2],1.3);
+        constraint float_lin_eq([1.0,1.0,0.5,-1.0],[x0,x1,x2,obj],0.0);
+        solve :: float_search([x0,x1,x2],10.0,input_order,indomain_split,complete) maximize obj;
+        """,
+        "-s",
+        Double.toString(-2339.0 / 180)
+      },
+      // infeasible by 1e-8 (no optimum): the root point x0 = 1e9, x1 = -999999999, x2 = 0 misses
+      // the second row by 1e-8, and the check that let each variable move by its ulp (1.2e-7 at
+      // 1e9) accepted it; obj = 1.00000000999 was claimed optimal
+      {
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var 0.0..10.0: x2 :: output_var;
+        var -100.0..100.0: obj :: output_var;
+        constraint float_le(1.0e9,x0);
+        constraint float_lin_le([1.0,1.0,1.0],[x0,x1,x2],1.0);
+        constraint float_lin_le([-1.0,-1.0,-1.0],[x0,x1,x2],-1.00000001);
+        constraint float_lin_eq([1.0,1.0,2.0,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """,
+        "-s",
+        null
+      },
+      // the same infeasible by 1e-6 at x0 = 1e11 (ulp 1.5e-5)
+      {
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var 0.0..10.0: x2 :: output_var;
+        var -100.0..100.0: obj :: output_var;
+        constraint float_le(1.0e11,x0);
+        constraint float_lin_le([1.0,1.0,1.0],[x0,x1,x2],1.0);
+        constraint float_lin_le([-1.0,-1.0,-1.0],[x0,x1,x2],-1.000001);
+        constraint float_lin_eq([1.0,1.0,2.0,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """,
+        "-s",
+        null
+      }
+    };
+    for (String[] c : cases) {
+      String out = run(c[0], c[1], "-t", "8000")[0];
+      if (c[2] == null) {
+        assertFalse(out.contains("=========="), out);
+        continue;
+      }
+      assertTrue(out.contains("----------"), out);
+      if (out.contains("==========")) {
+        Matcher m = Pattern.compile("obj = (\\S+);").matcher(out);
+        double last = Double.NaN;
+        while (m.find()) {
+          last = Double.parseDouble(m.group(1));
+        }
+        double optimum = Double.parseDouble(c[2]);
+        assertEquals(optimum, last, 1e-6 * Math.max(1, Math.abs(optimum)), out);
+      }
+    }
+  }
 }

@@ -29,6 +29,9 @@
 package org.jacop.floats.constraints;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.MathContext;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
@@ -439,8 +442,20 @@ public class LinearFloatRelaxation extends Constraint {
   // every constraint of the float variables is a linear row (isLinearModel)
   private boolean linearModel;
 
+  // the optimum of the rows over the domains before any decision, with every domain end beyond
+  // HUGE taken as infinite, when a point of it is checked to be a solution (rootSolve)
+  private double rootBound = Double.NEGATIVE_INFINITY;
+
+  // the cost of the point of that optimum
+  private double rootCost = Double.POSITIVE_INFINITY;
+
+  // whether consistency was called: the first call is at the root of the search
+  private boolean called;
+
   @Override
   public void consistency(Store store) {
+    boolean root = !called;
+    called = true;
     if (off) {
       return;
     }
@@ -450,6 +465,9 @@ public class LinearFloatRelaxation extends Constraint {
     }
     if (fixed()) {
       return;
+    }
+    if (root && linearModel) {
+      rootSolve();
     }
     int n = columns.length;
     for (int j = 0; j < n; j++) {
@@ -598,6 +616,9 @@ public class LinearFloatRelaxation extends Constraint {
   // the largest double not above d
   private static double doubleDown(BigDecimal d) {
     double v = d.doubleValue();
+    if (Double.isInfinite(v)) {
+      return v > 0 ? Double.MAX_VALUE : v;
+    }
     BigDecimal exactV = new BigDecimal(v); // NOSONAR the exact binary value is intended
     return exactV.compareTo(d) > 0 ? Math.nextDown(v) : v;
   }
@@ -605,6 +626,9 @@ public class LinearFloatRelaxation extends Constraint {
   // the smallest double not below d
   private static double doubleUp(BigDecimal d) {
     double v = d.doubleValue();
+    if (Double.isInfinite(v)) {
+      return v < 0 ? -Double.MAX_VALUE : v;
+    }
     BigDecimal exactV = new BigDecimal(v); // NOSONAR the exact binary value is intended
     return exactV.compareTo(d) < 0 ? Math.nextUp(v) : v;
   }
@@ -636,6 +660,350 @@ public class LinearFloatRelaxation extends Constraint {
     int n = columns.length;
     double[] rLo = new double[n];
     double[] rHi = new double[n];
+    double bound = paddedSafeBound(y, rLo, rHi);
+    if (wideColumnsCancel(rLo, rHi, false)) {
+      for (Scaled m : multipliers(y)) {
+        bound = Math.max(bound, exactSafeBound(m, boxLo, boxHi));
+      }
+    }
+    return bound;
+  }
+
+  // The tolerance within which the point of rootSolve must satisfy the rows and the domains: each
+  // variable and each side may move by JaCoP's default float precision 1e-11, an absolute amount.
+  // The point is checked in exact arithmetic, so no rounding needs room. It does not follow the
+  // precision of the store, which under -f is the float_search precision and would admit points
+  // far from any solution, nor the magnitude of the values, which the simplex may choose large and
+  // cancelling: x0 = -999999 and x1 = 1e6 held x0 + x1 + x2 in [1 + 1e-8, 1] within a relative
+  // 1e-14, and with a move by the ulp of each value x0 = 1e9 and x1 = -999999999 held x0 + x1 + x2
+  // >= 1.00000001 (ulp(1e9) = 1.2e-7).
+  private static final double ROOT_TOLERANCE = FloatDomain.DEFAULT_PRECISION;
+
+  // Solves the rows over the domains before any decision, not widened (the boxes of consistency
+  // are widened by the precision, which under -f is the float_search precision: the constants 0.4
+  // of x1 - x0 = 0.4 became [0.39, 0.41] and the bound 4.11 for the optimum 4), with
+  // every end beyond HUGE, such as the end of JaCoP's float range that caps a var float without
+  // bounds, taken as infinite. When the optimum has a point within HUGE that satisfies every row
+  // and domain in exact arithmetic within ROOT_TOLERANCE, rootCost becomes its cost and rootBound
+  // the bound of the multipliers in exact arithmetic.
+  private void rootSolve() {
+    int n = columns.length;
+    double[] lo = new double[n];
+    double[] hi = new double[n];
+    for (int j = 0; j < n; j++) {
+      FloatVar v = columns[j];
+      lo[j] = v.min();
+      hi[j] = v.max();
+      if (lo[j] < -HUGE) {
+        lo[j] = Double.NEGATIVE_INFINITY;
+      }
+      if (hi[j] > HUGE) {
+        hi[j] = Double.POSITIVE_INFINITY;
+      }
+      lp.setBounds(j, lo[j], hi[j]);
+    }
+    if (lp.solve(pivotLimit) != RevisedDualSimplex.OPTIMAL) {
+      return;
+    }
+    double[] p = new double[n];
+    for (int j = 0; j < n; j++) {
+      p[j] = lp.value(j);
+      if (!finite(p[j])) {
+        return;
+      }
+    }
+    // the point of the simplex, or else the vertex it stands for, solved exactly: the simplex
+    // leaves errors of about 1e-11 relative (x0 = 6.888888888791875 for 62 / 9)
+    ExactPoint q = ExactPoint.of(p);
+    if (!holds(q)) {
+      q = vertex(p, lo, hi, 1e-9);
+      if (q == null || !holds(q)) {
+        // a basic column within 1e-9 relative of a bound that root propagation rounded outwards
+        // is not at that bound (x1 = obj - x2 with obj = -1e11 at its bound): only the columns
+        // exactly at a bound take it
+        q = vertex(p, lo, hi, 0);
+        if (q == null || !holds(q)) {
+          return;
+        }
+      }
+    }
+    double[] y = lp.duals();
+    double bound = Double.NEGATIVE_INFINITY;
+    for (Scaled m : multipliers(y)) {
+      bound = Math.max(bound, exactSafeBound(m, lo, hi));
+    }
+    rootBound = bound;
+    rootCost =
+        doubleUp(q.num()[objective].divide(q.den(), new MathContext(40, RoundingMode.CEILING)));
+  }
+
+  // a point num / den, with den > 0
+  private record ExactPoint(BigDecimal[] num, BigDecimal den) {
+    static ExactPoint of(double[] p) {
+      BigDecimal[] num = new BigDecimal[p.length];
+      for (int j = 0; j < p.length; j++) {
+        num[j] = exact(p[j]);
+      }
+      return new ExactPoint(num, BigDecimal.ONE);
+    }
+
+    double value(int j) {
+      return num[j].divide(den, MathContext.DECIMAL64).doubleValue();
+    }
+  }
+
+  // whether q lies within HUGE and satisfies every domain and row within ROOT_TOLERANCE
+  private boolean holds(ExactPoint q) {
+    BigDecimal tol = exact(ROOT_TOLERANCE);
+    for (int j = 0; j < columns.length; j++) {
+      if (!finite(q.value(j))
+          || q.num()[j].compareTo(exact(columns[j].min()).subtract(tol).multiply(q.den())) < 0
+          || q.num()[j].compareTo(exact(columns[j].max()).add(tol).multiply(q.den())) > 0) {
+        return false;
+      }
+    }
+    for (int i = 0; i < linearRows; i++) {
+      if (!rowHolds(i, q)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // whether row i holds at q in exact arithmetic for every weight within its bounds, once each
+  // variable and the side move by ROOT_TOLERANCE
+  private boolean rowHolds(int i, ExactPoint q) {
+    BigDecimal tol = exact(ROOT_TOLERANCE);
+    BigDecimal sumLo = BigDecimal.ZERO;
+    BigDecimal sumHi = BigDecimal.ZERO;
+    BigDecimal slack = tol;
+    for (int k = 0; k < rowColumns[i].length; k++) {
+      int j = rowColumns[i][k];
+      BigDecimal t1 = q.num()[j].multiply(exact(weightLo(i, k)));
+      BigDecimal t2 = q.num()[j].multiply(exact(weightHi(i, k)));
+      sumLo = sumLo.add(t1.min(t2));
+      sumHi = sumHi.add(t1.max(t2));
+      slack =
+          slack.add(
+              exact(Math.max(Math.abs(weightLo(i, k)), Math.abs(weightHi(i, k)))).multiply(tol));
+    }
+    BigDecimal d = q.den();
+    return (Double.isInfinite(rowLo[i])
+            || sumLo.compareTo(exact(rowLo[i]).subtract(slack).multiply(d)) >= 0)
+        && (Double.isInfinite(rowHi[i])
+            || sumHi.compareTo(exact(rowHi[i]).add(slack).multiply(d)) <= 0);
+  }
+
+  // The most columns, and half the most tight rows, of a vertex solved exactly, and the most bits
+  // of a numerator or denominator during its elimination. The elimination runs inside the first
+  // consistency, and its fractions grow with every pivot: forced on 55 dense columns with decimal
+  // weights it took 26 s (denominators of 3,398 bits), on 58 with dyadic ones 2.9 s; within these
+  // bounds at most about 0.3 s. A vertex not solved within them leaves the root bound and cost
+  // unset, so it costs only the claim.
+  private static final int MAX_VERTEX_COLUMNS = 30;
+
+  private static final int MAX_VERTEX_BITS = 512;
+
+  // The vertex that the point p of the simplex stands for, in exact arithmetic: the columns at a
+  // bound of lo, hi within a relative snap take that bound, the rows within a relative 1e-7 of a
+  // side are tight, and the other columns solve those rows with their weights as doubles; a column
+  // that they do not determine keeps its value in p. Null when there are too many columns or tight
+  // rows, or the fractions grow too large. The caller checks the vertex against every row, also
+  // those it does not satisfy.
+  private ExactPoint vertex(double[] p, double[] lo, double[] hi, double snap) {
+    int n = columns.length;
+    BigInteger[][] value = new BigInteger[n][];
+    List<Integer> free = new ArrayList<>();
+    for (int j = 0; j < n; j++) {
+      double tol = snap * Math.max(1, Math.abs(p[j]));
+      if (Double.isFinite(lo[j]) && Math.abs(p[j] - lo[j]) <= tol) {
+        value[j] = exactFraction(lo[j]);
+      } else if (Double.isFinite(hi[j]) && Math.abs(p[j] - hi[j]) <= tol) {
+        value[j] = exactFraction(hi[j]);
+      } else {
+        free.add(j);
+      }
+    }
+    if (free.size() > MAX_VERTEX_COLUMNS) {
+      return null;
+    }
+    int u = free.size();
+    int[] position = new int[n];
+    Arrays.fill(position, -1);
+    for (int c = 0; c < u; c++) {
+      position[free.get(c)] = c;
+    }
+    // the tight rows over the free columns, the side last
+    List<BigInteger[][]> eqs = new ArrayList<>();
+    for (int i = 0; i < linearRows; i++) {
+      double act = 0;
+      double scale = 1;
+      for (int k = 0; k < rowColumns[i].length; k++) {
+        double t = rowWeights[i][k] * p[rowColumns[i][k]];
+        act += t;
+        scale = Math.max(scale, Math.abs(t));
+      }
+      double side;
+      if (Double.isFinite(rowLo[i]) && Math.abs(act - rowLo[i]) <= 1e-7 * scale) {
+        side = rowLo[i];
+      } else if (Double.isFinite(rowHi[i]) && Math.abs(act - rowHi[i]) <= 1e-7 * scale) {
+        side = rowHi[i];
+      } else {
+        continue;
+      }
+      BigInteger[][] e = new BigInteger[u + 1][];
+      for (int c = 0; c <= u; c++) {
+        e[c] = ZERO_FRACTION;
+      }
+      e[u] = exactFraction(side);
+      for (int k = 0; k < rowColumns[i].length; k++) {
+        int j = rowColumns[i][k];
+        BigInteger[] w = exactFraction(rowWeights[i][k]);
+        if (position[j] >= 0) {
+          e[position[j]] = add(e[position[j]], w);
+        } else {
+          e[u] = add(e[u], negate(multiply(w, value[j])));
+        }
+      }
+      eqs.add(e);
+      if (eqs.size() > 2 * MAX_VERTEX_COLUMNS) {
+        return null;
+      }
+    }
+    // Gauss-Jordan elimination
+    int[] pivotRow = new int[u];
+    Arrays.fill(pivotRow, -1);
+    boolean[] used = new boolean[eqs.size()];
+    for (int c = 0; c < u; c++) {
+      int r = -1;
+      for (int e = 0; e < eqs.size() && r < 0; e++) {
+        if (!used[e] && eqs.get(e)[c][0].signum() != 0) {
+          r = e;
+        }
+      }
+      if (r < 0) {
+        continue;
+      }
+      used[r] = true;
+      pivotRow[c] = r;
+      BigInteger[][] pr = eqs.get(r);
+      BigInteger[] inv = invert(pr[c]);
+      for (int c2 = 0; c2 <= u; c2++) {
+        pr[c2] = multiply(pr[c2], inv);
+      }
+      for (int e = 0; e < eqs.size(); e++) {
+        BigInteger[][] row = eqs.get(e);
+        if (e != r && row[c][0].signum() != 0) {
+          BigInteger[] f = row[c];
+          for (int c2 = 0; c2 <= u; c2++) {
+            row[c2] = add(row[c2], negate(multiply(f, pr[c2])));
+            if (row[c2][0].bitLength() > MAX_VERTEX_BITS
+                || row[c2][1].bitLength() > MAX_VERTEX_BITS) {
+              return null;
+            }
+          }
+        }
+      }
+    }
+    // a column without a pivot keeps its value in p; the others follow from their rows
+    for (int c = 0; c < u; c++) {
+      if (pivotRow[c] < 0) {
+        value[free.get(c)] = exactFraction(p[free.get(c)]);
+      }
+    }
+    for (int c = 0; c < u; c++) {
+      if (pivotRow[c] >= 0) {
+        BigInteger[][] row = eqs.get(pivotRow[c]);
+        BigInteger[] v = row[u];
+        for (int c2 = 0; c2 < u; c2++) {
+          if (pivotRow[c2] < 0 && row[c2][0].signum() != 0) {
+            v = add(v, negate(multiply(row[c2], value[free.get(c2)])));
+          }
+        }
+        value[free.get(c)] = v;
+      }
+    }
+    BigInteger den = BigInteger.ONE;
+    for (BigInteger[] v : value) {
+      den = den.divide(den.gcd(v[1])).multiply(v[1]);
+    }
+    BigDecimal[] num = new BigDecimal[n];
+    for (int j = 0; j < n; j++) {
+      num[j] = new BigDecimal(value[j][0].multiply(den.divide(value[j][1])));
+    }
+    return new ExactPoint(num, new BigDecimal(den));
+  }
+
+  private static final BigInteger[] ZERO_FRACTION = {BigInteger.ZERO, BigInteger.ONE};
+
+  // the exact value of a finite double as {numerator, denominator > 0} in lowest terms
+  private static BigInteger[] exactFraction(double v) {
+    BigDecimal d = exact(v);
+    BigInteger num = d.unscaledValue();
+    BigInteger den = BigInteger.ONE;
+    if (d.scale() > 0) {
+      den = BigInteger.TEN.pow(d.scale());
+    } else {
+      num = num.multiply(BigInteger.TEN.pow(-d.scale()));
+    }
+    return reduce(num, den);
+  }
+
+  private static BigInteger[] reduce(BigInteger num, BigInteger den) {
+    if (den.signum() < 0) {
+      num = num.negate();
+      den = den.negate();
+    }
+    BigInteger g = num.gcd(den);
+    return g.signum() == 0 || g.equals(BigInteger.ONE)
+        ? new BigInteger[] {num, den}
+        : new BigInteger[] {num.divide(g), den.divide(g)};
+  }
+
+  private static BigInteger[] add(BigInteger[] a, BigInteger[] b) {
+    return reduce(a[0].multiply(b[1]).add(b[0].multiply(a[1])), a[1].multiply(b[1]));
+  }
+
+  private static BigInteger[] multiply(BigInteger[] a, BigInteger[] b) {
+    return reduce(a[0].multiply(b[0]), a[1].multiply(b[1]));
+  }
+
+  private static BigInteger[] negate(BigInteger[] a) {
+    return new BigInteger[] {a[0].negate(), a[1]};
+  }
+
+  private static BigInteger[] invert(BigInteger[] a) {
+    return reduce(a[1], a[0]);
+  }
+
+  /**
+   * Returns a lower bound of the cost over the domains before any decision in which every bound
+   * beyond 1e12 in magnitude, such as the end of JaCoP's float range that caps a var float declared
+   * without bounds, is taken as infinite; minus infinity unless the optimum of the rows over that
+   * box has a point within 1e12 that satisfies every row and domain in exact arithmetic within
+   * JaCoP's default float precision (see {@link #rootCost()}). With {@link #isLinearModel()} the
+   * model is then feasible, and its optimum lies between this bound and the root cost, whatever
+   * values the variables at the end of the range take: that point is optimal over the rows and the
+   * box, and a bound derived from the end of the range that it reached would need a variable there.
+   *
+   * @return the lower bound of the cost, or minus infinity
+   */
+  public double rootBound() {
+    return rootBound;
+  }
+
+  /**
+   * Returns the cost of the point of {@link #rootBound()}, a solution of the rows and the domains
+   * within JaCoP's default float precision, or plus infinity when there is none.
+   *
+   * @return the cost of the point of the root optimum, or plus infinity
+   */
+  public double rootCost() {
+    return rootCost;
+  }
+
+  private double paddedSafeBound(double[] y, double[] rLo, double[] rHi) {
+    int n = columns.length;
     rLo[objective] = 1;
     rHi[objective] = 1;
     double bound = 0;
@@ -675,6 +1043,21 @@ public class LinearFloatRelaxation extends Constraint {
     int n = columns.length;
     double[] gLo = new double[n];
     double[] gHi = new double[n];
+    if (paddedInfeasible(y, gLo, gHi)) {
+      return true;
+    }
+    if (wideColumnsCancel(gLo, gHi, true)) {
+      for (Scaled m : multipliers(y)) {
+        if (exactInfeasible(m)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private boolean paddedInfeasible(double[] y, double[] gLo, double[] gHi) {
+    int n = columns.length;
     double sLo = 0;
     double sHi = 0;
     for (int i = 0; i < y.length; i++) {
@@ -706,6 +1089,216 @@ public class LinearFloatRelaxation extends Constraint {
       return false;
     }
     return xHi < sLo || xLo > sHi;
+  }
+
+  // A column whose box reaches beyond HUGE, as the range 1e150 of a var float without bounds: the
+  // bounds above pad each step by an ulp, so a column whose rows cancel (x0 - 2 x1 in two rows)
+  // keeps a reduced cost of about 1e-16 instead of 0, which times the box made the bound and the
+  // Farkas proof worthless, and the search then reached solutions that hold only by cancellation
+  // at the end of the range (minimize -0.5 x0 + x1 - x2 over rows in x1 - 0.5 x0, optimum -7,
+  // printed -24 with x0 = -1e150). For such boxes the bound is also taken in exact arithmetic, with
+  // the multipliers as the simplex gives them and as the nearby fractions of small denominators
+  // that cancel such columns exactly; any multipliers give a valid bound. That is done only when
+  // some column takes a term beyond HUGE from its box (below it, or for the Farkas test on either
+  // side) and every such column has a padded coefficient within CANCEL of 0.
+  private boolean wideColumnsCancel(double[] lo, double[] hi, boolean bothSides) {
+    boolean padded = false;
+    for (int j = 0; j < columns.length; j++) {
+      if (intervalProductMin(lo[j], hi[j], boxLo[j], boxHi[j]) < -HUGE
+          || bothSides && intervalProductMin(-hi[j], -lo[j], boxLo[j], boxHi[j]) < -HUGE) {
+        if (lo[j] < -CANCEL || hi[j] > CANCEL) {
+          return false;
+        }
+        padded = true;
+      }
+    }
+    return padded;
+  }
+
+  // the coefficient of a wide column that may be 0 in exact arithmetic
+  private static final double CANCEL = 1e-6;
+
+  // multipliers y = ys / d with ys exact and d > 0
+  private record Scaled(BigDecimal[] ys, BigDecimal d) {}
+
+  private static final long MAX_DENOMINATOR = 1_000_000;
+
+  private static List<Scaled> multipliers(double[] y) {
+    List<Scaled> list = new ArrayList<>(2);
+    for (double v : y) {
+      if (!Double.isFinite(v)) {
+        // no exact value: the padded bound and test stand alone
+        return list;
+      }
+    }
+    BigDecimal[] ys = new BigDecimal[y.length];
+    for (int i = 0; i < y.length; i++) {
+      ys[i] = Math.abs(y[i]) < TINY ? BigDecimal.ZERO : exact(y[i]);
+    }
+    list.add(new Scaled(ys, BigDecimal.ONE));
+    long[] num = new long[y.length];
+    long[] den = new long[y.length];
+    BigInteger lcm = BigInteger.ONE;
+    for (int i = 0; i < y.length; i++) {
+      if (ys[i].signum() == 0) {
+        den[i] = 1;
+        continue;
+      }
+      long[] f = fraction(y[i]);
+      if (f == null) {
+        return list;
+      }
+      num[i] = f[0];
+      den[i] = f[1];
+      BigInteger q = BigInteger.valueOf(f[1]);
+      lcm = lcm.divide(lcm.gcd(q)).multiply(q);
+      if (lcm.bitLength() > 62) {
+        return list;
+      }
+    }
+    BigDecimal[] scaled = new BigDecimal[y.length];
+    long d = lcm.longValue();
+    for (int i = 0; i < y.length; i++) {
+      scaled[i] = BigDecimal.valueOf(num[i]).multiply(BigDecimal.valueOf(d / den[i]));
+    }
+    list.add(new Scaled(scaled, BigDecimal.valueOf(d)));
+    return list;
+  }
+
+  // a fraction {p, q} with q at most MAX_DENOMINATOR within 1e-9 of v, relative, or null
+  private static long[] fraction(double v) {
+    double x = Math.abs(v);
+    long h0 = 0;
+    long h1 = 1;
+    long k0 = 1;
+    long k1 = 0;
+    double r = x;
+    for (int it = 0; it < 40; it++) {
+      double a = Math.floor(r);
+      if (a > 1e9) {
+        return null;
+      }
+      long ai = (long) a;
+      long h2 = ai * h1 + h0;
+      long k2 = ai * k1 + k0;
+      if (k2 > MAX_DENOMINATOR || h2 > 1e15) {
+        return null;
+      }
+      h0 = h1;
+      h1 = h2;
+      k0 = k1;
+      k1 = k2;
+      if (Math.abs((double) h1 / k1 - x) <= 1e-9 * x) {
+        return new long[] {v < 0 ? -h1 : h1, k1};
+      }
+      double f = r - a;
+      if (f == 0) {
+        return null;
+      }
+      r = 1 / f;
+    }
+    return null;
+  }
+
+  // the exact lowest product of an interval and a box, null for minus infinity; 0 times an
+  // infinite end is 0
+  private static BigDecimal exactMin(BigDecimal lo, BigDecimal hi, double bLo, double bHi) {
+    BigDecimal min = null;
+    for (BigDecimal r : new BigDecimal[] {lo, hi}) {
+      for (double b : new double[] {bLo, bHi}) {
+        BigDecimal p;
+        if (r.signum() == 0) {
+          p = BigDecimal.ZERO;
+        } else if (Double.isInfinite(b)) {
+          if (r.signum() * (b < 0 ? -1 : 1) < 0) {
+            return null;
+          }
+          continue;
+        } else {
+          p = r.multiply(exact(b));
+        }
+        min = min == null ? p : min.min(p);
+      }
+    }
+    return min;
+  }
+
+  // the Neumaier-Shcherbina bound of paddedSafeBound in exact arithmetic over the box lo, hi,
+  // rounded down once
+  private double exactSafeBound(Scaled m, double[] lo, double[] hi) {
+    int n = columns.length;
+    BigDecimal[] rLo = new BigDecimal[n];
+    BigDecimal[] rHi = new BigDecimal[n];
+    Arrays.fill(rLo, BigDecimal.ZERO);
+    Arrays.fill(rHi, BigDecimal.ZERO);
+    rLo[objective] = m.d();
+    rHi[objective] = m.d();
+    BigDecimal bound = BigDecimal.ZERO;
+    for (int i = 0; i < m.ys().length; i++) {
+      BigDecimal yi = m.ys()[i];
+      if (yi.signum() == 0) {
+        continue;
+      }
+      double side = yi.signum() > 0 ? rowLo[i] : rowHi[i];
+      if (Double.isInfinite(side)) {
+        return Double.NEGATIVE_INFINITY;
+      }
+      bound = bound.add(yi.multiply(exact(side)));
+      for (int k = 0; k < rowColumns[i].length; k++) {
+        int j = rowColumns[i][k];
+        BigDecimal t1 = yi.multiply(exact(weightLo(i, k)));
+        BigDecimal t2 = yi.multiply(exact(weightHi(i, k)));
+        rLo[j] = rLo[j].subtract(t1.max(t2));
+        rHi[j] = rHi[j].subtract(t1.min(t2));
+      }
+    }
+    for (int j = 0; j < n; j++) {
+      BigDecimal low = exactMin(rLo[j], rHi[j], lo[j], hi[j]);
+      if (low == null) {
+        return Double.NEGATIVE_INFINITY;
+      }
+      bound = bound.add(low);
+    }
+    return doubleDown(bound.divide(m.d(), new MathContext(40, RoundingMode.FLOOR)));
+  }
+
+  // the Farkas test of paddedInfeasible in exact arithmetic
+  private boolean exactInfeasible(Scaled m) {
+    int n = columns.length;
+    BigDecimal[] gLo = new BigDecimal[n];
+    BigDecimal[] gHi = new BigDecimal[n];
+    Arrays.fill(gLo, BigDecimal.ZERO);
+    Arrays.fill(gHi, BigDecimal.ZERO);
+    // the sides y s, null for an infinite end
+    BigDecimal sLo = BigDecimal.ZERO;
+    BigDecimal sHi = BigDecimal.ZERO;
+    for (int i = 0; i < m.ys().length; i++) {
+      BigDecimal yi = m.ys()[i];
+      if (yi.signum() == 0) {
+        continue;
+      }
+      double a = yi.signum() > 0 ? rowLo[i] : rowHi[i];
+      double b = yi.signum() > 0 ? rowHi[i] : rowLo[i];
+      sLo = sLo == null || Double.isInfinite(a) ? null : sLo.add(yi.multiply(exact(a)));
+      sHi = sHi == null || Double.isInfinite(b) ? null : sHi.add(yi.multiply(exact(b)));
+      for (int k = 0; k < rowColumns[i].length; k++) {
+        int j = rowColumns[i][k];
+        BigDecimal t1 = yi.multiply(exact(weightLo(i, k)));
+        BigDecimal t2 = yi.multiply(exact(weightHi(i, k)));
+        gLo[j] = gLo[j].add(t1.min(t2));
+        gHi[j] = gHi[j].add(t1.max(t2));
+      }
+    }
+    BigDecimal xLo = BigDecimal.ZERO;
+    BigDecimal xHi = BigDecimal.ZERO;
+    for (int j = 0; j < n; j++) {
+      BigDecimal low = exactMin(gLo[j], gHi[j], boxLo[j], boxHi[j]);
+      BigDecimal high = exactMin(gHi[j].negate(), gLo[j].negate(), boxLo[j], boxHi[j]);
+      xLo = xLo == null || low == null ? null : xLo.add(low);
+      xHi = xHi == null || high == null ? null : xHi.subtract(high);
+    }
+    return xHi != null && sLo != null && xHi.compareTo(sLo) < 0
+        || xLo != null && sHi != null && xLo.compareTo(sHi) > 0;
   }
 
   // the lowest product of two intervals, rounded down; 0 times an infinite bound is 0

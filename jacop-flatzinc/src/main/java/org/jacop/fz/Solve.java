@@ -11510,7 +11510,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * found is still the optimum of the model when only the objective was cut, on its worse side.
    */
   private boolean clampedDomainsKeepOptimum() {
-    if (floatAtRangeEnd || dictionary.floatDomainsNarrowed() || dictionary.constantBeyondRange()) {
+    if (floatAtRangeEnd && !relaxationProvesBest()
+        || dictionary.floatDomainsNarrowed()
+        || dictionary.constantBeyondRange()) {
       return false;
     }
     if (!dictionary.domainsClamped()
@@ -11552,8 +11554,36 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   // whether the best solution printed has a float variable declared without bounds at the end of
-  // the float range
+  // the float range, and its cost (minimised)
   private volatile boolean floatAtRangeEnd;
+
+  private volatile double floatAtRangeEndCost;
+
+  /**
+   * Tells whether the float relaxation proves the best solution optimal for the model whose var
+   * floats declared without bounds are free beyond JaCoP's float range. At the root, the relaxation
+   * solves the rows over the domains with every end beyond 1e12 taken as infinite and checks its
+   * optimal point in exact arithmetic (LinearFloatRelaxation.rootBound and rootCost); when the rows
+   * are the whole model, its optimum lies between that bound and the cost of that point, whatever
+   * values the variables at the end of the range take. The best cost must lie within a tolerance of
+   * both: of the bound, or a better solution may exist, and of the cost of the point, or the best
+   * solution, which holds only by cancellation at the end of the range, costs less than the optimum
+   * (obj = -1e9 printed for the optimum -1e10 / 70). A bound alone would not do: on an infeasible
+   * model every bound holds. The tolerance does not follow a coarse float_search precision, whose
+   * gap 10 * 1e150 admitted any cost.
+   */
+  private boolean relaxationProvesBest() {
+    if (floatRelaxation == null || !floatRelaxation.isLinearModel()) {
+      return false;
+    }
+    double best = floatAtRangeEndCost;
+    double tolerance = Math.min(gap(best), RELAXATION_TOLERANCE * Math.max(1, Math.abs(best)));
+    return floatRelaxation.rootBound() >= best - tolerance
+        && floatRelaxation.rootCost() <= best + tolerance;
+  }
+
+  // the relative tolerance within which relaxationProvesBest takes the best cost as the optimum
+  private static final double RELAXATION_TOLERANCE = 1e-6;
 
   // The magnitude beyond which a var float declared without bounds counts as at the end of JaCoP's
   // float range (1e150): its square root. The search reaches such values only from the end: the
@@ -13460,7 +13490,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       // of the model, in the best solution: the objective (g4 = -6 / g1^3 maximised as g1 tends
       // to 0), or a variable it depends on (o = 0.5 * x minimised), may have better values beyond
       // the range. A better solution within the range clears it (maximize y1 with atanh(y1)
-      // first at y1 = -1)
+      // first at y1 = -1). The float relaxation may still prove it optimal
+      // (relaxationProvesBest)
+      if (costVariable instanceof FloatVar cost) {
+        floatAtRangeEndCost = cost.max();
+      }
       floatAtRangeEnd = unboundedFloatAtRangeEnd();
     }
 
