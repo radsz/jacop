@@ -10117,6 +10117,22 @@ Version 5.0 (unreleased)
    none; it also fires on the nine MiniZinc Challenge 2009
    rectangle-packing instances, with the same answers. Off by default.
 
+560. Gated all-different (opt-in, -Dorg.jacop.fz.gatedAlldifferent=true):
+   a FlatZinc detector for values kept apart pair by pair only when the
+   keys of two items are equal and present, as MiniZinc flattens
+   k[i] != 0 /\ k[j] != 0 /\ k[i] = k[j] -> v[i] != v[j] into
+   half-reified (in)equalities and a clause (MiniZinc Challenge 2015
+   gfd-schedule). The items whose pairs are all apart get
+   z = w*k + v and an AlldifferentExcept over z that ignores the absent
+   key, the optional all-different of interval scheduling (Laborie,
+   Rogerie, Shaw and Vilim, Reasoning with conditional time-intervals,
+   part II, FLAIRS 2009; alldifferent_except in the Global Constraint
+   Catalog). At 240 s with the default search, the 2015 instance
+   n75f5d30m20k20 and a generated one are proved in about 2 s instead
+   of no solution; over the 5 Challenge and 16 generated instances the
+   total time drops from 534 s to 60 s, free search is unchanged. Off by
+   default.
+
 Version 4.11
 =============
 

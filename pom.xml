@@ -456,6 +456,7 @@ setup to run configuration. -->
                                 <include>**/RegularFlowFlatzincTest.java</include>
                                 <include>**/TokenAggregationFlatzincTest.java</include>
                                 <include>**/PairwiseDiffnFlatzincTest.java</include>
+                                <include>**/GatedAlldifferentFlatzincTest.java</include>
                                 <include>**/PairCoverFlatzincTest.java</include>
                                 <include>**/AgreementCountFlatzincTest.java</include>
                                 <include>**/AntichainFlatzincTest.java</include>
@@ -819,6 +820,7 @@ setup to run configuration. -->
                                 <include>**/RegularFlowFlatzincTest.java</include>
                                 <include>**/TokenAggregationFlatzincTest.java</include>
                                 <include>**/PairwiseDiffnFlatzincTest.java</include>
+                                <include>**/GatedAlldifferentFlatzincTest.java</include>
                                 <include>**/PairCoverFlatzincTest.java</include>
                                 <include>**/AgreementCountFlatzincTest.java</include>
                                 <include>**/AntichainFlatzincTest.java</include>
@@ -1152,6 +1154,7 @@ setup to run configuration. -->
                                 <include>**/RegularFlowFlatzincTest.java</include>
                                 <include>**/TokenAggregationFlatzincTest.java</include>
                                 <include>**/PairwiseDiffnFlatzincTest.java</include>
+                                <include>**/GatedAlldifferentFlatzincTest.java</include>
                                 <include>**/PairCoverFlatzincTest.java</include>
                                 <include>**/AgreementCountFlatzincTest.java</include>
                                 <include>**/AntichainFlatzincTest.java</include>
@@ -1482,6 +1485,7 @@ setup to run configuration. -->
                                 <include>**/RegularFlowFlatzincTest.java</include>
                                 <include>**/TokenAggregationFlatzincTest.java</include>
                                 <include>**/PairwiseDiffnFlatzincTest.java</include>
+                                <include>**/GatedAlldifferentFlatzincTest.java</include>
                                 <include>**/PairCoverFlatzincTest.java</include>
                                 <include>**/AgreementCountFlatzincTest.java</include>
                                 <include>**/AntichainFlatzincTest.java</include>

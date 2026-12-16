@@ -81,6 +81,7 @@ import org.jacop.fz.constraints.EnforcementInliner;
 import org.jacop.fz.constraints.EntailedDisequalities;
 import org.jacop.fz.constraints.ExactCoverDetector;
 import org.jacop.fz.constraints.FactoredRowDetector;
+import org.jacop.fz.constraints.GatedAlldifferentDetector;
 import org.jacop.fz.constraints.GiantTourDetector;
 import org.jacop.fz.constraints.IncreasingDetector;
 import org.jacop.fz.constraints.IndexDisjunctionDetector;
@@ -804,6 +805,11 @@ public class Constraints implements ParserTreeConstants {
       // transportation view of facility location), redundant; --proof does not encode it
       if (TokenAggregationDetector.enabled() && options.proof() == null) {
         new TokenAggregationDetector(support).detect(astTree);
+      }
+
+      // values kept apart pair by pair when their keys are equal and present, redundant
+      if (GatedAlldifferentDetector.enabled() && options.proof() == null) {
+        new GatedAlldifferentDetector(support).detect(astTree);
       }
 
       // rectangles kept apart pair by pair by four-literal clauses of differences, redundant diffn
