@@ -6900,6 +6900,36 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void enumerationWithoutLearningPrintsEachOutputOnceWhenTheAnnotationDecidesAHiddenVariable()
+      throws IOException {
+    // the annotation decides h, which is not printed: after LCG gave way, the search without
+    // learning printed each output once for every value of h (12,992 solutions, 3,998 distinct),
+    // as the outputs were still taken as distinct, which only the blocking clauses of LCG made them
+    String model =
+        """
+        var 0..3: h;
+        var -1000..999: x :: output_var;
+        var 0..1000: y :: output_var;
+        var -1..0: d :: output_var;
+        constraint int_abs(x, y) :: domain;
+        constraint int_ne(x, d);
+        solve :: seq_search([int_search([h], input_order, indomain_min, complete), \
+        int_search([d], input_order, indomain_min, complete), \
+        int_search([x, y], input_order, indomain_median, complete)]) satisfy;
+        """;
+    String out = run(model, "--lcg", "on", "-a", "-s")[0];
+    assertTrue(out.contains("%%%mzn-stat: lcgEnumHandedOver="), out);
+    assertTrue(out.contains("=========="), out);
+    List<String> solutions =
+        Arrays.stream(out.split("----------\n"))
+            .map(s -> s.lines().filter(l -> !l.startsWith("%")).collect(Collectors.joining("\n")))
+            .filter(s -> s.startsWith("x = "))
+            .toList();
+    assertEquals(3998, solutions.size());
+    assertEquals(3998, new HashSet<>(solutions).size());
+  }
+
+  @Test
   void medianSearchSeesTheFirstHoleOfALargeDomain() throws IOException {
     // x has 100000 values, so its holes are kept as intervals; the first hole, x != -1, was not
     // seen

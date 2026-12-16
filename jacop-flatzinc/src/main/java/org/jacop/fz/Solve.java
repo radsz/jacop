@@ -6408,6 +6408,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     slowLcg = SlowLcg.of(lcg);
     lcg.release();
     lcg = null;
+    // the blocking clauses of LCG kept the outputs distinct; the search without learning may decide
+    // variables that are not printed, so the outputs it prints are told apart again
+    printsDistinct = false;
     postCollectedClauses();
     for (int k = 0; k < enumRecordedCount; k++) {
       printed.add(enumRecordedVars, enumRecorded[k], enumRecordedVars.length);
