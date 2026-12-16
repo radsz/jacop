@@ -255,4 +255,26 @@ class LinearFloatRelaxationTest {
       assertTrue(c.min() <= optimum, "kind " + kind + ": " + c);
     }
   }
+
+  @Test
+  void denormalWeightScaledToZeroIsNoEntryOfThePresolve() {
+    // the power-of-two scaling of the simplex took the weight 4.9e-324 of x0 to 0, the presolve
+    // still counted that entry, and its column singleton rule found no entry of the column:
+    // ArrayIndexOutOfBoundsException in Presolve.onlyEntry
+    Store store = new Store();
+    FloatVar cost = new FloatVar(store, "cost", -50, 6.779999997871921E14);
+    FloatVar x0 = new FloatVar(store, "x0", -1e150, 1e150);
+    FloatVar x1 = new FloatVar(store, "x1", -35476.31624177594, 1e150);
+    FloatVar x2 = new FloatVar(store, "x2", -1e150, 2.26000004E8);
+    FloatVar[][] rowVars = {{x2}, {cost, x0, x1, x2}};
+    double[][] rowWeights = {{750000.0}, {1.0, -Double.MIN_VALUE, -3.0, -1500000.0}};
+    store.impose(
+        new LinearFloatRelaxation(
+            rowVars,
+            rowWeights,
+            new double[] {1.695E14, 0.011225327813008333},
+            new double[] {1.695E14, 0.011225327813008334},
+            cost));
+    assertTrue(store.consistency());
+  }
 }

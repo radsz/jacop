@@ -19041,4 +19041,25 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  @Test
+  void denormalFloatWeightOfAFreeColumnLeavesTheLpPresolveWhole() throws IOException {
+    // the scaling of the float relaxation's simplex took the weight 4.9e-324 of the free w to 0
+    // and its presolve, which still counted that entry, threw ArrayIndexOutOfBoundsException
+    String model =
+        """
+        var -100.0..100.0: x;
+        var -100.0..100.0: y;
+        var -100.0..100.0: z;
+        var float: w;
+        var -1.0e9..1.0e9: cost :: output_var;
+        constraint float_lin_le([1000000.0,1500000.0,4.9e-324],[x,y,w],10000000.0);
+        constraint float_lin_le([-1.0,1.0],[x,y],5.0);
+        constraint float_lin_le([-1.0,-1.0],[z,x],-1.0);
+        constraint float_lin_eq([1.0,-2.0,-3.0,-1.0],[cost,x,y,z],0.0);
+        solve minimize cost;
+        """;
+    String out = run(model)[0];
+    assertTrue(out.contains("cost = -398.0;\n----------\n=========="), out);
+  }
 }

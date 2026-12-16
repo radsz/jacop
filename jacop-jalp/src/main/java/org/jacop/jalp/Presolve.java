@@ -359,7 +359,13 @@ final class Presolve {
       rIdx[i] = rowIdx[i].clone();
       rVal[i] = rowVal[i].clone();
       rLen[i] = rIdx[i].length;
-      rowCount[i] = rLen[i];
+      // entries that scaling took to 0 (a denormal weight) are no entries: the counts take only
+      // the nonzero ones, as the rules that look for the entries of a row or column do
+      for (double v : rVal[i]) {
+        if (v != 0) {
+          rowCount[i]++;
+        }
+      }
       givenEntries += rLen[i];
       ops += rLen[i];
     }
@@ -371,7 +377,11 @@ final class Presolve {
       cIdx[j] = Arrays.copyOf(colIdx[j], Math.max(colLen[j], 1));
       cVal[j] = Arrays.copyOf(colVal[j], Math.max(colLen[j], 1));
       cLen[j] = colLen[j];
-      colCount[j] = colLen[j];
+      for (int e = 0; e < colLen[j]; e++) {
+        if (colVal[j][e] != 0) {
+          colCount[j]++;
+        }
+      }
     }
     wcost = Arrays.copyOf(cost, n);
     wtrue = Arrays.copyOf(trueCost, n);
@@ -2564,6 +2574,9 @@ final class Presolve {
         }
         return;
       }
+    }
+    if (f == 0) {
+      return;
     }
     if (rLen[i] == idx.length) {
       rIdx[i] = idx = Arrays.copyOf(idx, idx.length * 2 + 1);
