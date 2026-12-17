@@ -76,6 +76,8 @@ import org.jacop.floats.constraints.ExpPeqR;
 import org.jacop.floats.constraints.HyperbolicPeqR;
 import org.jacop.floats.constraints.LinearFloat;
 import org.jacop.floats.constraints.LnPeqR;
+import org.jacop.floats.constraints.Max;
+import org.jacop.floats.constraints.Min;
 import org.jacop.floats.constraints.PdivCeqR;
 import org.jacop.floats.constraints.PdivQeqR;
 import org.jacop.floats.constraints.PeqC;
@@ -2965,5 +2967,43 @@ class SingleConstraintTest {
     } finally {
       FloatDomain.setPrecision(precision);
     }
+  }
+
+  /**
+   * Max pruned the only variable that can be the maximum to the maximum's domain only when its min
+   * was above the max of the others, never by the maximum's own min: max(-1, x) = m with m >= 10
+   * left x unbounded, and FlatZinc float_max over an int2float searched x down from the int range
+   * until it ran out of memory. Min had the same gap.
+   */
+  @Test
+  void maxAndMinPruneTheOnlyVariableThatCanReachTheirBound() {
+    for (boolean constantFirst : new boolean[] {true, false}) {
+      Store store = new Store();
+      FloatVar c = new FloatVar(store, "c", -1, -1);
+      FloatVar x = new FloatVar(store, "x", -1e150, 1e150);
+      FloatVar m = new FloatVar(store, "m", 10, 1e150);
+      FloatVar[] list = constantFirst ? new FloatVar[] {c, x} : new FloatVar[] {x, c};
+      store.impose(new Max(list, m));
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.min()).as("max, constant first " + constantFirst).isEqualTo(10.0);
+
+      store = new Store();
+      c = new FloatVar(store, "c", 1, 1);
+      x = new FloatVar(store, "x", -1e150, 1e150);
+      m = new FloatVar(store, "m", -1e150, -10);
+      list = constantFirst ? new FloatVar[] {c, x} : new FloatVar[] {x, c};
+      store.impose(new Min(list, m));
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.max()).as("min, constant first " + constantFirst).isEqualTo(-10.0);
+    }
+    // two variables can still be the maximum: neither is pruned below
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -100, 100);
+    FloatVar y = new FloatVar(store, "y", -100, 100);
+    FloatVar m = new FloatVar(store, "m", 10, 100);
+    store.impose(new Max(new FloatVar[] {x, y}, m));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(-100.0);
+    assertThat(y.min()).isEqualTo(-100.0);
   }
 }
