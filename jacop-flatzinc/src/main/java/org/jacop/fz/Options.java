@@ -1279,13 +1279,21 @@ public class Options {
    * Whether the satisfaction models of -a and -n N (N &gt; 1) are solved with LCG, which enumerates
    * their solutions with blocking clauses: when --lcg is given, and by default when LCG is on by
    * default and neither -p, --proof nor --presolve is given. The property org.jacop.fz.lcgAll=off
-   * turns the default off, so LCG on by default gives way to search without learning, as before.
+   * turns the default off, so LCG on by default gives way to search without learning, as before. A
+   * portfolio does not take all solutions of a satisfaction model: -p is then ignored, and the
+   * single run enumerates as without it (search without learning applied the limit of an LDS or
+   * credit annotation, which LCG ignores, and printed a few solutions where one thread printed
+   * all).
    *
    * @return true when LCG solves a model with many solutions to print
    */
   public boolean lcgEnumerates() {
     return lcg
-        && (lcgGiven || LCG_ALL && threads == 1 && proof == null && presolve == Presolve.OFF);
+        && (lcgGiven
+            || LCG_ALL
+                && (threads == 1 || !Portfolio.inThread())
+                && proof == null
+                && presolve == Presolve.OFF);
   }
 
   // org.jacop.fz.lcgAll=off: LCG on by default leaves the solutions of -a and -n N to search

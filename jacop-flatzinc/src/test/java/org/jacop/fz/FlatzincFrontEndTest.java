@@ -19771,4 +19771,32 @@ class FlatzincFrontEndTest {
     String out = run(repeated, "-a", "--lcg", "off", "-s")[0];
     assertEquals(List.of("a = 0;\n"), printedSolutions(out), out);
   }
+
+  /**
+   * -p is ignored for all solutions of a satisfaction model, but the single run then enumerated
+   * without LCG, as LCG on by default leaves -p to the portfolio: the lds(1) limit of the
+   * annotation, which LCG ignores, stopped -a -p 3 after 5 of the 6^4 = 1296 solutions without a
+   * status, where the run without -p printed all of them. Under the default LCG both print all.
+   */
+  @Test
+  void allSolutionsWithIgnoredPortfolioEnumerateAsOneThread() throws IOException {
+    String model =
+        """
+        var 1..6: a :: output_var; var 1..6: b :: output_var;
+        var 1..6: c :: output_var; var 1..6: d :: output_var;
+        constraint int_lin_le([1,1,1,1],[a,b,c,d],100);
+        solve :: int_search([a,b,c,d],input_order,indomain_min,lds(1)) satisfy;
+        """;
+    String lcg = System.clearProperty("jacop.lcg");
+    try {
+      String out = run(model, "-a", "-p", "3")[0];
+      List<String> solutions = printedSolutions(out);
+      assertEquals(
+          1296, new HashSet<>(solutions).size(), out.substring(0, Math.min(200, out.length())));
+      assertEquals(1296, solutions.size());
+      assertTrue(out.endsWith("==========\n"), out.substring(Math.max(0, out.length() - 200)));
+    } finally {
+      restoreProperty("jacop.lcg", lcg);
+    }
+  }
 }
