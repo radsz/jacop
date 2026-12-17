@@ -19368,4 +19368,36 @@ class FlatzincFrontEndTest {
       assertTrue(text.contains("if k > 0 /\\ jacop_geost_positive_sizes(rect_size) then"), text);
     }
   }
+
+  @Test
+  void matrixCountsWithoutColumnsHold() throws IOException {
+    // symmetric_gcc and cardinality_matrix of a matrix with rows and no column (the library posts
+    // the row sums, all 0): the argument check took the number of rows as 0 and rejected the row
+    // counts ("row_count has 2 elements, not one count per row"), with no status
+    String symmetric =
+        """
+        array [1..2] of var 0..1: r :: output_array([1..2]);
+        constraint int_eq(r[1], 0);
+        constraint int_eq(r[2], 0);
+        constraint jacop_symmetric_gcc([],0,r,[]);
+        solve satisfy;
+        """;
+    String[] result = run(symmetric, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals("r = array1d(1..2, [0, 0]);\n----------\n==========\n", result[0]);
+    String matrix =
+        """
+        var 0..1: y :: output_var;
+        constraint jacop_cardinality_matrix([],0,[3],[0,0],[]);
+        solve satisfy;
+        """;
+    result = run(matrix, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals("y = 0;\n----------\ny = 1;\n----------\n==========\n", result[0]);
+    // the row counts still come in whole rows of one count per value
+    result = run(matrix.replace("[3],[0,0]", "[3,4],[0,0,0]"), "-a");
+    assertTrue(
+        (result[0] + result[1]).contains("3 elements do not split into rows of 2 counts"),
+        result[0] + result[1]);
+  }
 }

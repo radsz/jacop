@@ -81,7 +81,10 @@ public final class ArgumentCheck implements ParserTreeConstants {
         a -> {
           int columns = a.intArg(1);
           int rows = a.parts(0, columns, "columns", "rows of " + columns + " columns");
-          a.size(2, rows, "row_count", "one count per row");
+          if (columns > 0) {
+            // without columns x has no element and any number of rows
+            a.size(2, rows, "row_count", "one count per row");
+          }
           a.size(3, columns, "col_count", "one count per column");
         },
         "jacop_symmetric_gcc");
@@ -91,7 +94,13 @@ public final class ArgumentCheck implements ParserTreeConstants {
           int rows = a.parts(0, columns, "columns", "rows of " + columns + " columns");
           int values = a.length(2);
           if (values >= 0) {
-            a.size(3, (long) rows * values, "row_count", "one count per row and value");
+            if (columns > 0) {
+              a.size(3, (long) rows * values, "row_count", "one count per row and value");
+            } else {
+              // without columns x has no element and any number of rows, each with a count per
+              // value
+              a.parts(3, values, null, "rows of " + values + " counts");
+            }
             a.size(4, (long) columns * values, "col_count", "one count per column and value");
           }
         },
