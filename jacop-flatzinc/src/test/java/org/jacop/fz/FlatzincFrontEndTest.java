@@ -20246,4 +20246,45 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  // an initial value a[i] beyond the array threw ArrayIndexOutOfBoundsException, reported as a
+  // JaCoP internal error, and x[1] on a variable that is no array a NullPointerException with its
+  // stack trace; reached by the goals too, whose copies are declared equal to the goal
+  @Test
+  void initialValueOfAnElementOutsideAnArrayIsAnError() throws IOException {
+    String[][] cases = {
+      {
+        "array[1..2] of var 0..3: a;\nvar int: g :: output_var = a[3];\nsolve satisfy;\n",
+        "%% Error: Index out of bound for a[3]"
+      },
+      {
+        "var 0..3: x :: output_var;\nvar int: g :: output_var = x[1];\nsolve satisfy;\n",
+        "%% Error: Symbol \"x\" does not have assigned value when refered; execution aborted"
+      },
+      {
+        "array[1..2] of var 0..3: a :: output_array([1..2]);\n"
+            + "solve :: goal_hierarchy([max_goal(a[3]),max_goal(a[1])]) satisfy;\n",
+        "%% Error: Index out of bound for a[3]"
+      },
+      {
+        "array[1..2] of int: a = [1,2];\nvar int: g :: output_var = a[3];\nsolve satisfy;\n",
+        "%% Error: Index out of bound for a[3]"
+      },
+      {
+        "array[1..2] of float: a = [1.0,2.0];\nvar float: g :: output_var = a[3];\nsolve satisfy;\n",
+        "%% Error: Index out of bound for a[3]"
+      },
+      {
+        "var 0..3: x :: output_var;\n"
+            + "solve :: goal_hierarchy([max_goal(x[1]),min_goal(x)]) satisfy;\n",
+        "%% Error: Symbol \"x\" does not have assigned value when refered; execution aborted"
+      }
+    };
+    for (String[] c : cases) {
+      String[] out = run(c[0]);
+      String all = out[0] + out[1];
+      assertTrue(all.contains(c[1] + "\n"), all);
+      assertFalse(all.contains("Exception"), all);
+    }
+  }
 }

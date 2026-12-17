@@ -1579,10 +1579,12 @@ public class VariablesParameters implements ParserTreeConstants {
             ((ASTScalarFlatExpr) child).getInt();
         case 2 -> // ident
             dictionary.getInt(((ASTScalarFlatExpr) child).getIdent());
-        case 3 -> // array acces
-            dictionary
-                .getIntArray(((ASTScalarFlatExpr) child).getIdent())[
-                ((ASTScalarFlatExpr) child).getInt()];
+        case 3 -> { // array acces
+          ASTScalarFlatExpr e = (ASTScalarFlatExpr) child;
+          int[] array = dictionary.getIntArray(e.getIdent());
+          checkElement(e, array == null ? -1 : array.length);
+          yield array[e.getInt()];
+        }
         default ->
             throw new IllegalArgumentException(
                 "Not supported scalar in parameter; compilation aborted.");
@@ -1604,10 +1606,12 @@ public class VariablesParameters implements ParserTreeConstants {
         // a float parameter, which constant_float accepts too
         case 2 -> // ident
             dictionary.getFloat(((ASTScalarFlatExpr) child).getIdent());
-        case 3 -> // array acces
-            dictionary
-                .getFloatArray(((ASTScalarFlatExpr) child).getIdent())[
-                ((ASTScalarFlatExpr) child).getInt()];
+        case 3 -> { // array acces
+          ASTScalarFlatExpr e = (ASTScalarFlatExpr) child;
+          double[] array = dictionary.getFloatArray(e.getIdent());
+          checkElement(e, array == null ? -1 : array.length);
+          yield array[e.getInt()];
+        }
         default ->
             throw new IllegalArgumentException(
                 "Not supported scalar in parameter; compilation aborted.");
@@ -1667,17 +1671,14 @@ public class VariablesParameters implements ParserTreeConstants {
             return dictionary.getConstant(n);
           }
         case 3: // array acces
-          IntVar avar =
-              dictionary
-                  .getVariableArray(((ASTScalarFlatExpr) child).getIdent())[
-                  ((ASTScalarFlatExpr) child).getInt()];
+          ASTScalarFlatExpr e = (ASTScalarFlatExpr) child;
+          IntVar[] array = dictionary.getVariableArray(e.getIdent());
+          checkElement(e, array == null ? -1 : array.length);
+          IntVar avar = array[e.getInt()];
           if (avar != null) {
             return avar;
           } else {
-            Integer an =
-                dictionary
-                    .getIntArray(((ASTScalarFlatExpr) child).getIdent())[
-                    ((ASTScalarFlatExpr) child).getInt()];
+            Integer an = dictionary.getIntArray(e.getIdent())[e.getInt()];
             return dictionary.getConstant(an);
           }
         default: // string & float;
@@ -1687,6 +1688,21 @@ public class VariablesParameters implements ParserTreeConstants {
     } else {
       throw new IllegalArgumentException(
           "Not supported parameter assignment; compilation aborted.");
+    }
+  }
+
+  // an initial value a[i] names an array of the given length (-1 for no array) and an index in it,
+  // reported as the arguments of a constraint are
+  private static void checkElement(ASTScalarFlatExpr e, int length) {
+    if (length < 0) {
+      throw new IllegalArgumentException(
+          "Symbol \""
+              + e.getIdent()
+              + "\" does not have assigned value when refered; execution aborted");
+    }
+    if (e.getInt() < 0 || e.getInt() >= length) {
+      throw new IllegalArgumentException(
+          "Index out of bound for " + e.getIdent() + "[" + (e.getInt() + 1) + "]");
     }
   }
 
@@ -1703,17 +1719,14 @@ public class VariablesParameters implements ParserTreeConstants {
             return dictionary.getFloatConstant(n);
           }
         case 3: // array acces
-          FloatVar avar =
-              dictionary
-                  .getVariableFloatArray(((ASTScalarFlatExpr) child).getIdent())[
-                  ((ASTScalarFlatExpr) child).getInt()];
+          ASTScalarFlatExpr e = (ASTScalarFlatExpr) child;
+          FloatVar[] array = dictionary.getVariableFloatArray(e.getIdent());
+          checkElement(e, array == null ? -1 : array.length);
+          FloatVar avar = array[e.getInt()];
           if (avar != null) {
             return avar;
           } else {
-            Double an =
-                dictionary
-                    .getFloatArray(((ASTScalarFlatExpr) child).getIdent())[
-                    ((ASTScalarFlatExpr) child).getInt()];
+            Double an = dictionary.getFloatArray(e.getIdent())[e.getInt()];
             return dictionary.getFloatConstant(an);
           }
         case 5: // float
