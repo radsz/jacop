@@ -81,6 +81,7 @@ import org.jacop.fz.constraints.EnforcementInliner;
 import org.jacop.fz.constraints.EntailedDisequalities;
 import org.jacop.fz.constraints.ExactCoverDetector;
 import org.jacop.fz.constraints.FactoredRowDetector;
+import org.jacop.fz.constraints.GatedAlldifferentDetector;
 import org.jacop.fz.constraints.GiantTourDetector;
 import org.jacop.fz.constraints.IncreasingDetector;
 import org.jacop.fz.constraints.IndexDisjunctionDetector;
@@ -98,6 +99,7 @@ import org.jacop.fz.constraints.MinOfSumsDetector;
 import org.jacop.fz.constraints.NumberedPathDetector;
 import org.jacop.fz.constraints.ObjectiveScaling;
 import org.jacop.fz.constraints.PairCoverDetector;
+import org.jacop.fz.constraints.PairwiseDiffnDetector;
 import org.jacop.fz.constraints.PartialCopyDetector;
 import org.jacop.fz.constraints.PermutedTasksDetector;
 import org.jacop.fz.constraints.PrecedenceCostDetector;
@@ -117,6 +119,7 @@ import org.jacop.fz.constraints.SymmetricGCCDetector;
 import org.jacop.fz.constraints.TableCoverDetector;
 import org.jacop.fz.constraints.TableScopeMerger;
 import org.jacop.fz.constraints.TableVariableElimination;
+import org.jacop.fz.constraints.TokenAggregationDetector;
 import org.jacop.fz.constraints.TranslationTilingDetector;
 import org.jacop.fz.constraints.WeightedCompletionDetector;
 import org.jacop.fz.constraints.XorSystemDetector;
@@ -796,6 +799,22 @@ public class Constraints implements ParserTreeConstants {
       // constraints count, redundant; --proof does not encode it
       if (RegularFlowDetector.enabled() && options.proof() == null) {
         new RegularFlowDetector(support).detect(astTree);
+      }
+
+      // the counts of tokens with one cost array per value of a cardinality constraint (the
+      // transportation view of facility location), redundant; --proof does not encode it
+      if (TokenAggregationDetector.enabled() && options.proof() == null) {
+        new TokenAggregationDetector(support).detect(astTree);
+      }
+
+      // values kept apart pair by pair when their keys are equal and present, redundant
+      if (GatedAlldifferentDetector.enabled() && options.proof() == null) {
+        new GatedAlldifferentDetector(support).detect(astTree);
+      }
+
+      // rectangles kept apart pair by pair by four-literal clauses of differences, redundant diffn
+      if (PairwiseDiffnDetector.enabled() && options.proof() == null) {
+        new PairwiseDiffnDetector(support).detect(astTree);
       }
 
       // the least number of bins of each item whose pairs must share a bin (SONET rings),
