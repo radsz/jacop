@@ -19650,4 +19650,34 @@ class FlatzincFrontEndTest {
     assertEquals(1200, new HashSet<>(solutions).size(), out.substring(out.length() - 200));
     assertEquals(1200, solutions.size());
   }
+
+  /**
+   * -n N with N > 1 sets all solutions, so a restart annotation on a satisfaction model stopped
+   * with the error of -a ("cannot be used in restart search") although -a was not given. -n N now
+   * searches without restarts: 7 distinct solutions for -n 7, and the 78 of the model (brute force)
+   * with the status for -n 100.
+   */
+  @Test
+  void numberOfSolutionsWithARestartAnnotationOnASatisfactionModel() throws IOException {
+    String model =
+        """
+        var 1..4: a :: output_var; var 1..4: b :: output_var;
+        var 1..4: c :: output_var; var 1..4: d :: output_var;
+        constraint int_lin_le([1,1,1,1],[a,b,c,d],9);
+        constraint int_ne(a,b);
+        solve :: int_search([a,b,c,d],input_order,indomain_min,complete) :: restart_luby(1)
+          satisfy;
+        """;
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(model, "--lcg", lcg, "-n", "7")[0];
+      List<String> solutions = printedSolutions(out);
+      assertEquals(7, new HashSet<>(solutions).size(), out);
+      assertEquals(7, solutions.size(), out);
+      out = run(model, "--lcg", lcg, "-n", "100")[0];
+      solutions = printedSolutions(out);
+      assertEquals(78, new HashSet<>(solutions).size(), out);
+      assertEquals(78, solutions.size(), out);
+      assertTrue(out.endsWith("==========\n"), out);
+    }
+  }
 }

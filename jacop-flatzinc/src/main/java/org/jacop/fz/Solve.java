@@ -12802,8 +12802,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   /**
    * Handles option -a. For satisfaction problems it asks for all solutions, which restart search
-   * cannot enumerate. For optimization it only prints every improving solution, which restart
-   * search does as it finds them, so the search itself is left as it is.
+   * cannot enumerate; -n N searches without restarts instead, unless on_restart built-ins restrict
+   * the runs. For optimization it only prints every improving solution, which restart search does
+   * as it finds them, so the search itself is left as it is.
    */
   private void ensureAllSolutionsIfRequested(DepthFirstSearch<T> masterLabel, int solveKind) {
     if (!options.getAll()) {
@@ -12811,6 +12812,16 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     if (restartCalculator != null) {
       // the FreeSearch engine finds all solutions without restarts
+      if (solveKind == 0
+          && !useFreeSearchEngine(null)
+          && options.getNumberSolutions() != Integer.MAX_VALUE
+          && dictionary.onRestart == null) {
+        // -n N asks for at most N solutions, which the search without restarts finds: the restarts
+        // only change the order of the search (an on_restart built-in would change its space)
+        restartCalculator = null;
+        searchForAll(masterLabel);
+        return;
+      }
       if (solveKind == 0 && !useFreeSearchEngine(null)) {
         throw new IllegalArgumentException(
             "Flatzinc option for search for all solutions (-a) cannot be used in restart search"
