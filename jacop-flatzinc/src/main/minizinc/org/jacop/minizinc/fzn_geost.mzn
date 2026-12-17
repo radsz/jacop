@@ -59,7 +59,8 @@ predicate fzn_geost(
 ) =
     forall(o in index_set(kind))(kind[o] in index_set(shape))
     /\
-    if jacop_geost_positive_sizes(rect_size) then
+    % the native constraint needs a dimension (k = 0: objects overlap unless there is one)
+    if k > 0 /\ jacop_geost_positive_sizes(rect_size) then
 	jacop_geost(k, array1d(rect_size), array1d(rect_offset), jacop_geost_shapes(rect_size, shape),
                     array1d(x), jacop_geost_kinds(shape, kind))
     else

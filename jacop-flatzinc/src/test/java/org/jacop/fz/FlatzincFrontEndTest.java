@@ -19355,4 +19355,17 @@ class FlatzincFrontEndTest {
         text.contains("int: s0 = if length(shape) = 0 then 0 else min(index_set(shape)) - 1 endif"),
         text);
   }
+
+  @Test
+  void geostLibraryDecomposesWithoutDimension() throws IOException {
+    // geost and geost_bb with k = 0 passed the objects to jacop_geost, which counts the objects as
+    // length(x) / k and stopped with "kind has 1 elements, not one kind per object" (no status);
+    // the standard decomposition holds for one object and fails for two
+    for (String file : new String[] {"fzn_geost.mzn", "fzn_geost_bb.mzn"}) {
+      String text =
+          Files.readString(
+              Path.of("src/main/minizinc/org/jacop/minizinc/" + file), StandardCharsets.UTF_8);
+      assertTrue(text.contains("if k > 0 /\\ jacop_geost_positive_sizes(rect_size) then"), text);
+    }
+  }
 }

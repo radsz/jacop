@@ -22,7 +22,8 @@ predicate fzn_geost_bb(
     array[int    ] of int    : l               ,
     array[int    ] of int    : u
 ) =
-    if jacop_geost_positive_sizes(rect_size) then
+    % the native constraint needs a dimension
+    if k > 0 /\ jacop_geost_positive_sizes(rect_size) then
         forall(o in index_set(kind))(kind[o] in index_set(shape))
         /\ jacop_geost_bb(k, array1d(rect_size), array1d(rect_offset),
                           jacop_geost_shapes(rect_size, shape), array1d(x),
