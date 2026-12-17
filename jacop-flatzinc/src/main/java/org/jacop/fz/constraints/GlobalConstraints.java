@@ -1184,7 +1184,9 @@ class GlobalConstraints implements ParserTreeConstants {
     return result;
   }
 
-  // the capacity and the cost sum are posted by the predicate; this only adds the cost reasoning
+  // the predicate posts the cost sum and, when the periods are bounded, a gcc for the capacity;
+  // StockingCost adds the cost reasoning and fails when the produced orders exceed the capacity,
+  // which is the only capacity check for periods without a finite lower bound
   void gen_jacop_stocking_cost(SimpleNode node) {
     IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
     int[] due = support.getIntArray((SimpleNode) node.jjtGetChild(1));

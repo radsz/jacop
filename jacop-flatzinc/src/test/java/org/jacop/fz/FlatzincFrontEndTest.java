@@ -19298,4 +19298,44 @@ class FlatzincFrontEndTest {
                 + "      /\\ cost = sum(i in index_set(next))(d[i, i])"),
         text);
   }
+
+  @Test
+  void stockingCostLibraryTakesNoOrderAndUnboundedPeriods() throws IOException {
+    // with a capacity c >= 2 stocking_cost built the gcc cover lb_array(x)..ub_array(x), which
+    // aborted flattening for an empty x ("upper bound of empty array undefined") and for an x
+    // without declared bounds ("comprehension iterates over an infinite set"); jacop_stocking_cost
+    // checks the capacity of produced orders itself
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/stocking_cost.mzn"),
+            StandardCharsets.UTF_8);
+    int empty = text.indexOf("elseif length(x) = 0 then");
+    int unbounded = text.indexOf("if lo = -infinity then");
+    int cover = text.indexOf("periods = lo..hi");
+    assertTrue(empty >= 0 && empty < unbounded && unbounded < cover, text);
+    assertFalse(text.contains("lb_array(x)..ub_array(x)"), text);
+    // without the gcc, StockingCost alone keeps the capacity: three orders due in period 3, in
+    // periods 2..3, at most two per period, cost 9 - sum(x): 6 of the 8 assignments
+    String model =
+        """
+        array [1..3] of var int: x :: output_array([1..3]);
+        var int: cost :: output_var;
+        constraint int_le(x[1],3);
+        constraint int_le(x[2],3);
+        constraint int_le(x[3],3);
+        constraint int_le(2,x[1]);
+        constraint int_le(2,x[2]);
+        constraint int_le(2,x[3]);
+        constraint int_lin_eq([1,1,1,1],[x[1],x[2],x[3],cost],9);
+        constraint jacop_stocking_cost(x,[3,3,3],[1,1,1],cost,2);
+        solve satisfy;
+        """;
+    for (String[] options : new String[][] {{"-a"}, {"-a", "-b"}, {"-a", "--lcg", "on"}}) {
+      String[] result = run(model, options);
+      assertFalse(result[1].contains("Error"), result[1]);
+      String out = result[0];
+      assertEquals(6, out.split("----------", -1).length - 1, out);
+      assertFalse(out.contains("[2, 2, 2]") || out.contains("[3, 3, 3]"), out);
+    }
+  }
 }
