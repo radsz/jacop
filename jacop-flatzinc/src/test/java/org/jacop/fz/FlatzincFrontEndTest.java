@@ -19470,4 +19470,79 @@ class FlatzincFrontEndTest {
         """;
     assertEquals(3, run(zero, "-a")[0].split("----------", -1).length - 1);
   }
+
+  /**
+   * A pure clause model whose sum s is left out with bound rows that always hold leaves the terms
+   * of s in no clause; fixStore fixed them and s to their least values without propagating, and
+   * printed b1 = 0, b2 = 0, s = 0, which breaks s + b1 + 2 b2 = 3.
+   */
+  @Test
+  void pureClauseModelComputesALeftOutSumFromItsTerms() throws IOException {
+    String model =
+        """
+        var 0..1: b1 :: output_var;
+        var 0..1: b2 :: output_var;
+        var 0..3: s :: output_var;
+        var bool: p :: output_var;
+        var bool: q :: output_var;
+        constraint int_lin_eq([1,1,2],[s,b1,b2],3);
+        constraint bool_clause([p,q],[]);
+        solve satisfy;
+        """;
+    String out = run(model, "--lcg", "on", "--lp", "off", "--symmetry", "on", "-s")[0];
+    assertTrue(out.contains("pureClauseModel=true"), out);
+    java.util.regex.Matcher m =
+        java.util.regex.Pattern.compile("b1 = (\\d);\nb2 = (\\d);\ns = (\\d);").matcher(out);
+    assertTrue(m.find(), out);
+    int b1 = Integer.parseInt(m.group(1));
+    int b2 = Integer.parseInt(m.group(2));
+    int sum = Integer.parseInt(m.group(3));
+    assertEquals(3, sum + b1 + 2 * b2, out);
+  }
+
+  /**
+   * The sums left out may nest: t = 5 - s - b3 over s = b1 + 2 b2 has the bounds 1..5 of its
+   * domain, so b1, b2 and b3 are in no clause, and fixStore printed t = 1 with b1 = b2 = b3 = 0.
+   * Every printed solution meets the relation, and -a finds the 8 assignments of b1, b2 and b3 for
+   * each of the 3 models of the clause.
+   */
+  @Test
+  void pureClauseModelComputesASumOfSumsFromItsTerms() throws IOException {
+    String model =
+        """
+        var 0..1: b1 :: output_var;
+        var 0..1: b2 :: output_var;
+        var 0..1: b3 :: output_var;
+        var 0..3: s;
+        var 1..5: t :: output_var;
+        var bool: p :: output_var;
+        var bool: q :: output_var;
+        constraint int_lin_eq([1,-1,-2],[s,b1,b2],0);
+        constraint int_lin_eq([1,1,1],[t,s,b3],5);
+        constraint bool_clause([p,q],[]);
+        solve satisfy;
+        """;
+    java.util.regex.Pattern solution =
+        java.util.regex.Pattern.compile("b1 = (\\d);\nb2 = (\\d);\nb3 = (\\d);\nt = (\\d);");
+    String out = run(model, "--lcg", "on", "--lp", "off", "--symmetry", "on", "-s")[0];
+    assertTrue(out.contains("pureClauseModel=true"), out);
+    java.util.regex.Matcher m = solution.matcher(out);
+    assertTrue(m.find(), out);
+    int[] v = new int[4];
+    for (int i = 0; i < 4; i++) {
+      v[i] = Integer.parseInt(m.group(i + 1));
+    }
+    assertEquals(5, v[3] + v[0] + 2 * v[1] + v[2], out);
+    out = run(model, "--lcg", "on", "--lp", "off", "-a")[0];
+    m = solution.matcher(out);
+    int count = 0;
+    while (m.find()) {
+      for (int i = 0; i < 4; i++) {
+        v[i] = Integer.parseInt(m.group(i + 1));
+      }
+      assertEquals(5, v[3] + v[0] + 2 * v[1] + v[2], out);
+      count++;
+    }
+    assertEquals(24, count, out);
+  }
 }
