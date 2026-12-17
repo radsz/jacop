@@ -63,8 +63,9 @@ public class Lex extends DecomposedConstraint<Constraint> {
    * It creates a lexicographical order for vectors x[i], i.e. forall i, exists j : x[i][k] =
    * x[i+1][k] for k {@literal <} j and x[i][k] {@literal <=} x[i+1][k] for k {@literal >=} j
    *
-   * <p>vectors x[i] does not need to be of the same size. boolea lt defines if we require
-   * Lex_{{@literal <}} (lt = false) or Lex_{{@literal =<}} (lt = true)
+   * <p>vectors x[i] does not need to be of the same size; a vector that is a prefix of the next one
+   * is the smaller, and empty vectors are equal. This constructor requires Lex_{{@literal =<}};
+   * {@link #Lex(IntVar[][], boolean)} with lt = true requires Lex_{{@literal <}}.
    *
    * @param x vector of vectors which assignment is constrained by Lex constraint.
    */
@@ -129,9 +130,10 @@ public class Lex extends DecomposedConstraint<Constraint> {
       return constraints;
     }
 
-    if (Arrays.stream(x).mapToInt(v -> v.length).distinct().count() > 1) {
+    if (Arrays.stream(x).mapToInt(v -> v.length).distinct().count() > 1 || x[0].length == 0) {
       // the decompositions below compare only the common prefix of the vectors, which is wrong
-      // when a vector is a prefix of the next one; LexOrder treats a prefix as the smaller vector
+      // when a vector is a prefix of the next one; LexOrder treats a prefix as the smaller vector,
+      // and empty vectors as equal (the automaton and the two-vector decomposition need a position)
       constraints = new ArrayList<>();
       for (int i = 0; i < x.length - 1; i++) {
         constraints.add(new LexOrder(x[i], x[i + 1], lexLt));
