@@ -6403,12 +6403,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   /**
    * Makes the solutions LCG prints under -a and -n N of a satisfaction model be kept ({@link
    * #recordEnumerated}), as LCG is set to enumerate them, when the search without learning can take
-   * the enumeration over: the annotation's search or free search, and no set variable printed.
+   * the enumeration over: the annotation's search or free search, and no set variable printed. An
+   * annotation with an LDS or credit exploration does not take it over: LCG enumerates every
+   * solution whatever its exploration, and the annotation's search would cut the rest short.
    */
   private void recordEnumeration() {
     if (lcg != null
         && ENUM_CP_AFTER > 0
-        && (options.freeSearch() || fixedLabel != null)
+        && (options.freeSearch() || fixedLabel != null && (si == null || annotationExploresAll()))
         && printedVariables().stream().noneMatch(SetVar.class::isInstance)) {
       enumRecordedVars =
           printedVariables().stream()

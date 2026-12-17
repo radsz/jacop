@@ -19624,4 +19624,30 @@ class FlatzincFrontEndTest {
     assertEquals(1, printedSolutions(out).size(), out);
     assertTrue(out.contains("=========="), out);
   }
+
+  /**
+   * LCG enumerates every solution whatever the exploration of the annotation, but after 1000
+   * solutions found almost without conflicts it gave the rest to the annotation's search without
+   * learning, which applied lds(1) and stopped: -a printed 1001 of the 6^4 = 1296 solutions and no
+   * status, -n 1200 printed 1001. An LDS or credit annotation now keeps LCG to the end.
+   */
+  @Test
+  void lcgEnumerationIsNotCutByAnLdsAnnotation() throws IOException {
+    String model =
+        """
+        var 1..6: a :: output_var; var 1..6: b :: output_var;
+        var 1..6: c :: output_var; var 1..6: d :: output_var;
+        constraint int_lin_le([1,1,1,1],[a,b,c,d],100);
+        solve :: int_search([a,b,c,d],input_order,indomain_min,lds(1)) satisfy;
+        """;
+    String out = run(model, "--lcg", "on", "-a")[0];
+    List<String> solutions = printedSolutions(out);
+    assertEquals(1296, new HashSet<>(solutions).size(), out.substring(out.length() - 200));
+    assertEquals(1296, solutions.size());
+    assertTrue(out.endsWith("==========\n"), out.substring(out.length() - 200));
+    out = run(model, "--lcg", "on", "-n", "1200")[0];
+    solutions = printedSolutions(out);
+    assertEquals(1200, new HashSet<>(solutions).size(), out.substring(out.length() - 200));
+    assertEquals(1200, solutions.size());
+  }
 }
