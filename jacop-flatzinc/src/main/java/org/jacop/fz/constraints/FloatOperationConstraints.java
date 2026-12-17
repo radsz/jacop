@@ -27,7 +27,12 @@ package org.jacop.fz.constraints;
 
 import java.math.BigDecimal;
 import org.jacop.constraints.And;
+import org.jacop.constraints.IfThen;
 import org.jacop.constraints.IfThenElse;
+import org.jacop.constraints.LinearInt;
+import org.jacop.constraints.XeqC;
+import org.jacop.core.IntDomain;
+import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.floats.constraints.AbsPeqR;
 import org.jacop.floats.constraints.AcosPeqR;
@@ -48,6 +53,7 @@ import org.jacop.floats.constraints.PeqQ;
 import org.jacop.floats.constraints.PgtC;
 import org.jacop.floats.constraints.PgteqC;
 import org.jacop.floats.constraints.PiecewiseLinear;
+import org.jacop.floats.constraints.PltC;
 import org.jacop.floats.constraints.PmulCeqR;
 import org.jacop.floats.constraints.PmulQeqR;
 import org.jacop.floats.constraints.PowPeqR;
@@ -57,6 +63,7 @@ import org.jacop.floats.constraints.RoundPeqX;
 import org.jacop.floats.constraints.SinPeqR;
 import org.jacop.floats.constraints.SqrtPeqR;
 import org.jacop.floats.constraints.TanPeqR;
+import org.jacop.floats.constraints.XeqP;
 import org.jacop.floats.core.FloatVar;
 import org.jacop.fz.ASTScalarFlatExpr;
 import org.jacop.fz.FzConsole;
@@ -314,6 +321,9 @@ class FloatOperationConstraints implements ParserTreeConstants {
       return;
     }
 
+    if (v1.min() < 0 && negativeBasePower(v1, v2, v3)) {
+      return;
+    }
     if (v1.min() < 0) {
       FzConsole.printlnWarningErr(
           "%% WARNING: constraint float_pow is not defined for negative numbers as first argument"
@@ -322,6 +332,11 @@ class FloatOperationConstraints implements ParserTreeConstants {
               + " has minimal value negative (will be pruned).");
     }
     v1.domain.inMin(store.level, v1, 0.0);
+    nonNegativeBasePower(v1, v2, v3);
+  }
+
+  // x^y = z for x >= 0
+  private void nonNegativeBasePower(FloatVar v1, FloatVar v2, FloatVar v3) {
     if (v1.min() > 0) {
       powByLogarithm(v1, v2, v3);
       return;
@@ -337,6 +352,39 @@ class FloatOperationConstraints implements ParserTreeConstants {
             new PeqQ(v3, power),
             new IfThenElse(
                 new PeqC(v2, 0), new PeqC(v3, 1), new And(new PgtC(v2, 0), new PeqC(v3, 0)))));
+  }
+
+  /**
+   * Poses x^y = z for a base that may be negative and a variable exponent: a negative base has a
+   * power for an integral exponent only, (-1)^k |x|^k, so the exponent is then an integer k whose
+   * parity gives the sign of |x|^y. Returns false, posting nothing, when the exponent holds no
+   * integer of JaCoP's integer range; a negative base then has no power.
+   */
+  private boolean negativeBasePower(FloatVar x, FloatVar y, FloatVar z) {
+    double low = Math.max(Math.ceil(y.min()), IntDomain.MIN_INT);
+    double high = Math.min(Math.floor(y.max()), IntDomain.MAX_INT);
+    if (low > high) {
+      return false;
+    }
+    IntVar k = new IntVar(store, (int) low, (int) high);
+    FloatVar kf = new FloatVar(store, low, high);
+    support.pose(new XeqP(k, kf));
+    // k = 2 h + odd
+    IntVar h = new IntVar(store, IntDomain.MIN_INT, IntDomain.MAX_INT);
+    IntVar odd = new IntVar(store, 0, 1);
+    support.pose(new LinearInt(new IntVar[] {k, h, odd}, new int[] {1, -2, -1}, "==", 0));
+    double m = Math.max(Math.abs(x.min()), Math.abs(x.max()));
+    FloatVar abs = new FloatVar(store, 0.0, m);
+    support.pose(new AbsPeqR(x, abs));
+    FloatVar power = new FloatVar(store, 0.0, 1e150);
+    nonNegativeBasePower(abs, y, power);
+    FloatVar negative = new FloatVar(store, -1e150, 0.0);
+    support.pose(new PmulCeqR(power, -1.0, negative));
+    support.pose(new IfThen(new PltC(x, 0), new PeqQ(y, kf)));
+    support.pose(
+        new IfThenElse(
+            new And(new PltC(x, 0), new XeqC(odd, 1)), new PeqQ(z, negative), new PeqQ(z, power)));
+    return true;
   }
 
   /**

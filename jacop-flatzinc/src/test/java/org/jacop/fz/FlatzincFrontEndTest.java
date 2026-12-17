@@ -14083,13 +14083,14 @@ class FlatzincFrontEndTest {
    * The warnings that a float domain beyond JaCoP's range is narrowed and that float_pow of a
    * negative base and a variable exponent prunes the base went to stderr straight from each thread
    * of a portfolio, once per thread. A comment between var and the float domain hides the float
-   * variables from the portfolio, which then runs the model.
+   * variables from the portfolio, which then runs the model. The exponent holds no integer, so a
+   * negative base has no power and is pruned.
    */
   @Test
   void aPortfolioPrintsTheFloatDomainAndFloatPowWarningsOnce() throws IOException {
     String model =
         "var %\n -1.0e200..1.0e200: x :: output_var;\nvar %\n -2.0..2.0: b;\n"
-            + "var %\n 1.0..2.0: y;\nvar %\n 0.0..10.0: z;\nvar 1..3: i :: output_var;\n"
+            + "var %\n 1.2..1.8: y;\nvar %\n 0.0..10.0: z;\nvar 1..3: i :: output_var;\n"
             + "constraint float_pow(b,y,z);\nconstraint float_eq(b,1.0);\n"
             + "constraint float_lin_eq([1.0],[x],1.0);\nsolve satisfy;\n";
     for (String threads : new String[] {"1", "2", "4"}) {
@@ -20286,5 +20287,43 @@ class FlatzincFrontEndTest {
       assertTrue(all.contains(c[1] + "\n"), all);
       assertFalse(all.contains("Exception"), all);
     }
+  }
+
+  // float_pow with a variable exponent pruned a negative base, posting x^y as exp(y * ln(x)):
+  // (-2)^2 = 4 and (-2)^3 = -8 were lost and the model answered UNSATISFIABLE. A negative base has
+  // a power for an integral exponent, |x|^y with the sign of the parity of y
+  @Test
+  void floatPowerOfANegativeBaseWithAVariableIntegralExponent() throws IOException {
+    String model =
+        """
+        var -2..-2: x :: output_var;
+        var 2..3: y :: output_var;
+        var float: f;
+        var float: g;
+        var float: z;
+        var bool: b :: output_var;
+        constraint int2float(x,f);
+        constraint int2float(y,g);
+        constraint float_pow(f,g,z);
+        constraint float_lt_reif(z,0.0,b);
+        solve :: seq_search([int_search([x,y],input_order,indomain_min,complete),\
+        bool_search([b],input_order,indomain_min,complete)]) satisfy;
+        """;
+    String all =
+        "x = -2;\ny = 2;\nb = false;\n----------\nx = -2;\ny = 3;\nb = true;\n----------\n"
+            + "==========\n";
+    for (String[] options : new String[][] {{"-a"}, {"-a", "-f"}, {"-a", "--presolve", "on"}}) {
+      assertEquals(all, run(model, options)[0]);
+    }
+    // a non-integral exponent leaves a negative base no power
+    String fractional =
+        """
+        var -2.0..-1.0: x;
+        var 0.25..0.75: y;
+        var float: z;
+        constraint float_pow(x,y,z);
+        solve satisfy;
+        """;
+    assertTrue(run(fractional)[0].contains("=====UNSATISFIABLE====="));
   }
 }
