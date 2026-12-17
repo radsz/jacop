@@ -632,4 +632,46 @@ class GoalsFlatzincTest {
     String answer = run(narrowed);
     assertTrue(answer.startsWith("=====UNKNOWN=====\n"), answer);
   }
+
+  // a Boolean variable as an integer goal has a copy declared var int equal to it, narrowed to
+  // JaCoP's range, and the narrowing was not shown harmless for a Boolean: the search printed one
+  // solution without a proof and a time-out, and the later goals were never optimised (x = 2)
+  @Test
+  void booleanVariableAsIntegerGoalIsProved() throws IOException {
+    String body =
+        """
+        var bool: b :: output_var;
+        var 0..3: x :: output_var;
+        constraint int_le_reif(x,1,b);
+        """;
+    assertEquals(
+        "b = false;\nx = 3;\n----------\n==========\n",
+        run(body + "solve :: goal_hierarchy([min_goal(b),max_goal(x)]) satisfy;\n"));
+    assertEquals(
+        "b = true;\nx = 1;\n----------\n==========\n",
+        run(body + "solve :: goal_hierarchy([max_goal(b),max_goal(x)]) satisfy;\n"));
+    String front =
+        run(
+            """
+            array[1..2] of var bool: a :: output_array([1..2]);
+            var 0..3: x :: output_var;
+            constraint int_le_reif(x,1,a[1]);
+            constraint bool_not(a[1],a[2]);
+            solve :: pareto([max_goal(a[2]),sat_goal(a[1]),max_goal(x)]) satisfy;
+            """);
+    assertTrue(front.endsWith("----------\n==========\n"), front);
+    assertTrue(front.contains("x = 3;\na = array1d(1..2, [false, true]);\n"), front);
+    assertTrue(front.contains("x = 1;\na = array1d(1..2, [true, false]);\n"), front);
+    // the same without goals: the copy as the objective
+    String plain =
+        run(
+            """
+            var bool: b :: output_var;
+            var 0..3: x :: output_var;
+            var int: g :: output_var = b;
+            constraint int_le_reif(x,1,b);
+            solve minimize g;
+            """);
+    assertTrue(plain.endsWith("g = 0;\n----------\n==========\n"), plain);
+  }
 }

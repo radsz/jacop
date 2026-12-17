@@ -927,6 +927,10 @@ public class Tables {
     if (b != null) {
       return b;
     }
+    if (v instanceof BooleanVar) {
+      // a Boolean holds 0 or 1 wherever it was made
+      return new long[] {0, 1};
+    }
     int i = v.index();
     if (declaredMin != null && i >= 0 && i < declaredMin.length && store.vars[i] == v) {
       return new long[] {declaredMin[i], declaredMax[i]};
