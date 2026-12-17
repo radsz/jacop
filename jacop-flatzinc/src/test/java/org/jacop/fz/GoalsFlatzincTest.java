@@ -601,4 +601,35 @@ class GoalsFlatzincTest {
     assertTrue(proved.contains("%% --proof ignored"), proved);
     assertFalse(Files.exists(tmp.resolve("goals-proof.opb")));
   }
+
+  // the copies of the goals were declared as var int and narrowed to JaCoP's range, so a model
+  // that fails while it is read answered =====UNKNOWN===== and a time-out instead of
+  // =====UNSATISFIABLE=====; a failure that may come from the narrowing of a goal of the model
+  // itself still proves nothing
+  @Test
+  void modelFailingWhileReadIsUnsatisfiableUnderGoals() throws IOException {
+    String body =
+        """
+        var bool: b :: output_var;
+        var {-2,2}: x :: output_var;
+        var 0..3: y :: output_var;
+        constraint bool2int(b,x);
+        """;
+    String unsat = "=====UNSATISFIABLE=====\n";
+    assertEquals(unsat, run(body + "solve satisfy;\n"));
+    assertEquals(
+        unsat, run(body + "solve :: goal_hierarchy([max_goal(y),min_goal(x)]) satisfy;\n"));
+    assertEquals(unsat, run(body + "solve :: pareto([max_goal(y),min_goal(x)]) satisfy;\n"));
+    assertEquals(
+        unsat, run(body + "solve :: goal_hierarchy([max_goal(y)]) satisfy;\n", "--lcg", "off"));
+    String narrowed =
+        """
+        var int: y :: output_var;
+        var bool: b :: output_var;
+        constraint int_le(1000000000,y);
+        solve :: goal_hierarchy([max_goal(y),max_goal(b)]) satisfy;
+        """;
+    String answer = run(narrowed);
+    assertTrue(answer.startsWith("=====UNKNOWN=====\n"), answer);
+  }
 }

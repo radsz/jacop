@@ -696,15 +696,20 @@ final class Goals implements MultiObjective.Subsolver<String> {
     for (int i = 0; i < goals.size(); i++) {
       Goal g = goals.get(i);
       String x = goal(i);
-      vars.append(g.kind() == Kind.SAT ? "var 0..1: " : "var int: ")
-          .append(x)
-          .append(":: output_var;\n");
       if (g.kind() == Kind.SAT) {
+        vars.append("var 0..1: ").append(x).append(":: output_var;\n");
         cons.append("constraint bool2int(").append(g.expression()).append(',').append(x);
+        cons.append(");\n");
       } else {
-        cons.append("constraint int_eq(").append(x).append(',').append(g.expression());
+        // declared equal to the goal (var int: x = goal), not by a constraint: the front end then
+        // knows that narrowing the copy to JaCoP's range cuts off no value of the goal, so that a
+        // model failing while it is read is still unsatisfiable
+        vars.append("var int: ")
+            .append(x)
+            .append(":: output_var = ")
+            .append(g.expression())
+            .append(";\n");
       }
-      cons.append(");\n");
       int lo = p.lower()[i];
       int hi = p.upper()[i];
       if (lo == hi) {
