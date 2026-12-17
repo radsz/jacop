@@ -19545,4 +19545,83 @@ class FlatzincFrontEndTest {
     }
     assertEquals(24, count, out);
   }
+
+  /** The solutions of an output (the text between separators), in the order printed. */
+  private static List<String> printedSolutions(String stdout) {
+    List<String> solutions = new ArrayList<>();
+    StringBuilder current = new StringBuilder();
+    for (String line : stdout.split("\n")) {
+      if (line.equals("----------")) {
+        solutions.add(current.toString());
+        current.setLength(0);
+      } else if (!line.startsWith("%") && !line.startsWith("=")) {
+        current.append(line).append('\n');
+      }
+    }
+    return solutions;
+  }
+
+  /**
+   * Free search without its own engine (relax_and_reconstruct, --free-engine legacy) labelled every
+   * variable under -a and -n N of a satisfaction model, so an output was printed once per
+   * assignment of the hidden variables: 16 solutions for the 4 values of x2 with two free Booleans,
+   * the same solution three times for -n 3, and without end with a hidden float. Each output is now
+   * printed once, as without -f.
+   */
+  @Test
+  void legacyFreeSearchPrintsEachOutputOnceUnderAllSolutions() throws IOException {
+    String model =
+        """
+        var bool: x0;
+        var bool: x1;
+        var {-3,1,2,4}: x2;
+        var 0.0..1.0: f;
+        array [1..2] of var int: a0 :: output_array([0..1]) = [-1,x2];
+        constraint int_ne(x2,3);
+        solve :: int_search([x2],input_order,indomain_min,complete)
+          :: relax_and_reconstruct([x2],50) satisfy;
+        """;
+    String bools = model.replace("var 0.0..1.0: f;\n", "");
+    String noAnnotation =
+        bools.replace(
+            "solve :: int_search([x2],input_order,indomain_min,complete)\n"
+                + "  :: relax_and_reconstruct([x2],50) satisfy;",
+            "solve satisfy;");
+    String[][] runs = {
+      {bools, "-a", "-f", "--lcg", "off"},
+      {noAnnotation, "-a", "-f", "--lcg", "off", "--free-engine", "legacy"},
+      {bools, "-n", "3", "-f", "--lcg", "off"},
+      {model, "-n", "3", "-f"},
+    };
+    for (String[] r : runs) {
+      String out = run(r[0], Arrays.copyOfRange(r, 1, r.length))[0];
+      List<String> solutions = printedSolutions(out);
+      assertEquals(solutions.size(), new HashSet<>(solutions).size(), Arrays.toString(r) + out);
+      if ("-a".equals(r[1])) {
+        assertEquals(4, solutions.size(), Arrays.toString(r) + out);
+        assertTrue(out.contains("=========="), Arrays.toString(r) + out);
+      } else {
+        assertEquals(3, solutions.size(), Arrays.toString(r) + out);
+      }
+    }
+    // the outputs are fixed at the root (x2 = x4 = -1): the one output was printed once for each
+    // assignment of x0, x1 and x5
+    String fixedOutputs =
+        """
+        var {-3,-2,2}: x0;
+        var bool: x1;
+        var {-2,-1}: x2 :: output_var;
+        var 3..3: x3;
+        var -1..1: x4;
+        var -2..1: x5;
+        array [1..1] of var int: a0 :: output_array([-3..-3]) = [x4];
+        constraint int_max(x2,x0,x4);
+        constraint int_min(x4,x3,x2);
+        solve :: int_search([x5,x0],anti_first_fail,indomain_median,complete)
+          :: relax_and_reconstruct([x2,x5,x3,x0],100) satisfy;
+        """;
+    String out = run(fixedOutputs, "-a", "-f", "--lcg", "off")[0];
+    assertEquals(1, printedSolutions(out).size(), out);
+    assertTrue(out.contains("=========="), out);
+  }
 }

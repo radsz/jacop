@@ -11825,7 +11825,6 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       boolean noOutputToLabel =
           outputVarsOnly
               && label == null
-              && !options.freeSearch()
               && noSearchVariables(
                   intSearchVariables,
                   boolSearchVariables,
@@ -12639,7 +12638,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
             && setVars.length == 0
             && floatVars.length == 0)
         || (options.complementarySearch() && !options.getAll())
-        || options.freeSearch();
+        // all solutions of a satisfaction model are told apart by the outputs, which free search
+        // without its own engine (relax_and_reconstruct, --free-engine legacy) then labels first
+        // and completes once: labelling every variable printed an output once per assignment of
+        // the hidden variables
+        || options.freeSearch() && (!options.getAll() || costVariable != null);
   }
 
   private boolean noSearchVariables(
