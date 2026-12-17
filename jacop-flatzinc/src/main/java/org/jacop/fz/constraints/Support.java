@@ -910,7 +910,9 @@ public class Support implements ParserTreeConstants {
             if (x != null) {
               dictionary.addValueLiteral(v, x);
             }
-            if (options != null && options.getAll()) {
+            if (options != null
+                && options.getAll()
+                && functionalDefinition(constraintWithAnnotations, v)) {
               dictionary.addDefinition(v, argumentVariables(constraintWithAnnotations, v));
             }
           }
@@ -922,6 +924,118 @@ public class Support implements ParserTreeConstants {
         constraintPriority = getAnnInt(expr);
       }
     }
+  }
+
+  // the constraints that fix any variable of theirs once the others are fixed
+  private static final Set<String> FUNCTIONAL_IN_ANY =
+      Set.of(
+          "int_lin_eq",
+          "bool_lin_eq",
+          "int_eq",
+          "bool_eq",
+          "int_plus",
+          "bool2int",
+          "bool_not",
+          "array_bool_xor");
+
+  // the constraints that fix their last argument once the others are fixed
+  private static final Set<String> FUNCTIONAL_IN_LAST =
+      Set.of(
+          "int_times",
+          "int_div",
+          "int_mod",
+          "int_max",
+          "int_min",
+          "int_abs",
+          "int_pow",
+          "array_int_element",
+          "array_var_int_element",
+          "array_bool_element",
+          "array_var_bool_element",
+          "array_set_element",
+          "array_var_set_element",
+          "array_bool_and",
+          "array_bool_or",
+          "bool_and",
+          "bool_or",
+          "bool_xor",
+          "set_card",
+          "set_union",
+          "set_intersect",
+          "set_diff",
+          "set_symdiff",
+          "jacop_if_then_else_int",
+          "jacop_if_then_else_bool",
+          "jacop_if_then_else_float",
+          "jacop_if_then_else_set");
+
+  // the constraints that fix their first argument (the result of jacop_maximum(m, x))
+  private static final Set<String> FUNCTIONAL_IN_FIRST = Set.of("jacop_maximum", "jacop_minimum");
+
+  // the constraints that fix their third argument (y of element_nonshifted(idx, xs, y, min_index))
+  private static final Set<String> FUNCTIONAL_IN_THIRD =
+      Set.of("jacop_array_var_int_element_nonshifted", "jacop_array_var_bool_element_nonshifted");
+
+  /**
+   * Whether the constraint fixes the variable its defines_var names once its other variables are
+   * fixed. MiniZinc also names a variable that the constraint only restricts (int_ne(x, d) ::
+   * defines_var(d), int_lin_le): taken as fixed by the output, -a printed an output once per value
+   * of it. The variable must occur once in the constraint, with a coefficient other than 0 in a
+   * linear one (int_plus(d, a, d) or a zero coefficient fixes nothing). A constraint left out only
+   * keeps the output of every solution to print each once.
+   */
+  private boolean functionalDefinition(SimpleNode constraintWithAnnotations, Var defined) {
+    if (!(constraintWithAnnotations.jjtGetChild(0) instanceof ASTConstElem c)
+        || c.getName() == null
+        || c.jjtGetNumChildren() == 0) {
+      return false;
+    }
+    List<Var> all = new ArrayList<>();
+    collectVariables(c, all);
+    if (all.stream().filter(x -> x == defined).count() != 1) {
+      return false;
+    }
+    String name = c.getName();
+    int at;
+    if (FUNCTIONAL_IN_ANY.contains(name)) {
+      return !"int_lin_eq".equals(name) && !"bool_lin_eq".equals(name)
+          || nonZeroCoefficient(c, defined);
+    } else if (FUNCTIONAL_IN_FIRST.contains(name)) {
+      at = 0;
+    } else if (FUNCTIONAL_IN_THIRD.contains(name)) {
+      at = 2;
+    } else if (FUNCTIONAL_IN_LAST.contains(name) || name.endsWith("_reif")) {
+      at = c.jjtGetNumChildren() - 1;
+    } else {
+      return false;
+    }
+    if (at >= c.jjtGetNumChildren()) {
+      return false;
+    }
+    List<Var> argument = new ArrayList<>();
+    collectVariables((SimpleNode) c.jjtGetChild(at), argument);
+    return argument.size() == 1 && argument.getFirst() == defined;
+  }
+
+  // whether the coefficient of the variable in a linear equation (coefficients, variables, c) is
+  // not 0; the variable occurs once in it
+  private boolean nonZeroCoefficient(ASTConstElem c, Var defined) {
+    if (c.jjtGetNumChildren() != 3) {
+      return false;
+    }
+    List<Var> vars = new ArrayList<>();
+    collectVariables((SimpleNode) c.jjtGetChild(1), vars);
+    int[] coefficients;
+    try {
+      coefficients = getIntArray((SimpleNode) c.jjtGetChild(0));
+    } catch (RuntimeException _) {
+      return false;
+    }
+    int i = vars.indexOf(defined);
+    return coefficients != null
+        && vars.size() == coefficients.length
+        && i >= 0
+        && coefficients[i] != 0;
   }
 
   // the variables of the arguments of a constraint but the given one

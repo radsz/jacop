@@ -19680,4 +19680,95 @@ class FlatzincFrontEndTest {
       assertTrue(out.endsWith("==========\n"), out);
     }
   }
+
+  /**
+   * MiniZinc names in defines_var a variable that the constraint only restricts (int_lin_le(h, x),
+   * int_ne(x3, d0)). Taken as fixed by the output, -a printed an output once per value of it: 6
+   * lines for the 3 values of x on the search of the annotation, and 40 lines for one output under
+   * free search with relax_and_reconstruct. Only a constraint that fixes the variable counts now.
+   */
+  @Test
+  void nonFunctionalDefinitionsDoNotRepeatOutputsUnderAllSolutions() throws IOException {
+    String restricts =
+        """
+        var 1..3: x :: output_var;
+        var 1..5: h :: is_defined_var;
+        var 1..3: g;
+        constraint int_lin_le([1,-1],[h,x],0) :: defines_var(h);
+        constraint int_ne(g,h);
+        solve :: int_search([h],input_order,indomain_min,complete)
+          :: relax_and_reconstruct([x,h],50) satisfy;
+        """;
+    String out = run(restricts, "-a", "--lcg", "off")[0];
+    List<String> solutions = printedSolutions(out);
+    assertEquals(3, solutions.size(), out);
+    assertEquals(3, new HashSet<>(solutions).size(), out);
+    assertTrue(out.contains("=========="), out);
+    String differs =
+        """
+        var {-2,1,6}: x0 :: output_var;
+        var bool: x1;
+        var -3..0: x2 :: output_var;
+        var {0,3,4,5}: x3;
+        array [1..4] of var bool: a1 :: output_array([1..4]) = [x1,x1,x1,false];
+        var -20..20: d0 :: is_defined_var;
+        constraint int_min(x2,x3,x0);
+        constraint int_lin_ne([-2, 2, 1],[x3,x2,x0],7);
+        constraint int_times(x2,x0,x3);
+        constraint int_le_reif(x0,x2,x1);
+        constraint int_ne(x3,d0) :: defines_var(d0);
+        solve :: int_search([x0,x3,x2],dom_w_deg,indomain_min,complete)
+          :: relax_and_reconstruct([x0,x2],30) satisfy;
+        """;
+    for (String[] options : new String[][] {{"-a", "-f", "--lcg", "off"}, {"-a", "--lcg", "off"}}) {
+      out = run(differs, options)[0];
+      assertEquals(1, printedSolutions(out).size(), Arrays.toString(options) + out);
+      assertTrue(out.contains("=========="), out);
+    }
+  }
+
+  /**
+   * A defines_var on a constraint that fixes the variable from the others (the result m of
+   * jacop_minimum(m, x), y of jacop_array_var_int_element_nonshifted(i, xs, y, min)) lets the
+   * output determine it, so -a keeps no output of the solutions to tell repeats apart: without
+   * this, a model with millions of solutions ran out of memory. A definition by a variable that
+   * occurs twice (int_plus(d, a, d) fixes a = 0, not d) is not trusted, and its output is printed
+   * once.
+   */
+  @Test
+  void functionalDefinitionsKeepNoOutputsUnderAllSolutions() throws IOException {
+    String[] functional = {
+      "constraint jacop_minimum(m,[x,y]) :: defines_var(m);",
+      "constraint jacop_maximum(m,[x,y]) :: defines_var(m);",
+      "constraint jacop_array_var_int_element_nonshifted(x,[x,y,1,2],m,0) :: defines_var(m);",
+      "constraint int_lin_eq([2,-1,-1],[m,x,y],0) :: defines_var(m);",
+    };
+    for (String definition : functional) {
+      String model =
+          """
+          var 0..3: x :: output_var;
+          var 0..3: y :: output_var;
+          var -10..10: m :: is_defined_var;
+          %s
+          solve :: int_search([m,x,y],input_order,indomain_min,complete) satisfy;
+          """
+              .formatted(definition);
+      String out = run(model, "-a", "--lcg", "off", "-s", "--search-statistics")[0];
+      assertTrue(out.contains("%%%mzn-stat: solutions="), out);
+      List<String> solutions = printedSolutions(out);
+      int expected = definition.contains("int_lin_eq") ? 8 : 16;
+      assertEquals(expected, new HashSet<>(solutions).size(), definition + out);
+      assertEquals(expected, solutions.size(), definition + out);
+      assertFalse(out.contains("peakOutputKeys"), definition + out);
+    }
+    String repeated =
+        """
+        var 0..3: a :: output_var;
+        var 1..3: d :: is_defined_var;
+        constraint int_plus(d,a,d) :: defines_var(d);
+        solve :: int_search([d,a],input_order,indomain_min,complete) satisfy;
+        """;
+    String out = run(repeated, "-a", "--lcg", "off", "-s")[0];
+    assertEquals(List.of("a = 0;\n"), printedSolutions(out), out);
+  }
 }
