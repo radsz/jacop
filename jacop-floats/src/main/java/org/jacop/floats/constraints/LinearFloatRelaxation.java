@@ -739,6 +739,22 @@ public class LinearFloatRelaxation extends Constraint {
 
   // a point num / den, with den > 0
   private record ExactPoint(BigDecimal[] num, BigDecimal den) {
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof ExactPoint p && Arrays.equals(num, p.num) && den.equals(p.den);
+    }
+
+    @Override
+    public int hashCode() {
+      return 31 * Arrays.hashCode(num) + den.hashCode();
+    }
+
+    @Override
+    public String toString() {
+      return "ExactPoint[" + Arrays.toString(num) + ", " + den + "]";
+    }
+
     static ExactPoint of(double[] p) {
       BigDecimal[] num = new BigDecimal[p.length];
       for (int j = 0; j < p.length; j++) {
@@ -1119,7 +1135,22 @@ public class LinearFloatRelaxation extends Constraint {
   private static final double CANCEL = 1e-6;
 
   // multipliers y = ys / d with ys exact and d > 0
-  private record Scaled(BigDecimal[] ys, BigDecimal d) {}
+  private record Scaled(BigDecimal[] ys, BigDecimal d) {
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof Scaled p && Arrays.equals(ys, p.ys) && d.equals(p.d);
+    }
+
+    @Override
+    public int hashCode() {
+      return 31 * Arrays.hashCode(ys) + d.hashCode();
+    }
+
+    @Override
+    public String toString() {
+      return "Scaled[" + Arrays.toString(ys) + ", " + d + "]";
+    }
+  }
 
   private static final long MAX_DENOMINATOR = 1_000_000;
 
