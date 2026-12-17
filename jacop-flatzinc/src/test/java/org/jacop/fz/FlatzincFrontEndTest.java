@@ -19799,4 +19799,304 @@ class FlatzincFrontEndTest {
       restoreProperty("jacop.lcg", lcg);
     }
   }
+
+  /**
+   * The completion search after a float_search annotation left out every float MiniZinc introduced,
+   * also the f of let {var -1.0..1.0: f} in f * (-f) >= 0.1, which no constraint defines: it was
+   * never split, and the unsatisfiable model printed a solution. With
+   * org.jacop.fz.splitComputedFloats set to leaf or solution it is split as the floats of the
+   * model; the default, false, keeps the completion search as it was.
+   */
+  @Test
+  void completionSplitsAnIntroducedFloatWithoutDefinition() throws IOException {
+    for (String mode : SPLIT_MODES) {
+      String model =
+          """
+          var -1.0..1.0: x:: output_var;
+          var -1.0..1.0: X_INTRODUCED_0_ ::var_is_introduced ;
+          var -1.0..1.0: X_INTRODUCED_2_ ::var_is_introduced :: is_defined_var;
+          var 0.1..1.0: X_INTRODUCED_3_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_4_ ::var_is_introduced  = [x];
+          constraint float_lin_eq([-1.0,-1.0],[X_INTRODUCED_0_,X_INTRODUCED_2_],-0.0):: defines_var(X_INTRODUCED_2_);
+          constraint float_times(X_INTRODUCED_0_,X_INTRODUCED_2_,X_INTRODUCED_3_):: defines_var(X_INTRODUCED_3_);
+          solve :: float_search(X_INTRODUCED_4_,0.001,input_order,indomain_split,complete) satisfy;
+          """;
+      String out = runSplitting(mode, model)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE=====") && !out.contains("----------"), out);
+    }
+  }
+
+  /**
+   * The minimum of u = x + f * f with f * f >= 0.25 is 0.25; with f, which no constraint defines,
+   * left out of the completion search the optimisation printed u = 0.0 and ==========.
+   */
+  @Test
+  void completionSplitsAnIntroducedFloatOfTheObjective() throws IOException {
+    for (String mode : SPLIT_MODES) {
+      String model =
+          """
+          array [1..3] of float: X_INTRODUCED_7_ = [1.0,-1.0,1.0];
+          var 0.0..1.0: x:: output_var;
+          var 0.0..1.0: u:: output_var:: is_defined_var;
+          var -1.0..1.0: X_INTRODUCED_1_ ::var_is_introduced ;
+          var -1.0..1.0: X_INTRODUCED_3_ ::var_is_introduced :: is_defined_var;
+          var -1.0..1.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          var 0.25..1.0: X_INTRODUCED_8_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_9_ ::var_is_introduced  = [x];
+          constraint float_lin_eq(X_INTRODUCED_7_,[u,x,X_INTRODUCED_4_],-0.0):: defines_var(u);
+          constraint float_lin_eq([-1.0,-1.0],[X_INTRODUCED_1_,X_INTRODUCED_3_],-0.0):: defines_var(X_INTRODUCED_3_);
+          constraint float_times(X_INTRODUCED_1_,X_INTRODUCED_3_,X_INTRODUCED_4_):: defines_var(X_INTRODUCED_4_);
+          constraint float_times(X_INTRODUCED_1_,X_INTRODUCED_1_,X_INTRODUCED_8_):: defines_var(X_INTRODUCED_8_);
+          solve :: float_search(X_INTRODUCED_9_,0.01,input_order,indomain_split,complete) minimize u;
+          """;
+      String out = runSplitting(mode, model)[0];
+      assertTrue(out.contains("=========="), out);
+      java.util.regex.Matcher u = java.util.regex.Pattern.compile("u = (\\S+);").matcher(out);
+      double last = Double.NaN;
+      while (u.find()) {
+        last = Double.parseDouble(u.group(1));
+      }
+      assertEquals(0.25, last, 0.01, out);
+    }
+  }
+
+  /**
+   * The complementary search (-cs) splits the printed floats and those that no constraint defines:
+   * an output y = x * x is a value, not the interval y::{2.249..2.251} that MiniZinc rejects; the f
+   * of let {var -1.0..1.0: f} in f * (-f) >= 0.1 is split, so the model stays unsatisfiable; and
+   * the minimum of u = x + f * f with f * f >= 0.25 stays 0.25.
+   */
+  @Test
+  void complementarySearchSplitsOutputsAndUndefinedIntroducedFloats() throws IOException {
+    for (String mode : SPLIT_MODES) {
+      String output =
+          """
+          var -2.0..2.0: x:: output_var;
+          var 1.0..4.0: y:: is_defined_var:: output_var;
+          var 0.0..2.0: X_INTRODUCED_0_ ::var_is_introduced ;
+          var -1.5..0.5: X_INTRODUCED_3_ ::var_is_introduced :: is_defined_var;
+          var 0.0..1.5: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_6_ ::var_is_introduced  = [x];
+          constraint float_sqrt(y,X_INTRODUCED_0_);
+          constraint float_abs(X_INTRODUCED_3_,X_INTRODUCED_4_):: ctx_neg:: defines_var(X_INTRODUCED_4_);
+          constraint float_times(x,x,y):: defines_var(y);
+          constraint float_lin_eq([1.0,-1.0],[X_INTRODUCED_0_,X_INTRODUCED_3_],1.5):: defines_var(X_INTRODUCED_3_);
+          solve :: float_search(X_INTRODUCED_6_,0.001,input_order,indomain_split,complete) minimize X_INTRODUCED_4_;
+          """;
+      String out = runSplitting(mode, output, "-cs")[0];
+      assertTrue(out.contains("==========") && !out.contains("{"), out);
+      String undefined =
+          """
+          var -1.0..1.0: x:: output_var;
+          var -1.0..1.0: X_INTRODUCED_0_ ::var_is_introduced ;
+          var -1.0..1.0: X_INTRODUCED_2_ ::var_is_introduced :: is_defined_var;
+          var 0.1..1.0: X_INTRODUCED_3_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_4_ ::var_is_introduced  = [x];
+          constraint float_lin_eq([-1.0,-1.0],[X_INTRODUCED_0_,X_INTRODUCED_2_],-0.0):: defines_var(X_INTRODUCED_2_);
+          constraint float_times(X_INTRODUCED_0_,X_INTRODUCED_2_,X_INTRODUCED_3_):: defines_var(X_INTRODUCED_3_);
+          solve :: float_search(X_INTRODUCED_4_,0.001,input_order,indomain_split,complete) satisfy;
+          """;
+      out = runSplitting(mode, undefined, "-cs")[0];
+      assertTrue(out.contains("=====UNSATISFIABLE=====") && !out.contains("----------"), out);
+      String objective =
+          """
+          array [1..3] of float: X_INTRODUCED_7_ = [1.0,-1.0,1.0];
+          var 0.0..1.0: x:: output_var;
+          var 0.0..1.0: u:: output_var:: is_defined_var;
+          var -1.0..1.0: X_INTRODUCED_1_ ::var_is_introduced ;
+          var -1.0..1.0: X_INTRODUCED_3_ ::var_is_introduced :: is_defined_var;
+          var -1.0..1.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          var 0.25..1.0: X_INTRODUCED_8_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_9_ ::var_is_introduced  = [x];
+          constraint float_lin_eq(X_INTRODUCED_7_,[u,x,X_INTRODUCED_4_],-0.0):: defines_var(u);
+          constraint float_lin_eq([-1.0,-1.0],[X_INTRODUCED_1_,X_INTRODUCED_3_],-0.0):: defines_var(X_INTRODUCED_3_);
+          constraint float_times(X_INTRODUCED_1_,X_INTRODUCED_3_,X_INTRODUCED_4_):: defines_var(X_INTRODUCED_4_);
+          constraint float_times(X_INTRODUCED_1_,X_INTRODUCED_1_,X_INTRODUCED_8_):: defines_var(X_INTRODUCED_8_);
+          solve :: float_search(X_INTRODUCED_9_,0.01,input_order,indomain_split,complete) minimize u;
+          """;
+      out = runSplitting(mode, objective, "-cs")[0];
+      assertTrue(out.contains("=========="), out);
+      java.util.regex.Matcher u = java.util.regex.Pattern.compile("u = (\\S+);").matcher(out);
+      double last = Double.NaN;
+      while (u.find()) {
+        last = Double.parseDouble(u.group(1));
+      }
+      assertEquals(0.25, last, 0.01, out);
+    }
+  }
+
+  /**
+   * A float that a constraint computes from the printed ones is only as narrow as the precision
+   * times the derivative of its definition: with x split to 0.001, h = 2000 x - 617 is 2 wide and h
+   * * (-h) >= 0.1 was not refuted, so the completion search, which left every introduced float to
+   * propagation, printed a solution of an unsatisfiable model. With
+   * org.jacop.fz.splitComputedFloats a computed float is split after the others while it is wider
+   * than the precision (leaf), or by a search run when a solution is about to be accepted
+   * (solution); a cycle of definitions (f = -nf, nf = -f) defines neither, and a float named by
+   * defines_var but not declared introduced is no intermediate result. The same holds with -cs.
+   */
+  @Test
+  void completionSplitsComputedFloatsThatStayWide() throws IOException {
+    for (String mode : SPLIT_MODES) {
+      String amplified =
+          """
+          array [1..2] of float: X_INTRODUCED_2_ = [1.0,-2000.0];
+          var 0.0..1.0: x:: output_var;
+          var -617.0..1383.0: h:: is_defined_var;
+          var -1383.0..617.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          var 0.1..853311.0: X_INTRODUCED_5_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_6_ ::var_is_introduced  = [x];
+          constraint float_lin_eq(X_INTRODUCED_2_,[h,x],-617.0):: defines_var(h);
+          constraint float_lin_eq([-1.0,-1.0],[h,X_INTRODUCED_4_],-0.0):: defines_var(X_INTRODUCED_4_);
+          constraint float_times(h,X_INTRODUCED_4_,X_INTRODUCED_5_):: defines_var(X_INTRODUCED_5_);
+          solve :: float_search(X_INTRODUCED_6_,0.001,input_order,indomain_split,complete) satisfy;
+          """;
+      String cycle =
+          """
+          var -1.0..1.0: x:: output_var;
+          var -1.0..1.0: f :: var_is_introduced :: is_defined_var;
+          var -1.0..1.0: nf :: var_is_introduced :: is_defined_var;
+          var 0.1..1.0: p :: var_is_introduced :: is_defined_var;
+          constraint float_lin_eq([1.0,1.0],[f,nf],0.0):: defines_var(nf);
+          constraint float_lin_eq([1.0,1.0],[nf,f],0.0):: defines_var(f);
+          constraint float_times(f,nf,p):: defines_var(p);
+          solve :: float_search([x],0.001,input_order,indomain_split,complete) satisfy;
+          """;
+      String plain =
+          """
+          array [1..2] of float: X_INTRODUCED_2_ = [1.0,-2000.0];
+          var 0.0..1.0: x:: output_var;
+          var -617.0..1383.0: h;
+          var -1383.0..617.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          var 0.1..853311.0: X_INTRODUCED_5_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_6_ ::var_is_introduced  = [x];
+          constraint float_lin_eq(X_INTRODUCED_2_,[h,x],-617.0):: defines_var(h);
+          constraint float_lin_eq([-1.0,-1.0],[h,X_INTRODUCED_4_],-0.0):: defines_var(X_INTRODUCED_4_);
+          constraint float_times(h,X_INTRODUCED_4_,X_INTRODUCED_5_):: defines_var(X_INTRODUCED_5_);
+          solve :: float_search(X_INTRODUCED_6_,0.001,input_order,indomain_split,complete) satisfy;
+          """;
+      for (String model : new String[] {amplified, cycle, plain}) {
+        for (String[] options : new String[][] {{}, {"-cs"}}) {
+          String out = runSplitting(mode, model, options)[0];
+          assertTrue(out.contains("=====UNSATISFIABLE=====") && !out.contains("----------"), out);
+        }
+      }
+    }
+  }
+
+  /**
+   * The optimum of minimize t with h * (-h) >= 0.1 - t, h = 2000 x - 617, is 0.1, and that of
+   * maximize obj = h * (-h) is 0: with h left wide the search claimed t = 0.0005 and obj = 0.33
+   * optimal, values no solution has. The printed x is a point of the box the check of a float
+   * objective found, not of the wider box above it: x = 0.30810546875, printed with t = 0.1001 and
+   * obj = -1.4e-5, has h * (-h) = -0.62.
+   */
+  @Test
+  void completionSplitsComputedFloatsOfTheObjective() throws IOException {
+    for (String mode : SPLIT_MODES) {
+      String minimize =
+          """
+          array [1..2] of float: X_INTRODUCED_7_ = [-1.0,-1.0];
+          var 0.0..1.0: x:: output_var;
+          var 0.0..1.0: t:: output_var;
+          var -617.0..1383.0: X_INTRODUCED_2_ ::var_is_introduced :: is_defined_var;
+          var -1383.0..617.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          var -1912689.0..853311.0: X_INTRODUCED_5_ ::var_is_introduced :: is_defined_var;
+          array [1..2] of var float: X_INTRODUCED_8_ ::var_is_introduced  = [x,t];
+          constraint float_lin_le(X_INTRODUCED_7_,[X_INTRODUCED_5_,t],-0.1);
+          constraint float_lin_eq([2000.0,-1.0],[x,X_INTRODUCED_2_],617.0):: defines_var(X_INTRODUCED_2_);
+          constraint float_lin_eq([-2000.0,-1.0],[x,X_INTRODUCED_4_],-617.0):: defines_var(X_INTRODUCED_4_);
+          constraint float_times(X_INTRODUCED_2_,X_INTRODUCED_4_,X_INTRODUCED_5_):: defines_var(X_INTRODUCED_5_);
+          solve :: float_search(X_INTRODUCED_8_,0.001,input_order,indomain_split,complete) minimize t;
+          """;
+      String maximize =
+          """
+          var 0.0..1.0: x:: output_var;
+          var -10.0..10.0: obj:: is_defined_var:: output_var;
+          var -617.0..1383.0: X_INTRODUCED_2_ ::var_is_introduced :: is_defined_var;
+          var -1383.0..617.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_6_ ::var_is_introduced  = [x];
+          constraint float_times(X_INTRODUCED_2_,X_INTRODUCED_4_,obj):: defines_var(obj);
+          constraint float_lin_eq([2000.0,-1.0],[x,X_INTRODUCED_2_],617.0):: defines_var(X_INTRODUCED_2_);
+          constraint float_lin_eq([-2000.0,-1.0],[x,X_INTRODUCED_4_],-617.0):: defines_var(X_INTRODUCED_4_);
+          solve :: float_search(X_INTRODUCED_6_,0.001,input_order,indomain_split,complete) maximize obj;
+          """;
+      for (String[] options : new String[][] {{}, {"-cs"}}) {
+        String out = runSplitting(mode, minimize, options)[0];
+        assertTrue(out.contains("=========="), out);
+        assertEquals(0.1, lastValue(out, "t"), 0.001, out);
+        // every printed point is a solution: h * (-h) >= 0.1 - t with h = 2000 x - 617
+        for (String solution : out.split("----------")) {
+          if (solution.contains("x = ")) {
+            double h = 2000 * lastValue(solution, "x") - 617;
+            assertTrue(-h * h >= 0.1 - lastValue(solution, "t") - 0.002, solution);
+          }
+        }
+        out = runSplitting(mode, maximize, options)[0];
+        assertTrue(out.contains("=========="), out);
+        assertEquals(0.0, lastValue(out, "obj"), 0.001, out);
+        // and its obj is h * (-h) at the printed x
+        for (String solution : out.split("----------")) {
+          if (solution.contains("x = ")) {
+            double h = 2000 * lastValue(solution, "x") - 617;
+            assertEquals(-h * h, lastValue(solution, "obj"), 0.002, solution);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * The printed x0 of sin(2400004 x0 + 735982.44) = 1 is a point where the sine is 1: the computed
+   * argument, 2400 wide when x0 is 0.001 wide, is split to the precision, and the box it is split
+   * to narrows x0. The solution check used to undo that box, and x0 = -1.9996, with a sine of 0.83,
+   * was printed.
+   */
+  @Test
+  void completionPrintsTheFloatsOfTheBoxOfTheComputedOnes() throws IOException {
+    String model =
+        """
+        array [1..1] of float: X_INTRODUCED_0_ = [600000.0];
+        var -2.0..3.0: x0:: output_var;
+        var -4064025.56..7935994.439999999: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+        array [1..1] of var float: X_INTRODUCED_8_ ::var_is_introduced  = [x0];
+        constraint float_sin(X_INTRODUCED_4_,1.0);
+        constraint float_lin_le(X_INTRODUCED_0_,[x0],-183995.6);
+        constraint float_lin_eq([2400004.0,-1.0],[x0,X_INTRODUCED_4_],-735982.4399999999):: defines_var(X_INTRODUCED_4_);
+        solve :: float_search(X_INTRODUCED_8_,0.001,input_order,indomain_split,complete) satisfy;
+        """;
+    for (String mode : SPLIT_MODES) {
+      String out = runSplitting(mode, model)[0];
+      assertTrue(out.contains("----------"), out);
+      assertEquals(1.0, Math.sin(2400004.0 * lastValue(out, "x0") + 735982.4399999999), 0.01, out);
+    }
+  }
+
+  /** The values of org.jacop.fz.splitComputedFloats that split the computed floats. */
+  private static final String[] SPLIT_MODES = {"leaf", "solution"};
+
+  /** Runs the model with org.jacop.fz.splitComputedFloats set to the mode. */
+  private String[] runSplitting(String mode, String model, String... options) throws IOException {
+    String previous = System.getProperty("org.jacop.fz.splitComputedFloats");
+    System.setProperty("org.jacop.fz.splitComputedFloats", mode);
+    try {
+      return run(model, options);
+    } finally {
+      if (previous == null) {
+        System.clearProperty("org.jacop.fz.splitComputedFloats");
+      } else {
+        System.setProperty("org.jacop.fz.splitComputedFloats", previous);
+      }
+    }
+  }
+
+  private static double lastValue(String out, String name) {
+    java.util.regex.Matcher m =
+        java.util.regex.Pattern.compile("(?m)^" + name + " = (\\S+);").matcher(out);
+    double last = Double.NaN;
+    while (m.find()) {
+      last = Double.parseDouble(m.group(1));
+    }
+    return last;
+  }
 }

@@ -146,6 +146,9 @@ public class Support implements ParserTreeConstants {
   final Tables dictionary;
   // ============ SAT solver interface ==============
   final SatTranslation sat;
+  // whether parseAnnotations records the floats a constraint computes
+  // (org.jacop.fz.splitComputedFloats)
+  private final boolean noteFunctionalFloats;
   final ArrayList<IntVar[]> parameterListForAlldistincts = new ArrayList<>();
   // how many of the lists above are implied by other constraints, by list
   private final Map<List<IntVar>, Integer> impliedAlldistincts = new HashMap<>();
@@ -227,6 +230,9 @@ public class Support implements ParserTreeConstants {
     this.store = store;
     this.dictionary = d;
     this.sat = sat;
+    // only the completion search of org.jacop.fz.splitComputedFloats reads the functional floats
+    String mode = Tables.splitComputedFloatsMode();
+    this.noteFunctionalFloats = mode != null && !"false".equals(mode);
   }
 
   /**
@@ -891,11 +897,14 @@ public class Support implements ParserTreeConstants {
       } else if ("defines_var".equals(ann.getAnnId())) { // no used in JaCoP yet
         SimpleNode child = (SimpleNode) ann.jjtGetChild(0);
         ASTAnnExpr expr = (ASTAnnExpr) child.jjtGetChild(0);
+        if (noteFunctionalFloats) {
+          noteFunctionalFloat(constraintWithAnnotations, expr);
+        }
         Var v = getAnnVar(expr);
 
         definedVar = (IntVar) v;
         ASTScalarFlatExpr name = (ASTScalarFlatExpr) expr.jjtGetChild(0);
-        if (name == null || !dictionary.isAlias(name.getIdent())) {
+        if (v != null && (name == null || !dictionary.isAlias(name.getIdent()))) {
           // the integer of bool2int names its Boolean once merged into it, and the Boolean is not
           // defined by the constraint that defines the integer: speck-optimisation defines the
           // integer copy of every bit of the state, which left one variable of 12,213 to the
@@ -1036,6 +1045,134 @@ public class Support implements ParserTreeConstants {
         && vars.size() == coefficients.length
         && i >= 0
         && coefficients[i] != 0;
+  }
+
+  private static final Set<String> FLOAT_RELATIONS = Set.of("float_le", "float_lt", "float_ne");
+
+  // records the float that a defines_var annotation names when the constraint computes it from its
+  // other arguments: it is the last argument of a float function (float_times(x, y, z) defines z),
+  // or a term of float_lin_eq with a coefficient, and it occurs once. float_times(w, w, y) ::
+  // defines_var(w) leaves the sign of w open and is not recorded.
+  private void noteFunctionalFloat(SimpleNode constraintWithAnnotations, ASTAnnExpr expr) {
+    if (!(expr.jjtGetChild(0) instanceof ASTScalarFlatExpr name)
+        || name.getType() != 2
+        || !(constraintWithAnnotations.jjtGetChild(0) instanceof ASTConstElem c)
+        || c.getName() == null) {
+      return;
+    }
+    FloatVar v = dictionary.getFloatVariable(name.getIdent());
+    if (v == null || floatOccurrences(c, v) != 1) {
+      return;
+    }
+    String kind = c.getName();
+    int n = c.jjtGetNumChildren();
+    boolean functional;
+    if ("float_lin_eq".equals(kind)) {
+      functional = n == 3 && linearTermOf(c, v);
+    } else if (kind.startsWith("float_lin_")
+        || kind.endsWith("_reif")
+        || kind.endsWith("_imp")
+        || FLOAT_RELATIONS.contains(kind)) {
+      functional = false;
+    } else if (kind.startsWith("float_")
+        || "int2float".equals(kind)
+        || "array_float_element".equals(kind)
+        || "array_var_float_element".equals(kind)) {
+      functional = n > 1 && floatOccurrences(c.jjtGetChild(n - 1), v) == 1;
+    } else {
+      functional = false;
+    }
+    if (functional) {
+      List<Var> arguments = new ArrayList<>();
+      floatsIn(c, v, arguments);
+      dictionary.addFunctionalFloatVar(v, arguments.toArray(new Var[0]));
+    }
+  }
+
+  // the float variables in the arguments under the node but v, through arrays of float variables
+  private void floatsIn(Node node, FloatVar v, List<Var> floats) {
+    if (node instanceof ASTScalarFlatExpr e && (e.getType() == 2 || e.getType() == 3)) {
+      FloatVar x = e.getType() == 2 ? dictionary.getFloatVariable(e.getIdent()) : null;
+      if (x != null) {
+        if (x != v) {
+          floats.add(x);
+        }
+        return;
+      }
+      FloatVar[] a = dictionary.floatVariableArray(e.getIdent());
+      if (a == null) {
+        return;
+      }
+      if (e.getType() == 3) {
+        if (e.getInt() >= 0 && e.getInt() < a.length && a[e.getInt()] != v) {
+          floats.add(a[e.getInt()]);
+        }
+        return;
+      }
+      for (FloatVar y : a) {
+        if (y != v) {
+          floats.add(y);
+        }
+      }
+      return;
+    }
+    for (int i = 0; i < node.jjtGetNumChildren(); i++) {
+      floatsIn(node.jjtGetChild(i), v, floats);
+    }
+  }
+
+  // whether v is a term of float_lin_eq(a, x, c) with a nonzero coefficient
+  private boolean linearTermOf(ASTConstElem c, FloatVar v) {
+    Node vars = c.jjtGetChild(1);
+    int position = -1;
+    if (vars instanceof ASTScalarFlatExpr e && e.getType() == 2) {
+      FloatVar[] a = dictionary.floatVariableArray(e.getIdent());
+      for (int i = 0; a != null && i < a.length; i++) {
+        if (a[i] == v) {
+          position = i;
+        }
+      }
+    } else if (vars instanceof SimpleNode s && s.getId() == JJTARRAYLITERAL) {
+      for (int i = 0; i < vars.jjtGetNumChildren(); i++) {
+        if (floatOccurrences(vars.jjtGetChild(i), v) == 1) {
+          position = i;
+        }
+      }
+    }
+    if (position < 0) {
+      return false;
+    }
+    double[] a = getFloatArray((SimpleNode) c.jjtGetChild(0));
+    return a != null && position < a.length && a[position] != 0;
+  }
+
+  // how many times v occurs in the arguments under the node, through arrays of float variables
+  private int floatOccurrences(Node node, FloatVar v) {
+    if (node instanceof ASTScalarFlatExpr e && (e.getType() == 2 || e.getType() == 3)) {
+      FloatVar x = e.getType() == 2 ? dictionary.getFloatVariable(e.getIdent()) : null;
+      if (x != null) {
+        return x == v ? 1 : 0;
+      }
+      FloatVar[] a = dictionary.floatVariableArray(e.getIdent());
+      if (a == null) {
+        return 0;
+      }
+      if (e.getType() == 3) {
+        return e.getInt() >= 0 && e.getInt() < a.length && a[e.getInt()] == v ? 1 : 0;
+      }
+      int count = 0;
+      for (FloatVar y : a) {
+        if (y == v) {
+          count++;
+        }
+      }
+      return count;
+    }
+    int count = 0;
+    for (int i = 0; i < node.jjtGetNumChildren(); i++) {
+      count += floatOccurrences(node.jjtGetChild(i), v);
+    }
+    return count;
   }
 
   // the variables of the arguments of a constraint but the given one

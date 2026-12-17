@@ -201,6 +201,13 @@ public class Tables {
   // float variables declared var_is_introduced or is_defined_var: MiniZinc's intermediate results
   final ArrayList<Var> introducedFloatVariables = new ArrayList<>();
 
+  // float variables that the constraint of their defines_var annotation computes from the others
+  // (the result of float_times, float_plus, ..., or a term of float_lin_eq with a coefficient)
+  final ArrayList<Var> functionalFloatVariables = new ArrayList<>();
+
+  // the float variables each functionalFloatVariables entry is computed from
+  final Map<Var, Var[]> functionalFloatArguments = new IdentityHashMap<>();
+
   // float variables declared without bounds (var float), whose domain JaCoP caps at its float range
   final ArrayList<FloatVar> unboundedFloatVariables = new ArrayList<>();
 
@@ -1302,6 +1309,9 @@ public class Tables {
     t.valueLiterals.addAll(map.get(valueLiterals));
     t.valueLiteralVariables.addAll(map.get(valueLiteralVariables));
     t.introducedFloatVariables.addAll(map.get(introducedFloatVariables));
+    t.functionalFloatVariables.addAll(map.get(functionalFloatVariables));
+    functionalFloatArguments.forEach(
+        (k, v) -> t.functionalFloatArguments.put(map.get(k), map.get(v)));
     t.unboundedFloatVariables.addAll(map.get(unboundedFloatVariables));
     t.unusedVariables.addAll(map.get(unusedVariables));
     t.symmetryConstrained.addAll(map.get(symmetryConstrained));
@@ -1962,6 +1972,16 @@ public class Tables {
    * It returns the float variable array of the given identity.
    *
    * @param ident the identity of the returned variable array.
+   * @return the variable array of the given identity, null for a parameter array or another name.
+   */
+  public FloatVar[] floatVariableArray(String ident) {
+    return variableFloatArrayTable.get(ident);
+  }
+
+  /**
+   * It returns the float variable array of the given identity.
+   *
+   * @param ident the identity of the returned variable array.
    * @return the variable array of the given identity.
    */
   public FloatVar[] getVariableFloatArray(String ident) {
@@ -2290,6 +2310,55 @@ public class Tables {
    */
   public List<Var> introducedFloatVariables() {
     return introducedFloatVariables;
+  }
+
+  /**
+   * Records a float variable that the constraint of its defines_var annotation computes from the
+   * other arguments.
+   *
+   * @param v the defined float variable
+   * @param arguments the float variables it is computed from
+   */
+  public void addFunctionalFloatVar(Var v, Var[] arguments) {
+    functionalFloatVariables.add(v);
+    functionalFloatArguments.put(v, arguments);
+  }
+
+  /**
+   * Returns the float variables that the constraint of a functionally defined float variable
+   * computes it from.
+   *
+   * @param v a variable of {@link #functionalFloatVariables()}
+   * @return its arguments, or null for another variable
+   */
+  public Var[] functionalFloatArguments(Var v) {
+    return functionalFloatArguments.get(v);
+  }
+
+  /**
+   * The value of the system property org.jacop.fz.splitComputedFloats: "false" (also when it is not
+   * set), "leaf" (also for "true") or "solution", and null for any other value.
+   *
+   * @return the mode of the completion search for the floats MiniZinc introduced
+   */
+  public static String splitComputedFloatsMode() {
+    String value = System.getProperty("org.jacop.fz.splitComputedFloats", "false");
+    return switch (value) {
+      case "false" -> "false";
+      case "leaf", "true" -> "leaf";
+      case "solution" -> "solution";
+      default -> null;
+    };
+  }
+
+  /**
+   * Returns the float variables that the constraints of their defines_var annotations compute from
+   * the other arguments.
+   *
+   * @return the functionally defined float variables
+   */
+  public List<Var> functionalFloatVariables() {
+    return functionalFloatVariables;
   }
 
   /**
