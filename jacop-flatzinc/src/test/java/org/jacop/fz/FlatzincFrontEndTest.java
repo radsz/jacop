@@ -19441,4 +19441,33 @@ class FlatzincFrontEndTest {
         weighted);
     assertTrue(weighted.contains("tour_cost[k] in sum(i in index_set(next))(min(0,"), weighted);
   }
+
+  /**
+   * multi_inter_distance(x, m, p) holds when every window v..v+p-1 has at most m starts: with m < 0
+   * not even an empty window (p <= 0) does, but the builder returned for p <= 0 before it failed
+   * for a negative m and printed all 9 assignments.
+   */
+  @Test
+  void multiInterDistanceWithNegativeMachinesAndEmptyWindowFails() throws IOException {
+    for (String p : new String[] {"0", "-1", "2"}) {
+      String model =
+          """
+          predicate jacop_multi_inter_distance(array [int] of var int: x, int: m, int: p);
+          array [1..2] of var 0..2: x :: output_array([1..2]);
+          constraint jacop_multi_inter_distance(x, -1, P);
+          solve satisfy;
+          """
+              .replace("P", p);
+      String out = run(model, "-a")[0];
+      assertTrue(out.endsWith("=====UNSATISFIABLE=====\n") && !out.contains("----------"), out);
+    }
+    String zero =
+        """
+        predicate jacop_multi_inter_distance(array [int] of var int: x, int: m, int: p);
+        array [1..1] of var 0..2: x :: output_array([1..1]);
+        constraint jacop_multi_inter_distance(x, 0, 0);
+        solve satisfy;
+        """;
+    assertEquals(3, run(zero, "-a")[0].split("----------", -1).length - 1);
+  }
 }

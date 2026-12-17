@@ -4580,6 +4580,10 @@ class GlobalConstraints implements ParserTreeConstants {
     int m = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(1));
     int p = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
 
+    if (m < 0) {
+      // no window, not even an empty one, holds fewer than 0 starts
+      throw Store.failException;
+    }
     if (p <= 0 || x.length <= m) {
       return;
     }
