@@ -19214,4 +19214,27 @@ class FlatzincFrontEndTest {
     assertFalse(result[1].contains("Error"), result[1]);
     assertEquals("y = 0;\n----------\ny = 1;\n----------\n==========\n", result[0]);
   }
+
+  @Test
+  void subcircuitCostLibraryHoldsForNoNode() throws IOException {
+    // subcircuit_cost took l = min(index_set(x)), which MiniZinc leaves undefined for an empty x,
+    // so subcircuit_cost([], [], cost) made the model unsatisfiable instead of cost = 0; the
+    // library states cost = 0 itself, so a cost declared var int is fixed and the search complete
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/subcircuit_cost.mzn"),
+            StandardCharsets.UTF_8);
+    int empty = text.indexOf("if length(x) = 0 then\n      cost = 0\n    else");
+    assertTrue(empty >= 0 && empty < text.indexOf("int: l = min(index_set(x))"), text);
+    // the native constraint over no node gives cost = 0 as well
+    String model =
+        """
+        var -3..3: c :: output_var;
+        constraint jacop_subcircuit_cost([],[],c);
+        solve satisfy;
+        """;
+    String[] result = run(model, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals("c = 0;\n----------\n==========\n", result[0]);
+  }
 }
