@@ -20099,4 +20099,151 @@ class FlatzincFrontEndTest {
     }
     return last;
   }
+
+  // a var float declared without bounds is created over JaCoP's float range, -1e150..1e150, without
+  // being noted as narrowed: f >= 1e200 failed while it was read and answered UNSATISFIABLE, and
+  // so did g = f * f with f >= 1e100, and a search that failed only because g cannot pass 1e150
+  @Test
+  void floatDeclaredWithoutBoundsProvesNoUnsatisfiability() throws IOException {
+    String search =
+        """
+        var float: f :: output_var;
+        var float: g :: output_var;
+        var bool: c1 :: output_var;
+        var bool: c2 :: output_var;
+        var bool: c3 :: output_var;
+        array [1..4] of var 1..3: x :: output_array([1..4]);
+        var bool: e12;
+        var bool: e13;
+        var bool: e14;
+        var bool: e23;
+        var bool: e24;
+        var bool: e34;
+        constraint int_ne_reif(x[1],x[2],e12);
+        constraint int_ne_reif(x[1],x[3],e13);
+        constraint int_ne_reif(x[1],x[4],e14);
+        constraint int_ne_reif(x[2],x[3],e23);
+        constraint int_ne_reif(x[2],x[4],e24);
+        constraint int_ne_reif(x[3],x[4],e34);
+        constraint array_bool_and([e12,e13,e14,e23,e24,e34],c3);
+        constraint float_times(f,f,g);
+        constraint float_le_reif(1.0e100,f,c1);
+        constraint float_le_reif(f,-1.0e100,c2);
+        constraint bool_clause([c1,c2,c3],[]);
+        solve satisfy;
+        """;
+    String[] models = {
+      "var float: f :: output_var;\nconstraint float_le(1.0e200,f);\nsolve satisfy;\n",
+      "array [1..2] of var float: a :: output_array([1..2]);\n"
+          + "constraint float_lin_le([1.0,-1.0],a,-3.0e150);\nsolve satisfy;\n",
+      "var float: f :: output_var;\nvar float: g :: output_var;\nconstraint float_times(f,f,g);\n"
+          + "constraint float_le(1.0e100,f);\nsolve minimize f;\n",
+      search,
+      // f = 0, fixed by g = 1e140 f + 1e150 at the end of the range, was folded into the row
+      // x0 + x2 - f <= 0 as a constant, so the relaxation's proof over its rows rested on the range
+      // too; f = 20 and x0 = x2 = 5 is a solution
+      """
+      var float: f :: output_var;
+      var float: g :: output_var;
+      var float: x0 :: output_var;
+      var float: x2 :: output_var;
+      var float: obj :: output_var;
+      constraint float_le(0.0,f);
+      constraint float_lin_eq([1.0,-1.0e140],[g,f],1.0e150);
+      constraint float_lin_le([1.0,1.0,-1.0],[x0,x2,f],0.0);
+      constraint float_lin_le([-1.0,-1.0],[x0,x2],-10.0);
+      constraint float_lin_eq([1.0,3.0,-1.0],[x0,x2,obj],0.0);
+      solve minimize obj;
+      """,
+      // a var float equal to one without bounds, and an element of an array with a value
+      "var float: f :: output_var;\nvar float: g :: output_var = f;\n"
+          + "constraint float_le(1.0e200,g);\nsolve satisfy;\n",
+      "var float: f;\narray[1..2] of var float: a :: output_array([1..2]) = [1.0,f];\n"
+          + "constraint float_le(1.0e200,a[2]);\nsolve satisfy;\n",
+      // exp of an integer image may pass the range: g = exp(1e6) is no proof
+      "var 0..1000000: x;\nvar float: f;\nvar float: g :: output_var;\n"
+          + "constraint int2float(x,f);\nconstraint float_exp(f,g);\n"
+          + "constraint float_le(1.0e200,g);\nsolve satisfy;\n",
+      // images of bounded arguments beyond 1e140: a product, a quotient by a small divisor and a
+      // power with a negative exponent of a small base, each reaching 1e160 or more
+      "var 0.0..1.0e100: a;\nvar 0.0..1.0e100: b;\nvar float: c;\n"
+          + "constraint float_times(a,b,c);\nconstraint float_le(1.0e160,c);\nsolve satisfy;\n",
+      "var 1.0e-100..1.0: b;\nvar 0.0..1.0e100: a;\nvar float: c;\n"
+          + "constraint float_div(a,b,c);\nconstraint float_le(1.0e160,c);\nsolve satisfy;\n",
+      "var 1.0e-100..1.0: x;\nvar -2.0..-1.0: y;\nvar float: z;\n"
+          + "constraint float_pow(x,y,z);\nconstraint float_le(1.0e160,z);\nsolve satisfy;\n"
+    };
+    for (String model : models) {
+      for (String[] options : new String[][] {{}, {"--lcg", "off"}}) {
+        String out = run(model, options)[0];
+        assertTrue(out.contains("=====UNKNOWN=====\n"), out);
+        assertFalse(out.contains("UNSATISFIABLE"), out);
+      }
+    }
+    // a var float equal to a bounded one, or declared with bounds, still proves
+    String bounded =
+        """
+        var 0.0..1.0: g :: output_var;
+        var float: f :: output_var = g;
+        constraint float_le(2.0,f);
+        solve satisfy;
+        """;
+    assertTrue(run(bounded)[0].contains("=====UNSATISFIABLE=====\n"));
+    // a var float that no constraint names, or that only int2float sets from an integer, takes no
+    // value beyond the range: the unsatisfiable integer part still proves
+    String channel =
+        """
+        var float: f :: output_var;
+        var float: u :: output_var;
+        var 0..3: x :: output_var;
+        var 0..3: y :: output_var;
+        constraint int2float(x,f);
+        constraint int_lt(x,y);
+        constraint int_lt(y,x);
+        solve satisfy;
+        """;
+    // the int2float image of an integer is bounded by it, also when other constraints name it
+    // (FloatBuiltinsFuzzTest); a var float with a value is a constant that the rows of the
+    // relaxation may take as one
+    String image =
+        """
+        var 2..3: x0;
+        var float: f0;
+        var 0..2: x1;
+        var -10.0..10.0: f1;
+        constraint int2float(x0,f0);
+        constraint int2float(x1,f1);
+        constraint float_lin_eq([-0.25,-3.00],[f0,f1],-1.50);
+        solve satisfy;
+        """;
+    String constant =
+        """
+        var float: x :: output_var;
+        var float: y :: output_var;
+        var float: obj :: output_var;
+        var float: k :: output_var = 3.0;
+        constraint float_lin_le([1.0,1.0],[x,y],0.0);
+        constraint float_lin_le([-1.0,-1.0],[x,y],-10.0);
+        constraint float_lin_eq([1.0,3.0,-1.0],[x,y,obj],0.0);
+        solve minimize obj;
+        """;
+    // the logarithm of an integer image is bounded too, whatever constraints name it
+    String logarithm =
+        """
+        var -1..-1: x0 :: output_var;
+        var float: f0;
+        var bool: b :: output_var;
+        var float: r;
+        constraint int2float(x0,f0);
+        constraint float_log2(f0,r);
+        constraint float_le_reif(r,-3.50,b);
+        solve satisfy;
+        """;
+    for (String model : new String[] {channel, image, constant, logarithm}) {
+      for (String[] options : new String[][] {{}, {"--lcg", "off"}, {"--lcg", "on"}}) {
+        String out = run(model, options)[0];
+        assertTrue(out.contains("=====UNSATISFIABLE=====\n"), out);
+      }
+    }
+  }
 }

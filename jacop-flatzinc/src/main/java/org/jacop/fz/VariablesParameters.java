@@ -513,6 +513,12 @@ public class VariablesParameters implements ParserTreeConstants {
         varFloat = new FloatVar(store, ident, MIN_FLOAT, MAX_FLOAT);
         table.addUnboundedFloatVar(varFloat);
         initAndRegisterFloatVar(store, ident, varFloat, node, initChild, table, outputVar);
+        if (initChild >= node.jjtGetNumChildren()
+            || !constant_float(node, initChild)
+                && table.isCappedFloat(getScalarFlatExpr_varFloat(store, node, initChild))) {
+          // its values are cut at the float range: no value, or those of such a variable
+          table.addCappedFloat(varFloat);
+        }
         break;
       case 9: // float interval
         ident = ((ASTVarDeclItem) node).getIdent();
@@ -673,6 +679,10 @@ public class VariablesParameters implements ParserTreeConstants {
         noteInitialValue(initVarFloat.min(), initVarFloat.max());
         pose(store, new PeqQ(aVar, initVarFloat));
       }
+    }
+    if (aVar.min() == aVar.max()) {
+      // fixed by its declaration, before any constraint: a constant of the model
+      table.noteFloatFixedByDeclaration(aVar);
     }
     table.addSearchFloatVar(aVar);
     if (annotations.contains("is_defined_var") || annotations.contains("var_is_introduced")) {
@@ -1147,6 +1157,7 @@ public class VariablesParameters implements ParserTreeConstants {
       for (int i = 0; i < size; i++) {
         varArrayFloat[i] = new FloatVar(store, ident + "[" + i + "]", MIN_FLOAT, MAX_FLOAT);
         table.addUnboundedFloatVar(varArrayFloat[i]);
+        table.addCappedFloat(varArrayFloat[i]);
       }
       table.addSearchFloatArray(varArrayFloat);
       numberFloatVariables += size;

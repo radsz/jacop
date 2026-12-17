@@ -392,6 +392,15 @@ class FloatComparisonConstraints implements ParserTreeConstants {
     }
   }
 
+  // restricts v to min..max; a constant beyond JaCoP's float range leaves no value (with
+  // assertions on, the domain refuses an empty interval instead of failing)
+  private void within(FloatVar v, double min, double max) {
+    if (min > max) {
+      throw Store.failException;
+    }
+    v.domain.in(store.level, v, min, max);
+  }
+
   // a constant that is not its decimal (0.1) stands for the decimal: equal to it are the doubles
   // next to it, which hold the decimal (and print as it), and a bound moves to the double on the
   // other side of the decimal when the double of the constant is on the wrong side of it
@@ -409,12 +418,10 @@ class FloatComparisonConstraints implements ParserTreeConstants {
         removePoint(v2, i1);
         break;
       case Support.LT:
-        v2.domain.in(
-            store.level, v2, above > 0 ? i1 : FloatDomain.next(i1), VariablesParameters.MAX_FLOAT);
+        within(v2, above > 0 ? i1 : FloatDomain.next(i1), VariablesParameters.MAX_FLOAT);
         break;
       case Support.LE:
-        v2.domain.in(
-            store.level, v2, above > 0 ? Math.nextDown(i1) : i1, VariablesParameters.MAX_FLOAT);
+        within(v2, above > 0 ? Math.nextDown(i1) : i1, VariablesParameters.MAX_FLOAT);
         break;
       default:
         throw new RuntimeException("Internal error in " + getClass().getName());
@@ -435,15 +442,10 @@ class FloatComparisonConstraints implements ParserTreeConstants {
         removePoint(v1, i2);
         break;
       case Support.LT:
-        v1.domain.in(
-            store.level,
-            v1,
-            VariablesParameters.MIN_FLOAT,
-            above < 0 ? i2 : FloatDomain.previous(i2));
+        within(v1, VariablesParameters.MIN_FLOAT, above < 0 ? i2 : FloatDomain.previous(i2));
         break;
       case Support.LE:
-        v1.domain.in(
-            store.level, v1, VariablesParameters.MIN_FLOAT, above < 0 ? Math.nextUp(i2) : i2);
+        within(v1, VariablesParameters.MIN_FLOAT, above < 0 ? Math.nextUp(i2) : i2);
         break;
       default:
         throw new RuntimeException("Internal error in " + getClass().getName());

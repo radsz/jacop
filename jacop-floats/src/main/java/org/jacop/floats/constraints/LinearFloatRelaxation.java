@@ -489,6 +489,9 @@ public class LinearFloatRelaxation extends Constraint {
     if (status == RevisedDualSimplex.INFEASIBLE) {
       if (infeasible(lp.farkas())) {
         failures++;
+        if (root) {
+          rootInfeasibleWithoutRange = infeasibleWithoutRange(lp.farkas());
+        }
         throw Store.failException;
       }
       return;
@@ -1291,6 +1294,47 @@ public class LinearFloatRelaxation extends Constraint {
       bound = bound.add(low);
     }
     return doubleDown(bound.divide(m.d(), new MathContext(40, RoundingMode.FLOOR)));
+  }
+
+  /**
+   * Tells whether the first call of the relaxation, at the root, failed by a Farkas proof over its
+   * rows alone, with no bound on the variables. Such a proof does not rest on the end of JaCoP's
+   * float range that caps a var float declared without bounds, so the rows, and the model, have no
+   * solution at all.
+   *
+   * @return true if the root failure is proved by the rows alone.
+   */
+  public boolean rootInfeasibleWithoutRange() {
+    return rootInfeasibleWithoutRange;
+  }
+
+  private boolean rootInfeasibleWithoutRange;
+
+  // the Farkas test of infeasible over the rows alone, every box taken as infinite: the domains at
+  // the root may already be narrowed from the end of the float range (g = 1e140 f with g capped at
+  // 1e150 bounds f by 1e10), and the envelope rows of products are built from the box
+  private boolean infeasibleWithoutRange(double[] y) {
+    if (products.length > 0) {
+      return false;
+    }
+    double[] lo = boxLo.clone();
+    double[] hi = boxHi.clone();
+    try {
+      Arrays.fill(boxLo, Double.NEGATIVE_INFINITY);
+      Arrays.fill(boxHi, Double.POSITIVE_INFINITY);
+      if (paddedInfeasible(y, new double[columns.length], new double[columns.length])) {
+        return true;
+      }
+      for (Scaled m : multipliers(y)) {
+        if (exactInfeasible(m)) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      System.arraycopy(lo, 0, boxLo, 0, lo.length);
+      System.arraycopy(hi, 0, boxHi, 0, hi.length);
+    }
   }
 
   // the Farkas test of paddedInfeasible in exact arithmetic

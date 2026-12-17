@@ -354,6 +354,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private static final int FLOAT_LP_ROWS = Integer.getInteger("org.jacop.fz.floatLpRows", 5000);
 
   private LinearFloatRelaxation floatRelaxation;
+  // whether no declared float variable was fixed when the rows of floatRelaxation were read
+  private boolean floatRowsOfModel;
 
   // the bisection of a float objective first tries the point of the relaxation (pointProbe)
   private static final boolean FLOAT_LP_POINT =
@@ -2836,6 +2838,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       costVar = setupCostVariable(kind, solveKind);
       if (costVar instanceof FloatVar floatCost && FLOAT_LP) {
         floatRelaxation = LinearFloatRelaxation.ofModel(store, floatCost, FLOAT_LP_ROWS);
+        // the rows took the variables fixed when they were built as constants, which a fixed
+        // value from the end of the float range makes no rows of the model
+        floatRowsOfModel = !dictionary.declaredFloatFixed();
         if (floatRelaxation != null) {
           store.impose(floatRelaxation);
         }
@@ -11633,6 +11638,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   /** Whether the narrowing of declared domains may hide a solution of a satisfaction problem. */
   private boolean clampedDomainsHideSolutions() {
     return dictionary.floatDomainsNarrowed()
+        // a var float declared without bounds is created over JaCoP's float range, which may
+        // cut off every solution (float_le(1.0e200, f)), unless the rows of the float relaxation
+        // alone have none
+        || dictionary.floatWithoutBounds()
+            && !(floatRelaxation != null
+                && floatRowsOfModel
+                && floatRelaxation.rootInfeasibleWithoutRange())
         || dictionary.constantBeyondRange()
         || dictionary.domainsClamped()
             && (!dictionary.clampsHarmless(null, -ClampedBounds.INF, ClampedBounds.INF)
