@@ -19062,4 +19062,51 @@ class FlatzincFrontEndTest {
     String out = run(model)[0];
     assertTrue(out.contains("cost = -398.0;\n----------\n=========="), out);
   }
+
+  @Test
+  void setAliasIsInTheSymmetryGraph() throws IOException {
+    String direct =
+        """
+        var set of 0..1: S0 :: output_var;
+        var set of 0..1: T0 = S0;
+        var bool: B :: output_var;
+        constraint set_card(T0,1);
+        constraint set_in_reif(1,S0,B);
+        constraint bool_eq(B,false);
+        solve :: set_search([S0],input_order,indomain_max,complete) satisfy;
+        """;
+    String element =
+        """
+        var set of 0..1: S0 :: output_var;
+        var set of 0..1: S1 :: output_var;
+        array [1..2] of var set of 0..1: A = [S0,S1];
+        var set of 0..1: T0 = A[1];
+        var bool: B :: output_var;
+        constraint set_card(T0,1);
+        constraint set_card(S1,1);
+        constraint set_in_reif(1,S0,B);
+        constraint bool_eq(B,false);
+        solve :: set_search([S0,S1],input_order,indomain_max,complete) satisfy;
+        """;
+    String optimum =
+        """
+        var set of 0..2: S0 :: output_var;
+        var set of 0..2: T0 = S0;
+        var 0..2: x :: output_var;
+        constraint set_card(T0,1);
+        constraint set_in(x,S0);
+        solve :: set_search([S0],input_order,indomain_max,complete) minimize x;
+        """;
+    for (String[] options :
+        new String[][] {
+          {"--symmetry", "on", "--lcg", "on"},
+          {"--symmetry", "on", "--lcg", "on", "-f"},
+          {"--symmetry", "on", "--lcg", "off"}
+        }) {
+      assertEquals("S0 = 0..0;\nB = false;\n----------\n", run(direct, options)[0]);
+      assertEquals("S0 = 0..0;\nS1 = 1..1;\nB = false;\n----------\n", run(element, options)[0]);
+      String out = run(optimum, options)[0];
+      assertTrue(out.endsWith("S0 = 0..0;\nx = 0;\n----------\n==========\n"), out);
+    }
+  }
 }
