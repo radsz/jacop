@@ -19415,4 +19415,30 @@ class FlatzincFrontEndTest {
             "stocking_cost(x, d, array1d(index_set(x), [1 | i in index_set(x)]), cost, c);"),
         text);
   }
+
+  @Test
+  void subcircuitCostLibrariesBoundTheirCosts() throws IOException {
+    // with a cost declared var int, subcircuit_cost and weighted_subcircuits left it unbounded, so
+    // the search found the optimum but could not tell it was complete (no "=========="), while the
+    // standard decomposition bounds the cost by its sum; each node takes one cost of its row
+    String sub =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/subcircuit_cost.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        sub.contains(
+            "cost in sum(i in index_set(x))(min(j in index_set(x))(d[i, j]))\n"
+                + "           .. sum(i in index_set(x))(max(j in index_set(x))(d[i, j]))"),
+        sub);
+    String weighted =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/weighted_subcircuits.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        weighted.contains(
+            "cost in sum(i in index_set(next))(min(j in index_set(next))(d[i, j]))\n"
+                + "           .. sum(i in index_set(next))(max(j in index_set(next))(d[i, j]))"),
+        weighted);
+    assertTrue(weighted.contains("tour_cost[k] in sum(i in index_set(next))(min(0,"), weighted);
+  }
 }

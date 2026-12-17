@@ -19,6 +19,10 @@ predicate subcircuit_cost(array[int] of var int: x, array[int,int] of int: d, va
       cost = 0
     else
       let { int: l = min(index_set(x)) } in
+      % each node takes one cost of its row: bounds for a cost declared var int, without which
+      % the search cannot tell that it is complete
+      cost in sum(i in index_set(x))(min(j in index_set(x))(d[i, j]))
+           .. sum(i in index_set(x))(max(j in index_set(x))(d[i, j])) /\
       if l = 1 then
         jacop_subcircuit_cost(x, array1d(d), cost)
       else
