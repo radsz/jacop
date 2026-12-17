@@ -19109,4 +19109,54 @@ class FlatzincFrontEndTest {
       assertTrue(out.endsWith("S0 = 0..0;\nx = 0;\n----------\n==========\n"), out);
     }
   }
+
+  /**
+   * The float split gave the branches x <= mid and x >= next(mid): a root of cos between mid and
+   * the next double was in neither, and both models below, whose roots are 3139.5 pi and 914 pi,
+   * were unsatisfiable.
+   */
+  @Test
+  void floatSplitKeepsARootBetweenTheMiddleAndTheNextDouble() throws IOException {
+    String cos =
+        """
+        var 9861.0..9865.0: x :: output_var;
+        var -1.0..1.0: y;
+        constraint float_cos(x,y);
+        constraint float_eq(y,0.0);
+        solve satisfy;
+        """;
+    String out = run(cos)[0];
+    assertFalse(out.contains("UNSATISFIABLE"), out);
+    assertTrue(out.contains("x = 9863.03013594"), out);
+    String sin =
+        """
+        var 2871.0..2873.0: x :: output_var;
+        var -1.0..1.0: y;
+        constraint float_sin(x,y);
+        constraint float_eq(y,0.0);
+        solve minimize x;
+        """;
+    out = run(sin)[0];
+    assertFalse(out.contains("UNSATISFIABLE"), out);
+    assertTrue(out.contains("x = 2871.41568538107"), out);
+  }
+
+  /**
+   * Both halves of a float split kept the middle, so under -a a solution that propagation narrows
+   * to the point at the middle was printed from both halves; the point now belongs to the left half
+   * only.
+   */
+  @Test
+  void floatSplitPrintsAPointAtTheMiddleOnceUnderAllSolutions() throws IOException {
+    String model =
+        """
+        var 0.0..8.0: x :: output_var;
+        var 0.0..8.0: y :: output_var;
+        constraint float_lin_eq([1.0,1.0],[x,y],6.0);
+        constraint float_lin_eq([1.0,-1.0],[x,y],2.0);
+        solve satisfy;
+        """;
+    String out = run(model, "-a")[0];
+    assertEquals("x = 4.0;\ny = 2.0;\n----------\n==========\n", out);
+  }
 }

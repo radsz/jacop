@@ -32,6 +32,7 @@ package org.jacop.floats.search;
 
 import static org.jacop.core.Store.ASSERTS_ENABLED;
 
+import org.jacop.api.VarMap;
 import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.core.Store;
 import org.jacop.core.TimeStampInt;
@@ -40,6 +41,7 @@ import org.jacop.floats.constraints.PeqC;
 import org.jacop.floats.constraints.PgtC;
 import org.jacop.floats.constraints.PltC;
 import org.jacop.floats.constraints.PlteqC;
+import org.jacop.floats.core.FloatDomain;
 import org.jacop.floats.core.FloatVar;
 import org.jacop.search.ComparatorVariable;
 import org.jacop.search.SimpleSelect;
@@ -142,14 +144,79 @@ public class SplitSelectFloat<T extends Var> extends SimpleSelect<T> {
 
     if (leftFirst) {
       if (((FloatVar) v).max() > value) {
-        return new PlteqC((FloatVar) v, value);
+        return value > ((FloatVar) v).min()
+            ? new SplitLeft((FloatVar) v, value)
+            : new PlteqC((FloatVar) v, value);
       } else {
         return new PltC((FloatVar) v, value);
       }
     } else if (((FloatVar) v).max() > value) {
-      return new PgtC((FloatVar) v, value);
+      return value > ((FloatVar) v).min()
+          ? new SplitRight((FloatVar) v, value)
+          : new PgtC((FloatVar) v, value);
     } else {
       return new PeqC((FloatVar) v, value);
+    }
+  }
+
+  /**
+   * The left half x {@literal <=} c of a split, whose right branch (its negation in the search) is
+   * the real x {@literal >} c kept in its closed box [c, max]. The right box keeps c: a real
+   * solution strictly between c and the next double is in [c, next(c)] and in neither [min, c] nor
+   * [next(c), max], so sin x = 0 on [7031138, 7031140] and cos x = 0 on [9861, 9865] had no
+   * solution. The right branch fails when its domain is exactly the point c, which belongs to the
+   * left half, so one box is not reported from both halves.
+   */
+  static final class SplitLeft extends PlteqC {
+
+    SplitLeft(FloatVar p, double c) {
+      super(p, c);
+    }
+
+    @Override
+    public void notConsistency(Store store) {
+      p.domain.inMin(store.level, p, c);
+      if (p.max() <= c) {
+        throw Store.failException;
+      }
+    }
+
+    @Override
+    public SplitLeft copy(VarMap map) {
+      return new SplitLeft(map.get(p), c);
+    }
+  }
+
+  /**
+   * The right half of a split taken first: the real x {@literal >} c kept in the closed box [c,
+   * max], failing when the domain is exactly the point c; its negation is x {@literal <=} c, which
+   * holds c. See {@link SplitLeft}.
+   */
+  static final class SplitRight extends PgtC {
+
+    SplitRight(FloatVar p, double c) {
+      super(p, c);
+    }
+
+    @Override
+    public void consistency(Store store) {
+      p.domain.inMin(store.level, p, c);
+      if (p.max() <= c) {
+        throw Store.failException;
+      }
+      if (p.min() > c) {
+        removeConstraint();
+      }
+    }
+
+    @Override
+    public int getDefaultConsistencyPruningEvent() {
+      return FloatDomain.BOUND;
+    }
+
+    @Override
+    public SplitRight copy(VarMap map) {
+      return new SplitRight(map.get(p), c);
     }
   }
 

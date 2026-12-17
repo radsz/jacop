@@ -2938,4 +2938,32 @@ class SingleConstraintTest {
       FloatDomain.setPrecision(precision);
     }
   }
+
+  /**
+   * A split of [a, b] at mid gave the branches [a, mid] and [next(mid), b]: a real root strictly
+   * between mid and next(mid) was in neither, and sin x = 0 on [7031138, 7031140] (root 2238109 pi
+   * = 7031138.8277...) had no solution, from either side first.
+   */
+  @Test
+  void splitKeepsARealRootBetweenTheMiddleAndTheNextDouble() {
+    double precision = FloatDomain.precision();
+    try {
+      FloatDomain.setPrecision(1e-11);
+      for (boolean leftFirst : new boolean[] {true, false}) {
+        Store store = new Store();
+        FloatVar x = new FloatVar(store, "x", 7031138.0, 7031140.0);
+        FloatVar y = new FloatVar(store, "y", -1, 1);
+        store.impose(new SinPeqR(x, y));
+        store.impose(new PeqC(y, 0));
+        DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+        SplitSelectFloat<FloatVar> select = new SplitSelectFloat<>(store, new FloatVar[] {x}, null);
+        select.leftFirst = leftFirst;
+        search.setPrintInfo(false);
+        assertThat(search.labeling(store, select)).as("leftFirst " + leftFirst).isTrue();
+        assertThat(x.min()).isCloseTo(7031138.827738898, offset(1e-8));
+      }
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
+  }
 }
