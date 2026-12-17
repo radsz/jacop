@@ -41,7 +41,7 @@ predicate stocking_cost(array[int] of var int: x, array[int] of int: d,
   periods and the due dates.
 */
 predicate stocking_cost(array[int] of var int: x, array[int] of int: d, var int: cost, int: c) =
-    stocking_cost(x, d, [1 | i in index_set(x)], cost, c);
+    stocking_cost(x, d, array1d(index_set(x), [1 | i in index_set(x)]), cost, c);
 
 predicate jacop_stocking_cost(array[int] of var int: x, array[int] of int: d,
                               array[int] of int: h, var int: cost, int: c);

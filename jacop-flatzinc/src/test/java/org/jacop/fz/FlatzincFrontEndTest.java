@@ -19400,4 +19400,19 @@ class FlatzincFrontEndTest {
         (result[0] + result[1]).contains("3 elements do not split into rows of 2 counts"),
         result[0] + result[1]);
   }
+
+  @Test
+  void stockingCostLibraryWithUnitCostsKeepsTheIndexSet() throws IOException {
+    // the four-argument stocking_cost built the unit costs as [1 | i in index_set(x)], indexed
+    // from 1, so an x indexed from 0 stopped flattening at the predicate's own assertion "x, d and
+    // h must have the same index set"
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/stocking_cost.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains(
+            "stocking_cost(x, d, array1d(index_set(x), [1 | i in index_set(x)]), cost, c);"),
+        text);
+  }
 }
