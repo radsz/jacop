@@ -19191,4 +19191,27 @@ class FlatzincFrontEndTest {
     }
     assertEquals(-0.3424, last, 1e-3, out);
   }
+
+  @Test
+  void gccLibraryHoldsWithoutCountedValues() throws IOException {
+    // GCC passed min(index_set(c)), which MiniZinc leaves undefined for an empty c, so GCC([], [])
+    // made the model unsatisfiable ("undefined result becomes false"); it holds, as no variable
+    // takes a value
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/GCC.mzn"), StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains("jacop_gcc(x, c, if length(c) = 0 then 1 else min(index_set(c)) endif)"),
+        text);
+    // what the library now emits for GCC([], []) holds
+    String model =
+        """
+        var 0..1: y :: output_var;
+        constraint jacop_gcc([],[],1);
+        solve satisfy;
+        """;
+    String[] result = run(model, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals("y = 0;\n----------\ny = 1;\n----------\n==========\n", result[0]);
+  }
 }
