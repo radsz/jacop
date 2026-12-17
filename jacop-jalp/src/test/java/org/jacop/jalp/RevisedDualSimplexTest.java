@@ -1925,4 +1925,30 @@ class RevisedDualSimplexTest {
       }
     }
   }
+
+  @Test
+  public void presolveParallelColumnsWithOverflowingCostRatio() {
+    // the cost over the entry -2e-323 of column 2 is infinite, the window of ratios around it
+    // NaN to infinity, and TreeMap.subMap threw IllegalArgumentException ("fromKey > toKey") in
+    // Presolve.parallelColumns (found by the presolve fuzzer of AC270, seed 16742). The values of
+    // the optimum are beyond 1e14: UNBOUNDED, as without the presolve
+    for (boolean presolve : new boolean[] {false, true}) {
+      RevisedDualSimplex lp =
+          new RevisedDualSimplex(
+              new int[][] {{1, 2}},
+              new double[][] {{-0.5, -2e-323}},
+              new double[] {1.5},
+              new double[] {1.5},
+              new double[] {1, 0, -0.6, 0});
+      lp.setPresolve(presolve);
+      double[] lo = {0, -4.75, 0, -INF};
+      double[] hi = {INF, 1.25, INF, 1};
+      for (int j = 0; j < lo.length; j++) {
+        lp.setBounds(j, lo[j], hi[j]);
+      }
+      assertThat(lp.solve(20_000))
+          .as("presolve " + presolve)
+          .isEqualTo(RevisedDualSimplex.UNBOUNDED);
+    }
+  }
 }

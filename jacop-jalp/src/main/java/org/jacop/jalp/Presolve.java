@@ -32,6 +32,7 @@ package org.jacop.jalp;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -2368,8 +2369,13 @@ final class Presolve {
       if (byCost != null && !free) {
         double width = 1e-9 * Math.abs(ratio);
         tried.clear();
-        for (List<Integer> same :
-            byCost.subMap(ratio - width, true, ratio + width, true).values()) {
+        // a ratio that overflows (a cost over an entry near the smallest double) has no window
+        // around it, only the columns of the same ratio
+        Collection<List<Integer>> near =
+            Double.isFinite(ratio)
+                ? byCost.subMap(ratio - width, true, ratio + width, true).values()
+                : List.of(byCost.getOrDefault(ratio, List.of()));
+        for (List<Integer> same : near) {
           tried.addAll(same);
         }
         tried.sort(Comparator.reverseOrder());

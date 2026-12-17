@@ -19159,4 +19159,36 @@ class FlatzincFrontEndTest {
     String out = run(model, "-a")[0];
     assertEquals("x = 4.0;\ny = 2.0;\n----------\n==========\n", out);
   }
+
+  @Test
+  public void floatRelaxationWithOverflowingCostRatioSolves() throws IOException {
+    // the presolve of the simplex of LinearFloatRelaxation divides a cost by the weight 2.5e-323
+    // of a column, and the window of ratios around the infinite quotient made TreeMap.subMap throw
+    // ("%% Error: fromKey > toKey", no answer). The optimum is about -0.3424, as without the
+    // relaxation
+    String model =
+        """
+        var 3.0..7.0: x0 :: output_var;
+        var 5.0..13.0: x1 :: output_var;
+        var -3.0..5.0: x2 :: output_var;
+        var -3.0..7.0: x3 :: output_var;
+        var -1.0..8.0: x4 :: output_var;
+        var -100.0..100.0: cost :: output_var;
+        constraint float_lin_le([-0.8,0.7,-2.5e-323],[x0,x2,x3],-6.195068024716396);
+        constraint float_lin_le([1.1125369292536007e-308,-2.5,-2.5e-323,3.0,-0.2],\
+        [x0,x1,x2,x3,x4],-13.518057817716015);
+        constraint float_lin_eq([2.0,1.0,-2.0,-4.0,4.0,-1.0],[x0,x1,x2,x3,x4,cost],0.0);
+        solve minimize cost;
+        """;
+    String[] result = run(model);
+    String out = result[0];
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertTrue(out.contains("=========="), out);
+    java.util.regex.Matcher cost = java.util.regex.Pattern.compile("cost = (\\S+);").matcher(out);
+    double last = Double.NaN;
+    while (cost.find()) {
+      last = Double.parseDouble(cost.group(1));
+    }
+    assertEquals(-0.3424, last, 1e-3, out);
+  }
 }
