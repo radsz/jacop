@@ -19338,4 +19338,21 @@ class FlatzincFrontEndTest {
       assertFalse(out.contains("[2, 2, 2]") || out.contains("[3, 3, 3]"), out);
     }
   }
+
+  @Test
+  void geostLibraryHoldsForNoObject() throws IOException {
+    // jacop_geost_shapes and jacop_geost_kinds took min(index_set_1of2(rect_size)) and
+    // min(index_set(shape)), which MiniZinc leaves undefined for no rectangle or no shape, so geost
+    // of no object made the model unsatisfiable, while the standard decomposition holds
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_geost.mzn"), StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains(
+            "int: r0 = if length(rect_size) = 0 then 0 else min(index_set_1of2(rect_size)) - 1 endif"),
+        text);
+    assertTrue(
+        text.contains("int: s0 = if length(shape) = 0 then 0 else min(index_set(shape)) - 1 endif"),
+        text);
+  }
 }
