@@ -18,7 +18,12 @@ predicate weighted_subcircuits(array[int] of var int: next, array[int] of var in
   assert(index_set(tour) = index_set(next) /\ index_set_1of2(d) = index_set(next)
          /\ index_set_2of2(d) = index_set(next),
          "weighted_subcircuits: tour and d must be indexed by the nodes of next",
-    jacop_weighted_subcircuits(next, tour, array1d(d), tour_cost, cost, min(index_set(next))));
+    % no node: every cost is a sum over no node (min(index_set(next)) would be undefined)
+    if length(next) = 0 then
+      cost = 0 /\ forall(k in index_set(tour_cost))(tour_cost[k] = 0)
+    else
+      jacop_weighted_subcircuits(next, tour, array1d(d), tour_cost, cost, min(index_set(next)))
+    endif);
 
 predicate jacop_weighted_subcircuits(array[int] of var int: next, array[int] of var int: tour,
                                      array[int] of int: d, array[int] of var int: tour_cost,

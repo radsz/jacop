@@ -19237,4 +19237,32 @@ class FlatzincFrontEndTest {
     assertFalse(result[1].contains("Error"), result[1]);
     assertEquals("c = 0;\n----------\n==========\n", result[0]);
   }
+
+  @Test
+  void weightedSubcircuitsLibraryHoldsForNoNode() throws IOException {
+    // weighted_subcircuits passed min(index_set(next)), which MiniZinc leaves undefined for an
+    // empty next, so weighted_subcircuits([], [], d, tc, cost) made the model unsatisfiable instead
+    // of cost = 0 and every tc[k] = 0; the library states these itself, so costs declared var int
+    // are fixed and the search complete
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/weighted_subcircuits.mzn"),
+            StandardCharsets.UTF_8);
+    int empty =
+        text.indexOf(
+            "if length(next) = 0 then\n"
+                + "      cost = 0 /\\ forall(k in index_set(tour_cost))(tour_cost[k] = 0)");
+    assertTrue(empty >= 0 && empty < text.indexOf("cost, min(index_set(next))"), text);
+    // the native constraint over no node gives the same
+    String model =
+        """
+        var -3..3: c :: output_var;
+        var -2..2: t :: output_var;
+        constraint jacop_weighted_subcircuits([],[],[],[t],c,1);
+        solve satisfy;
+        """;
+    String[] result = run(model, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals("c = 0;\nt = 0;\n----------\n==========\n", result[0]);
+  }
 }
