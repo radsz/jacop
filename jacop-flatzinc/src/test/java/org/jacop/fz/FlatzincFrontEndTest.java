@@ -19265,4 +19265,37 @@ class FlatzincFrontEndTest {
     assertFalse(result[1].contains("Error"), result[1]);
     assertEquals("c = 0;\nt = 0;\n----------\n==========\n", result[0]);
   }
+
+  @Test
+  void weightedSubcircuitsWithoutTourLeavesEveryNodeOut() throws IOException {
+    // tour_cost = [] is a legal call: every node is left out (next[i] = i, tour[i] = 0) and cost is
+    // the sum of the diagonal; WeightedSubcircuits threw "needs at least one tour" (no status)
+    String model =
+        """
+        array [1..4] of int: d = [1,2,3,1];
+        var 1..2: n1 :: output_var;
+        var 1..2: n2 :: output_var;
+        var 0..1: t1 :: output_var;
+        var 0..1: t2 :: output_var;
+        var -3..3: cost :: output_var;
+        constraint jacop_weighted_subcircuits([n1,n2],[t1,t2],d,[],cost,1);
+        solve satisfy;
+        """;
+    String[] result = run(model, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals(
+        "n1 = 1;\nn2 = 2;\nt1 = 0;\nt2 = 0;\ncost = 2;\n----------\n==========\n", result[0]);
+    // the library states the same itself, so a cost declared var int is fixed
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/weighted_subcircuits.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains(
+            "elseif length(tour_cost) = 0 then\n"
+                + "      % no tour: every node is left out\n"
+                + "      forall(i in index_set(next))(next[i] = i /\\ tour[i] = 0)\n"
+                + "      /\\ cost = sum(i in index_set(next))(d[i, i])"),
+        text);
+  }
 }
