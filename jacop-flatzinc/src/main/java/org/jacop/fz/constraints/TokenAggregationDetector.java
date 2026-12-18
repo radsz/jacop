@@ -57,7 +57,8 @@ import org.jacop.fz.SimpleNode;
  * g and value v a counter y[g,v] = |{t in g : x_t = v}| is posted with the rows
  *
  * <ul>
- *   <li>sum over v of y[g,v] = |g| (at most |g| when a token can take a value outside V),
+ *   <li>sum over v of y[g,v] = |g| (at most |g| when a token of a group with no cost can take a
+ *       value outside V; a group with a cost array gets counters for those values too),
  *   <li>sum over t in g of c[x_t] = sum over v of c[v] * y[g,v] for a group with a cost array,
  *   <li>N[v] = sum over g of y[g,v].
  * </ul>
@@ -295,12 +296,30 @@ public class TokenAggregationDetector {
     if (!costsFit(byArray)) {
       return;
     }
+    // the values each group counts: a group with a cost array counts the values of its tokens
+    // outside V too, so that its cost row prices them
+    List<int[]> countedOf = new ArrayList<>();
+    List<Boolean> coveredOf = new ArrayList<>();
+    long total = 0;
+    for (Map.Entry<ArrayKey, List<IntVar>> e : byArray.entrySet()) {
+      boolean covered = covers(values, e.getValue());
+      int[] counted =
+          covered || e.getKey() == null ? values : withUncounted(e.getKey(), e.getValue(), values);
+      countedOf.add(counted);
+      coveredOf.add(covered || e.getKey() != null);
+      total += counted.length;
+    }
+    if (total > MAX_COUNTERS) {
+      return;
+    }
     List<List<IntVar>> perValue = new ArrayList<>();
     for (int k = 0; k < values.length; k++) {
       perValue.add(new ArrayList<>());
     }
+    int index = 0;
     for (Map.Entry<ArrayKey, List<IntVar>> e : byArray.entrySet()) {
-      group(e.getKey(), e.getValue(), values, perValue);
+      group(e.getKey(), e.getValue(), values, countedOf.get(index), coveredOf.get(index), perValue);
+      index++;
     }
     // the counter of each value is the sum of the counters of the groups
     for (int k = 0; k < values.length; k++) {
@@ -342,29 +361,28 @@ public class TokenAggregationDetector {
   }
 
   // the counters of one group, their sum and their cost
-  private void group(ArrayKey key, List<IntVar> tokens, int[] values, List<List<IntVar>> perValue) {
+  private void group(
+      ArrayKey key,
+      List<IntVar> tokens,
+      int[] values,
+      int[] counted,
+      boolean covered,
+      List<List<IntVar>> perValue) {
     IntVar[] xs = tokens.toArray(new IntVar[0]);
-    IntVar[] ys = new IntVar[values.length];
-    boolean covered = true;
-    for (IntVar t : xs) {
-      for (int v = t.min(); v <= t.max(); v++) {
-        if (t.dom().contains(v) && indexOf(values, v) < 0) {
-          covered = false;
-          break;
-        }
-      }
-    }
-    for (int k = 0; k < values.length; k++) {
+    IntVar[] ys = new IntVar[counted.length];
+    for (int k = 0; k < counted.length; k++) {
       int can = 0;
       for (IntVar t : xs) {
-        if (t.dom().contains(values[k])) {
+        if (t.dom().contains(counted[k])) {
           can++;
         }
       }
       ys[k] = new IntVar(support.store, 0, can);
-      perValue.get(k).add(ys[k]);
+      if (k < values.length) {
+        perValue.get(k).add(ys[k]);
+      }
     }
-    support.pose(new CountValues(xs, ys, values));
+    support.pose(new CountValues(xs, ys, counted));
     int[] ones = new int[ys.length];
     Arrays.fill(ones, 1);
     support.pose(new LinearInt(ys, ones, covered ? "==" : "<=", xs.length));
@@ -377,7 +395,7 @@ public class TokenAggregationDetector {
         weights[i] = 1;
       }
       for (int k = 0; k < ys.length; k++) {
-        int v = values[k] - key.first();
+        int v = counted[k] - key.first();
         vars[xs.length + k] = ys[k];
         weights[xs.length + k] = v >= 0 && v < key.array().length ? -key.array()[v] : 0;
       }
@@ -385,6 +403,36 @@ public class TokenAggregationDetector {
     }
     groups++;
     counters += ys.length;
+  }
+
+  // whether V holds every value of the tokens
+  private static boolean covers(int[] values, List<IntVar> tokens) {
+    for (IntVar t : tokens) {
+      for (int v = t.min(); v <= t.max(); v++) {
+        if (t.dom().contains(v) && indexOf(values, v) < 0) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  // the values V followed by the values of the tokens outside V, which lie within the cost array
+  private static int[] withUncounted(ArrayKey key, List<IntVar> xs, int[] values) {
+    int[] all = Arrays.copyOf(values, values.length + key.array().length);
+    int n = values.length;
+    for (int v = key.first(); v < key.first() + key.array().length; v++) {
+      if (indexOf(values, v) >= 0) {
+        continue;
+      }
+      for (IntVar t : xs) {
+        if (t.dom().contains(v)) {
+          all[n++] = v;
+          break;
+        }
+      }
+    }
+    return Arrays.copyOf(all, n);
   }
 
   private static int indexOf(int[] values, int v) {

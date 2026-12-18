@@ -30,6 +30,7 @@
 package org.jacop.fz;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -285,5 +286,123 @@ class TokenAggregationFlatzincTest {
         .filter(s -> !s.isEmpty() && !s.startsWith("==========") && !s.contains("UNSATISFIABLE"))
         .forEach(solutions::add);
     return solutions;
+  }
+
+  /**
+   * A cardinality constraint that does not count every value of the tokens: a token on an uncounted
+   * value still pays its cost, so the cost row of its group must price that value too. Pricing only
+   * the counted values cut off every assignment that used an uncounted facility.
+   */
+  @Test
+  void uncountedValuesKeepTheirCost() throws IOException {
+    String tokens =
+        """
+        var 1..3: x1;
+        var 1..3: x2;
+        var 1..3: x3;
+        var 1..3: x4;
+        var 0..4: n1;
+        var 0..4: n2;
+        var 1..6: c1;
+        var 1..6: c2;
+        var 1..6: c3;
+        var 1..6: c4;
+        var 0..24: obj:: output_var;
+        array [1..4] of var int: x:: output_array([1..4]) = [x1,x2,x3,x4];
+        constraint array_int_element(x1,[5,5,1],c1);
+        constraint array_int_element(x2,[5,5,1],c2);
+        constraint array_int_element(x3,[6,6,2],c3);
+        constraint array_int_element(x4,[6,6,2],c4);
+        constraint jacop_count_values([x1,x2,x3,x4],[1,2],[n1,n2]);
+        constraint int_lin_eq([1,1,1,1,-1],[c1,c2,c3,c4,obj],0);
+        """;
+    String minimize = tokens + "solve minimize obj;\n";
+    assertTrue(run(minimize, true, "-debug").contains("% token aggregation"));
+    assertEquals("obj = 6;", objective(run(minimize, true, "--lcg", "off")));
+    assertEquals("obj = 6;", objective(run(minimize, true)));
+    String bounded = tokens + "constraint int_le(obj,14);\nsolve satisfy;\n";
+    Set<String> expected = solutions(run(bounded, false, "-a", "--lcg", "off"));
+    assertEquals(33, expected.size());
+    assertEquals(expected, solutions(run(bounded, true, "-a", "--lcg", "off")));
+    assertEquals(expected, solutions(run(bounded, true, "-a")));
+
+    Random random = new Random(76);
+    int trials = Integer.getInteger("tokenAggregation.trials", 40);
+    for (int trial = 0; trial < trials; trial++) {
+      boolean optimize = trial % 2 == 0;
+      String model = dropCountedValues(random, randomModel(random, 3, 3, 3, optimize));
+      if (optimize) {
+        String off = run(model, false, "-s");
+        for (String mode : new String[] {"-s", "-f"}) {
+          assertEquals(
+              objective(off), objective(run(model, true, mode)), "trial " + trial + "\n" + model);
+        }
+      } else {
+        Set<String> all = solutions(run(model, false, "-a", "--lcg", "off"));
+        assertEquals(
+            all,
+            solutions(run(model, true, "-a", "--lcg", "off")),
+            "trial " + trial + "\n" + model);
+        assertEquals(all, solutions(run(model, true, "-a")), "trial " + trial + " lcg\n" + model);
+      }
+    }
+  }
+
+  // the model with the cardinality constraint counting only some of the facilities
+  private static String dropCountedValues(Random random, String model) {
+    String head = "constraint jacop_count_values([";
+    int start = model.indexOf(head);
+    int end = model.indexOf('\n', start);
+    String[] parts = model.substring(start + head.length(), end - ");".length()).split("\\],\\[");
+    String[] values = parts[1].split(",");
+    String[] counters = parts[2].replace("]", "").split(",");
+    List<String> keptValues = new ArrayList<>();
+    List<String> keptCounters = new ArrayList<>();
+    int dropped = random.nextInt(values.length);
+    int kept = (dropped + 1 + random.nextInt(values.length - 1)) % values.length;
+    for (int k = 0; k < values.length; k++) {
+      if (k == kept || k != dropped && random.nextBoolean()) {
+        keptValues.add(values[k]);
+        keptCounters.add(counters[k]);
+      }
+    }
+    String count =
+        head
+            + parts[0]
+            + "],["
+            + String.join(",", keptValues)
+            + "],["
+            + String.join(",", keptCounters)
+            + "]);";
+    return model.substring(0, start) + count + model.substring(end);
+  }
+
+  /**
+   * A cost group counts every value of its cost array that a token can take, so the limit on the
+   * counters of one cardinality constraint counts those too: two groups over cost arrays of 100,001
+   * values need 200,002 counters, though the cardinality constraint counts 2 values.
+   */
+  @Test
+  void uncountedValuesCountAgainstTheLimitOfCounters() throws IOException {
+    int n = 100_001;
+    StringBuilder fzn = new StringBuilder();
+    for (int t = 0; t < 4; t++) {
+      fzn.append("var 1..").append(n).append(": x").append(t).append(";\n");
+      fzn.append("var 0..9: c").append(t).append(";\n");
+    }
+    fzn.append("var 0..4: n1;\nvar 0..4: n2;\nvar 0..40: obj :: output_var;\n");
+    for (int t = 0; t < 4; t++) {
+      fzn.append("constraint array_int_element(x").append(t).append(",[9,9");
+      for (int v = 3; v <= n; v++) {
+        fzn.append(v == n - t / 2 ? ",1" : ",5");
+      }
+      fzn.append("],c").append(t).append(");\n");
+    }
+    fzn.append("constraint jacop_count_values([x0,x1,x2,x3],[1,2],[n1,n2]);\n");
+    fzn.append("constraint int_lin_eq([1,1,1,1,-1],[c0,c1,c2,c3,obj],0);\n");
+    fzn.append("solve minimize obj;\n");
+    String out = run(fzn.toString(), true, "-debug");
+    assertFalse(out.contains("% token aggregation"), out);
+    assertEquals("obj = 4;", objective(out));
   }
 }
