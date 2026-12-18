@@ -49,9 +49,9 @@ import org.jacop.core.Store;
  * <p>When s and t are known it computes shortest distances from s and to t over the possible edges
  * (Dijkstra). The cost is at least the distance from s to t and at least the weight of the selected
  * edges; an edge u-v is removed when the shortest path from s through it to t, ds(u) + w + dt(v),
- * is longer than the cost's upper bound, and a node when ds(v) + dt(v) is. This is the bounding
- * part of the bounded path propagator of de Uña, Gange, Schachte and Stuckey (CP 2016), without
- * explanations.
+ * is longer than the cost's upper bound (a selected one fails), and a node when ds(v) + dt(v) is.
+ * This is the bounding part of the bounded path propagator of de Uña, Gange, Schachte and Stuckey
+ * (CP 2016), without explanations.
  *
  * @author Krzysztof Kuchcinski and Radoslaw Szymanek
  * @version 5.0
@@ -212,13 +212,10 @@ class PathCostBound extends Constraint implements SatisfiedPresent, Copyable<Pat
           ns[v].domain.in(store.level, ns[v], 0, 0);
         }
       }
+      // a selected edge that no path within the bound can use fails, as the open edge is removed
       for (int e = 0; e < m; e++) {
-        if (es[e].max() == 1 && es[e].min() == 0) {
-          long through = fromS[tail[e]] + weights[e] + toT[head[e]];
-          if (!directed) {
-            through = Math.min(through, fromS[head[e]] + weights[e] + toT[tail[e]]);
-          }
-          if (through > upper) {
+        if (es[e].max() == 1) {
+          if (through(e) > upper) {
             es[e].domain.in(store.level, es[e], 0, 0);
           }
         }
@@ -279,6 +276,10 @@ class PathCostBound extends Constraint implements SatisfiedPresent, Copyable<Pat
     if (!cost.singleton()) {
       return false;
     }
+    if (!nonNegative) {
+      // with negative weights nothing is bounded
+      return true;
+    }
     long sum = 0;
     for (int e = 0; e < m; e++) {
       if (!es[e].singleton()) {
@@ -286,8 +287,50 @@ class PathCostBound extends Constraint implements SatisfiedPresent, Copyable<Pat
       }
       sum += (long) es[e].value() * weights[e];
     }
-    // the path itself is checked by Path; with negative weights nothing is bounded
-    return !nonNegative || cost.value() >= sum;
+    if (cost.value() < sum) {
+      return false;
+    }
+    // the path itself is checked by Path; with s and t known consistency also fails a selected
+    // node or edge that no path within the cost reaches, so claim satisfaction only once that holds
+    if (!s.singleton() || !t.singleton()) {
+      return false;
+    }
+    for (IntVar v : ns) {
+      if (!v.singleton()) {
+        return false;
+      }
+    }
+    int source = s.value() - base;
+    int target = t.value() - base;
+    if (source < 0 || source >= n || target < 0 || target >= n) {
+      return false;
+    }
+    shortest(source, fromS, outStart, outEdge, true);
+    shortest(target, toT, inStart, inEdge, false);
+    long upper = cost.value();
+    if (fromS[target] > upper) {
+      return false;
+    }
+    for (int v = 0; v < n; v++) {
+      if (ns[v].value() == 1 && fromS[v] + toT[v] > upper) {
+        return false;
+      }
+    }
+    for (int e = 0; e < m; e++) {
+      if (es[e].value() == 1 && through(e) > upper) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // the length of the shortest path from s through edge e to t
+  private long through(int e) {
+    long through = fromS[tail[e]] + weights[e] + toT[head[e]];
+    if (!directed) {
+      through = Math.min(through, fromS[head[e]] + weights[e] + toT[tail[e]]);
+    }
+    return through;
   }
 
   @Override
