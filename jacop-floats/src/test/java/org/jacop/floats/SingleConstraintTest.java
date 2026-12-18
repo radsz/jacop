@@ -3006,4 +3006,140 @@ class SingleConstraintTest {
     assertThat(x.min()).isEqualTo(-100.0);
     assertThat(y.min()).isEqualTo(-100.0);
   }
+
+  /**
+   * ln and the inverse of exp stepped the bound of the argument one ulp outward before the
+   * logarithm, which costs about 1.1e-16 absolute in the logarithm however small it is: ln of 1..2
+   * had the lower bound -1.1e-16, and 1e16 ln x was then claimed to reach -0.55. The logarithm of
+   * the bound itself, stepped outward, is within two ulps of the result.
+   */
+  @Test
+  void lnBoundsAreWithinAnUlpOfTheLogarithmOfTheArgument() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 1, 2);
+    FloatVar t = new FloatVar(store, "t", -1e100, 1e100);
+    store.impose(new LnPeqR(x, t));
+    assertThat(store.consistency()).isTrue();
+    assertThat(t.min()).isLessThanOrEqualTo(0.0).isGreaterThan(-1e-300);
+
+    store = new Store();
+    FloatVar p = new FloatVar(store, "p", -1e100, 1e100);
+    FloatVar q = new FloatVar(store, "q", 0.5, 1);
+    store.impose(new ExpPeqR(p, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(p.max()).isGreaterThanOrEqualTo(0.0).isLessThan(1e-300);
+
+    double[] points = {
+      Double.MIN_VALUE,
+      Double.MIN_NORMAL,
+      1e-300,
+      0.5,
+      Math.nextDown(1.0),
+      Math.nextUp(1.0),
+      1 + 0x1p-10,
+      Math.E,
+      1e150,
+      Double.MAX_VALUE
+    };
+    for (double a : points) {
+      store = new Store();
+      x = new FloatVar(store, "x", a, a);
+      t = new FloatVar(store, "t", -1e100, 1e100);
+      store.impose(new LnPeqR(x, t));
+      assertThat(store.consistency()).as("ln %s", a).isTrue();
+      double ln = Math.log(a);
+      assertThat(t.min()).as("ln %s", a).isLessThan(ln).isGreaterThanOrEqualTo(Math.nextDown(ln));
+      assertThat(t.max()).as("ln %s", a).isGreaterThan(ln).isLessThanOrEqualTo(Math.nextUp(ln));
+    }
+  }
+
+  /**
+   * Moving a divisor bound 0 to 4.9e-324 cuts the reals in (0, 4.9e-324) that an underflowed result
+   * stands for: exp(p1) / exp(p2) = r with p1 = -800, p2 = -799 and r = 1 / e failed. Each cut is
+   * reported to the listener, and divisorMayHoldUnderflow tells whether the divisor is such a
+   * result (an exp below -744.4, a product of small factors away from 0), also when the exp is
+   * imposed after the division, and not for a divisor that is no result (x in y = x * x, z = y /
+   * x).
+   */
+  @Test
+  void divisionReportsACutOfAnUnderflowedDivisor() {
+    List<PdivQeqR> cuts = new ArrayList<>();
+    Store store = new Store();
+    FloatVar p1 = new FloatVar(store, "p1", -801, -799);
+    FloatVar p2 = new FloatVar(store, "p2", -799.5, -798.5);
+    FloatVar q1 = new FloatVar(store, "q1", 0, 1);
+    FloatVar q2 = new FloatVar(store, "q2", 0, 1);
+    FloatVar r = new FloatVar(store, "r", 0, 1000);
+    store.impose(new ExpPeqR(p1, q1));
+    store.impose(new ExpPeqR(p2, q2));
+    PdivQeqR division = new PdivQeqR(q1, q2, r);
+    division.setZeroCutListener(cuts::add);
+    store.impose(division);
+    store.consistency();
+    assertThat(cuts).isNotEmpty();
+    assertThat(division.divisorMayHoldUnderflow()).isTrue();
+
+    // the division imposed first cuts the divisor before it is known as the result of an exp
+    cuts.clear();
+    store = new Store();
+    p2 = new FloatVar(store, "p2", -799.5, -798.5);
+    q2 = new FloatVar(store, "q2", 0, 1);
+    r = new FloatVar(store, "r", 0, 1000);
+    division = new PdivQeqR(new FloatVar(store, "n", 0, 1e-300), q2, r);
+    division.setZeroCutListener(cuts::add);
+    store.impose(division);
+    store.consistency();
+    assertThat(cuts).isNotEmpty();
+    assertThat(division.divisorMayHoldUnderflow()).isFalse();
+    store.impose(new ExpPeqR(p2, q2));
+    assertThat(division.divisorMayHoldUnderflow()).isTrue();
+    // the cut makes the exp fail; its argument still reaches below -744.4
+    assertThat(store.consistency()).isFalse();
+    assertThat(division.divisorMayHaveUnderflowed()).isTrue();
+
+    // products of factors away from 0 imposed after the cut
+    store = new Store();
+    FloatVar f1 = new FloatVar(store, "f1", 1e-200, 1e-200);
+    FloatVar g1 = new FloatVar(store, "g1", 0, 1);
+    FloatVar f2 = new FloatVar(store, "f2", 2e-200, 2e-200);
+    FloatVar g2 = new FloatVar(store, "g2", 0, 1);
+    division = new PdivQeqR(g1, g2, new FloatVar(store, "r", 0, 1000));
+    store.impose(division);
+    assertThat(store.consistency()).isTrue();
+    store.impose(new PmulQeqR(f1, f1, g1));
+    store.impose(new PmulQeqR(f2, f2, g2));
+    assertThat(store.consistency()).isFalse();
+    assertThat(division.divisorMayHaveUnderflowed()).isTrue();
+
+    cuts.clear();
+    store = new Store();
+    FloatVar x1 = new FloatVar(store, "x1", 1e-200, 1e-200);
+    FloatVar x2 = new FloatVar(store, "x2", 2e-200, 2e-200);
+    FloatVar z1 = new FloatVar(store, "z1", 0, 1);
+    FloatVar z2 = new FloatVar(store, "z2", 0, 1);
+    r = new FloatVar(store, "r", 0, 1000);
+    store.impose(new PmulQeqR(x1, x1, z1));
+    store.impose(new PmulQeqR(x2, x2, z2));
+    division = new PdivQeqR(z1, z2, r);
+    division.setZeroCutListener(cuts::add);
+    store.impose(division);
+    store.consistency();
+    assertThat(cuts).isNotEmpty();
+    assertThat(division.divisorMayHoldUnderflow()).isTrue();
+
+    // the divisor x is a factor, not a result: the cut is no underflow and the failure stands
+    cuts.clear();
+    store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 1);
+    FloatVar y = new FloatVar(store, "y", 0, 1);
+    FloatVar z = new FloatVar(store, "z", 5, 1000);
+    store.impose(new PmulQeqR(x, x, y));
+    division = new PdivQeqR(y, x, z);
+    division.setZeroCutListener(cuts::add);
+    store.impose(division);
+    assertThat(store.consistency()).isFalse();
+    assertThat(cuts).isNotEmpty();
+    assertThat(division.divisorMayHoldUnderflow()).isFalse();
+    assertThat(division.divisorMayHaveUnderflowed()).isFalse();
+  }
 }

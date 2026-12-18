@@ -42,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.Routes;
@@ -53,6 +54,20 @@ import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
+import org.jacop.floats.constraints.ExpPeqR;
+import org.jacop.floats.constraints.LinearFloatRelaxation;
+import org.jacop.floats.constraints.PeqC;
+import org.jacop.floats.constraints.PeqQ;
+import org.jacop.floats.constraints.PgtC;
+import org.jacop.floats.constraints.PgteqC;
+import org.jacop.floats.constraints.PltC;
+import org.jacop.floats.constraints.PlteqC;
+import org.jacop.floats.constraints.PmulCeqR;
+import org.jacop.floats.constraints.PmulQeqR;
+import org.jacop.floats.constraints.PneqC;
+import org.jacop.floats.constraints.PplusCeqR;
+import org.jacop.floats.constraints.PplusQeqR;
+import org.jacop.floats.core.FloatDomain;
 import org.jacop.floats.core.FloatVar;
 import org.jacop.fz.constraints.ClampedBounds;
 import org.jacop.fz.constraints.IndexDisjunctionDetector;
@@ -397,6 +412,219 @@ public class Tables {
 
   private boolean inexactFloatConstraint;
 
+  // the exponents p and results q of the constraints exp(p) = q (float_exp, float_ln, float_log10,
+  // float_log2, float_pow), at the same positions
+  private final List<FloatVar> expArguments = new ArrayList<>();
+  private final List<FloatVar> expResults = new ArrayList<>();
+
+  // exp(p) for p below it is subnormal, and 0 below -745: those p are no longer told apart
+  private static final double EXP_UNDERFLOW = Math.log(Double.MIN_NORMAL);
+
+  /** Notes a constraint exp(p) = q, which is checked in every solution. */
+  public void noteExp(FloatVar p, FloatVar q) {
+    expArguments.add(p);
+    expResults.add(q);
+  }
+
+  /**
+   * Tells whether, in the current solution, the exponent of an exp constraint reaches where exp
+   * underflows (below ln of the least normal double) while its result is read back: exp(p) is then
+   * the box [0, 4.9e-324] for every p below -745, whose inverse is every p below -744.4, so a
+   * constraint that takes the logarithm of the result, divides by it or ties it to another exp may
+   * hold in no real solution (r = ln(exp(p)) minimised gave r = -1e100 for p in -1000..-800, and
+   * exp(-800) / exp(-801) gave 0.99999). The solution may then be none. A result compared only with
+   * constants, or the objective, is exact within the float precision and does not count.
+   */
+  public boolean expUnderflowInSolution() {
+    for (int i = 0; i < expArguments.size(); i++) {
+      FloatVar p = expArguments.get(i);
+      FloatVar q = expResults.get(i);
+      if (p.min() < EXP_UNDERFLOW && readBack(p, q)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // the factor up to which scalings pass the result of an exp on: its error of at most 5e-324
+  // stays below 1e-100, far within the float precision
+  private static final double SCALE_LIMIT = 1e200;
+
+  // the variables that were singletons when a product with them was posed: constant factors
+  private final Set<FloatVar> constantFactors = Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /**
+   * Notes the factors of a product posed now that are constants (singletons when it is posed); at a
+   * solution every float variable is a singleton.
+   */
+  public void noteProduct(FloatVar x, FloatVar y) {
+    if (x.singleton()) {
+      constantFactors.add(x);
+    }
+    if (y.singleton()) {
+      constantFactors.add(y);
+    }
+  }
+
+  // whether q, the result of exp(p) = q, is read back: it is in a constraint other than that exp,
+  // the comparisons of q with a constant and an exp of q (exp(q) is 1 within an ulp), and the
+  // equalities, sums and scalings of q by a constant, whose other variables are followed in the
+  // same way with the factor by which they scale q, held at 1 at least (a scaling down and back up
+  // keeps the error of the box scaled up): a comparison of 1e100 q with 1e-230 bounds q by 1e-330,
+  // so a comparison counts only at a factor up to 1. A variable reached again with a larger
+  // factor is on a cycle that scales q up, which counts too, so every variable is looked at once. A
+  // worklist, not a recursion: a
+  // chain of thousands of sums. Every constraint ever attached to a variable is looked at, the
+  // removed ones too
+  private boolean readBack(FloatVar p, FloatVar q) {
+    // the largest factor with which each variable was reached
+    Map<FloatVar, Double> reached = new IdentityHashMap<>();
+    // the variables to look at, each with the constraint it was reached through (none for q)
+    List<FloatVar> vars = new ArrayList<>();
+    List<Constraint> vias = new ArrayList<>();
+    reached.put(q, 1.0);
+    vars.add(q);
+    vias.add(null);
+    List<FloatVar> next = new ArrayList<>();
+    List<Double> nextScales = new ArrayList<>();
+    while (!vars.isEmpty()) {
+      FloatVar v = vars.removeLast();
+      Constraint via = vias.removeLast();
+      double scale = reached.get(v);
+      if (scale > 1 && boundNearZero(v, scale)) {
+        return true;
+      }
+      if (v.dom().modelConstraints == null) {
+        continue;
+      }
+      for (Constraint[] event : v.dom().modelConstraints) {
+        if (event == null) {
+          continue;
+        }
+        for (Constraint c : event) {
+          if (c == null || c == via) {
+            continue;
+          }
+          next.clear();
+          nextScales.clear();
+          if (readsBack(c, v, p, scale, next, nextScales)) {
+            return true;
+          }
+          for (int i = 0; i < next.size(); i++) {
+            FloatVar w = next.get(i);
+            double ws = nextScales.get(i);
+            if (ws > SCALE_LIMIT) {
+              return true;
+            }
+            Double before = reached.get(w);
+            if (before == null) {
+              reached.put(w, ws);
+              vars.add(w);
+              vias.add(c);
+            } else if (ws > before) {
+              // a cycle that scales the result up: each round may scale it further
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  // whether v, the result of an exp scaled by the given factor, has a bound at the root that keeps
+  // it away from 0 by less than the factor times the least normal double: a declared bound, or a
+  // comparison with an exact constant that was narrowed into the domain and posted no constraint
+  // (2^200 q >= 2^-880). A bound on the side of 0 is not seen: propagation at the root has already
+  // narrowed v into the scaled box of the underflow
+  private static boolean boundNearZero(FloatVar v, double scale) {
+    FloatDomain root = v.dom();
+    while (root.previousDomain() != null) {
+      root = root.previousDomain();
+    }
+    double limit = scale * Double.MIN_NORMAL;
+    return root.min() > 0 && root.min() < limit || root.max() < 0 && root.max() > -limit;
+  }
+
+  // whether c reads back v, which is the result of the exp scaled by the given factor; the
+  // variables to which it passes v on go to next, with their factors
+  private boolean readsBack(
+      Constraint c,
+      FloatVar v,
+      FloatVar p,
+      double scale,
+      List<FloatVar> next,
+      List<Double> scales) {
+    if (c instanceof ExpPeqR exp) {
+      // the exp of the result is no reading back, another exp with the same result is
+      return exp.q == v && exp.p != p;
+    }
+    if (c instanceof LinearFloatRelaxation) {
+      // redundant with the rows of the model, which are looked at themselves: a redundant
+      // constraint only prunes more and never lets a solution through
+      return false;
+    }
+    if (c instanceof PeqC
+        || c instanceof PneqC
+        || c instanceof PltC
+        || c instanceof PlteqC
+        || c instanceof PgtC
+        || c instanceof PgteqC) {
+      return scale > 1;
+    }
+    if (c instanceof PplusQeqR sum && sum.p == sum.q) {
+      // v + v = r doubles v, and r = 2 w halves it (held at 1 at least)
+      if (sum.p == v && sum.r != v) {
+        next.add(sum.r);
+        scales.add(scale * 2);
+        return false;
+      }
+      if (sum.r == v && sum.p != v) {
+        next.add(sum.p);
+        scales.add(scale);
+        return false;
+      }
+      return true;
+    }
+    if (c instanceof PeqQ || c instanceof PplusQeqR || c instanceof PplusCeqR) {
+      // the error of v, at most 5e-324 times the factor, passes on unscaled to the others
+      for (Var w : c.arguments()) {
+        if (w != v) {
+          next.add((FloatVar) w);
+          scales.add(scale);
+        }
+      }
+      return false;
+    }
+    if (c instanceof PmulCeqR m) {
+      double k = Math.abs(m.c);
+      if (m.p == v && m.r != v) {
+        next.add(m.r);
+        scales.add(Math.max(1, scale * k));
+        return false;
+      }
+      if (m.r == v && m.p != v && k > 0) {
+        next.add(m.p);
+        scales.add(Math.max(1, scale / k));
+        return false;
+      }
+      return true;
+    }
+    if (c instanceof PmulQeqR m && m.p != m.q) {
+      // a product with a constant (a decimal constant is an interval of two doubles)
+      FloatVar factor = m.p == v ? m.q : m.q == v ? m.p : null;
+      if (factor != null
+          && m.r != v
+          && constantFactors.contains(factor)
+          && (factor.min() > 0 || factor.max() < 0)) {
+        next.add(m.r);
+        scales.add(Math.max(1, scale * Math.max(Math.abs(factor.min()), Math.abs(factor.max()))));
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * Tells whether a declared float domain was narrowed to JaCoP's float range. A completed search
    * then proves neither unsatisfiability nor optimality.
@@ -404,8 +632,24 @@ public class Tables {
    * @return true if a declared float domain was narrowed.
    */
   public boolean floatDomainsNarrowed() {
+    for (int i = 0; !floatDomainsNarrowed && i < inexactFloatChecks.size(); i++) {
+      floatDomainsNarrowed = inexactFloatChecks.get(i).getAsBoolean();
+    }
     return floatDomainsNarrowed;
   }
+
+  /**
+   * Notes a check made when a completed search would claim unsatisfiability or optimality: when it
+   * holds, a float constraint was inexact, as for {@link #noteInexactFloatConstraint()}, which the
+   * check may call itself.
+   *
+   * @param check tells whether a float constraint turned out inexact.
+   */
+  public void noteInexactFloatCheck(BooleanSupplier check) {
+    inexactFloatChecks.add(check);
+  }
+
+  private final List<BooleanSupplier> inexactFloatChecks = new ArrayList<>();
 
   private boolean floatDomainsNarrowed;
 
@@ -1129,7 +1373,7 @@ public class Tables {
     if (unsatisfiableByArguments) {
       return false;
     }
-    if (floatDomainsNarrowed
+    if (floatDomainsNarrowed()
         || floatWithoutBounds
         || constantBeyondRange()
         || variableBeyondRangeGiven) {
@@ -1490,6 +1734,10 @@ public class Tables {
     t.clampedDomains.addAll(clampedDomains);
     t.exactClampedArrays.addAll(exactClampedArrays);
     t.floatDomainsNarrowed = floatDomainsNarrowed;
+    t.expArguments.addAll(map.get(expArguments));
+    t.expResults.addAll(map.get(expResults));
+    constantFactors.forEach(v -> t.constantFactors.add(map.get(v)));
+    t.inexactFloatChecks.addAll(inexactFloatChecks);
     t.floatWithoutBounds = floatWithoutBounds;
     t.setDomainsNarrowed = setDomainsNarrowed;
     t.constantBeyondRange = constantBeyondRange;

@@ -20658,4 +20658,209 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("w = 992.0;"), out);
     assertTrue(out.endsWith("==========\n"), out);
   }
+
+  /**
+   * The bounds of ln x were one ulp of x too wide, about 1.1e-16 absolute in ln x: behind the
+   * factor 1e16, or the exponent of x^y = exp(y ln x), JaCoP claimed 1e16 ln x = -0.55 for x >= 1
+   * as the optimum and x^y = 0.7 for x >= 1, y >= 5 as a solution.
+   */
+  @Test
+  void logarithmBehindALargeFactorStaysInItsRange() throws IOException {
+    String ln =
+        "var 1.0..2.0: x :: output_var;\nvar -1e100..1e100: t :: output_var;\n"
+            + "var -1e100..1e100: u :: output_var;\nconstraint float_ln(x,t);\n"
+            + "constraint float_times(t,1e16,u);\n";
+    String out = run(ln + "constraint float_le(u,-0.5);\nsolve satisfy;\n")[0];
+    assertTrue(out.endsWith("=====UNSATISFIABLE=====\n"), out);
+    out = run(ln + "solve minimize u;\n")[0];
+    assertTrue(out.endsWith("==========\n"), out);
+    String u = out.substring(out.lastIndexOf("u = ") + 4, out.lastIndexOf(";\n----------"));
+    assertTrue(Math.abs(Double.parseDouble(u)) < 1e-6, out);
+    out =
+        run(
+            "var 1.0..2.0: x :: output_var;\nvar 5.0..9007199254740978.0: y :: output_var;\n"
+                + "var 0.0..0.7: z :: output_var;\nconstraint float_pow(x,y,z);\nsolve satisfy;\n")[
+            0];
+    assertTrue(out.endsWith("=====UNSATISFIABLE=====\n"), out);
+  }
+
+  /**
+   * exp(p) for p below -745 underflows to the box [0, 4.9e-324], whose inverse is every p below
+   * -744.4: r = ln(exp(p)) minimised for p in -1000..-800 printed r = -1e100 (the exact optimum is
+   * -1000) and claimed it optimal. A best solution with an exponent where exp underflows and a
+   * result read back makes no claim; one without (p in -700..-600) keeps it, and so does an optimum
+   * reached after such a solution (maximise -x ln x, whose first leaves have ln x below -708) or
+   * one whose underflowed result is only the objective (minimise exp(p)).
+   */
+  @Test
+  void expUnderflowInASolutionClaimsNoOptimum() throws IOException {
+    String lnOfExp =
+        "var %s: p :: output_var;\nvar 0.0..1.0: q :: output_var;\n"
+            + "var -1e100..1e100: r :: output_var;\nconstraint float_exp(p,q);\n"
+            + "constraint float_ln(q,r);\nsolve %s r;\n";
+    for (String objective : new String[] {"minimize", "maximize"}) {
+      String[] out = run(String.format(lnOfExp, "-1000.0..-800.0", objective));
+      assertTrue(out[0].endsWith("----------\n"), out[0]);
+      assertTrue(out[1].contains("exp underflows"), out[1]);
+      out = run(String.format(lnOfExp, "-700.0..-600.0", objective));
+      assertTrue(out[0].endsWith("----------\n==========\n"), out[0]);
+      assertFalse(out[1].contains("exp underflows"), out[1]);
+    }
+    // exp(-800) / exp(-801) is e, but both are the box [0, 4.9e-324]: r = 0.99999 was claimed
+    String ratio =
+        run(
+            "var -800.0..-800.0: p1 :: output_var;\nvar -801.0..-801.0: p2 :: output_var;\n"
+                + "var 0.0..1.0: q1 :: output_var;\nvar 0.0..1.0: q2 :: output_var;\n"
+                + "var 0.0..1000.0: r :: output_var;\nconstraint float_exp(p1,q1);\n"
+                + "constraint float_exp(p2,q2);\nconstraint float_div(q1,q2,r);\n"
+                + "solve maximize r;\n")[0];
+    assertTrue(ratio.endsWith("----------\n"), ratio);
+    // 0.5^y for y in 1000..5000 is 2^-1000 at the optimum, no underflow: the claim stays
+    String pow =
+        run(
+            "var 0.5..0.5: x :: output_var;\nvar 1000.0..5000.0: y :: output_var;\n"
+                + "var 0.0..1.0: z :: output_var;\nvar -1e100..1e100: r :: output_var;\n"
+                + "constraint float_pow(x,y,z);\nconstraint float_log2(z,r);\n"
+                + "solve maximize r;\n")[0];
+    assertTrue(pow.endsWith("----------\n==========\n"), pow);
+    // superseded solutions in the underflow region do not withhold the claim of the optimum: the
+    // lower half of p is searched first, and its first leaf p = -1000 underflows
+    String[] superseded =
+        run(
+            "var -1000.0..0.0: p :: output_var;\nvar 0.0..1.0: q :: output_var;\n"
+                + "var -1e100..1e100: r :: output_var;\nconstraint float_exp(p,q);\n"
+                + "constraint float_ln(q,r);\nsolve :: float_search([p],1.0E-11,input_order,"
+                + "indomain_split,complete) maximize r;\n");
+    assertTrue(superseded[1].contains("exp underflows"), superseded[1]);
+    assertTrue(superseded[0].endsWith("----------\n==========\n"), superseded[0]);
+    String plusLn =
+        run(
+            "var 1.0e-320..2.0: x :: output_var;\nvar -1e100..1e100: l :: output_var;\n"
+                + "var -1e100..1e100: c :: output_var;\nconstraint float_ln(x,l);\n"
+                + "constraint float_plus(x,l,c);\nsolve maximize c;\n")[0];
+    assertTrue(plusLn.endsWith("----------\n==========\n"), plusLn);
+    // an underflowed result that is only the objective is exact within the float precision
+    String[] minExp =
+        run(
+            "var -1000.0..0.0: p :: output_var;\nvar 0.0..1.0: q :: output_var;\n"
+                + "constraint float_exp(p,q);\nsolve minimize q;\n");
+    assertTrue(minExp[0].endsWith("----------\n==========\n"), minExp[0]);
+    assertFalse(minExp[1].contains("exp underflows"), minExp[1]);
+    // q y = 1e-200 divides by q even written as a product: y is a variable, not a constant
+    // factor, though every variable is a singleton in a solution (y = 2e123 was claimed for the
+    // minimum 2.7e147)
+    String times =
+        run(
+            "var -1000.0..-800.0: p :: output_var;\nvar 0.0..1.0: q :: output_var;\n"
+                + "var 0.0..1e150: y :: output_var;\nconstraint float_exp(p,q);\n"
+                + "constraint float_times(q,y,1e-200);\nsolve minimize y;\n")[0];
+    assertTrue(times.endsWith("----------\n"), times);
+    // the result followed through 3,000 sums with a constant: no stack overflow, and the claim
+    // stays
+    StringBuilder chain =
+        new StringBuilder(
+            "var -1000.0..-800.0: p :: output_var;\nvar 0.0..1.0: q;\n"
+                + "constraint float_exp(p,q);\nconstraint float_plus(q,1.0,s0);\n");
+    for (int i = 0; i < 3000; i++) {
+      chain.insert(0, "var -1e9..1e9: s" + i + ";\n");
+      if (i > 0) {
+        chain.append("constraint float_plus(s" + (i - 1) + ",1.0,s" + i + ");\n");
+      }
+    }
+    chain.append("solve minimize s2999;\n");
+    String[] chained = run(chain.toString());
+    assertFalse(chained[1].contains("verflow"), chained[1]);
+    assertTrue(chained[0].endsWith("----------\n==========\n"), chained[0]);
+    // q + 1.0000001 q is a cycle that scales q up: it counts at once, the scan does not go round
+    // it until the factor reaches 1e200
+    String[] cycle =
+        run(
+            "var -1000.0..-800.0: p :: output_var;\nvar 0.0..1.0: q :: output_var;\n"
+                + "var 0.0..1.0: w :: output_var;\nvar 0.0..2.0: r :: output_var;\n"
+                + "constraint float_exp(p,q);\nconstraint float_times(q,1.0000001,w);\n"
+                + "constraint float_plus(q,w,r);\nsolve minimize r;\n");
+    assertTrue(cycle[0].endsWith("----------\n"), cycle[0]);
+    assertTrue(cycle[1].contains("exp underflows"), cycle[1]);
+    // a declared bound of a scaled result bounds q away from 0: 1e60 q >= 1e-280 needs q >= 1e-340,
+    // p >= -782.9 (p = -1000 was claimed)
+    String declared =
+        run(
+            "var -1000.0..-700.0: p :: output_var;\nvar 0.0..1.0: q :: output_var;\n"
+                + "var 1e-280..1e100: u :: output_var;\nconstraint float_exp(p,q);\n"
+                + "constraint float_times(q,1e60,u);\nsolve minimize p;\n")[0];
+    assertTrue(declared.endsWith("----------\n"), declared);
+  }
+
+  /**
+   * float_div moves a divisor bound 0 to 4.9e-324, which cuts the reals in (0, 4.9e-324) that an
+   * underflowed exp or product stands for: exp(p1) / exp(p2) with p1 = -800, p2 = -799 and x1 * x1
+   * / (x2 * x2) with x1 = 1e-200, x2 = 2e-200 claimed UNSATISFIABLE. Such a cut now makes no claim,
+   * whatever the order of the constraints; a divisor that is no underflowed result, x in y = x * x,
+   * z = y / x, still proves.
+   */
+  @Test
+  void floatDivisionByAnUnderflowedDivisorClaimsNoUnsatisfiability() throws IOException {
+    String[] models = {
+      """
+      var -801.0..-799.0: p1 :: output_var;
+      var -799.5..-798.5: p2 :: output_var;
+      var 0.0..1.0: q1 :: output_var;
+      var 0.0..1.0: q2 :: output_var;
+      var 0.0..1000.0: r :: output_var;
+      constraint float_exp(p1,q1);
+      constraint float_exp(p2,q2);
+      constraint float_div(q1,q2,r);
+      solve satisfy;
+      """,
+      """
+      var 1.0e-200..1.0e-200: x1 :: output_var;
+      var 2.0e-200..2.0e-200: x2 :: output_var;
+      var 0.0..1.0: z1 :: output_var;
+      var 0.0..1.0: z2 :: output_var;
+      var 0.0..1000.0: r :: output_var;
+      constraint float_times(x1,x1,z1);
+      constraint float_times(x2,x2,z2);
+      constraint float_div(z1,z2,r);
+      solve satisfy;
+      """,
+      // the division posted before the exps
+      """
+      var -801.0..-799.0: p1 :: output_var;
+      var -799.5..-798.5: p2 :: output_var;
+      var 0.0..1.0: q1 :: output_var;
+      var 0.0..1.0: q2 :: output_var;
+      var 0.0..1000.0: r :: output_var;
+      constraint float_div(q1,q2,r);
+      constraint float_exp(p1,q1);
+      constraint float_exp(p2,q2);
+      solve satisfy;
+      """,
+      // the products posted after the division
+      """
+      var 1.0e-200..1.0e-200: x1 :: output_var;
+      var 2.0e-200..2.0e-200: x2 :: output_var;
+      var 0.0..1.0: z1 :: output_var;
+      var 0.0..1.0: z2 :: output_var;
+      var 0.0..1000.0: r :: output_var;
+      constraint float_div(z1,z2,r);
+      constraint float_times(x1,x1,z1);
+      constraint float_times(x2,x2,z2);
+      solve satisfy;
+      """
+    };
+    for (String model : models) {
+      String out = run(model)[0];
+      assertFalse(out.contains("UNSATISFIABLE"), out);
+    }
+    String ordinary =
+        """
+        var 0.0..1.0: x :: output_var;
+        var 0.0..1.0: y :: output_var;
+        var 5.0..1000.0: z :: output_var;
+        constraint float_times(x,x,y);
+        constraint float_div(y,x,z);
+        solve satisfy;
+        """;
+    assertTrue(run(ordinary)[0].contains("=====UNSATISFIABLE=====\n"));
+  }
 }
