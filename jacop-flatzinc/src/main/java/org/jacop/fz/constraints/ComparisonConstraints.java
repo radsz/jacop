@@ -306,8 +306,9 @@ class ComparisonConstraints implements ParserTreeConstants {
   }
 
   /**
-   * Decides a comparison with a constant beyond JaCoP's integer range, which no variable reaches,
-   * or between two constants.
+   * Decides a comparison with a constant beyond JaCoP's integer range, or between two constants. A
+   * variable within the range compares with such a constant as 0 does; a variable fixed beyond the
+   * range (a constant element of an array of variables) compares by its value.
    *
    * @return its truth, or null when it compares a variable with a constant within the range
    */
@@ -324,14 +325,31 @@ class ComparisonConstraints implements ParserTreeConstants {
     }
     if (p2Const) {
       int i2 = support.getInt(p2);
-      // every value of the variable lies on the side of the range nearer to 0
-      return inRange(i2) ? null : compare(operation, 0, i2);
+      if (inRange(i2)) {
+        return null;
+      }
+      Integer v1 = valueAgainstBeyondRange(p1);
+      return v1 == null ? null : compare(operation, v1, i2);
     }
     if (p1Const) {
       int i1 = support.getInt(p1);
-      return inRange(i1) ? null : compare(operation, i1, 0);
+      if (inRange(i1)) {
+        return null;
+      }
+      Integer v2 = valueAgainstBeyondRange(p2);
+      return v2 == null ? null : compare(operation, i1, v2);
     }
     return null;
+  }
+
+  // a value that compares with every constant beyond the range as the variable does: 0 for a
+  // variable within the range, the value of a variable fixed beyond it, or null for neither
+  private Integer valueAgainstBeyondRange(ASTScalarFlatExpr p) {
+    IntVar v = support.getVariable(p, false);
+    if (v.min() >= IntDomain.MIN_INT && v.max() <= IntDomain.MAX_INT) {
+      return 0;
+    }
+    return v.singleton() ? v.value() : null;
   }
 
   private static boolean inRange(int value) {

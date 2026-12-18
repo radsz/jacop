@@ -20326,4 +20326,119 @@ class FlatzincFrontEndTest {
         """;
     assertTrue(run(fractional)[0].contains("=====UNSATISFIABLE====="));
   }
+
+  // a comparison of a variable fixed beyond JaCoP's range (a constant element of an array of
+  // variables) with a constant beyond the range was decided as if the variable were 0: int_le(
+  // 600000000, a[1]) with a[1] = 600000000 answered UNSATISFIABLE and int_le_reif set b to false
+  @Test
+  void comparisonOfAVariableFixedBeyondTheRangeWithAConstantBeyondIt() throws IOException {
+    String[] operators = {"eq", "ne", "le", "lt", "ge", "gt"};
+    int[][] pairs = {
+      {600000000, 600000000},
+      {600000000, 700000000},
+      {600000000, -600000000},
+      {-600000000, -600000001},
+      {Integer.MAX_VALUE, Integer.MAX_VALUE},
+      {Integer.MIN_VALUE, 600000000}
+    };
+    for (int[] pair : pairs) {
+      for (String op : operators) {
+        for (String form : new String[] {"", "_reif", "_imp"}) {
+          if ((op.equals("ge") || op.equals("gt")) && !form.equals("_imp")) {
+            continue;
+          }
+          for (boolean constantFirst : new boolean[] {false, true}) {
+            String args = constantFirst ? pair[1] + ",a[1]" : "a[1]," + pair[1];
+            int left = constantFirst ? pair[1] : pair[0];
+            int right = constantFirst ? pair[0] : pair[1];
+            boolean holds =
+                switch (op) {
+                  case "eq" -> left == right;
+                  case "ne" -> left != right;
+                  case "le" -> left <= right;
+                  case "lt" -> left < right;
+                  case "ge" -> left >= right;
+                  default -> left > right;
+                };
+            String model =
+                "var 0..1: x :: output_var;\narray [1..2] of var int: a = ["
+                    + pair[0]
+                    + ", x];\nvar bool: b :: output_var;\nconstraint int_"
+                    + op
+                    + form
+                    + "("
+                    + args
+                    + (form.isEmpty() ? "" : ",b")
+                    + ");\nsolve satisfy;\n";
+            Set<String> expected = new TreeSet<>();
+            for (int x = 0; x <= 1; x++) {
+              for (boolean b : new boolean[] {false, true}) {
+                boolean ok =
+                    switch (form) {
+                      case "" -> holds;
+                      case "_reif" -> b == holds;
+                      default -> !b || holds;
+                    };
+                if (ok) {
+                  expected.add("x = " + x + ";\nb = " + b + ";\n");
+                }
+              }
+            }
+            for (String[] options : new String[][] {{"-a"}, {"-a", "--lcg", "on"}}) {
+              String out = run(model, options)[0];
+              Set<String> got = new TreeSet<>();
+              for (String solution : out.split("----------\n")) {
+                if (solution.startsWith("x = ")) {
+                  got.add(solution);
+                }
+              }
+              assertEquals(expected, got, model + out);
+              assertTrue(
+                  out.endsWith(expected.isEmpty() ? "=====UNSATISFIABLE=====\n" : "==========\n"),
+                  model + out);
+            }
+          }
+        }
+      }
+    }
+    // a parameter beyond the range, alone or as an element of an int array, compares by its value
+    // too, without a warning, and so does a variable fixed beyond it against a fixed Boolean
+    String[][] cases = {
+      {
+        "int: k = 600000000;\nvar 0..1: x :: output_var;\nconstraint int_eq(k, 600000000);\n",
+        "x = 0;\n----------\nx = 1;\n----------\n==========\n"
+      },
+      {
+        "array [1..2] of int: kk = [600000000,1];\nvar 0..1: x :: output_var;\n"
+            + "constraint int_le(-600000000, kk[1]);\n",
+        "x = 0;\n----------\nx = 1;\n----------\n==========\n"
+      },
+      {
+        "array [1..2] of int: kk = [600000000,1];\nvar 0..1: x :: output_var;\n"
+            + "var bool: b :: output_var;\nconstraint int_le_reif(600000000, kk[1], b);\n",
+        "x = 0;\nb = true;\n----------\nx = 1;\nb = true;\n----------\n==========\n"
+      },
+      {
+        "var 0..1: x :: output_var;\narray [1..2] of var int: a = [600000000, x];\n"
+            + "constraint int_le_reif(600000000, a[1], true);\n",
+        "x = 0;\n----------\nx = 1;\n----------\n==========\n"
+      },
+      {
+        "var 0..1: x :: output_var;\narray [1..2] of var int: a = [600000000, x];\n"
+            + "constraint int_le_reif(600000000, a[1], false);\n",
+        "=====UNSATISFIABLE=====\n"
+      },
+      {
+        "var 0..1: x :: output_var;\narray [1..2] of var int: a = [-600000000, x];\n"
+            + "var bool: b;\nconstraint bool_eq(b, false);\n"
+            + "constraint int_lt_imp(a[1], -600000001, b);\n",
+        "x = 0;\n----------\nx = 1;\n----------\n==========\n"
+      }
+    };
+    for (String[] c : cases) {
+      String[] out = run(c[0] + "solve satisfy;\n", "-a");
+      assertEquals(c[1], out[0].replace("%% problem detected for int_le_reif\n", ""), c[0]);
+      assertFalse(out[0].contains("Warning") || out[1].contains("Warning"), c[0] + out[1]);
+    }
+  }
 }

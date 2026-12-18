@@ -367,15 +367,27 @@ public class Support implements ParserTreeConstants {
    * @return the integer variable
    */
   public IntVar getVariable(ASTScalarFlatExpr node) {
-    IntVar v = getVariableUnsubstituted(node);
+    return getVariable(node, true);
+  }
+
+  /**
+   * Gets an integer variable from a scalar flat expression node.
+   *
+   * @param node the AST scalar flat expression node
+   * @param note false when the caller decides exactly what it reads from a variable or a parameter
+   *     fixed beyond JaCoP's integer range, which then needs no note that a failure proves nothing
+   * @return the integer variable
+   */
+  public IntVar getVariable(ASTScalarFlatExpr node, boolean note) {
+    IntVar v = getVariableUnsubstituted(node, note);
     ControlSubstitution s = activeControl;
     return s != null && v == s.from() && !s.negated() ? s.to() : v;
   }
 
-  private IntVar getVariableUnsubstituted(ASTScalarFlatExpr node) {
+  private IntVar getVariableUnsubstituted(ASTScalarFlatExpr node, boolean note) {
     if (node.getType() == 0) { // int
       int val = node.getInt();
-      return dictionary.getModelConstant(val);
+      return note ? dictionary.getModelConstant(val) : dictionary.getConstant(val);
     }
     if (node.getType() == 1) { // bool
       int val = node.getInt();
@@ -384,17 +396,21 @@ public class Support implements ParserTreeConstants {
       IntVar int_boolVar = dictionary.getVariable(node);
       if (int_boolVar == null) {
         int bInt = dictionary.getInt(node.getIdent());
-        return dictionary.getModelConstant(bInt);
+        return note ? dictionary.getModelConstant(bInt) : dictionary.getConstant(bInt);
       }
-      dictionary.checkModelVariable(int_boolVar);
+      if (note) {
+        dictionary.checkModelVariable(int_boolVar);
+      }
       return int_boolVar;
     } else if (node.getType() == 3) { // array access
-      IntVar[] a = dictionary.getVariableArray(node.getIdent(), false);
+      IntVar[] a = dictionary.getVariableArray(node.getIdent(), false, note);
       if (node.getInt() >= a.length || node.getInt() < 0) {
         throw new IllegalArgumentException(
             "Index out of bound for " + node.getIdent() + "[" + (node.getInt() + 1) + "]");
       } else {
-        dictionary.checkModelVariable(a[node.getInt()]);
+        if (note) {
+          dictionary.checkModelVariable(a[node.getInt()]);
+        }
         return a[node.getInt()];
       }
     } else {

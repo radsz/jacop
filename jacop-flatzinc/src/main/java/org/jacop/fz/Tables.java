@@ -1926,6 +1926,20 @@ public class Tables {
    * @return the variable array of the given identity.
    */
   public IntVar[] getVariableArray(String ident, boolean whole) {
+    return getVariableArray(ident, whole, true);
+  }
+
+  /**
+   * It returns the variable array of the given identity.
+   *
+   * @param ident the identity of the returned variable array.
+   * @param whole false when only one element of the array is read, which the caller checks with
+   *     {@link #checkModelVariable(IntVar)}
+   * @param note false when the caller decides exactly what it reads from an element beyond JaCoP's
+   *     integer range, so the constants of an int array are not noted
+   * @return the variable array of the given identity.
+   */
+  public IntVar[] getVariableArray(String ident, boolean whole, boolean note) {
     IntVar[] a = variableArrayTable.get(ident);
     if (a == null) {
       int[] intA = intArrayTable.get(ident);
@@ -1940,7 +1954,10 @@ public class Tables {
         }
         // an array found within JaCoP's range once is not checked again at each access of one
         // element
-        if (generatingConstraint > 0 && !constantBeyondRange && !constantsInRange.contains(intA)) {
+        if (note
+            && generatingConstraint > 0
+            && !constantBeyondRange
+            && !constantsInRange.contains(intA)) {
           for (int c : intA) {
             checkModelConstant(c);
           }
