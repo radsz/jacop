@@ -2189,4 +2189,25 @@ class XcspReaderTest {
         2,
         t -> t[0] == 0 && t[1] == 1 || t[0] == 1 || t[0] == 2 && t[1] == 0);
   }
+
+  /**
+   * A cumulative with a negative height was posted as it was: heights -1 and 2 over tasks at 0 and
+   * 1 of length 2 with capacity 1 load 2 at time 2, yet the instance was satisfiable. A height that
+   * can be negative is unsupported.
+   */
+  @Test
+  void cumulativeWithANegativeHeightIsUnsupported() throws IOException {
+    for (String heights : new String[] {"-1 2", "h 2"}) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"a\"> 0 </var>"
+                  + "<var id=\"b\"> 1 </var><var id=\"h\"> -1 0 </var></variables>"
+                  + "<constraints><cumulative><origins> a b </origins><lengths> 2 2 </lengths>"
+                  + "<heights> "
+                  + heights
+                  + " </heights><condition> (le,1) </condition></cumulative></constraints>"
+                  + "</instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), heights + ": " + out);
+    }
+  }
 }

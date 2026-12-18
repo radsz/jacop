@@ -2415,6 +2415,13 @@ public final class XcspReader {
     if (cond == null) {
       throw new XcspException("cumulative without condition");
     }
+    // a negative height lowers the load of the tasks it overlaps, which jacop_cumulative does not
+    // take
+    for (Expr x : h) {
+      if (ec.lin(x).min() < 0) {
+        throw new XcspException("cumulative with negative heights");
+      }
+    }
     if (ends != null) {
       for (int i = 0; i < s.size(); i++) {
         ec.post(Expr.op("eq", Expr.op("add", s.get(i), d.get(i)), ends.get(i)));
