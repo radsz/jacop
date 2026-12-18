@@ -1431,6 +1431,9 @@ public final class XcspReader {
     List<List<Expr>> lists = new ArrayList<>();
     Elem matrix = c.child("matrix");
     if (matrix != null) {
+      if (c.child("limit") != null) {
+        throw new XcspException("lex matrix with a limit");
+      }
       List<List<Expr>> rows = matrix(matrix, args, rest);
       lexChain(rows, op);
       List<List<Expr>> cols = new ArrayList<>();
@@ -1446,6 +1449,16 @@ public final class XcspReader {
     }
     for (Elem l : c.all("list")) {
       lists.add(items(l.text.toString(), args, rest));
+    }
+    // the standard form of a list compared with values has integers in its second <list>; a
+    // <limit> child, which the official parsers do not define and which was dropped silently, is
+    // read as that second vector
+    List<Expr> limit = list(c, "limit", args, rest);
+    if (limit != null) {
+      if (lists.size() != 1 || lists.get(0).size() != limit.size()) {
+        throw new XcspException("lex with a limit of another shape");
+      }
+      lists.add(limit);
     }
     lexChain(lists, op);
   }

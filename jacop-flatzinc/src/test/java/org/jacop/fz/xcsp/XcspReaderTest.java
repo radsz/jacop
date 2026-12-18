@@ -2072,4 +2072,52 @@ class XcspReaderTest {
                 + " (r,0,a)(a,3000000000,t) </transitions></mdd></constraints></instance>");
     assertTrue(out.contains("s UNKNOWN"), out);
   }
+
+  /**
+   * A lex whose list is compared with a vector of values: the standard form has the values in a
+   * second {@code <list>}; a {@code <limit>} child, which the official parsers do not define, was
+   * dropped silently (x[0] x[1] in 2..3 at most (1, 1) was satisfiable) and is now read as the
+   * second vector. A matrix with a limit is unsupported.
+   */
+  @Test
+  void lexWithALimitComparesTheListWithTheLimit() throws IOException {
+    int[][] limits = {{1, 1, 1}, {1, 0, 2}, {0, 2, 0}, {2, 2, 2}};
+    for (int[] l : limits) {
+      String values = l[0] + " " + l[1] + " " + l[2];
+      for (String form :
+          new String[] {"<list> " + values + " </list>", "<limit> " + values + " </limit>"}) {
+        for (String op : new String[] {"lt", "le", "gt", "ge"}) {
+          check(
+              vars(3, 0, 2),
+              "<lex><list> x[] </list>" + form + "<operator> " + op + " </operator></lex>",
+              3,
+              0,
+              2,
+              t -> {
+                int c = Arrays.compare(t, l);
+                return switch (op) {
+                  case "lt" -> c < 0;
+                  case "le" -> c <= 0;
+                  case "gt" -> c > 0;
+                  default -> c >= 0;
+                };
+              });
+        }
+      }
+    }
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + vars(2, 2, 3)
+                + "</variables><constraints><lex><list> x[0] x[1] </list><limit> 1 1 </limit>"
+                + "<operator> le </operator></lex></constraints></instance>");
+    assertTrue(out.contains("s UNSATISFIABLE"), out);
+    out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + vars(4, 0, 1)
+                + "</variables><constraints><lex><matrix> (x[0],x[1])(x[2],x[3]) </matrix>"
+                + "<limit> 0 0 </limit><operator> le </operator></lex></constraints></instance>");
+    assertTrue(out.contains("s UNSUPPORTED"), out);
+  }
 }
