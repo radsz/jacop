@@ -121,7 +121,7 @@ final class Table {
   void feed(char[] text, int start, int length) {
     for (int i = start; i < start + length; i++) {
       char c = text[i];
-      // numbers, ranges, infinities and symbols; anything else separates them
+      // numbers, ranges, infinities and symbols; ',' and whitespace separate them
       if (c >= '0' && c <= '9'
           || c == '-'
           || c == '+'
@@ -155,7 +155,11 @@ final class Table {
           starred = true;
         }
         default -> {
-          // ',' and whitespace separate items
+          // ',' and whitespace separate items; a condition of a hybrid (smart) table such as
+          // !=1, <2 or a not-equal sign is no value
+          if (c != ',' && !Character.isWhitespace(c) && !Character.isSpaceChar(c)) {
+            throw new XcspException("unsupported character '" + c + "' in table");
+          }
         }
       }
     }

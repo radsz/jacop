@@ -2158,4 +2158,35 @@ class XcspReaderTest {
                 + "<except> 0 </except></allEqual></constraints></instance>");
     assertTrue(out.contains("s SATISFIABLE"), out);
   }
+
+  /**
+   * The tuples of a hybrid (smart) table hold unary conditions such as {@code ≠1}, which the reader
+   * took for separators: (0,≠1) was read as (0,1) and answered. They are unsupported.
+   */
+  @Test
+  void hybridTableConditionsAreUnsupported() throws IOException {
+    for (String tuple :
+        new String[] {"(0,≠1)(1,≠1)", "(0,!=1)(1,!=1)", "(0,&gt;=1)", "(0,&lt;2)"}) {
+      for (String fix : new String[] {"eq(x[1],1)", "eq(x[1],0)"}) {
+        String out =
+            competitionOutput(
+                "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                    + vars(2, 0, 1)
+                    + "</variables><constraints><extension><list> x[0] x[1] </list><supports> "
+                    + tuple
+                    + " </supports></extension><intension> "
+                    + fix
+                    + " </intension></constraints></instance>");
+        assertTrue(out.contains("s UNSUPPORTED"), tuple + " " + fix + ": " + out);
+      }
+    }
+    // separators that stay allowed
+    check(
+        vars(2, 0, 2),
+        "<extension><list> x[0] x[1] </list><supports>\t(0, 1)\n(1,*) (2,0)\r\n</supports></extension>",
+        2,
+        0,
+        2,
+        t -> t[0] == 0 && t[1] == 1 || t[0] == 1 || t[0] == 2 && t[1] == 0);
+  }
 }
