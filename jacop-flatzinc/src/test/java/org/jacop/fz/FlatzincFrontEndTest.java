@@ -20519,4 +20519,143 @@ class FlatzincFrontEndTest {
       assertFalse(all.contains("Exception"), all);
     }
   }
+
+  /**
+   * float_pow of a negative base and a variable exponent kept only the exponents within JaCoP's
+   * integer range: (-1)^536870910 = 1 was cut and the model reported unsatisfiable. The parity of
+   * an exponent beyond the range is exact up to 2^53, and every double from 2^53 up is even.
+   */
+  @Test
+  void floatPowOfANegativeBaseKeepsExponentsBeyondTheIntegerRange() throws IOException {
+    String template =
+        "var -1.0..-1.0: x :: output_var;\nvar %s..%s: y :: output_var;\n"
+            + "var -10.0..10.0: z :: output_var;\nconstraint float_pow(x,y,z);\n%s"
+            + "solve satisfy;\n";
+    // {low, high, extra constraint, expected output}
+    String[][] cases = {
+      {"536870900.0", "600000010.0", "constraint float_le(536870910.0, y);\n", "z = "},
+      {"600000000.0", "600000010.0", "constraint float_lt(z, 0.0);\n", "z = -1.0;"},
+      {"600000000.0", "600000010.0", "constraint float_lt(0.0, z);\n", "z = 1.0;"},
+      {"-600000010.0", "-600000000.0", "constraint float_lt(z, 0.0);\n", "z = -1.0;"},
+      {"9007199254740982.0", "9007199254741002.0", "constraint float_lt(z, 0.0);\n", "z = -1.0;"},
+      {"9007199254740993.0", "1.0e30", "constraint float_lt(0.0, z);\n", "z = 1.0;"},
+      {"9007199254740993.0", "1.0e30", "constraint float_lt(z, 0.0);\n", "UNSATISFIABLE"},
+      {"-1.0e30", "-9007199254740993.0", "constraint float_lt(z, 0.0);\n", "UNSATISFIABLE"},
+      {"1099511627776.25", "1099511627776.75", "", "UNSATISFIABLE"}
+    };
+    for (String[] c : cases) {
+      String model = String.format(template, c[0], c[1], c[2]);
+      String out = run(model)[0];
+      assertTrue(out.contains(c[3]), model + out);
+      assertFalse(c[3].equals("UNSATISFIABLE") == out.contains("----------"), model + out);
+    }
+    // every exponent of 600000000..600000005, with the sign of its parity
+    String out = run(String.format(template, "600000000.0", "600000005.0", ""), "-a")[0];
+    for (int k = 0; k <= 5; k++) {
+      assertTrue(
+          out.contains(
+              "y = " + (600000000.0 + k) + ";\nz = " + (k % 2 == 0 ? "1.0" : "-1.0") + ";"),
+          out);
+    }
+    assertTrue(out.endsWith("==========\n"), out);
+    // the parity of exponents next to -2^53, |k| = 2^28 a + b keeping every term below 2^53
+    double low = -0x1p53 + 2;
+    String band = String.format(template, low, low + 7, "constraint float_lt(z, 0.0);\n");
+    out = run(band.replace("satisfy", "maximize y"))[0];
+    assertTrue(out.endsWith("y = " + (low + 7) + ";\nz = -1.0;\n----------\n==========\n"), out);
+    out =
+        run(band.replace("float_lt(z, 0.0)", "float_lt(0.0, z)").replace("satisfy", "minimize y"))[
+            0];
+    assertTrue(out.endsWith("y = " + low + ";\nz = 1.0;\n----------\n==========\n"), out);
+    out = run(String.format(template, low, low + 6, ""), "-a")[0];
+    assertEquals(7, out.split("----------", -1).length - 1, out);
+    for (int k = 0; k <= 6; k++) {
+      assertTrue(
+          out.contains("y = " + (low + k) + ";\nz = " + (k % 2 == 0 ? "1.0" : "-1.0") + ";"), out);
+    }
+    assertTrue(out.endsWith("==========\n"), out);
+    // 2^53 - 2 .. 2^53 counts as one value and prints as the odd 2^53 - 1: no claim of completeness
+    String[] edge = run(String.format(template, 0x1p53 - 9, 0x1p53, ""), "-a");
+    assertTrue(edge[0].contains("y = " + (0x1p53 - 9) + ";\nz = -1.0;"), edge[0]);
+    assertFalse(edge[0].contains("=========="), edge[0]);
+    assertTrue(edge[1].contains("cannot tell those exponents apart"), edge[1]);
+    assertEquals(1, edge[1].split("cannot tell", -1).length - 1, edge[1]);
+    // |z| = |x|^y: exp(y ln |x|) of a ranged base is far from the power for a huge y, so the sign
+    // alone left z = 0.5 for |x| >= 1 and a search with z near 0 that did not end
+    String ranged =
+        "var %s: x :: output_var;\nvar %s: y :: output_var;\nvar -0.5..0.5: z :: output_var;\n"
+            + "constraint float_pow(x,y,z);\n%ssolve satisfy;\n";
+    out = run(String.format(ranged, "-2.0..-1.0", "5.0..9007199254740978.0", ""))[0];
+    assertTrue(out.endsWith("=====UNSATISFIABLE=====\n"), out);
+    out =
+        run(
+            String.format(
+                ranged,
+                "-1.0..0.0",
+                "-4503599627370494.0..4503599627370494.0",
+                "constraint float_le(y,1935923875027709.0);\n"),
+            "-t",
+            "20000")[0];
+    assertTrue(out.endsWith("----------\n"), out);
+    // the edge is noted only once the search reaches it, not for a wide declared exponent
+    String[] wide =
+        run(
+            "var -2.0..2.0: x :: output_var;\nvar -1e30..1e30: y :: output_var;\n"
+                + "var -10.0..10.0: z :: output_var;\nconstraint float_pow(x,y,z);\n"
+                + "constraint float_le(y,5.0);\nconstraint float_le(1.0,y);\n"
+                + "constraint float_lt(z,-17.5);\nsolve satisfy;\n");
+    assertTrue(wide[0].endsWith("=====UNSATISFIABLE=====\n"), wide[0]);
+    assertFalse(wide[1].contains("cannot tell"), wide[1]);
+    // 2^53 - 1 .. 2^53 counts as a value too, so a positive power there needs y >= 2^53: y = w +
+    // 9007199254740000 with w in 991..991.5 holds only y = 2^53 - 1, whose power is -1
+    String linked =
+        "var -1.0..-1.0: x :: output_var;\nvar %s..%s: y :: output_var;\nvar %s..%s: w :: output_var;\n"
+            + "var -10.0..10.0: z :: output_var;\nconstraint float_pow(x,y,z);\n"
+            + "constraint float_plus(y,%s,w);\n%s";
+    out =
+        run(
+            String.format(
+                linked,
+                "9007199254740000.0",
+                "9007199254741002.0",
+                "991.0",
+                "991.5",
+                "-9007199254740000.0",
+                "solve maximize z;\n"))[0];
+    assertTrue(out.endsWith("z = -1.0;\n----------\n==========\n"), out);
+    out =
+        run(
+            String.format(
+                linked,
+                "-9007199254741002.0",
+                "-9007199254740000.0",
+                "-991.5",
+                "-991.0",
+                "9007199254740000.0",
+                "solve maximize z;\n"))[0];
+    assertTrue(out.endsWith("z = -1.0;\n----------\n==========\n"), out);
+    out =
+        run(
+            String.format(
+                linked,
+                "9007199254740000.0",
+                "9007199254741002.0",
+                "991.0",
+                "991.5",
+                "-9007199254740000.0",
+                "constraint float_lt(0.0,z);\nsolve satisfy;\n"))[0];
+    assertTrue(out.endsWith("=====UNSATISFIABLE=====\n"), out);
+    out =
+        run(
+            String.format(
+                linked,
+                "9007199254740000.0",
+                "9007199254741002.0",
+                "991.0",
+                "1000.0",
+                "-9007199254740000.0",
+                "constraint float_lt(0.0,z);\nsolve minimize w;\n"))[0];
+    assertTrue(out.contains("w = 992.0;"), out);
+    assertTrue(out.endsWith("==========\n"), out);
+  }
 }

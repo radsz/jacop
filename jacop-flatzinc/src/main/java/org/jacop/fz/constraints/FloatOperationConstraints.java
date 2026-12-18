@@ -27,13 +27,17 @@ package org.jacop.fz.constraints;
 
 import java.math.BigDecimal;
 import org.jacop.constraints.And;
+import org.jacop.constraints.Constraint;
 import org.jacop.constraints.IfThen;
 import org.jacop.constraints.IfThenElse;
 import org.jacop.constraints.LinearInt;
+import org.jacop.constraints.Or;
+import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.constraints.XeqC;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
+import org.jacop.core.Var;
 import org.jacop.floats.constraints.AbsPeqR;
 import org.jacop.floats.constraints.AcosPeqR;
 import org.jacop.floats.constraints.AsinPeqR;
@@ -43,6 +47,7 @@ import org.jacop.floats.constraints.CosPeqR;
 import org.jacop.floats.constraints.ExpPeqR;
 import org.jacop.floats.constraints.FloorPeqX;
 import org.jacop.floats.constraints.HyperbolicPeqR;
+import org.jacop.floats.constraints.LinearFloat;
 import org.jacop.floats.constraints.LnPeqR;
 import org.jacop.floats.constraints.Max;
 import org.jacop.floats.constraints.Min;
@@ -54,6 +59,7 @@ import org.jacop.floats.constraints.PgtC;
 import org.jacop.floats.constraints.PgteqC;
 import org.jacop.floats.constraints.PiecewiseLinear;
 import org.jacop.floats.constraints.PltC;
+import org.jacop.floats.constraints.PlteqC;
 import org.jacop.floats.constraints.PmulCeqR;
 import org.jacop.floats.constraints.PmulQeqR;
 import org.jacop.floats.constraints.PowPeqR;
@@ -69,6 +75,7 @@ import org.jacop.fz.ASTScalarFlatExpr;
 import org.jacop.fz.FzConsole;
 import org.jacop.fz.ParserTreeConstants;
 import org.jacop.fz.SimpleNode;
+import org.jacop.fz.Tables;
 
 /**
  * Generation of set constraints in flatzinc.
@@ -354,37 +361,172 @@ class FloatOperationConstraints implements ParserTreeConstants {
                 new PeqC(v2, 0), new PeqC(v3, 1), new And(new PgtC(v2, 0), new PeqC(v3, 0)))));
   }
 
+  // 2^53: every double from it up is an even integer, and every integer below it is a double
+  private static final double EVEN_EXPONENTS = 0x1p53;
+
+  // the largest integer below 2^53
+  private static final double LARGEST_EXACT = EVEN_EXPONENTS - 1;
+
+  // an even divisor within the integer range: |k| = PARITY_BASE a + b with 0 <= b < PARITY_BASE
+  // has the parity of b, and PARITY_BASE a stays below 2^53 for |k| < 2^53
+  private static final int PARITY_BASE = 1 << 28;
+
   /**
    * Poses x^y = z for a base that may be negative and a variable exponent: a negative base has a
    * power for an integral exponent only, (-1)^k |x|^k, so the exponent is then an integer k whose
-   * parity gives the sign of |x|^y. Returns false, posting nothing, when the exponent holds no
-   * integer of JaCoP's integer range; a negative base then has no power.
+   * parity gives the sign of |x|^y. Beyond JaCoP's integer range the parity of k is that of b in
+   * |k| = PARITY_BASE a + b, exact below 2^53, and an exponent of absolute value 2^53 or more is an
+   * even integer. Returns false, posting nothing, when the exponent holds no integer; a negative
+   * base then has no power.
    */
   private boolean negativeBasePower(FloatVar x, FloatVar y, FloatVar z) {
-    double low = Math.max(Math.ceil(y.min()), IntDomain.MIN_INT);
-    double high = Math.min(Math.floor(y.max()), IntDomain.MAX_INT);
-    if (low > high) {
+    double low = Math.max(Math.ceil(y.min()), -LARGEST_EXACT);
+    double high = Math.min(Math.floor(y.max()), LARGEST_EXACT);
+    boolean evenBeyond = y.min() <= -EVEN_EXPONENTS || y.max() >= EVEN_EXPONENTS;
+    if (low > high && !evenBeyond) {
       return false;
     }
-    IntVar k = new IntVar(store, (int) low, (int) high);
-    FloatVar kf = new FloatVar(store, low, high);
-    support.pose(new XeqP(k, kf));
-    // k = 2 h + odd
-    IntVar h = new IntVar(store, IntDomain.MIN_INT, IntDomain.MAX_INT);
-    IntVar odd = new IntVar(store, 0, 1);
-    support.pose(new LinearInt(new IntVar[] {k, h, odd}, new int[] {1, -2, -1}, "==", 0));
+    FloatVar kf = low > high ? null : new FloatVar(store, low, high);
+    IntVar odd = low > high ? null : parity(kf, low, high);
     double m = Math.max(Math.abs(x.min()), Math.abs(x.max()));
     FloatVar abs = new FloatVar(store, 0.0, m);
     support.pose(new AbsPeqR(x, abs));
     FloatVar power = new FloatVar(store, 0.0, 1e150);
     nonNegativeBasePower(abs, y, power);
+    if (kf == null) {
+      // every exponent is an even integer of absolute value 2^53 or more
+      support.pose(new PeqQ(z, power));
+      return true;
+    }
     FloatVar negative = new FloatVar(store, -1e150, 0.0);
     support.pose(new PmulCeqR(power, -1.0, negative));
-    support.pose(new IfThen(new PltC(x, 0), new PeqQ(y, kf)));
-    support.pose(
-        new IfThenElse(
-            new And(new PltC(x, 0), new XeqC(odd, 1)), new PeqQ(z, negative), new PeqQ(z, power)));
+    PrimitiveConstraint oddPower = new And(new PltC(x, 0), new XeqC(odd, 1));
+    if (evenBeyond || low < IntDomain.MIN_INT || high > IntDomain.MAX_INT) {
+      // |z| = |x|^y for either sign: exp(y ln |x|) is off by up to e^(y ulp(ln |x|)) for a
+      // huge y, and the sign alone then leaves z far from the power
+      support.pose(new AbsPeqR(z, power));
+    }
+    if (y.min() <= LARGEST_EXACT - 1 && y.max() >= EVEN_EXPONENTS
+        || y.max() >= -LARGEST_EXACT + 1 && y.min() <= -EVEN_EXPONENTS) {
+      support.pose(new ParityEdge(x, y, support.dictionary));
+    }
+    if (evenBeyond) {
+      // from 2^53 up the exponent is an even integer; below it, it is k. An interval of y one ulp
+      // wide counts as a value and may hold two integers there: an odd power narrows y to k
+      support.pose(
+          new IfThen(
+              new PltC(x, 0),
+              new Or(
+                  new PeqQ(y, kf),
+                  new Or(new PgteqC(y, EVEN_EXPONENTS), new PlteqC(y, -EVEN_EXPONENTS)))));
+      // 2^53 - 1 .. 2^53 counts as a value too and holds the odd 2^53 - 1 and the even 2^53: a
+      // positive power there is that of 2^53 (and of -2^53 at the other end)
+      support.pose(
+          new IfThen(
+              new And(
+                  new PrimitiveConstraint[] {
+                    new PltC(x, 0), new PgtC(z, 0), new PgtC(y, LARGEST_EXACT - 1)
+                  }),
+              new PgteqC(y, EVEN_EXPONENTS)));
+      support.pose(
+          new IfThen(
+              new And(
+                  new PrimitiveConstraint[] {
+                    new PltC(x, 0), new PgtC(z, 0), new PltC(y, -LARGEST_EXACT + 1)
+                  }),
+              new PlteqC(y, -EVEN_EXPONENTS)));
+      oddPower =
+          new And(
+              new PrimitiveConstraint[] {
+                new PltC(x, 0),
+                new XeqC(odd, 1),
+                new PltC(y, EVEN_EXPONENTS),
+                new PgtC(y, -EVEN_EXPONENTS)
+              });
+    } else {
+      support.pose(new IfThen(new PltC(x, 0), new PeqQ(y, kf)));
+    }
+    support.pose(new IfThenElse(oddPower, new PeqQ(z, negative), new PeqQ(z, power)));
     return true;
+  }
+
+  // a 0/1 variable that is the parity of the integers kf in low..high, |low|, |high| < 2^53
+  private IntVar parity(FloatVar kf, double low, double high) {
+    if (low >= IntDomain.MIN_INT && high <= IntDomain.MAX_INT) {
+      // k = 2 h + odd
+      IntVar k = new IntVar(store, (int) low, (int) high);
+      support.pose(new XeqP(k, kf));
+      IntVar h = new IntVar(store, IntDomain.MIN_INT, IntDomain.MAX_INT);
+      IntVar odd = new IntVar(store, 0, 1);
+      support.pose(new LinearInt(new IntVar[] {k, h, odd}, new int[] {1, -2, -1}, "==", 0));
+      return odd;
+    }
+    // |k| = PARITY_BASE a + b, b = 2 h + odd: on |k| no term reaches 2^53, where a double is
+    // no longer every integer
+    double maxAbs = Math.max(Math.abs(low), Math.abs(high));
+    double minAbs = low <= 0 && high >= 0 ? 0 : Math.min(Math.abs(low), Math.abs(high));
+    FloatVar kAbs = new FloatVar(store, minAbs, maxAbs);
+    support.pose(new AbsPeqR(kf, kAbs));
+    IntVar a =
+        new IntVar(
+            store, (int) Math.floor(minAbs / PARITY_BASE), (int) Math.floor(maxAbs / PARITY_BASE));
+    IntVar b = new IntVar(store, 0, PARITY_BASE - 1);
+    FloatVar af = new FloatVar(store, a.min(), a.max());
+    FloatVar bf = new FloatVar(store, 0, PARITY_BASE - 1);
+    support.pose(new XeqP(a, af));
+    support.pose(new XeqP(b, bf));
+    support.pose(
+        new LinearFloat(new FloatVar[] {af, bf, kAbs}, new double[] {PARITY_BASE, 1, -1}, "==", 0));
+    IntVar h = new IntVar(store, 0, PARITY_BASE / 2 - 1);
+    IntVar odd = new IntVar(store, 0, 1);
+    support.pose(new LinearInt(new IntVar[] {b, h, odd}, new int[] {1, -2, -1}, "==", 0));
+    return odd;
+  }
+
+  /**
+   * Notes a solution that may print a wrong exponent: 2^53 - 2 .. 2^53 (or its negation) is an
+   * interval one ulp of 2^53 wide, so it counts as a value of y; it holds the even exponents 2^53 -
+   * 2 and 2^53 and prints as the odd 2^53 - 1 between them. Once y is that interval while the base
+   * may be negative, a completed search proves neither unsatisfiability nor optimality. It prunes
+   * nothing.
+   */
+  static final class ParityEdge extends Constraint {
+
+    private final FloatVar x;
+    private final FloatVar y;
+    private final Tables dictionary;
+
+    ParityEdge(FloatVar x, FloatVar y, Tables dictionary) {
+      super(new Var[] {x, y});
+      this.x = x;
+      this.y = y;
+      this.dictionary = dictionary;
+    }
+
+    @Override
+    public void consistency(Store store) {
+      if (x.min() < 0
+          && y.singleton()
+          && (y.min() <= LARGEST_EXACT - 1 && y.max() >= EVEN_EXPONENTS
+              || y.max() >= -LARGEST_EXACT + 1 && y.min() <= -EVEN_EXPONENTS)
+          && dictionary.noteInexactFloatConstraint()) {
+        FzConsole.printlnWarningErr(
+            "%% WARNING: constraint float_pow of a negative base and an exponent that may be 2^53"
+                + " - 2 .. 2^53 (or its negation) cannot tell those exponents apart within the float"
+                + " precision; a completed search is reported neither as unsatisfiable nor as"
+                + " complete");
+      }
+    }
+
+    @Override
+    public int getDefaultConsistencyPruningEvent() {
+      return IntDomain.BOUND;
+    }
+
+    @Override
+    public String toString() {
+      return id() + " : ParityEdge(" + x + ", " + y + ")";
+    }
   }
 
   /**

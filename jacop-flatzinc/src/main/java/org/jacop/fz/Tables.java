@@ -384,6 +384,20 @@ public class Tables {
   }
 
   /**
+   * Notes a constraint some of whose solutions JaCoP's float intervals cannot tell apart from
+   * non-solutions: a completed search then proves neither unsatisfiability nor optimality, as for a
+   * narrowed float domain.
+   */
+  public boolean noteInexactFloatConstraint() {
+    floatDomainsNarrowed = true;
+    boolean first = !inexactFloatConstraint;
+    inexactFloatConstraint = true;
+    return first;
+  }
+
+  private boolean inexactFloatConstraint;
+
+  /**
    * Tells whether a declared float domain was narrowed to JaCoP's float range. A completed search
    * then proves neither unsatisfiability nor optimality.
    *
