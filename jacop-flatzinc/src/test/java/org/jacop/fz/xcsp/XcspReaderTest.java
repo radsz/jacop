@@ -2120,4 +2120,42 @@ class XcspReaderTest {
                 + "<limit> 0 0 </limit><operator> le </operator></lex></constraints></instance>");
     assertTrue(out.contains("s UNSUPPORTED"), out);
   }
+
+  /**
+   * An allEqual with {@code <except>} ignored the excepted values: a = 0, b = 1 except 0 was
+   * unsatisfiable.
+   */
+  @Test
+  void allEqualWithExceptLeavesTheExceptedValuesFree() throws IOException {
+    String[] excepts = {"0", "1 3", "-1 2", "0 1 2"};
+    int[][] sets = {{0}, {1, 3}, {-1, 2}, {0, 1, 2}};
+    for (int k = 0; k < excepts.length; k++) {
+      Set<Integer> e = new TreeSet<>();
+      for (int v : sets[k]) {
+        e.add(v);
+      }
+      check(
+          vars(4, -1, 3),
+          "<allEqual><list> x[] </list><except> " + excepts[k] + " </except></allEqual>",
+          4,
+          -1,
+          3,
+          t -> {
+            for (int i = 0; i < t.length; i++) {
+              for (int j = i + 1; j < t.length; j++) {
+                if (!e.contains(t[i]) && !e.contains(t[j]) && t[i] != t[j]) {
+                  return false;
+                }
+              }
+            }
+            return true;
+          });
+    }
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"a\"> 0 </var>"
+                + "<var id=\"b\"> 1 </var></variables><constraints><allEqual><list> a b </list>"
+                + "<except> 0 </except></allEqual></constraints></instance>");
+    assertTrue(out.contains("s SATISFIABLE"), out);
+  }
 }

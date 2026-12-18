@@ -1383,6 +1383,23 @@ public final class XcspReader {
     if (xs.size() <= 1) {
       return;
     }
+    List<Expr> except = list(c, "except", args, rest);
+    if (except != null && !except.isEmpty()) {
+      // the values that are not excepted are equal
+      constants(except);
+      Expr set = Expr.op("set", except.toArray(new Expr[0]));
+      for (int i = 0; i < xs.size(); i++) {
+        for (int j = i + 1; j < xs.size(); j++) {
+          ec.post(
+              Expr.op(
+                  "or",
+                  Expr.op("in", xs.get(i), set),
+                  Expr.op("in", xs.get(j), set),
+                  Expr.op("eq", xs.get(i), xs.get(j))));
+        }
+      }
+      return;
+    }
     if (xs.size() == 2) {
       ec.post(Expr.op("eq", xs.get(0), xs.get(1)));
       return;
