@@ -1340,6 +1340,9 @@ public class SearchItem<T extends Var> implements ParserTreeConstants {
       int[] intTable = dictionary.getIntArray(node.getIdent());
       if (intTable == null) {
         throw new IllegalArgumentException("getInt: Table not present " + node);
+      } else if (node.getInt() < 0 || node.getInt() >= intTable.length) {
+        throw new IllegalArgumentException(
+            "Index out of bound for " + node.getIdent() + "[" + (node.getInt() + 1) + "]");
       } else {
         return intTable[node.getInt()];
       }

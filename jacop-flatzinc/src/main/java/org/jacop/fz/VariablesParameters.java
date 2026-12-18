@@ -1786,7 +1786,9 @@ public class VariablesParameters implements ParserTreeConstants {
         }
         break;
       case 3: // array access
-        SetVar avar = dictionary.getSetVariableArray(child.getIdent())[child.getInt()];
+        SetVar[] array = dictionary.getSetVariableArray(child.getIdent());
+        checkElement(child, array == null ? -1 : array.length);
+        SetVar avar = array[child.getInt()];
         if (avar != null) {
           return avar;
         }
@@ -1905,7 +1907,11 @@ public class VariablesParameters implements ParserTreeConstants {
       case 0, 1 ->
           throw new IllegalArgumentException("Set initialization fault; compilation aborted.");
       case 2 -> dictionary.getSet(child.getIdent());
-      case 3 -> dictionary.getSetArray(child.getIdent())[child.getInt()];
+      case 3 -> {
+        IntDomain[] array = dictionary.getSetArray(child.getIdent());
+        checkElement(child, array == null ? -1 : array.length);
+        yield array[child.getInt()];
+      }
       case 4, 5 ->
           throw new IllegalArgumentException("Set initialization fault; compilation aborted.");
       default ->

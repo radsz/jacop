@@ -114,6 +114,7 @@ import org.jacop.fz.constraints.ClausalCompiler;
 import org.jacop.fz.constraints.ClausalModel;
 import org.jacop.fz.constraints.CostNetworkDetector;
 import org.jacop.fz.constraints.ObjectiveDetector;
+import org.jacop.fz.constraints.ObjectiveScaling;
 import org.jacop.fz.constraints.Support;
 import org.jacop.jasat.cdcl.CdclSolver;
 import org.jacop.jasat.lcg.CoreSearch;
@@ -2321,6 +2322,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         Var[] a = dictionary.getVariableArray(cost.getIdent());
         if (a == null) {
           a = dictionary.getVariableFloatArray(cost.getIdent());
+        }
+        if (a != null) {
+          ObjectiveScaling.checkIndex(cost, a.length);
         }
         frozen.add(a[cost.getIndex()]);
       }
@@ -13995,6 +13999,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       return a[index];
     }
     int[] costInt = dictionary.getIntArray(ident);
+    if (costInt != null && (index < 0 || index >= costInt.length)) {
+      throw new IllegalArgumentException(
+          "Index out of bound for " + ident + "[" + (index + 1) + "]");
+    }
     if (costInt != null) {
       return new IntVar(store, costInt[index], costInt[index]);
     }
@@ -14027,6 +14035,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       }
     } else if (node.getType() == 1) { // array access
       FloatVar[] a = dictionary.getVariableFloatArray(node.getIdent());
+      ObjectiveScaling.checkIndex(node, a.length);
       return a[node.getIndex()];
     } else {
       throw new IllegalArgumentException("Wrong cost function specification " + node);

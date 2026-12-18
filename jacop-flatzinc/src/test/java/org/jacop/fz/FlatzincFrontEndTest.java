@@ -20441,4 +20441,82 @@ class FlatzincFrontEndTest {
       assertFalse(out[0].contains("Warning") || out[1].contains("Warning"), c[0] + out[1]);
     }
   }
+
+  // an element outside a set array, of a set variable array, an objective, a float objective or a
+  // warm start value outside its array threw ArrayIndexOutOfBoundsException, reported as a JaCoP
+  // internal error, and a set element of an unknown array a NullPointerException with its trace
+  @Test
+  void elementOutsideAnArrayOfSetsObjectiveOrWarmStartIsAnError() throws IOException {
+    String sets = "array [1..2] of set of int: s = [{1,2},{3}];\n";
+    String[][] cases = {
+      {
+        sets
+            + "set of int: q = s[3];\nvar 1..3: x :: output_var;\nconstraint set_in(x, q);\n"
+            + "solve satisfy;\n",
+        "%% Error: Index out of bound for s[3]"
+      },
+      {
+        sets + "set of int: q = s[0];\nvar 1..3: x :: output_var;\nsolve satisfy;\n",
+        "%% Error: Index out of bound for s[0]"
+      },
+      {
+        sets
+            + "array [1..2] of set of int: t = [s[1], s[3]];\nvar 1..3: x :: output_var;\n"
+            + "constraint set_in(x, t[1]);\nsolve satisfy;\n",
+        "%% Error: Index out of bound for s[3]"
+      },
+      {
+        sets + "var set of 1..3: t :: output_var = s[3];\nsolve satisfy;\n",
+        "%% Error: Index out of bound for s[3]"
+      },
+      {
+        "set of int: q = nosuch[1];\nvar 1..3: x :: output_var;\nsolve satisfy;\n",
+        "%% Error: Symbol \"nosuch\" does not have assigned value when refered; execution aborted"
+      },
+      {
+        sets
+            + "var set of 1..3: u;\n"
+            + "array [1..2] of var set of int: t :: output_array([1..2]) = [u, s[3]];\n"
+            + "solve satisfy;\n",
+        "%% Error: Index out of bound for s[3]"
+      },
+      {
+        "var set of 1..3: u;\narray [1..2] of var set of 1..3: vs = [u,u];\n"
+            + "var set of 1..3: w :: output_var = vs[3];\nsolve satisfy;\n",
+        "%% Error: Index out of bound for vs[3]"
+      },
+      {
+        "var 1..3: u :: output_var;\narray [1..2] of var int: vs = [u,u];\nsolve minimize vs[3];\n",
+        "%% Error: Index out of bound for vs[3]"
+      },
+      {
+        "var 1.0..2.0: u :: output_var;\narray [1..2] of var float: vs = [u,u];\n"
+            + "solve minimize vs[3];\n",
+        "%% Error: Index out of bound for vs[3]"
+      },
+      {
+        "array [1..2] of int: ps = [1,2];\nvar 1..3: u :: output_var;\n"
+            + "solve :: int_search([u],input_order,indomain_min,complete)"
+            + " :: warm_start([u],[ps[3]]) satisfy;\n",
+        "%% Error: Index out of bound for ps[3]"
+      }
+    };
+    for (String[] c : cases) {
+      String[] out = run(c[0]);
+      String all = out[0] + out[1];
+      assertTrue(all.contains(c[1] + "\n"), c[0] + all);
+      assertFalse(all.contains("Exception"), c[0] + all);
+    }
+    // the presolve freezes the objective before the model is read
+    String floats =
+        "var 1.0..2.0: u :: output_var;\nvar 3.0..4.0: u2 :: output_var;\n"
+            + "array [1..2] of var float: fs = [u,u2];\n";
+    for (String objective : new String[] {"minimize fs[3]", "maximize fs[0]"}) {
+      String[] out = run(floats + "solve " + objective + ";\n", "--presolve", "on");
+      String all = out[0] + out[1];
+      String index = objective.substring(objective.indexOf("fs"));
+      assertTrue(all.contains("%% Error: Index out of bound for " + index + "\n"), all);
+      assertFalse(all.contains("Exception"), all);
+    }
+  }
 }

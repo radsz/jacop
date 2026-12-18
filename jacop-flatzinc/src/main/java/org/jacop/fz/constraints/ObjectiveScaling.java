@@ -192,9 +192,26 @@ public final class ObjectiveScaling {
         return dictionary.getVariable(e.getIdent());
       }
       IntVar[] a = dictionary.getVariableArray(e.getIdent());
+      if (a != null) {
+        checkIndex(e, a.length);
+      }
       return a == null ? null : a[e.getIndex()];
     }
     return null;
+  }
+
+  /**
+   * Rejects an objective a[i] whose index is outside the array, as the arguments of a constraint
+   * are.
+   *
+   * @param e the objective, an element of an array
+   * @param length the length of the array
+   */
+  public static void checkIndex(ASTSolveExpr e, int length) {
+    if (e.getIndex() < 0 || e.getIndex() >= length) {
+      throw new IllegalArgumentException(
+          "Index out of bound for " + e.getIdent() + "[" + (e.getIndex() + 1) + "]");
+    }
   }
 
   // the objective and, transitively, every variable a declaration equates with it
