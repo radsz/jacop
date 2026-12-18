@@ -144,27 +144,22 @@ public class ExpPeqR extends Constraint
     if (q.min() == 1.0 && q.max() == 1.0) {
       return new double[] {0.0, 0.0};
     }
-    // exp multiplies the rounding of its argument by the argument, so the bounds of one side,
-    // roundings of exp or log, miss their preimage by more than an ulp (exp(log(x)) is not x): the
-    // inverse is taken one step outside each bound
+    // Math.log is within an ulp, so one step outward of the logarithm of the bound itself encloses
+    // it (ln 1 = 0 exactly); a step of the bound before the logarithm costs about 1.1e-16 absolute
+    // however small ln q is, which a factor of 1e16 or an exponent y in exp(y ln q) magnifies
     double pMin;
-    double qMin = FloatDomain.down(q.min());
-    if (qMin > 0) {
-      pMin = Math.log(qMin);
+    if (q.min() > 0) {
+      pMin = Math.log(q.min());
       if (Double.isNaN(pMin) || Double.isInfinite(pMin)) {
         throw new InternalException("Floating-point overflow in constraint " + this);
       }
       pMin = FloatDomain.down(pMin);
-    } else if (q.min() > 0) {
-      // q.min() is the smallest subnormal, whose step outside is 0: its logarithm, within an ulp,
-      // two ulps lower
-      pMin = FloatDomain.down(FloatDomain.down(Math.log(q.min())));
     } else if (q.max() > 0) {
       pMin = FloatDomain.MIN_FLOAT;
     } else {
       throw Store.failException;
     }
-    double pMax = Math.log(outward(q.max(), FloatDomain.up(q.max())));
+    double pMax = Math.log(q.max());
     if (Double.isNaN(pMax) || Double.isInfinite(pMax)) {
       throw new InternalException("Floating-point overflow in constraint " + this);
     }

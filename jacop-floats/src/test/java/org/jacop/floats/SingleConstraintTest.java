@@ -3006,4 +3006,50 @@ class SingleConstraintTest {
     assertThat(x.min()).isEqualTo(-100.0);
     assertThat(y.min()).isEqualTo(-100.0);
   }
+
+  /**
+   * ln and the inverse of exp stepped the bound of the argument one ulp outward before the
+   * logarithm, which costs about 1.1e-16 absolute in the logarithm however small it is: ln of 1..2
+   * had the lower bound -1.1e-16, and 1e16 ln x was then claimed to reach -0.55. The logarithm of
+   * the bound itself, stepped outward, is within two ulps of the result.
+   */
+  @Test
+  void lnBoundsAreWithinAnUlpOfTheLogarithmOfTheArgument() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 1, 2);
+    FloatVar t = new FloatVar(store, "t", -1e100, 1e100);
+    store.impose(new LnPeqR(x, t));
+    assertThat(store.consistency()).isTrue();
+    assertThat(t.min()).isLessThanOrEqualTo(0.0).isGreaterThan(-1e-300);
+
+    store = new Store();
+    FloatVar p = new FloatVar(store, "p", -1e100, 1e100);
+    FloatVar q = new FloatVar(store, "q", 0.5, 1);
+    store.impose(new ExpPeqR(p, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(p.max()).isGreaterThanOrEqualTo(0.0).isLessThan(1e-300);
+
+    double[] points = {
+      Double.MIN_VALUE,
+      Double.MIN_NORMAL,
+      1e-300,
+      0.5,
+      Math.nextDown(1.0),
+      Math.nextUp(1.0),
+      1 + 0x1p-10,
+      Math.E,
+      1e150,
+      Double.MAX_VALUE
+    };
+    for (double a : points) {
+      store = new Store();
+      x = new FloatVar(store, "x", a, a);
+      t = new FloatVar(store, "t", -1e100, 1e100);
+      store.impose(new LnPeqR(x, t));
+      assertThat(store.consistency()).as("ln %s", a).isTrue();
+      double ln = Math.log(a);
+      assertThat(t.min()).as("ln %s", a).isLessThan(ln).isGreaterThanOrEqualTo(Math.nextDown(ln));
+      assertThat(t.max()).as("ln %s", a).isGreaterThan(ln).isLessThanOrEqualTo(Math.nextUp(ln));
+    }
+  }
 }

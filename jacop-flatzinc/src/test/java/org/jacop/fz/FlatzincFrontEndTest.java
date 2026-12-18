@@ -20658,4 +20658,29 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("w = 992.0;"), out);
     assertTrue(out.endsWith("==========\n"), out);
   }
+
+  /**
+   * The bounds of ln x were one ulp of x too wide, about 1.1e-16 absolute in ln x: behind the
+   * factor 1e16, or the exponent of x^y = exp(y ln x), JaCoP claimed 1e16 ln x = -0.55 for x >= 1
+   * as the optimum and x^y = 0.7 for x >= 1, y >= 5 as a solution.
+   */
+  @Test
+  void logarithmBehindALargeFactorStaysInItsRange() throws IOException {
+    String ln =
+        "var 1.0..2.0: x :: output_var;\nvar -1e100..1e100: t :: output_var;\n"
+            + "var -1e100..1e100: u :: output_var;\nconstraint float_ln(x,t);\n"
+            + "constraint float_times(t,1e16,u);\n";
+    String out = run(ln + "constraint float_le(u,-0.5);\nsolve satisfy;\n")[0];
+    assertTrue(out.endsWith("=====UNSATISFIABLE=====\n"), out);
+    out = run(ln + "solve minimize u;\n")[0];
+    assertTrue(out.endsWith("==========\n"), out);
+    String u = out.substring(out.lastIndexOf("u = ") + 4, out.lastIndexOf(";\n----------"));
+    assertTrue(Math.abs(Double.parseDouble(u)) < 1e-6, out);
+    out =
+        run(
+            "var 1.0..2.0: x :: output_var;\nvar 5.0..9007199254740978.0: y :: output_var;\n"
+                + "var 0.0..0.7: z :: output_var;\nconstraint float_pow(x,y,z);\nsolve satisfy;\n")[
+            0];
+    assertTrue(out.endsWith("=====UNSATISFIABLE=====\n"), out);
+  }
 }
