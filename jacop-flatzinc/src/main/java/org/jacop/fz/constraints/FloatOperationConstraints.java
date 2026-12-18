@@ -472,7 +472,7 @@ class FloatOperationConstraints implements ParserTreeConstants {
             store, (int) Math.floor(minAbs / PARITY_BASE), (int) Math.floor(maxAbs / PARITY_BASE));
     IntVar b = new IntVar(store, 0, PARITY_BASE - 1);
     FloatVar af = new FloatVar(store, a.min(), a.max());
-    FloatVar bf = new FloatVar(store, 0, PARITY_BASE - 1);
+    FloatVar bf = new FloatVar(store, 0, PARITY_BASE - 1.0);
     support.pose(new XeqP(a, af));
     support.pose(new XeqP(b, bf));
     support.pose(
