@@ -11530,6 +11530,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    */
   private boolean clampedDomainsKeepOptimum() {
     if (floatAtRangeEnd && !relaxationProvesBest()
+        || expUnderflowAtBest
         || dictionary.floatDomainsNarrowed()
         || dictionary.constantBeyondRange()) {
       return false;
@@ -11571,6 +11572,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     return clampHarmless;
   }
+
+  // whether the best solution printed has an exp argument where exp underflows, whose result is
+  // read back (Tables.expUnderflowInSolution), and whether that was warned about
+  private volatile boolean expUnderflowAtBest;
+  private boolean expUnderflowWarned;
 
   // whether the best solution printed has a float variable declared without bounds at the end of
   // the float range, and its cost (minimised)
@@ -13782,6 +13788,26 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         floatAtRangeEndCost = cost.max();
       }
       floatAtRangeEnd = unboundedFloatAtRangeEnd();
+    }
+    if (dictionary.expUnderflowInSolution()) {
+      if (!expUnderflowWarned) {
+        expUnderflowWarned = true;
+        FzConsole.printlnWarningErr(
+            "%% WARNING: a solution has an argument of exp (float_exp, float_ln, float_log10,"
+                + " float_log2 or float_pow) where exp underflows, below -708.4, whose result is"
+                + " read back; it may be no solution, and no optimality, unsatisfiability or"
+                + " completeness is claimed from it");
+      }
+      if (costVariable == null) {
+        // every solution of an enumeration counts
+        dictionary.noteInexactFloatConstraint();
+      } else {
+        expUnderflowAtBest = true;
+      }
+    } else {
+      // a better solution without underflow is real: the solutions it supersedes cut off only
+      // solutions that are no better than it
+      expUnderflowAtBest = false;
     }
 
     if (presolve != null) {

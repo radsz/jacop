@@ -86,6 +86,8 @@ import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
+import org.jacop.floats.constraints.ExpPeqR;
+import org.jacop.floats.constraints.PmulQeqR;
 import org.jacop.floats.core.FloatVar;
 import org.jacop.fz.ASTAnnExpr;
 import org.jacop.fz.ASTAnnotation;
@@ -2441,6 +2443,13 @@ public class Support implements ParserTreeConstants {
   }
 
   void pose(Constraint c) throws FailException {
+
+    if (c instanceof ExpPeqR exp) {
+      dictionary.noteExp(exp.p, exp.q);
+    }
+    if (c instanceof PmulQeqR product) {
+      dictionary.noteProduct(product.p, product.q);
+    }
 
     if (activeControl != null && activeControl.negated()) {
       c = negateControl(c);
