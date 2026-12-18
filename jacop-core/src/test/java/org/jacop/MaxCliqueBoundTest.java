@@ -320,4 +320,20 @@ class MaxCliqueBoundTest {
     assertTrue(forced > 10, "forced vertices checked: " + forced);
     assertTrue(failures > 10, "failures checked: " + failures);
   }
+
+  @Test
+  void toStringPrintsTheConflicts() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 1);
+    }
+    IntVar sum = new IntVar(store, "s", 0, 3);
+    MaxCliqueBound c = new MaxCliqueBound(x, new int[][] {{1}, {}, {0}}, sum);
+    String text = c.toString();
+    assertTrue(
+        text.endsWith(
+            " : MaxCliqueBound([x0::{0..1}, x1::{0..1}, x2::{0..1}], [[1, 2], [0], [0]], s::{0..3})"),
+        text);
+  }
 }

@@ -940,7 +940,9 @@ public class MaxCliqueBound extends Constraint
       }
       result.append(x[i]);
     }
-    result.append("], ").append(sum).append(")");
+    // the conflicts of each vertex, listed on both ends of each conflict
+    result.append("], ").append(Arrays.deepToString(conflicts));
+    result.append(", ").append(sum).append(")");
     return result.toString();
   }
 
