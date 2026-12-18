@@ -124,18 +124,23 @@ public class Max extends Constraint implements SatisfiedPresent, Copyable<Max> {
       // a variable whose max is below the min of max cannot be the maximum; when only one is
       // left, it is the maximum (max(-1, x) >= 10 gives x >= 10, not only max(min) of the list)
       double maxMin = max.min();
-      int n = 0;
-      int pos = -1;
-      for (int i = 0; i < list.length; i++) {
-        v = list[i];
-        if (maxMin > v.max()) {
-          n++;
-        } else {
-          pos = i;
+      // the candidates may be several positions of one variable (max(x, x)): count variables, not
+      // positions
+      FloatVar candidate = null;
+      boolean single = true;
+      for (FloatVar floatVar : list) {
+        v = floatVar;
+        if (maxMin <= v.max()) {
+          if (candidate == null) {
+            candidate = v;
+          } else if (candidate != v) {
+            single = false;
+            break;
+          }
         }
       }
-      if (n == list.length - 1) {
-        list[pos].domain.in(store.level, list[pos], max.dom());
+      if (single && candidate != null) {
+        candidate.domain.in(store.level, candidate, max.dom());
       }
 
     } while (store.propagationHasOccurred);

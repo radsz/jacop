@@ -3193,4 +3193,46 @@ class SingleConstraintTest {
     assertThat(q.max()).isEqualTo(1.0);
     assertThat(q.min()).isLessThanOrEqualTo(0.9865981439752312);
   }
+
+  /**
+   * Float Min and Max with one variable at several positions (g = min(x, x), as FlatZinc posts
+   * float_min(x, x, g)) pushed no bound of g back to x, since every position counted as a candidate
+   * of its own; floor(g) and ceil(2x) then took different points of the box of x.
+   */
+  @Test
+  public void testFloatMinMaxRepeatedVariableBoundsGoBack() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -2.25, 3.1875);
+    FloatVar g = new FloatVar(store, "g", -1000, 1000);
+    store.impose(new Min(new FloatVar[] {x, x}, g));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    g.domain.in(store.level, g, -1.5, 0.5);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(-1.5);
+    assertThat(x.max()).isEqualTo(0.5);
+
+    store = new Store();
+    x = new FloatVar(store, "x", -2.25, 3.1875);
+    g = new FloatVar(store, "g", -1000, 1000);
+    store.impose(new Max(new FloatVar[] {x, x}, g));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    g.domain.in(store.level, g, 0.25, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(0.25);
+    assertThat(x.max()).isEqualTo(1.0);
+
+    store = new Store();
+    x = new FloatVar(store, "x", -2.25, 3.1875);
+    FloatVar y = new FloatVar(store, "y", 5, 6);
+    FloatVar h = new FloatVar(store, "h", -1000, 1000);
+    store.impose(new Min(new FloatVar[] {x, y, x}, h));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    h.domain.in(store.level, h, -1, 2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(-1.0);
+    assertThat(x.max()).isEqualTo(2.0);
+  }
 }

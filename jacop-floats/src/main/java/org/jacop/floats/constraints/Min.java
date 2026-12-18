@@ -121,19 +121,23 @@ public class Min extends Constraint implements SatisfiedPresent, Copyable<Min> {
       // a variable whose min is above the max of min cannot be the minimum; when only one is
       // left, it is the minimum (min(1, x) <= -10 gives x <= -10)
       double minMax = min.max();
-      int n = 0;
-      int pos = -1;
-      for (int i = 0; i < list.length; i++) {
-        v = list[i];
-
-        if (minMax < v.min()) {
-          n++;
-        } else {
-          pos = i;
+      // the candidates may be several positions of one variable (min(x, x)): count variables, not
+      // positions
+      FloatVar candidate = null;
+      boolean single = true;
+      for (FloatVar floatVar : list) {
+        v = floatVar;
+        if (minMax >= v.min()) {
+          if (candidate == null) {
+            candidate = v;
+          } else if (candidate != v) {
+            single = false;
+            break;
+          }
         }
       }
-      if (n == list.length - 1) {
-        list[pos].domain.in(store.level, list[pos], min.dom());
+      if (single && candidate != null) {
+        candidate.domain.in(store.level, candidate, min.dom());
       }
 
     } while (store.propagationHasOccurred);
