@@ -23481,4 +23481,22 @@ class SingleConstraintTest extends TestHelper {
       }
     }
   }
+
+  @Test
+  void lexOfEmptyRowsComparesThemEqual() {
+    // empty rows are equal, so Lex <= holds and Lex < fails, as for LexOrder; the two-row
+    // decomposition threw ArrayIndexOutOfBoundsException and the automaton of three rows
+    // NullPointerException (<=) or NegativeArraySizeException (<)
+    for (int rows = 2; rows <= 4; rows++) {
+      for (boolean lt : new boolean[] {false, true}) {
+        Store store = new Store();
+        IntVar z = new IntVar(store, "z", 0, 2);
+        store.imposeDecomposition(new Lex(new IntVar[rows][0], lt));
+        int expected = lt ? 0 : 3;
+        assertThat(store.consistency() ? noOfAllSolutions(store, new IntVar[] {z}) : 0)
+            .as("rows=%d lt=%b", rows, lt)
+            .isEqualTo(expected);
+      }
+    }
+  }
 }

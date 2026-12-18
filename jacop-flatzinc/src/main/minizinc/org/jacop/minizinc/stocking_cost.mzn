@@ -20,9 +20,18 @@ predicate stocking_cost(array[int] of var int: x, array[int] of int: d,
     forall(i in index_set(x))(x[i] <= d[i]) /\
     if c = 1 then
       all_different(x)
+    elseif length(x) = 0 then
+      true
     else
-      let { set of int: periods = lb_array(x)..ub_array(x) } in
-      global_cardinality(x, [t | t in periods], [0 | t in periods], [c | t in periods])
+      let { int: lo = lb_array(x), int: hi = min(ub_array(x), max(d)) } in
+      if lo = -infinity then
+        % no finite cover of the periods: jacop_stocking_cost checks the capacity of the
+        % periods of the produced orders
+        true
+      else
+        let { set of int: periods = lo..hi } in
+        global_cardinality(x, [t | t in periods], [0 | t in periods], [c | t in periods])
+      endif
     endif /\
     cost = sum(i in index_set(x))(h[i] * (d[i] - x[i])) /\
     jacop_stocking_cost(x, d, h, cost, c);
@@ -32,7 +41,7 @@ predicate stocking_cost(array[int] of var int: x, array[int] of int: d,
   periods and the due dates.
 */
 predicate stocking_cost(array[int] of var int: x, array[int] of int: d, var int: cost, int: c) =
-    stocking_cost(x, d, [1 | i in index_set(x)], cost, c);
+    stocking_cost(x, d, array1d(index_set(x), [1 | i in index_set(x)]), cost, c);
 
 predicate jacop_stocking_cost(array[int] of var int: x, array[int] of int: d,
                               array[int] of int: h, var int: cost, int: c);

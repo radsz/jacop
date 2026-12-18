@@ -14,11 +14,20 @@
 predicate subcircuit_cost(array[int] of var int: x, array[int,int] of int: d, var int: cost) =
   assert(index_set_1of2(d) = index_set(x) /\ index_set_2of2(d) = index_set(x),
          "subcircuit_cost: d must be indexed by the nodes of x in both dimensions",
-    let { int: l = min(index_set(x)) } in
-    if l = 1 then
-      jacop_subcircuit_cost(x, array1d(d), cost)
+    % no node: the cost is the sum over no node (min(index_set(x)) would be undefined)
+    if length(x) = 0 then
+      cost = 0
     else
-      jacop_subcircuit_cost([x[i] - l + 1 | i in index_set(x)], array1d(d), cost)
+      let { int: l = min(index_set(x)) } in
+      % each node takes one cost of its row: bounds for a cost declared var int, without which
+      % the search cannot tell that it is complete
+      cost in sum(i in index_set(x))(min(j in index_set(x))(d[i, j]))
+           .. sum(i in index_set(x))(max(j in index_set(x))(d[i, j])) /\
+      if l = 1 then
+        jacop_subcircuit_cost(x, array1d(d), cost)
+      else
+        jacop_subcircuit_cost([x[i] - l + 1 | i in index_set(x)], array1d(d), cost)
+      endif
     endif);
 
 predicate jacop_subcircuit_cost(array[int] of var int: x, array[int] of int: d, var int: cost);

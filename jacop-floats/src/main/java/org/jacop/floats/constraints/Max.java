@@ -121,19 +121,20 @@ public class Max extends Constraint implements SatisfiedPresent, Copyable<Max> {
 
       max.domain.in(store.level, max, minValue, maxValue);
 
+      // a variable whose max is below the min of max cannot be the maximum; when only one is
+      // left, it is the maximum (max(-1, x) >= 10 gives x >= 10, not only max(min) of the list)
+      double maxMin = max.min();
       int n = 0;
       int pos = -1;
       for (int i = 0; i < list.length; i++) {
         v = list[i];
-        if (minValue > v.max()) {
+        if (maxMin > v.max()) {
           n++;
         } else {
           pos = i;
         }
       }
-      if (n
-          == list.length
-              - 1) { // one variable on the list is maximal; its is min > max of all other variables
+      if (n == list.length - 1) {
         list[pos].domain.in(store.level, list[pos], max.dom());
       }
 

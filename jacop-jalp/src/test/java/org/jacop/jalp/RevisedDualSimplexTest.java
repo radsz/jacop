@@ -1886,4 +1886,69 @@ class RevisedDualSimplexTest {
       assertThat(status).as("scale " + scale).isEqualTo(RevisedDualSimplex.UNBOUNDED);
     }
   }
+
+  @Test
+  public void ratioTestBeyondTheRangeOfDoublesEnds() {
+    // weights up to 1e304 make reduced costs and pivots infinite, their ratios NaN, and the group
+    // of breakpoints of the ratio test stayed empty: enteringColumn looped forever (found by the
+    // presolve fuzzer of AC270, seed 3224). The solve has no answer then, never a wrong one: the
+    // optimum is -1.4e85 / 3
+    for (boolean exact : new boolean[] {false, true}) {
+      RevisedDualSimplex lp =
+          new RevisedDualSimplex(
+              new int[][] {{0, 1, 3, 4}, {0, 1, 2, 3}, {}, {}, {0, 1, 2, 3, 4}, {1, 2, 4}},
+              new double[][] {
+                {1e84, -1, -2, 1.5},
+                {2.5, -1, -1e304, -1e213},
+                {},
+                {},
+                {0, 1e300, -1e28, -4.611686018427388e18, -0.6},
+                {-1, 1, -2.990041083164882e197}
+              },
+              new double[] {1e84, -INF, 0, -INF, -2.000000000922337e28, -2.990041083164882e197},
+              new double[] {1e84, -2e304, INF, 0.5, -2.000000000922337e28, INF},
+              new double[] {0.5, 0.4, 0, 0, 2.3333333333333335});
+      lp.setPresolve(false);
+      lp.setExact(exact);
+      double[] lo = {-2, -INF, 0, 0, -INF};
+      double[] hi = {4, INF, INF, INF, 3};
+      for (int j = 0; j < lo.length; j++) {
+        lp.setBounds(j, lo[j], hi[j]);
+      }
+      int status =
+          org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+              java.time.Duration.ofSeconds(10), () -> lp.solve(20_000));
+      if (status == RevisedDualSimplex.OPTIMAL) {
+        assertThat(lp.objective()).as("exact " + exact).isCloseTo(-1.4e85 / 3, offset(1e79));
+      } else {
+        assertThat(status).as("exact " + exact).isEqualTo(RevisedDualSimplex.LIMIT);
+      }
+    }
+  }
+
+  @Test
+  public void presolveParallelColumnsWithOverflowingCostRatio() {
+    // the cost over the entry -2e-323 of column 2 is infinite, the window of ratios around it
+    // NaN to infinity, and TreeMap.subMap threw IllegalArgumentException ("fromKey > toKey") in
+    // Presolve.parallelColumns (found by the presolve fuzzer of AC270, seed 16742). The values of
+    // the optimum are beyond 1e14: UNBOUNDED, as without the presolve
+    for (boolean presolve : new boolean[] {false, true}) {
+      RevisedDualSimplex lp =
+          new RevisedDualSimplex(
+              new int[][] {{1, 2}},
+              new double[][] {{-0.5, -2e-323}},
+              new double[] {1.5},
+              new double[] {1.5},
+              new double[] {1, 0, -0.6, 0});
+      lp.setPresolve(presolve);
+      double[] lo = {0, -4.75, 0, -INF};
+      double[] hi = {INF, 1.25, INF, 1};
+      for (int j = 0; j < lo.length; j++) {
+        lp.setBounds(j, lo[j], hi[j]);
+      }
+      assertThat(lp.solve(20_000))
+          .as("presolve " + presolve)
+          .isEqualTo(RevisedDualSimplex.UNBOUNDED);
+    }
+  }
 }

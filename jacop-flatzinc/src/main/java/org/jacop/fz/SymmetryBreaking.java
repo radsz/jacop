@@ -1557,26 +1557,57 @@ final class SymmetryBreaking implements ParserTreeConstants {
   }
 
   /**
-   * The equality that a variable declared as another variable ({@code var bool: x = y}) stands for:
-   * the front end makes x a variable of its own and posts x = y, so the graph needs the equality as
-   * well, or it would take x and y for unrelated variables. Null for any other declaration.
+   * The equality that a variable declared as another variable ({@code var bool: x = y}, {@code var
+   * set of 1..3: s = t}, {@code var float: f = a[2]}) stands for: the front end makes x a variable
+   * of its own and posts x = y, so the graph needs the equality as well, or it would take x and y
+   * for unrelated variables (and the set value spaces would take a value symmetry of y for one of
+   * x). Null for any other declaration.
    */
   private Item alias(SimpleNode node) {
     if (!(node instanceof ASTVarDeclItem decl) || node.jjtGetNumChildren() < 2) {
       return null;
     }
-    IntVar x = dictionary.getVariable(decl.getIdent());
     SimpleNode init = (SimpleNode) node.jjtGetChild(node.jjtGetNumChildren() - 1);
-    if (x == null
-        || init.getId() != JJTSCALARFLATEXPR
+    if (init.getId() != JJTSCALARFLATEXPR
         || ((ASTScalarFlatExpr) init).getType() != 2 && ((ASTScalarFlatExpr) init).getType() != 3) {
       return null;
     }
-    Atom y = scalarAtom(init);
-    if (y.aVar() == null || y.aVar() == x) {
+    ASTScalarFlatExpr e = (ASTScalarFlatExpr) init;
+    IntVar x = dictionary.getVariable(decl.getIdent());
+    if (x != null) {
+      Atom y = scalarAtom(init);
+      if (y.aVar() == null || y.aVar() == x) {
+        return null;
+      }
+      return new Item("int_eq", new Atom[][] {{variable(x)}, {y}}, new boolean[2]);
+    }
+    Var other = dictionary.getSetVariable(decl.getIdent());
+    String name = SET_EQ;
+    Var[] array = dictionary.setVariableArrayTable.get(e.getIdent());
+    if (other == null) {
+      other = dictionary.getFloatVariable(decl.getIdent());
+      name = "float_eq";
+      array = dictionary.variableFloatArrayTable.get(e.getIdent());
+    }
+    if (other == null) {
       return null;
     }
-    return new Item("int_eq", new Atom[][] {{variable(x)}, {y}}, new boolean[2]);
+    Var y;
+    if (e.getType() == 2) {
+      y =
+          name.equals(SET_EQ)
+              ? dictionary.getSetVariable(e.getIdent())
+              : dictionary.getFloatVariable(e.getIdent());
+    } else {
+      y = array == null || e.getInt() < 0 || e.getInt() >= array.length ? null : array[e.getInt()];
+    }
+    if (y == null || y == other) {
+      return null;
+    }
+    return new Item(
+        name,
+        new Atom[][] {{new Atom(null, other, null, -1, 0)}, {new Atom(null, y, null, -1, 0)}},
+        new boolean[2]);
   }
 
   private Item parse(ASTConstElem item) {
@@ -3200,8 +3231,8 @@ final class SymmetryBreaking implements ParserTreeConstants {
       }
     }
     Map<Var, Boolean> rootNumeric = new IdentityHashMap<>();
-    parent
-        .keySet()
+    // rootVar compresses paths in parent, so iterate over a copy of its keys
+    new ArrayList<>(parent.keySet())
         .forEach(
             x -> rootNumeric.merge(rootVar(parent, x), numeric.contains(x), Boolean::logicalOr));
     // the values of each group, and groups that share a value joined
@@ -3300,9 +3331,12 @@ final class SymmetryBreaking implements ParserTreeConstants {
   }
 
   private static Var rootVar(Map<Var, Var> parent, Var x) {
+    // path halving keeps long chains and stars of aliases near linear
     Var p = parent.get(x);
     while (p != x) {
-      x = p;
+      Var g = parent.get(p);
+      parent.put(x, g);
+      x = g;
       p = parent.get(x);
     }
     return x;

@@ -2072,4 +2072,142 @@ class XcspReaderTest {
                 + " (r,0,a)(a,3000000000,t) </transitions></mdd></constraints></instance>");
     assertTrue(out.contains("s UNKNOWN"), out);
   }
+
+  /**
+   * A lex whose list is compared with a vector of values: the standard form has the values in a
+   * second {@code <list>}; a {@code <limit>} child, which the official parsers do not define, was
+   * dropped silently (x[0] x[1] in 2..3 at most (1, 1) was satisfiable) and is now read as the
+   * second vector. A matrix with a limit is unsupported.
+   */
+  @Test
+  void lexWithALimitComparesTheListWithTheLimit() throws IOException {
+    int[][] limits = {{1, 1, 1}, {1, 0, 2}, {0, 2, 0}, {2, 2, 2}};
+    for (int[] l : limits) {
+      String values = l[0] + " " + l[1] + " " + l[2];
+      for (String form :
+          new String[] {"<list> " + values + " </list>", "<limit> " + values + " </limit>"}) {
+        for (String op : new String[] {"lt", "le", "gt", "ge"}) {
+          check(
+              vars(3, 0, 2),
+              "<lex><list> x[] </list>" + form + "<operator> " + op + " </operator></lex>",
+              3,
+              0,
+              2,
+              t -> {
+                int c = Arrays.compare(t, l);
+                return switch (op) {
+                  case "lt" -> c < 0;
+                  case "le" -> c <= 0;
+                  case "gt" -> c > 0;
+                  default -> c >= 0;
+                };
+              });
+        }
+      }
+    }
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + vars(2, 2, 3)
+                + "</variables><constraints><lex><list> x[0] x[1] </list><limit> 1 1 </limit>"
+                + "<operator> le </operator></lex></constraints></instance>");
+    assertTrue(out.contains("s UNSATISFIABLE"), out);
+    out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + vars(4, 0, 1)
+                + "</variables><constraints><lex><matrix> (x[0],x[1])(x[2],x[3]) </matrix>"
+                + "<limit> 0 0 </limit><operator> le </operator></lex></constraints></instance>");
+    assertTrue(out.contains("s UNSUPPORTED"), out);
+  }
+
+  /**
+   * An allEqual with {@code <except>} ignored the excepted values: a = 0, b = 1 except 0 was
+   * unsatisfiable.
+   */
+  @Test
+  void allEqualWithExceptLeavesTheExceptedValuesFree() throws IOException {
+    String[] excepts = {"0", "1 3", "-1 2", "0 1 2"};
+    int[][] sets = {{0}, {1, 3}, {-1, 2}, {0, 1, 2}};
+    for (int k = 0; k < excepts.length; k++) {
+      Set<Integer> e = new TreeSet<>();
+      for (int v : sets[k]) {
+        e.add(v);
+      }
+      check(
+          vars(4, -1, 3),
+          "<allEqual><list> x[] </list><except> " + excepts[k] + " </except></allEqual>",
+          4,
+          -1,
+          3,
+          t -> {
+            for (int i = 0; i < t.length; i++) {
+              for (int j = i + 1; j < t.length; j++) {
+                if (!e.contains(t[i]) && !e.contains(t[j]) && t[i] != t[j]) {
+                  return false;
+                }
+              }
+            }
+            return true;
+          });
+    }
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"a\"> 0 </var>"
+                + "<var id=\"b\"> 1 </var></variables><constraints><allEqual><list> a b </list>"
+                + "<except> 0 </except></allEqual></constraints></instance>");
+    assertTrue(out.contains("s SATISFIABLE"), out);
+  }
+
+  /**
+   * The tuples of a hybrid (smart) table hold unary conditions such as {@code ≠1}, which the reader
+   * took for separators: (0,≠1) was read as (0,1) and answered. They are unsupported.
+   */
+  @Test
+  void hybridTableConditionsAreUnsupported() throws IOException {
+    for (String tuple :
+        new String[] {"(0,≠1)(1,≠1)", "(0,!=1)(1,!=1)", "(0,&gt;=1)", "(0,&lt;2)"}) {
+      for (String fix : new String[] {"eq(x[1],1)", "eq(x[1],0)"}) {
+        String out =
+            competitionOutput(
+                "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                    + vars(2, 0, 1)
+                    + "</variables><constraints><extension><list> x[0] x[1] </list><supports> "
+                    + tuple
+                    + " </supports></extension><intension> "
+                    + fix
+                    + " </intension></constraints></instance>");
+        assertTrue(out.contains("s UNSUPPORTED"), tuple + " " + fix + ": " + out);
+      }
+    }
+    // separators that stay allowed
+    check(
+        vars(2, 0, 2),
+        "<extension><list> x[0] x[1] </list><supports>\t(0, 1)\n(1,*) (2,0)\r\n</supports></extension>",
+        2,
+        0,
+        2,
+        t -> t[0] == 0 && t[1] == 1 || t[0] == 1 || t[0] == 2 && t[1] == 0);
+  }
+
+  /**
+   * A cumulative with a negative height was posted as it was: heights -1 and 2 over tasks at 0 and
+   * 1 of length 2 with capacity 1 load 2 at time 2, yet the instance was satisfiable. A height that
+   * can be negative is unsupported.
+   */
+  @Test
+  void cumulativeWithANegativeHeightIsUnsupported() throws IOException {
+    for (String heights : new String[] {"-1 2", "h 2"}) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables><var id=\"a\"> 0 </var>"
+                  + "<var id=\"b\"> 1 </var><var id=\"h\"> -1 0 </var></variables>"
+                  + "<constraints><cumulative><origins> a b </origins><lengths> 2 2 </lengths>"
+                  + "<heights> "
+                  + heights
+                  + " </heights><condition> (le,1) </condition></cumulative></constraints>"
+                  + "</instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), heights + ": " + out);
+    }
+  }
 }

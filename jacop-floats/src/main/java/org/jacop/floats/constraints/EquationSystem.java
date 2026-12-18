@@ -101,6 +101,14 @@ public class EquationSystem extends Constraint {
   @Override
   public void consistency(Store store) {
 
+    // the system is f = 0: a box where a function has no zero holds no root, and the Newton step
+    // does not see it when the Jacobian is singular there (a stationary point of a function)
+    for (FloatVar v : f) {
+      if (v.min() > 0 || v.max() < 0) {
+        throw Store.failException;
+      }
+    }
+
     FloatInterval[] xs = newton.solve();
 
     if (xs != null) {

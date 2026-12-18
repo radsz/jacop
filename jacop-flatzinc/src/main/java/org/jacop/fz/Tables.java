@@ -201,6 +201,16 @@ public class Tables {
   // float variables declared var_is_introduced or is_defined_var: MiniZinc's intermediate results
   final ArrayList<Var> introducedFloatVariables = new ArrayList<>();
 
+  // float variables that the constraint of their defines_var annotation computes from the others
+  // (the result of float_times, float_plus, ..., or a term of float_lin_eq with a coefficient)
+  final ArrayList<Var> functionalFloatVariables = new ArrayList<>();
+
+  // the float variables each functionalFloatVariables entry is computed from
+  final Map<Var, Var[]> functionalFloatArguments = new IdentityHashMap<>();
+
+  // float variables declared without bounds (var float), whose domain JaCoP caps at its float range
+  final ArrayList<FloatVar> unboundedFloatVariables = new ArrayList<>();
+
   // variables that no constraint uses any more, such as the sums merged into a minimum
   final ArrayList<Var> unusedVariables = new ArrayList<>();
 
@@ -374,6 +384,20 @@ public class Tables {
   }
 
   /**
+   * Notes a constraint some of whose solutions JaCoP's float intervals cannot tell apart from
+   * non-solutions: a completed search then proves neither unsatisfiability nor optimality, as for a
+   * narrowed float domain.
+   */
+  public boolean noteInexactFloatConstraint() {
+    floatDomainsNarrowed = true;
+    boolean first = !inexactFloatConstraint;
+    inexactFloatConstraint = true;
+    return first;
+  }
+
+  private boolean inexactFloatConstraint;
+
+  /**
    * Tells whether a declared float domain was narrowed to JaCoP's float range. A completed search
    * then proves neither unsatisfiability nor optimality.
    *
@@ -384,6 +408,128 @@ public class Tables {
   }
 
   private boolean floatDomainsNarrowed;
+
+  /**
+   * Notes a float variable declared without bounds (var float), created over JaCoP's float range:
+   * without a value, or equal to such a variable, its values beyond the range are cut off.
+   *
+   * @param v the variable
+   */
+  void addCappedFloat(FloatVar v) {
+    cappedFloats.add(v);
+  }
+
+  /**
+   * Tells whether a float variable was noted by {@link #addCappedFloat(FloatVar)}.
+   *
+   * @param v the variable
+   * @return true if its domain is the float range for want of declared bounds.
+   */
+  boolean isCappedFloat(FloatVar v) {
+    return cappedFloats.contains(v);
+  }
+
+  /**
+   * Notes the constraint of the model if it names a float variable declared without bounds: the
+   * range of the variable then may cut off every solution. int2float does not count, since an
+   * integer lies within the float range; a variable that no constraint names does not either.
+   *
+   * @param constraint a constraint of the model, as read
+   */
+  void noteCappedFloatUses(ASTConstElem constraint) {
+    if (floatWithoutBounds || cappedFloats.isEmpty() || "int2float".equals(constraint.getName())) {
+      return;
+    }
+    floatWithoutBounds = namesCappedFloat(constraint);
+  }
+
+  /**
+   * Leaves untracked the floats declared without bounds that the functional constraints of the
+   * model define from arguments of bounded values ({@link FloatImageBounds}): f = int2float(x) is
+   * an integer of JaCoP's integer range, sin(f) lies within [-1, 1], whatever other constraints
+   * name them. Called before {@link #noteCappedFloatUses(ASTConstElem)}.
+   *
+   * @param constraints the constraints of the model, as read
+   */
+  void untrackBoundedImages(List<ASTConstElem> constraints) {
+    if (!cappedFloats.isEmpty()) {
+      cappedFloats.removeAll(FloatImageBounds.bounded(this, cappedFloats, constraints));
+    }
+  }
+
+  private boolean namesCappedFloat(Node node) {
+    if (node instanceof ASTScalarFlatExpr e && (e.getType() == 2 || e.getType() == 3)) {
+      FloatVar[] array = variableFloatArrayTable.get(e.getIdent());
+      if (array != null) {
+        for (int i = 0; i < array.length; i++) {
+          if ((e.getType() == 2 || e.getInt() == i) && cappedFloats.contains(array[i])) {
+            return true;
+          }
+        }
+      } else if (cappedFloats.contains(variableFloatTable.get(e.getIdent()))) {
+        return true;
+      }
+    }
+    for (int i = 0; i < node.jjtGetNumChildren(); i++) {
+      if (namesCappedFloat(node.jjtGetChild(i))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private final Set<FloatVar> cappedFloats = Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /**
+   * Notes a declared float variable that its declaration fixes (a value, or equal bounds), before
+   * any constraint: a constant of the model, which a row may take as one.
+   *
+   * @param v the variable
+   */
+  void noteFloatFixedByDeclaration(FloatVar v) {
+    fixedByDeclaration.add(v);
+  }
+
+  private final Set<FloatVar> fixedByDeclaration =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /**
+   * Tells whether a constraint of the model names a float variable declared without bounds. A
+   * failure, while the model is read or by a completed search, then proves no unsatisfiability.
+   *
+   * @return true if such a float variable is constrained.
+   */
+  public boolean floatWithoutBounds() {
+    return floatWithoutBounds;
+  }
+
+  private boolean floatWithoutBounds;
+
+  /**
+   * Tells whether a declared float variable, not a constant of the model, holds a single value. A
+   * linear row built while it held it took that value as a constant of the row, which may come from
+   * the end of JaCoP's float range (g = 1e140 f + 1e150 with g capped at 1e150 fixes f = 0).
+   *
+   * @return true if a declared float variable is fixed.
+   */
+  public boolean declaredFloatFixed() {
+    Set<FloatVar> constants = Collections.newSetFromMap(new IdentityHashMap<>());
+    constants.addAll(constantFloatTable.values());
+    constants.addAll(fixedByDeclaration);
+    for (FloatVar v : variableFloatTable.values()) {
+      if (v.min() == v.max() && !constants.contains(v)) {
+        return true;
+      }
+    }
+    for (FloatVar[] a : variableFloatArrayTable.values()) {
+      for (FloatVar v : a) {
+        if (v != null && v.min() == v.max() && !constants.contains(v)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   /**
    * Notes that a set variable was declared over elements beyond JaCoP's integer range and created
@@ -795,6 +941,10 @@ public class Tables {
     if (b != null) {
       return b;
     }
+    if (v instanceof BooleanVar) {
+      // a Boolean holds 0 or 1 wherever it was made
+      return new long[] {0, 1};
+    }
     int i = v.index();
     if (declaredMin != null && i >= 0 && i < declaredMin.length && store.vars[i] == v) {
       return new long[] {declaredMin[i], declaredMax[i]};
@@ -979,7 +1129,10 @@ public class Tables {
     if (unsatisfiableByArguments) {
       return false;
     }
-    if (floatDomainsNarrowed || constantBeyondRange() || variableBeyondRangeGiven) {
+    if (floatDomainsNarrowed
+        || floatWithoutBounds
+        || constantBeyondRange()
+        || variableBeyondRangeGiven) {
       return true;
     }
     return narrowingCutValues()
@@ -1299,6 +1452,10 @@ public class Tables {
     t.valueLiterals.addAll(map.get(valueLiterals));
     t.valueLiteralVariables.addAll(map.get(valueLiteralVariables));
     t.introducedFloatVariables.addAll(map.get(introducedFloatVariables));
+    t.functionalFloatVariables.addAll(map.get(functionalFloatVariables));
+    functionalFloatArguments.forEach(
+        (k, v) -> t.functionalFloatArguments.put(map.get(k), map.get(v)));
+    t.unboundedFloatVariables.addAll(map.get(unboundedFloatVariables));
     t.unusedVariables.addAll(map.get(unusedVariables));
     t.symmetryConstrained.addAll(map.get(symmetryConstrained));
     t.auxiliaryVariables.addAll(map.get(auxiliaryVariables));
@@ -1333,6 +1490,7 @@ public class Tables {
     t.clampedDomains.addAll(clampedDomains);
     t.exactClampedArrays.addAll(exactClampedArrays);
     t.floatDomainsNarrowed = floatDomainsNarrowed;
+    t.floatWithoutBounds = floatWithoutBounds;
     t.setDomainsNarrowed = setDomainsNarrowed;
     t.constantBeyondRange = constantBeyondRange;
     t.arraysBeyondRange.addAll(arraysBeyondRange);
@@ -1782,6 +1940,20 @@ public class Tables {
    * @return the variable array of the given identity.
    */
   public IntVar[] getVariableArray(String ident, boolean whole) {
+    return getVariableArray(ident, whole, true);
+  }
+
+  /**
+   * It returns the variable array of the given identity.
+   *
+   * @param ident the identity of the returned variable array.
+   * @param whole false when only one element of the array is read, which the caller checks with
+   *     {@link #checkModelVariable(IntVar)}
+   * @param note false when the caller decides exactly what it reads from an element beyond JaCoP's
+   *     integer range, so the constants of an int array are not noted
+   * @return the variable array of the given identity.
+   */
+  public IntVar[] getVariableArray(String ident, boolean whole, boolean note) {
     IntVar[] a = variableArrayTable.get(ident);
     if (a == null) {
       int[] intA = intArrayTable.get(ident);
@@ -1796,7 +1968,10 @@ public class Tables {
         }
         // an array found within JaCoP's range once is not checked again at each access of one
         // element
-        if (generatingConstraint > 0 && !constantBeyondRange && !constantsInRange.contains(intA)) {
+        if (note
+            && generatingConstraint > 0
+            && !constantBeyondRange
+            && !constantsInRange.contains(intA)) {
           for (int c : intA) {
             checkModelConstant(c);
           }
@@ -1952,6 +2127,16 @@ public class Tables {
    */
   public void addVariableFloatArray(String ident, FloatVar[] array) {
     variableFloatArrayTable.put(ident, array);
+  }
+
+  /**
+   * It returns the float variable array of the given identity.
+   *
+   * @param ident the identity of the returned variable array.
+   * @return the variable array of the given identity, null for a parameter array or another name.
+   */
+  public FloatVar[] floatVariableArray(String ident) {
+    return variableFloatArrayTable.get(ident);
   }
 
   /**
@@ -2286,6 +2471,75 @@ public class Tables {
    */
   public List<Var> introducedFloatVariables() {
     return introducedFloatVariables;
+  }
+
+  /**
+   * Records a float variable that the constraint of its defines_var annotation computes from the
+   * other arguments.
+   *
+   * @param v the defined float variable
+   * @param arguments the float variables it is computed from
+   */
+  public void addFunctionalFloatVar(Var v, Var[] arguments) {
+    functionalFloatVariables.add(v);
+    functionalFloatArguments.put(v, arguments);
+  }
+
+  /**
+   * Returns the float variables that the constraint of a functionally defined float variable
+   * computes it from.
+   *
+   * @param v a variable of {@link #functionalFloatVariables()}
+   * @return its arguments, or null for another variable
+   */
+  public Var[] functionalFloatArguments(Var v) {
+    return functionalFloatArguments.get(v);
+  }
+
+  /**
+   * The value of the system property org.jacop.fz.splitComputedFloats: "false" (also when it is not
+   * set), "leaf" (also for "true") or "solution", and null for any other value.
+   *
+   * @return the mode of the completion search for the floats MiniZinc introduced
+   */
+  public static String splitComputedFloatsMode() {
+    String value = System.getProperty("org.jacop.fz.splitComputedFloats", "false");
+    return switch (value) {
+      case "false" -> "false";
+      case "leaf", "true" -> "leaf";
+      case "solution" -> "solution";
+      default -> null;
+    };
+  }
+
+  /**
+   * Returns the float variables that the constraints of their defines_var annotations compute from
+   * the other arguments.
+   *
+   * @return the functionally defined float variables
+   */
+  public List<Var> functionalFloatVariables() {
+    return functionalFloatVariables;
+  }
+
+  /**
+   * Records a float variable declared without bounds (var float): its domain is JaCoP's float
+   * range, whose ends are no bound of the model.
+   *
+   * @param v the float variable declared without bounds
+   */
+  void addUnboundedFloatVar(FloatVar v) {
+    unboundedFloatVariables.add(v);
+  }
+
+  /**
+   * Returns the float variables declared without bounds (var float), whose domains JaCoP caps at
+   * its float range.
+   *
+   * @return the float variables declared without bounds
+   */
+  public List<FloatVar> unboundedFloatVariables() {
+    return unboundedFloatVariables;
   }
 
   /**

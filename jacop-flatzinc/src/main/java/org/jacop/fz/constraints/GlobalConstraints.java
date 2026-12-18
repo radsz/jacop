@@ -911,6 +911,29 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] tourCost = support.getVarArray((SimpleNode) node.jjtGetChild(3));
     IntVar cost = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(4));
     int offset = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(5));
+    if (tourCost.length == 0) {
+      // no tour: every node is left out, next[i] points to itself and tour[i] = 0
+      if (tour.length != next.length) {
+        throw new IllegalArgumentException(
+            "WeightedSubcircuits needs a tour and a cost row for each of the "
+                + next.length
+                + " nodes");
+      }
+      long sum = 0;
+      for (int i = 0; i < next.length; i++) {
+        if ((long) offset + i > IntDomain.MAX_INT) {
+          throw Store.failException;
+        }
+        support.pose(new XeqC(next[i], offset + i));
+        support.pose(new XeqC(tour[i], 0));
+        sum += costs[i][i];
+      }
+      if (sum < IntDomain.MIN_INT || sum > IntDomain.MAX_INT) {
+        throw Store.failException;
+      }
+      support.pose(new XeqC(cost, (int) sum));
+      return;
+    }
     checkForDuplicateVariables(next);
     // posted with the other all different constraints, which over wide domains take Alldiff: an
     // Alldistinct over a declared var int keeps arrays of 2^30 values and ran out of memory
@@ -1161,7 +1184,9 @@ class GlobalConstraints implements ParserTreeConstants {
     return result;
   }
 
-  // the capacity and the cost sum are posted by the predicate; this only adds the cost reasoning
+  // the predicate posts the cost sum and, when the periods are bounded, a gcc for the capacity;
+  // StockingCost adds the cost reasoning and fails when the produced orders exceed the capacity,
+  // which is the only capacity check for periods without a finite lower bound
   void gen_jacop_stocking_cost(SimpleNode node) {
     IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
     int[] due = support.getIntArray((SimpleNode) node.jjtGetChild(1));
@@ -4555,6 +4580,10 @@ class GlobalConstraints implements ParserTreeConstants {
     int m = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(1));
     int p = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
 
+    if (m < 0) {
+      // no window, not even an empty one, holds fewer than 0 starts
+      throw Store.failException;
+    }
     if (p <= 0 || x.length <= m) {
       return;
     }

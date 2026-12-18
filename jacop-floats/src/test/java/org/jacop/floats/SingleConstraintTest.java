@@ -76,6 +76,8 @@ import org.jacop.floats.constraints.ExpPeqR;
 import org.jacop.floats.constraints.HyperbolicPeqR;
 import org.jacop.floats.constraints.LinearFloat;
 import org.jacop.floats.constraints.LnPeqR;
+import org.jacop.floats.constraints.Max;
+import org.jacop.floats.constraints.Min;
 import org.jacop.floats.constraints.PdivCeqR;
 import org.jacop.floats.constraints.PdivQeqR;
 import org.jacop.floats.constraints.PeqC;
@@ -2879,5 +2881,129 @@ class SingleConstraintTest {
       System.setOut(out);
     }
     assertThat(printed.toString(StandardCharsets.UTF_8)).isEmpty();
+  }
+
+  /**
+   * f = 3.5 (x + 0.25) x - 1.3125 vanishes at x = 0.5 and x = -0.75. At the stationary point x =
+   * -0.125 the derivative is 0, so interval Newton does not narrow the box, and the system accepted
+   * x = -0.125 with f = -1.3671875 as a solution.
+   */
+  @Test
+  void equationSystemRejectsANonRootWhereTheJacobianIsSingular() {
+    double precision = FloatDomain.precision();
+    FloatDomain.setPrecision(1e-10);
+    try {
+      for (int k = 0; k < 2; k++) {
+        Store store = new Store();
+        FloatVar x =
+            k == 0
+                ? new FloatVar(store, "x", -0.125, -0.125)
+                : new FloatVar(store, "x", -0.625, 1.25);
+        FloatVar t = new FloatVar(store, "t", -1e150, 1e150);
+        store.impose(new PplusCeqR(x, 0.25, t));
+        FloatVar u = new FloatVar(store, "u", -1e150, 1e150);
+        store.impose(new PmulQeqR(t, x, u));
+        FloatVar f = new FloatVar(store, "f", -1e150, 1e150);
+        store.impose(new LinearFloat(new FloatVar[] {u, f}, new double[] {3.5, -1}, "==", 1.3125));
+        if (k == 0) {
+          boolean consistent;
+          try {
+            store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+            consistent = store.consistency();
+          } catch (FailException e) {
+            consistent = false;
+          }
+          assertThat(consistent).isFalse();
+          continue;
+        }
+        store.impose(new EquationSystem(store, new FloatVar[] {f}, new FloatVar[] {x}));
+        DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+        search.setPrintInfo(false);
+        List<Double> found = new ArrayList<>();
+        search.setSolutionListener(
+            new SimpleSolutionListener<FloatVar>() {
+              @Override
+              public boolean executeAfterSolution(
+                  Search<FloatVar> s, SelectChoicePoint<FloatVar> select) {
+                found.add(x.min());
+                return super.executeAfterSolution(s, select);
+              }
+            });
+        search.getSolutionListener().searchAll(true);
+        assertThat(search.labeling(store, new SplitSelectFloat<>(store, new FloatVar[] {x}, null)))
+            .isTrue();
+        assertThat(found)
+            .isNotEmpty()
+            .allSatisfy(v -> assertThat(Math.abs(v - 0.5)).isLessThan(1e-6));
+      }
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
+  }
+
+  /**
+   * A split of [a, b] at mid gave the branches [a, mid] and [next(mid), b]: a real root strictly
+   * between mid and next(mid) was in neither, and sin x = 0 on [7031138, 7031140] (root 2238109 pi
+   * = 7031138.8277...) had no solution, from either side first.
+   */
+  @Test
+  void splitKeepsARealRootBetweenTheMiddleAndTheNextDouble() {
+    double precision = FloatDomain.precision();
+    try {
+      FloatDomain.setPrecision(1e-11);
+      for (boolean leftFirst : new boolean[] {true, false}) {
+        Store store = new Store();
+        FloatVar x = new FloatVar(store, "x", 7031138.0, 7031140.0);
+        FloatVar y = new FloatVar(store, "y", -1, 1);
+        store.impose(new SinPeqR(x, y));
+        store.impose(new PeqC(y, 0));
+        DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+        SplitSelectFloat<FloatVar> select = new SplitSelectFloat<>(store, new FloatVar[] {x}, null);
+        select.leftFirst = leftFirst;
+        search.setPrintInfo(false);
+        assertThat(search.labeling(store, select)).as("leftFirst " + leftFirst).isTrue();
+        assertThat(x.min()).isCloseTo(7031138.827738898, offset(1e-8));
+      }
+    } finally {
+      FloatDomain.setPrecision(precision);
+    }
+  }
+
+  /**
+   * Max pruned the only variable that can be the maximum to the maximum's domain only when its min
+   * was above the max of the others, never by the maximum's own min: max(-1, x) = m with m >= 10
+   * left x unbounded, and FlatZinc float_max over an int2float searched x down from the int range
+   * until it ran out of memory. Min had the same gap.
+   */
+  @Test
+  void maxAndMinPruneTheOnlyVariableThatCanReachTheirBound() {
+    for (boolean constantFirst : new boolean[] {true, false}) {
+      Store store = new Store();
+      FloatVar c = new FloatVar(store, "c", -1, -1);
+      FloatVar x = new FloatVar(store, "x", -1e150, 1e150);
+      FloatVar m = new FloatVar(store, "m", 10, 1e150);
+      FloatVar[] list = constantFirst ? new FloatVar[] {c, x} : new FloatVar[] {x, c};
+      store.impose(new Max(list, m));
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.min()).as("max, constant first " + constantFirst).isEqualTo(10.0);
+
+      store = new Store();
+      c = new FloatVar(store, "c", 1, 1);
+      x = new FloatVar(store, "x", -1e150, 1e150);
+      m = new FloatVar(store, "m", -1e150, -10);
+      list = constantFirst ? new FloatVar[] {c, x} : new FloatVar[] {x, c};
+      store.impose(new Min(list, m));
+      assertThat(store.consistency()).isTrue();
+      assertThat(x.max()).as("min, constant first " + constantFirst).isEqualTo(-10.0);
+    }
+    // two variables can still be the maximum: neither is pruned below
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -100, 100);
+    FloatVar y = new FloatVar(store, "y", -100, 100);
+    FloatVar m = new FloatVar(store, "m", 10, 100);
+    store.impose(new Max(new FloatVar[] {x, y}, m));
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(-100.0);
+    assertThat(y.min()).isEqualTo(-100.0);
   }
 }

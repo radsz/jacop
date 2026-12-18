@@ -32,6 +32,7 @@ package org.jacop.jalp;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -359,7 +360,13 @@ final class Presolve {
       rIdx[i] = rowIdx[i].clone();
       rVal[i] = rowVal[i].clone();
       rLen[i] = rIdx[i].length;
-      rowCount[i] = rLen[i];
+      // entries that scaling took to 0 (a denormal weight) are no entries: the counts take only
+      // the nonzero ones, as the rules that look for the entries of a row or column do
+      for (double v : rVal[i]) {
+        if (v != 0) {
+          rowCount[i]++;
+        }
+      }
       givenEntries += rLen[i];
       ops += rLen[i];
     }
@@ -371,7 +378,11 @@ final class Presolve {
       cIdx[j] = Arrays.copyOf(colIdx[j], Math.max(colLen[j], 1));
       cVal[j] = Arrays.copyOf(colVal[j], Math.max(colLen[j], 1));
       cLen[j] = colLen[j];
-      colCount[j] = colLen[j];
+      for (int e = 0; e < colLen[j]; e++) {
+        if (colVal[j][e] != 0) {
+          colCount[j]++;
+        }
+      }
     }
     wcost = Arrays.copyOf(cost, n);
     wtrue = Arrays.copyOf(trueCost, n);
@@ -2358,8 +2369,13 @@ final class Presolve {
       if (byCost != null && !free) {
         double width = 1e-9 * Math.abs(ratio);
         tried.clear();
-        for (List<Integer> same :
-            byCost.subMap(ratio - width, true, ratio + width, true).values()) {
+        // a ratio that overflows (a cost over an entry near the smallest double) has no window
+        // around it, only the columns of the same ratio
+        Collection<List<Integer>> near =
+            Double.isFinite(ratio)
+                ? byCost.subMap(ratio - width, true, ratio + width, true).values()
+                : List.of(byCost.getOrDefault(ratio, List.of()));
+        for (List<Integer> same : near) {
           tried.addAll(same);
         }
         tried.sort(Comparator.reverseOrder());
@@ -2564,6 +2580,9 @@ final class Presolve {
         }
         return;
       }
+    }
+    if (f == 0) {
+      return;
     }
     if (rLen[i] == idx.length) {
       rIdx[i] = idx = Arrays.copyOf(idx, idx.length * 2 + 1);

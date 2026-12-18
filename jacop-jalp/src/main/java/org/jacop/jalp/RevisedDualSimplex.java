@@ -1142,6 +1142,10 @@ public final class RevisedDualSimplex {
       rhoLen = unitRow(r, rho, rhoIdx, rhoLen);
       pivotRow();
       int q = enteringColumn(toLower, toLower ? boundLo[p] - beta[r] : beta[r] - boundHi[p]);
+      if (q == NO_NUMBER) {
+        clearTouched();
+        return LIMIT;
+      }
       q = unlessCycling(r, p, q);
       if (q < 0) {
         clearTouched();
@@ -2301,6 +2305,9 @@ public final class RevisedDualSimplex {
     touchedCount = 0;
   }
 
+  // the entering column of a ratio test over numbers beyond the range of doubles
+  private static final int NO_NUMBER = -2;
+
   /**
    * The dual ratio test with bound flipping over the touched columns. The breakpoints are taken in
    * groups: each pass finds the largest step that keeps every remaining reduced cost within the
@@ -2308,7 +2315,8 @@ public final class RevisedDualSimplex {
    * slope stays positive and every column of the group has a finite range. Otherwise the largest
    * pivot of the group enters.
    *
-   * @return the entering column, or -1 when the row proves infeasibility
+   * @return the entering column, -1 when the row proves infeasibility, or {@link #NO_NUMBER} when a
+   *     ratio is no number
    */
   private int enteringColumn(boolean toLower, double gap) {
     ops += 2L * touchedCount;
@@ -2366,6 +2374,12 @@ public final class RevisedDualSimplex {
           }
           g++;
         }
+      }
+      if (g == 0) {
+        // a ratio that is no number (reduced costs or pivots beyond the range of doubles) keeps
+        // every breakpoint out of the group: the ratio test cannot go on
+        flips = 0;
+        return NO_NUMBER;
       }
       if (slope - drop <= stop) {
         return candidate[pick];

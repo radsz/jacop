@@ -61,6 +61,9 @@ final class SplitSums {
   // the domain of the sum of each block left out, as rows over the terms of the block (none when a
   // row overflows, which leaves the model to lazy clause generation)
   final Map<Constraint, List<LinearForm>> bounds = new IdentityHashMap<>();
+  // the 0/1 variables of the definitions left out, which may be in no clause when the bounds of
+  // their sums always hold: a solution of the clauses fixes them before the sums follow from them
+  final List<IntVar> terms = new ArrayList<>();
 
   private SplitSums() {}
 
@@ -151,6 +154,11 @@ final class SplitSums {
                 new LinearForm(new IntVar[] {v}, new long[] {1}, v.max(), LinearForm.LE),
                 definition);
         s.bounds.put(e.getValue(), min == null || max == null ? List.of() : List.of(min, max));
+        for (IntVar x : definition.get(v).vars()) {
+          if (!x.singleton() && !definition.containsKey(x)) {
+            s.terms.add(x);
+          }
+        }
       }
     }
     return s;

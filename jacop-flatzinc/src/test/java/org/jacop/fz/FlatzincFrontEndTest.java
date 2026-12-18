@@ -14083,13 +14083,14 @@ class FlatzincFrontEndTest {
    * The warnings that a float domain beyond JaCoP's range is narrowed and that float_pow of a
    * negative base and a variable exponent prunes the base went to stderr straight from each thread
    * of a portfolio, once per thread. A comment between var and the float domain hides the float
-   * variables from the portfolio, which then runs the model.
+   * variables from the portfolio, which then runs the model. The exponent holds no integer, so a
+   * negative base has no power and is pruned.
    */
   @Test
   void aPortfolioPrintsTheFloatDomainAndFloatPowWarningsOnce() throws IOException {
     String model =
         "var %\n -1.0e200..1.0e200: x :: output_var;\nvar %\n -2.0..2.0: b;\n"
-            + "var %\n 1.0..2.0: y;\nvar %\n 0.0..10.0: z;\nvar 1..3: i :: output_var;\n"
+            + "var %\n 1.2..1.8: y;\nvar %\n 0.0..10.0: z;\nvar 1..3: i :: output_var;\n"
             + "constraint float_pow(b,y,z);\nconstraint float_eq(b,1.0);\n"
             + "constraint float_lin_eq([1.0],[x],1.0);\nsolve satisfy;\n";
     for (String threads : new String[] {"1", "2", "4"}) {
@@ -18560,6 +18561,18 @@ class FlatzincFrontEndTest {
         """;
     for (String[] options : new String[][] {{"-t", "20000"}, {"-f", "-t", "20000"}}) {
       String out = run(model, options)[0];
+      // the search ends before the time-out; o has no minimum, and its best solution at the end of
+      // the float range is not claimed optimal
+      assertTrue(out.contains("----------"), String.join(" ", options) + ": " + out);
+      assertFalse(out.contains("TIME-OUT"), String.join(" ", options) + ": " + out);
+      assertFalse(out.contains("=========="), String.join(" ", options) + ": " + out);
+    }
+    // with x bounded the check reaches the bound and proves it (a budget for each start of the
+    // check took 9 to 13 s to get there)
+    String bounded = model.replace("var float: x", "var 0.0..1.0e6: x");
+    for (String[] options : new String[][] {{"-t", "5000"}, {"-f", "-t", "5000"}}) {
+      String out = run(bounded, options)[0];
+      assertFalse(out.contains("TIME-OUT"), String.join(" ", options) + ": " + out);
       assertTrue(out.contains("=========="), String.join(" ", options) + ": " + out);
     }
   }
@@ -18612,14 +18625,21 @@ class FlatzincFrontEndTest {
           float_search([cost, i1, i2, i3, o1, o2, o3], 0.01, anti_first_fail, indomain_split,
           complete)]) minimize cost;
         """;
+    // with x bounded the check reaches the bound and proves it
+    String boundedCrawl = crawl.replace("var float: x", "var 0.0..1.0e6: x");
     String[][][] cases = {
       {{crawl}, {"-t", "10000"}},
       {{crawl}, {"-f", "-t", "10000"}},
+      {{boundedCrawl}, {"-t", "5000"}},
+      {{boundedCrawl}, {"-f", "-t", "5000"}},
       {{product}, {"-f", "-t", "8000"}}
     };
     for (String[][] c : cases) {
       String out = run(c[0][0], c[1])[0];
-      assertTrue(out.contains("=========="), String.join(" ", c[1]) + ": " + out);
+      assertFalse(out.contains("TIME-OUT"), String.join(" ", c[1]) + ": " + out);
+      // the crawl has no minimum: its best solution, at the end of the float range, is not optimal
+      assertEquals(
+          c[0][0] != crawl, out.contains("=========="), String.join(" ", c[1]) + ": " + out);
     }
   }
 
@@ -18705,5 +18725,1937 @@ class FlatzincFrontEndTest {
     String out = run(model.toString(), "-t", "4000")[0];
     assertTrue(out.contains("=========="), out);
     assertFalse(out.contains("TIME-OUT"), out);
+  }
+
+  @Test
+  void floatObjectiveAtTheEndOfTheFloatRangeIsNotClaimedOptimal() throws IOException {
+    // g4 = -6 / g1^3 has no maximum (g1 -> 0 from below); its best solution lies at the end of
+    // JaCoP's float range 1e150, which cut off the better values: no proof of optimality
+    String unboundedQuotient =
+        """
+        var 4.0..8.0: y0 :: output_var;
+        var -3.0..4.0: y1 :: output_var;
+        var float: g1;
+        var float: g2;
+        var float: g4 :: output_var;
+        constraint float_lin_eq([0.25,-1.0,-1.0],[y0,y1,g1],-1.0);
+        constraint float_pow(g1,3.0,g2);
+        constraint float_div(-6.0,g2,g4);
+        solve maximize g4;
+        """;
+    for (String[] options : new String[][] {{}, {"-f"}}) {
+      String out = run(unboundedQuotient, options)[0];
+      assertTrue(out.contains("----------"), out);
+      assertFalse(out.contains("=========="), out);
+    }
+    String unbounded = "var float: x :: output_var;\nsolve minimize x;\n";
+    String out = run(unbounded)[0];
+    assertTrue(out.contains("----------"), out);
+    assertFalse(out.contains("=========="), out);
+    // a bounded objective is still proved optimal
+    out = run("var -1.0e100..2.5: x :: output_var;\nsolve maximize x;\n")[0];
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void floatSolutionWithAnUnboundedVariableAtTheEndOfTheFloatRangeIsNotClaimedOptimal()
+      throws IOException {
+    // the objective is capped through another var float at the end of JaCoP's float range, which
+    // is no bound of the model: o = 0.5 * x, o = sqrt(x) and o = x + 1e149 have no optimum
+    String[] unbounded = {
+      "constraint float_lin_eq([0.5,-1.0],[x,o],0.0);\nsolve minimize o;\n",
+      "constraint float_sqrt(x,o);\nsolve maximize o;\n",
+      "constraint float_lin_eq([1.0,-1.0],[x,o],-1.0e149);\nsolve minimize o;\n"
+    };
+    for (String c : unbounded) {
+      String out = run("var float: x :: output_var;\nvar float: o :: output_var;\n" + c)[0];
+      assertTrue(out.contains("----------"), out);
+      assertFalse(out.contains("=========="), out);
+      // with x declared bounded its bound is the model's own and the optimum is proved, unless o,
+      // declared without bounds, lies beyond 1e75, the square root of the float range, where the
+      // search reaches only from the end of the range (o = x + 1e149)
+      out = run("var -1.0e60..1.0e60: x :: output_var;\nvar float: o :: output_var;\n" + c)[0];
+      assertEquals(!c.contains("1.0e149"), out.contains("=========="), out);
+    }
+    // the optimum is -7 (x2 = -7); the search fixed x0 = -1e150 and x1 = -5e149, where the rows
+    // hold only within their magnitude, and printed obj = -24 as optimal
+    String lp =
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var float: x2 :: output_var;
+        var -24.0..24.0: obj :: output_var;
+        constraint float_le(x0,8.5);
+        constraint float_le(-7.0,x2);
+        constraint float_lin_le([0.5,-1.0,2.0],[x0,x1,x2],0.0);
+        constraint float_lin_le([1.0,0.5,-1.0],[x0,x1,x2],8.0);
+        constraint float_lin_le([-1.0,3.0],[x0,x1],5.0);
+        constraint float_lin_eq([-0.5,1.0,-1.0,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """;
+    String out = run(lp)[0];
+    assertFalse(out.contains("==========") && out.contains("obj = -24.0;"), out);
+    // with x0 and x1 bounded the optimum is found and proved
+    out =
+        run(
+            lp.replace("var float: x0", "var -100.0..100.0: x0")
+                .replace("var float: x1", "var -100.0..100.0: x1"))[0];
+    assertTrue(out.contains("=========="), out);
+    String last = out.substring(out.lastIndexOf("obj = ") + 6);
+    assertEquals(-7.0, Double.parseDouble(last.substring(0, last.indexOf(';'))), 1e-6, out);
+  }
+
+  @Test
+  void floatObjectiveDeclaredToTheEndOfTheFloatRangeIsProvedOptimal() throws IOException {
+    // a bound declared at the end of the float range is the model's own: the optimum on it is
+    // proved
+    String[] declared = {
+      "var -1.0e150..2.5: x :: output_var;\nsolve minimize x;\n",
+      "var -2.5..1.0e150: x :: output_var;\nsolve maximize x;\n",
+      // a coarse float_search precision does not widen the end of the range: the costs near it
+      // are proved too
+      "var -9.9999e149..2.5: x :: output_var;\n"
+          + "solve :: float_search([x],0.5,input_order,indomain_split,complete) minimize x;\n",
+      "var -1.0e149..2.5: x :: output_var;\n"
+          + "solve :: float_search([x],100.0,input_order,indomain_split,complete) minimize x;\n",
+      "var 0.0..2.5: x :: output_var;\n"
+          + "solve :: float_search([x],1.0e160,input_order,indomain_split,complete) minimize x;\n"
+    };
+    for (String model : declared) {
+      String out = run(model)[0];
+      assertTrue(out.contains("=========="), model + out);
+    }
+  }
+
+  @Test
+  void floatSolutionWithAnUnboundedVariableFarFromZeroIsNotClaimedOptimal() throws IOException {
+    // the optimum is -1e10 / 70 (x2 = 10, 700 (x0 + x1) = -10); the search printed x0 = -7.5e149,
+    // x1 = 7.5e149, where the rows hold only within their rounding errors, and obj = -1e9 as
+    // optimal: x0 is not within 1e-5 of the end of the float range, but far beyond any value of
+    // the model
+    String cancel =
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var 0.0..10.0: x2 :: output_var;
+        var -1.0e9..1.0e9: obj :: output_var;
+        constraint float_lin_le([-700.0,-700.0,-1.0],[x0,x1,x2],0.0);
+        constraint float_lin_eq([1.0e10,1.0e10,-1.0],[x0,x1,obj],0.0);
+        solve minimize obj;
+        """;
+    String out = run(cancel, "-t", "8000")[0];
+    assertFalse(out.contains("==========") && out.contains("obj = -1.0E9;"), out);
+    // x0 + x1 + x2 <= 1 and >= 1 + 1e-8 have no solution: one was printed at x0 = -7.5e149 as
+    // optimal
+    String infeasible =
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var 0.0..10.0: x2 :: output_var;
+        var -100.0..100.0: obj :: output_var;
+        constraint float_lin_le([1.0,1.0,1.0],[x0,x1,x2],1.0);
+        constraint float_lin_le([-1.0,-1.0,-1.0],[x0,x1,x2],-1.00000001);
+        constraint float_lin_eq([1.0,1.0,2.0,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """;
+    out = run(infeasible, "-t", "8000")[0];
+    assertFalse(out.contains("=========="), out);
+    // obj = x0 has no maximum; the gap stop of the precision 0.1 ended at 9.98e149, not within 1e-5
+    // of the end of the float range, which was claimed optimal
+    String coarse =
+        """
+        var float: x0 :: output_var;
+        var float: obj :: output_var;
+        constraint float_lin_le([-0.5],[x0],11.0);
+        constraint float_lin_eq([1.0,-1.0],[x0,obj],0.0);
+        solve :: float_search([x0],0.1,first_fail,indomain_split,complete) maximize obj;
+        """;
+    out = run(coarse, "-t", "5000")[0];
+    assertTrue(out.contains("----------"), out);
+    assertFalse(out.contains("=========="), out);
+  }
+
+  @Test
+  void floatRelaxationBoundsRowsThatCancelOverVarFloatsWithoutBounds() throws IOException {
+    // the optimum is -7 (x2 = -7, x1 - 0.5 x0 = -14): the relaxation's bound, padded by an ulp at
+    // each step, was worthless over the range 1e150 of x0 and x1, and the search printed obj = -24
+    // as optimal with x0 = -1e150 and x1 = -5e149, where the rows hold only by cancellation
+    String lp =
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var float: x2 :: output_var;
+        var -24.0..24.0: obj :: output_var;
+        constraint float_le(x0,8.5);
+        constraint float_le(-7.0,x2);
+        constraint float_lin_le([0.5,-1.0,2.0],[x0,x1,x2],0.0);
+        constraint float_lin_le([1.0,0.5,-1.0],[x0,x1,x2],8.0);
+        constraint float_lin_le([-1.0,3.0],[x0,x1],5.0);
+        constraint float_lin_eq([-0.5,1.0,-1.0,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """;
+    // the search still fixes x0 at the end of the float range, which refuses the claim unless the
+    // relaxation's bound at the root, which takes no bound beyond 1e12, reaches the cost: it is -7
+    String out = run(lp)[0];
+    assertTrue(out.contains("=========="), out);
+    Matcher m = Pattern.compile("obj = (\\S+);").matcher(out);
+    double last = Double.NaN;
+    while (m.find()) {
+      last = Double.parseDouble(m.group(1));
+    }
+    assertEquals(-7.0, last, 1e-6, out);
+    // 0.75 (x0 + x2) <= -2.5 and x0 + x2 >= 10 have no solution; the Farkas proof had the same
+    // padding, and a solution with x0 = 5e149 and x2 = -5e149 was printed
+    String infeasible =
+        """
+        var float: x0 :: output_var;
+        var float: x2 :: output_var;
+        var float: obj :: output_var;
+        constraint float_lin_le([0.75,0.75],[x0,x2],-2.5);
+        constraint float_lin_le([-1.0,-1.0],[x0,x2],-10.0);
+        constraint float_lin_eq([1.0,3.0,-1.0],[x0,x2,obj],0.0);
+        solve minimize obj;
+        """;
+    out = run(infeasible)[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+    assertFalse(out.contains("----------"), out);
+    // 0.2 and 0.6 are no doubles, so these rows (infeasible: 3 times the first contradicts the
+    // second) do not cancel exactly and the search prints x0 = -1e150, obj = -19: that solution at
+    // the end of the float range is not claimed optimal, although -19 is the declared bound of obj
+    String decimal =
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var float: x2 :: output_var;
+        var -19.0..19.0: obj :: output_var;
+        constraint float_lin_le([-0.2,-2.0],[x0,x2],-0.75);
+        constraint float_lin_le([0.6,6.0],[x0,x2],1.6);
+        constraint float_lin_eq([0.02,2.2,-1.4,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """;
+    out = run(decimal)[0];
+    assertFalse(out.contains("=========="), out);
+  }
+
+  @Test
+  void floatRelaxationProvesOnlyTheOptimumOfTheModel() throws IOException {
+    // {model, options, optimum}: a claim of optimality must print the optimum
+    String[][] cases = {
+      // x1 - x0 = 0.4, so obj = 4 in every solution; under -f the relaxation's boxes are widened by
+      // the float_search precision, 0.4 became [0.39, 0.41], and obj = 4.11 was claimed optimal
+      {
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var float: obj :: output_var;
+        constraint float_lin_eq([-1.0,1.0],[x0,x1],0.4);
+        constraint float_lin_eq([-10.0,10.0,-1.0],[x0,x1,obj],0.0);
+        solve :: float_search([x0],0.01,input_order,indomain_split,complete) maximize obj;
+        """,
+        "-f",
+        "4.0"
+      },
+      // the optimum -1e10 / 70 is the relaxation's bound; the search printed obj = -1e9 with x0 =
+      // -1e150, below the bound, and the one-sided test claimed it
+      {
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var 0.0..10.0: x2 :: output_var;
+        var -1.0e9..1.0e9: obj :: output_var;
+        constraint float_lin_le([-700.0,-1400.0,-1.0],[x0,x1,x2],0.0);
+        constraint float_lin_eq([1.0e10,2.0e10,-1.0],[x0,x1,obj],0.0);
+        solve minimize obj;
+        """,
+        "-s",
+        Double.toString(-1e10 / 70)
+      },
+      // the optimum is -2339 / 180 (x0 = -22 / 3, x1 = -3.5, x2 = -389 / 90); with the float_search
+      // precision 10 the gap 10 * 1e150 admitted obj = -1e150
+      {
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var float: x2 :: output_var;
+        var float: obj :: output_var;
+        constraint float_le(x1,-3.5);
+        constraint float_lin_le([0.75,-1.0],[x0,x1],7.0);
+        constraint float_lin_le([1.5,-2.0],[x0,x1],-4.0);
+        constraint float_lin_le([-0.5,-3.0,0.5],[x0,x1,x2],18.0);
+        constraint float_lin_le([-0.5,-0.25,0.75],[x0,x1,x2],1.3);
+        constraint float_lin_eq([1.0,1.0,0.5,-1.0],[x0,x1,x2,obj],0.0);
+        solve :: float_search([x0,x1,x2],10.0,input_order,indomain_split,complete) maximize obj;
+        """,
+        "-s",
+        Double.toString(-2339.0 / 180)
+      },
+      // infeasible by 1e-8 (no optimum): the root point x0 = 1e9, x1 = -999999999, x2 = 0 misses
+      // the second row by 1e-8, and the check that let each variable move by its ulp (1.2e-7 at
+      // 1e9) accepted it; obj = 1.00000000999 was claimed optimal
+      {
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var 0.0..10.0: x2 :: output_var;
+        var -100.0..100.0: obj :: output_var;
+        constraint float_le(1.0e9,x0);
+        constraint float_lin_le([1.0,1.0,1.0],[x0,x1,x2],1.0);
+        constraint float_lin_le([-1.0,-1.0,-1.0],[x0,x1,x2],-1.00000001);
+        constraint float_lin_eq([1.0,1.0,2.0,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """,
+        "-s",
+        null
+      },
+      // the same infeasible by 1e-6 at x0 = 1e11 (ulp 1.5e-5)
+      {
+        """
+        var float: x0 :: output_var;
+        var float: x1 :: output_var;
+        var 0.0..10.0: x2 :: output_var;
+        var -100.0..100.0: obj :: output_var;
+        constraint float_le(1.0e11,x0);
+        constraint float_lin_le([1.0,1.0,1.0],[x0,x1,x2],1.0);
+        constraint float_lin_le([-1.0,-1.0,-1.0],[x0,x1,x2],-1.000001);
+        constraint float_lin_eq([1.0,1.0,2.0,-1.0],[x0,x1,x2,obj],0.0);
+        solve minimize obj;
+        """,
+        "-s",
+        null
+      }
+    };
+    for (String[] c : cases) {
+      String out = run(c[0], c[1], "-t", "8000")[0];
+      if (c[2] == null) {
+        assertFalse(out.contains("=========="), out);
+        continue;
+      }
+      assertTrue(out.contains("----------"), out);
+      if (out.contains("==========")) {
+        Matcher m = Pattern.compile("obj = (\\S+);").matcher(out);
+        double last = Double.NaN;
+        while (m.find()) {
+          last = Double.parseDouble(m.group(1));
+        }
+        double optimum = Double.parseDouble(c[2]);
+        assertEquals(optimum, last, 1e-6 * Math.max(1, Math.abs(optimum)), out);
+      }
+    }
+  }
+
+  @Test
+  void denormalFloatWeightOfAFreeColumnLeavesTheLpPresolveWhole() throws IOException {
+    // the scaling of the float relaxation's simplex took the weight 4.9e-324 of the free w to 0
+    // and its presolve, which still counted that entry, threw ArrayIndexOutOfBoundsException
+    String model =
+        """
+        var -100.0..100.0: x;
+        var -100.0..100.0: y;
+        var -100.0..100.0: z;
+        var float: w;
+        var -1.0e9..1.0e9: cost :: output_var;
+        constraint float_lin_le([1000000.0,1500000.0,4.9e-324],[x,y,w],10000000.0);
+        constraint float_lin_le([-1.0,1.0],[x,y],5.0);
+        constraint float_lin_le([-1.0,-1.0],[z,x],-1.0);
+        constraint float_lin_eq([1.0,-2.0,-3.0,-1.0],[cost,x,y,z],0.0);
+        solve minimize cost;
+        """;
+    String out = run(model)[0];
+    assertTrue(out.contains("cost = -398.0;\n----------\n=========="), out);
+  }
+
+  @Test
+  void setAliasIsInTheSymmetryGraph() throws IOException {
+    String direct =
+        """
+        var set of 0..1: S0 :: output_var;
+        var set of 0..1: T0 = S0;
+        var bool: B :: output_var;
+        constraint set_card(T0,1);
+        constraint set_in_reif(1,S0,B);
+        constraint bool_eq(B,false);
+        solve :: set_search([S0],input_order,indomain_max,complete) satisfy;
+        """;
+    String element =
+        """
+        var set of 0..1: S0 :: output_var;
+        var set of 0..1: S1 :: output_var;
+        array [1..2] of var set of 0..1: A = [S0,S1];
+        var set of 0..1: T0 = A[1];
+        var bool: B :: output_var;
+        constraint set_card(T0,1);
+        constraint set_card(S1,1);
+        constraint set_in_reif(1,S0,B);
+        constraint bool_eq(B,false);
+        solve :: set_search([S0,S1],input_order,indomain_max,complete) satisfy;
+        """;
+    String optimum =
+        """
+        var set of 0..2: S0 :: output_var;
+        var set of 0..2: T0 = S0;
+        var 0..2: x :: output_var;
+        constraint set_card(T0,1);
+        constraint set_in(x,S0);
+        solve :: set_search([S0],input_order,indomain_max,complete) minimize x;
+        """;
+    for (String[] options :
+        new String[][] {
+          {"--symmetry", "on", "--lcg", "on"},
+          {"--symmetry", "on", "--lcg", "on", "-f"},
+          {"--symmetry", "on", "--lcg", "off"}
+        }) {
+      assertEquals("S0 = 0..0;\nB = false;\n----------\n", run(direct, options)[0]);
+      assertEquals("S0 = 0..0;\nS1 = 1..1;\nB = false;\n----------\n", run(element, options)[0]);
+      String out = run(optimum, options)[0];
+      assertTrue(out.endsWith("S0 = 0..0;\nx = 0;\n----------\n==========\n"), out);
+    }
+  }
+
+  /**
+   * The float split gave the branches x <= mid and x >= next(mid): a root of cos between mid and
+   * the next double was in neither, and both models below, whose roots are 3139.5 pi and 914 pi,
+   * were unsatisfiable.
+   */
+  @Test
+  void floatSplitKeepsARootBetweenTheMiddleAndTheNextDouble() throws IOException {
+    String cos =
+        """
+        var 9861.0..9865.0: x :: output_var;
+        var -1.0..1.0: y;
+        constraint float_cos(x,y);
+        constraint float_eq(y,0.0);
+        solve satisfy;
+        """;
+    String out = run(cos)[0];
+    assertFalse(out.contains("UNSATISFIABLE"), out);
+    assertTrue(out.contains("x = 9863.03013594"), out);
+    String sin =
+        """
+        var 2871.0..2873.0: x :: output_var;
+        var -1.0..1.0: y;
+        constraint float_sin(x,y);
+        constraint float_eq(y,0.0);
+        solve minimize x;
+        """;
+    out = run(sin)[0];
+    assertFalse(out.contains("UNSATISFIABLE"), out);
+    assertTrue(out.contains("x = 2871.41568538107"), out);
+  }
+
+  /**
+   * Both halves of a float split kept the middle, so under -a a solution that propagation narrows
+   * to the point at the middle was printed from both halves; the point now belongs to the left half
+   * only.
+   */
+  @Test
+  void floatSplitPrintsAPointAtTheMiddleOnceUnderAllSolutions() throws IOException {
+    String model =
+        """
+        var 0.0..8.0: x :: output_var;
+        var 0.0..8.0: y :: output_var;
+        constraint float_lin_eq([1.0,1.0],[x,y],6.0);
+        constraint float_lin_eq([1.0,-1.0],[x,y],2.0);
+        solve satisfy;
+        """;
+    String out = run(model, "-a")[0];
+    assertEquals("x = 4.0;\ny = 2.0;\n----------\n==========\n", out);
+  }
+
+  @Test
+  public void floatRelaxationWithOverflowingCostRatioSolves() throws IOException {
+    // the presolve of the simplex of LinearFloatRelaxation divides a cost by the weight 2.5e-323
+    // of a column, and the window of ratios around the infinite quotient made TreeMap.subMap throw
+    // ("%% Error: fromKey > toKey", no answer). The optimum is about -0.3424, as without the
+    // relaxation
+    String model =
+        """
+        var 3.0..7.0: x0 :: output_var;
+        var 5.0..13.0: x1 :: output_var;
+        var -3.0..5.0: x2 :: output_var;
+        var -3.0..7.0: x3 :: output_var;
+        var -1.0..8.0: x4 :: output_var;
+        var -100.0..100.0: cost :: output_var;
+        constraint float_lin_le([-0.8,0.7,-2.5e-323],[x0,x2,x3],-6.195068024716396);
+        constraint float_lin_le([1.1125369292536007e-308,-2.5,-2.5e-323,3.0,-0.2],\
+        [x0,x1,x2,x3,x4],-13.518057817716015);
+        constraint float_lin_eq([2.0,1.0,-2.0,-4.0,4.0,-1.0],[x0,x1,x2,x3,x4,cost],0.0);
+        solve minimize cost;
+        """;
+    String[] result = run(model);
+    String out = result[0];
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertTrue(out.contains("=========="), out);
+    java.util.regex.Matcher cost = java.util.regex.Pattern.compile("cost = (\\S+);").matcher(out);
+    double last = Double.NaN;
+    while (cost.find()) {
+      last = Double.parseDouble(cost.group(1));
+    }
+    assertEquals(-0.3424, last, 1e-3, out);
+  }
+
+  @Test
+  void gccLibraryHoldsWithoutCountedValues() throws IOException {
+    // GCC passed min(index_set(c)), which MiniZinc leaves undefined for an empty c, so GCC([], [])
+    // made the model unsatisfiable ("undefined result becomes false"); it holds, as no variable
+    // takes a value
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/GCC.mzn"), StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains("jacop_gcc(x, c, if length(c) = 0 then 1 else min(index_set(c)) endif)"),
+        text);
+    // what the library now emits for GCC([], []) holds
+    String model =
+        """
+        var 0..1: y :: output_var;
+        constraint jacop_gcc([],[],1);
+        solve satisfy;
+        """;
+    String[] result = run(model, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals("y = 0;\n----------\ny = 1;\n----------\n==========\n", result[0]);
+  }
+
+  @Test
+  void subcircuitCostLibraryHoldsForNoNode() throws IOException {
+    // subcircuit_cost took l = min(index_set(x)), which MiniZinc leaves undefined for an empty x,
+    // so subcircuit_cost([], [], cost) made the model unsatisfiable instead of cost = 0; the
+    // library states cost = 0 itself, so a cost declared var int is fixed and the search complete
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/subcircuit_cost.mzn"),
+            StandardCharsets.UTF_8);
+    int empty = text.indexOf("if length(x) = 0 then\n      cost = 0\n    else");
+    assertTrue(empty >= 0 && empty < text.indexOf("int: l = min(index_set(x))"), text);
+    // the native constraint over no node gives cost = 0 as well
+    String model =
+        """
+        var -3..3: c :: output_var;
+        constraint jacop_subcircuit_cost([],[],c);
+        solve satisfy;
+        """;
+    String[] result = run(model, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals("c = 0;\n----------\n==========\n", result[0]);
+  }
+
+  @Test
+  void weightedSubcircuitsLibraryHoldsForNoNode() throws IOException {
+    // weighted_subcircuits passed min(index_set(next)), which MiniZinc leaves undefined for an
+    // empty next, so weighted_subcircuits([], [], d, tc, cost) made the model unsatisfiable instead
+    // of cost = 0 and every tc[k] = 0; the library states these itself, so costs declared var int
+    // are fixed and the search complete
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/weighted_subcircuits.mzn"),
+            StandardCharsets.UTF_8);
+    int empty =
+        text.indexOf(
+            "if length(next) = 0 then\n"
+                + "      cost = 0 /\\ forall(k in index_set(tour_cost))(tour_cost[k] = 0)");
+    assertTrue(empty >= 0 && empty < text.indexOf("cost, min(index_set(next))"), text);
+    // the native constraint over no node gives the same
+    String model =
+        """
+        var -3..3: c :: output_var;
+        var -2..2: t :: output_var;
+        constraint jacop_weighted_subcircuits([],[],[],[t],c,1);
+        solve satisfy;
+        """;
+    String[] result = run(model, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals("c = 0;\nt = 0;\n----------\n==========\n", result[0]);
+  }
+
+  @Test
+  void weightedSubcircuitsWithoutTourLeavesEveryNodeOut() throws IOException {
+    // tour_cost = [] is a legal call: every node is left out (next[i] = i, tour[i] = 0) and cost is
+    // the sum of the diagonal; WeightedSubcircuits threw "needs at least one tour" (no status)
+    String model =
+        """
+        array [1..4] of int: d = [1,2,3,1];
+        var 1..2: n1 :: output_var;
+        var 1..2: n2 :: output_var;
+        var 0..1: t1 :: output_var;
+        var 0..1: t2 :: output_var;
+        var -3..3: cost :: output_var;
+        constraint jacop_weighted_subcircuits([n1,n2],[t1,t2],d,[],cost,1);
+        solve satisfy;
+        """;
+    String[] result = run(model, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals(
+        "n1 = 1;\nn2 = 2;\nt1 = 0;\nt2 = 0;\ncost = 2;\n----------\n==========\n", result[0]);
+    // the library states the same itself, so a cost declared var int is fixed
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/weighted_subcircuits.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains(
+            "elseif length(tour_cost) = 0 then\n"
+                + "      % no tour: every node is left out\n"
+                + "      forall(i in index_set(next))(next[i] = i /\\ tour[i] = 0)\n"
+                + "      /\\ cost = sum(i in index_set(next))(d[i, i])"),
+        text);
+  }
+
+  @Test
+  void stockingCostLibraryTakesNoOrderAndUnboundedPeriods() throws IOException {
+    // with a capacity c >= 2 stocking_cost built the gcc cover lb_array(x)..ub_array(x), which
+    // aborted flattening for an empty x ("upper bound of empty array undefined") and for an x
+    // without declared bounds ("comprehension iterates over an infinite set"); jacop_stocking_cost
+    // checks the capacity of produced orders itself
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/stocking_cost.mzn"),
+            StandardCharsets.UTF_8);
+    int empty = text.indexOf("elseif length(x) = 0 then");
+    int unbounded = text.indexOf("if lo = -infinity then");
+    int cover = text.indexOf("periods = lo..hi");
+    assertTrue(empty >= 0 && empty < unbounded && unbounded < cover, text);
+    assertFalse(text.contains("lb_array(x)..ub_array(x)"), text);
+    // without the gcc, StockingCost alone keeps the capacity: three orders due in period 3, in
+    // periods 2..3, at most two per period, cost 9 - sum(x): 6 of the 8 assignments
+    String model =
+        """
+        array [1..3] of var int: x :: output_array([1..3]);
+        var int: cost :: output_var;
+        constraint int_le(x[1],3);
+        constraint int_le(x[2],3);
+        constraint int_le(x[3],3);
+        constraint int_le(2,x[1]);
+        constraint int_le(2,x[2]);
+        constraint int_le(2,x[3]);
+        constraint int_lin_eq([1,1,1,1],[x[1],x[2],x[3],cost],9);
+        constraint jacop_stocking_cost(x,[3,3,3],[1,1,1],cost,2);
+        solve satisfy;
+        """;
+    for (String[] options : new String[][] {{"-a"}, {"-a", "-b"}, {"-a", "--lcg", "on"}}) {
+      String[] result = run(model, options);
+      assertFalse(result[1].contains("Error"), result[1]);
+      String out = result[0];
+      assertEquals(6, out.split("----------", -1).length - 1, out);
+      assertFalse(out.contains("[2, 2, 2]") || out.contains("[3, 3, 3]"), out);
+    }
+  }
+
+  @Test
+  void geostLibraryHoldsForNoObject() throws IOException {
+    // jacop_geost_shapes and jacop_geost_kinds took min(index_set_1of2(rect_size)) and
+    // min(index_set(shape)), which MiniZinc leaves undefined for no rectangle or no shape, so geost
+    // of no object made the model unsatisfiable, while the standard decomposition holds
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_geost.mzn"), StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains(
+            "int: r0 = if length(rect_size) = 0 then 0 else min(index_set_1of2(rect_size)) - 1 endif"),
+        text);
+    assertTrue(
+        text.contains("int: s0 = if length(shape) = 0 then 0 else min(index_set(shape)) - 1 endif"),
+        text);
+  }
+
+  @Test
+  void geostLibraryDecomposesWithoutDimension() throws IOException {
+    // geost and geost_bb with k = 0 passed the objects to jacop_geost, which counts the objects as
+    // length(x) / k and stopped with "kind has 1 elements, not one kind per object" (no status);
+    // the standard decomposition holds for one object and fails for two
+    for (String file : new String[] {"fzn_geost.mzn", "fzn_geost_bb.mzn"}) {
+      String text =
+          Files.readString(
+              Path.of("src/main/minizinc/org/jacop/minizinc/" + file), StandardCharsets.UTF_8);
+      assertTrue(text.contains("if k > 0 /\\ jacop_geost_positive_sizes(rect_size) then"), text);
+    }
+  }
+
+  @Test
+  void matrixCountsWithoutColumnsHold() throws IOException {
+    // symmetric_gcc and cardinality_matrix of a matrix with rows and no column (the library posts
+    // the row sums, all 0): the argument check took the number of rows as 0 and rejected the row
+    // counts ("row_count has 2 elements, not one count per row"), with no status
+    String symmetric =
+        """
+        array [1..2] of var 0..1: r :: output_array([1..2]);
+        constraint int_eq(r[1], 0);
+        constraint int_eq(r[2], 0);
+        constraint jacop_symmetric_gcc([],0,r,[]);
+        solve satisfy;
+        """;
+    String[] result = run(symmetric, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals("r = array1d(1..2, [0, 0]);\n----------\n==========\n", result[0]);
+    String matrix =
+        """
+        var 0..1: y :: output_var;
+        constraint jacop_cardinality_matrix([],0,[3],[0,0],[]);
+        solve satisfy;
+        """;
+    result = run(matrix, "-a");
+    assertFalse(result[1].contains("Error"), result[1]);
+    assertEquals("y = 0;\n----------\ny = 1;\n----------\n==========\n", result[0]);
+    // the row counts still come in whole rows of one count per value
+    result = run(matrix.replace("[3],[0,0]", "[3,4],[0,0,0]"), "-a");
+    assertTrue(
+        (result[0] + result[1]).contains("3 elements do not split into rows of 2 counts"),
+        result[0] + result[1]);
+  }
+
+  @Test
+  void stockingCostLibraryWithUnitCostsKeepsTheIndexSet() throws IOException {
+    // the four-argument stocking_cost built the unit costs as [1 | i in index_set(x)], indexed
+    // from 1, so an x indexed from 0 stopped flattening at the predicate's own assertion "x, d and
+    // h must have the same index set"
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/stocking_cost.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains(
+            "stocking_cost(x, d, array1d(index_set(x), [1 | i in index_set(x)]), cost, c);"),
+        text);
+  }
+
+  @Test
+  void subcircuitCostLibrariesBoundTheirCosts() throws IOException {
+    // with a cost declared var int, subcircuit_cost and weighted_subcircuits left it unbounded, so
+    // the search found the optimum but could not tell it was complete (no "=========="), while the
+    // standard decomposition bounds the cost by its sum; each node takes one cost of its row
+    String sub =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/subcircuit_cost.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        sub.contains(
+            "cost in sum(i in index_set(x))(min(j in index_set(x))(d[i, j]))\n"
+                + "           .. sum(i in index_set(x))(max(j in index_set(x))(d[i, j]))"),
+        sub);
+    String weighted =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/weighted_subcircuits.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        weighted.contains(
+            "cost in sum(i in index_set(next))(min(j in index_set(next))(d[i, j]))\n"
+                + "           .. sum(i in index_set(next))(max(j in index_set(next))(d[i, j]))"),
+        weighted);
+    assertTrue(weighted.contains("tour_cost[k] in sum(i in index_set(next))(min(0,"), weighted);
+  }
+
+  /**
+   * multi_inter_distance(x, m, p) holds when every window v..v+p-1 has at most m starts: with m < 0
+   * not even an empty window (p <= 0) does, but the builder returned for p <= 0 before it failed
+   * for a negative m and printed all 9 assignments.
+   */
+  @Test
+  void multiInterDistanceWithNegativeMachinesAndEmptyWindowFails() throws IOException {
+    for (String p : new String[] {"0", "-1", "2"}) {
+      String model =
+          """
+          predicate jacop_multi_inter_distance(array [int] of var int: x, int: m, int: p);
+          array [1..2] of var 0..2: x :: output_array([1..2]);
+          constraint jacop_multi_inter_distance(x, -1, P);
+          solve satisfy;
+          """
+              .replace("P", p);
+      String out = run(model, "-a")[0];
+      assertTrue(out.endsWith("=====UNSATISFIABLE=====\n") && !out.contains("----------"), out);
+    }
+    String zero =
+        """
+        predicate jacop_multi_inter_distance(array [int] of var int: x, int: m, int: p);
+        array [1..1] of var 0..2: x :: output_array([1..1]);
+        constraint jacop_multi_inter_distance(x, 0, 0);
+        solve satisfy;
+        """;
+    assertEquals(3, run(zero, "-a")[0].split("----------", -1).length - 1);
+  }
+
+  /**
+   * A pure clause model whose sum s is left out with bound rows that always hold leaves the terms
+   * of s in no clause; fixStore fixed them and s to their least values without propagating, and
+   * printed b1 = 0, b2 = 0, s = 0, which breaks s + b1 + 2 b2 = 3.
+   */
+  @Test
+  void pureClauseModelComputesALeftOutSumFromItsTerms() throws IOException {
+    String model =
+        """
+        var 0..1: b1 :: output_var;
+        var 0..1: b2 :: output_var;
+        var 0..3: s :: output_var;
+        var bool: p :: output_var;
+        var bool: q :: output_var;
+        constraint int_lin_eq([1,1,2],[s,b1,b2],3);
+        constraint bool_clause([p,q],[]);
+        solve satisfy;
+        """;
+    String out = run(model, "--lcg", "on", "--lp", "off", "--symmetry", "on", "-s")[0];
+    assertTrue(out.contains("pureClauseModel=true"), out);
+    java.util.regex.Matcher m =
+        java.util.regex.Pattern.compile("b1 = (\\d);\nb2 = (\\d);\ns = (\\d);").matcher(out);
+    assertTrue(m.find(), out);
+    int b1 = Integer.parseInt(m.group(1));
+    int b2 = Integer.parseInt(m.group(2));
+    int sum = Integer.parseInt(m.group(3));
+    assertEquals(3, sum + b1 + 2 * b2, out);
+  }
+
+  /**
+   * The sums left out may nest: t = 5 - s - b3 over s = b1 + 2 b2 has the bounds 1..5 of its
+   * domain, so b1, b2 and b3 are in no clause, and fixStore printed t = 1 with b1 = b2 = b3 = 0.
+   * Every printed solution meets the relation, and -a finds the 8 assignments of b1, b2 and b3 for
+   * each of the 3 models of the clause.
+   */
+  @Test
+  void pureClauseModelComputesASumOfSumsFromItsTerms() throws IOException {
+    String model =
+        """
+        var 0..1: b1 :: output_var;
+        var 0..1: b2 :: output_var;
+        var 0..1: b3 :: output_var;
+        var 0..3: s;
+        var 1..5: t :: output_var;
+        var bool: p :: output_var;
+        var bool: q :: output_var;
+        constraint int_lin_eq([1,-1,-2],[s,b1,b2],0);
+        constraint int_lin_eq([1,1,1],[t,s,b3],5);
+        constraint bool_clause([p,q],[]);
+        solve satisfy;
+        """;
+    java.util.regex.Pattern solution =
+        java.util.regex.Pattern.compile("b1 = (\\d);\nb2 = (\\d);\nb3 = (\\d);\nt = (\\d);");
+    String out = run(model, "--lcg", "on", "--lp", "off", "--symmetry", "on", "-s")[0];
+    assertTrue(out.contains("pureClauseModel=true"), out);
+    java.util.regex.Matcher m = solution.matcher(out);
+    assertTrue(m.find(), out);
+    int[] v = new int[4];
+    for (int i = 0; i < 4; i++) {
+      v[i] = Integer.parseInt(m.group(i + 1));
+    }
+    assertEquals(5, v[3] + v[0] + 2 * v[1] + v[2], out);
+    out = run(model, "--lcg", "on", "--lp", "off", "-a")[0];
+    m = solution.matcher(out);
+    int count = 0;
+    while (m.find()) {
+      for (int i = 0; i < 4; i++) {
+        v[i] = Integer.parseInt(m.group(i + 1));
+      }
+      assertEquals(5, v[3] + v[0] + 2 * v[1] + v[2], out);
+      count++;
+    }
+    assertEquals(24, count, out);
+  }
+
+  /** The solutions of an output (the text between separators), in the order printed. */
+  private static List<String> printedSolutions(String stdout) {
+    List<String> solutions = new ArrayList<>();
+    StringBuilder current = new StringBuilder();
+    for (String line : stdout.split("\n")) {
+      if (line.equals("----------")) {
+        solutions.add(current.toString());
+        current.setLength(0);
+      } else if (!line.startsWith("%") && !line.startsWith("=")) {
+        current.append(line).append('\n');
+      }
+    }
+    return solutions;
+  }
+
+  /**
+   * Free search without its own engine (relax_and_reconstruct, --free-engine legacy) labelled every
+   * variable under -a and -n N of a satisfaction model, so an output was printed once per
+   * assignment of the hidden variables: 16 solutions for the 4 values of x2 with two free Booleans,
+   * the same solution three times for -n 3, and without end with a hidden float. Each output is now
+   * printed once, as without -f.
+   */
+  @Test
+  void legacyFreeSearchPrintsEachOutputOnceUnderAllSolutions() throws IOException {
+    String model =
+        """
+        var bool: x0;
+        var bool: x1;
+        var {-3,1,2,4}: x2;
+        var 0.0..1.0: f;
+        array [1..2] of var int: a0 :: output_array([0..1]) = [-1,x2];
+        constraint int_ne(x2,3);
+        solve :: int_search([x2],input_order,indomain_min,complete)
+          :: relax_and_reconstruct([x2],50) satisfy;
+        """;
+    String bools = model.replace("var 0.0..1.0: f;\n", "");
+    String noAnnotation =
+        bools.replace(
+            "solve :: int_search([x2],input_order,indomain_min,complete)\n"
+                + "  :: relax_and_reconstruct([x2],50) satisfy;",
+            "solve satisfy;");
+    String[][] runs = {
+      {bools, "-a", "-f", "--lcg", "off"},
+      {noAnnotation, "-a", "-f", "--lcg", "off", "--free-engine", "legacy"},
+      {bools, "-n", "3", "-f", "--lcg", "off"},
+      {model, "-n", "3", "-f"},
+    };
+    for (String[] r : runs) {
+      String out = run(r[0], Arrays.copyOfRange(r, 1, r.length))[0];
+      List<String> solutions = printedSolutions(out);
+      assertEquals(solutions.size(), new HashSet<>(solutions).size(), Arrays.toString(r) + out);
+      if ("-a".equals(r[1])) {
+        assertEquals(4, solutions.size(), Arrays.toString(r) + out);
+        assertTrue(out.contains("=========="), Arrays.toString(r) + out);
+      } else {
+        assertEquals(3, solutions.size(), Arrays.toString(r) + out);
+      }
+    }
+    // the outputs are fixed at the root (x2 = x4 = -1): the one output was printed once for each
+    // assignment of x0, x1 and x5
+    String fixedOutputs =
+        """
+        var {-3,-2,2}: x0;
+        var bool: x1;
+        var {-2,-1}: x2 :: output_var;
+        var 3..3: x3;
+        var -1..1: x4;
+        var -2..1: x5;
+        array [1..1] of var int: a0 :: output_array([-3..-3]) = [x4];
+        constraint int_max(x2,x0,x4);
+        constraint int_min(x4,x3,x2);
+        solve :: int_search([x5,x0],anti_first_fail,indomain_median,complete)
+          :: relax_and_reconstruct([x2,x5,x3,x0],100) satisfy;
+        """;
+    String out = run(fixedOutputs, "-a", "-f", "--lcg", "off")[0];
+    assertEquals(1, printedSolutions(out).size(), out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  /**
+   * LCG enumerates every solution whatever the exploration of the annotation, but after 1000
+   * solutions found almost without conflicts it gave the rest to the annotation's search without
+   * learning, which applied lds(1) and stopped: -a printed 1001 of the 6^4 = 1296 solutions and no
+   * status, -n 1200 printed 1001. An LDS or credit annotation now keeps LCG to the end.
+   */
+  @Test
+  void lcgEnumerationIsNotCutByAnLdsAnnotation() throws IOException {
+    String model =
+        """
+        var 1..6: a :: output_var; var 1..6: b :: output_var;
+        var 1..6: c :: output_var; var 1..6: d :: output_var;
+        constraint int_lin_le([1,1,1,1],[a,b,c,d],100);
+        solve :: int_search([a,b,c,d],input_order,indomain_min,lds(1)) satisfy;
+        """;
+    String out = run(model, "--lcg", "on", "-a")[0];
+    List<String> solutions = printedSolutions(out);
+    assertEquals(1296, new HashSet<>(solutions).size(), out.substring(out.length() - 200));
+    assertEquals(1296, solutions.size());
+    assertTrue(out.endsWith("==========\n"), out.substring(out.length() - 200));
+    out = run(model, "--lcg", "on", "-n", "1200")[0];
+    solutions = printedSolutions(out);
+    assertEquals(1200, new HashSet<>(solutions).size(), out.substring(out.length() - 200));
+    assertEquals(1200, solutions.size());
+  }
+
+  /**
+   * -n N with N > 1 sets all solutions, so a restart annotation on a satisfaction model stopped
+   * with the error of -a ("cannot be used in restart search") although -a was not given. -n N now
+   * searches without restarts: 7 distinct solutions for -n 7, and the 78 of the model (brute force)
+   * with the status for -n 100.
+   */
+  @Test
+  void numberOfSolutionsWithARestartAnnotationOnASatisfactionModel() throws IOException {
+    String model =
+        """
+        var 1..4: a :: output_var; var 1..4: b :: output_var;
+        var 1..4: c :: output_var; var 1..4: d :: output_var;
+        constraint int_lin_le([1,1,1,1],[a,b,c,d],9);
+        constraint int_ne(a,b);
+        solve :: int_search([a,b,c,d],input_order,indomain_min,complete) :: restart_luby(1)
+          satisfy;
+        """;
+    for (String lcg : new String[] {"on", "off"}) {
+      String out = run(model, "--lcg", lcg, "-n", "7")[0];
+      List<String> solutions = printedSolutions(out);
+      assertEquals(7, new HashSet<>(solutions).size(), out);
+      assertEquals(7, solutions.size(), out);
+      out = run(model, "--lcg", lcg, "-n", "100")[0];
+      solutions = printedSolutions(out);
+      assertEquals(78, new HashSet<>(solutions).size(), out);
+      assertEquals(78, solutions.size(), out);
+      assertTrue(out.endsWith("==========\n"), out);
+    }
+  }
+
+  /**
+   * MiniZinc names in defines_var a variable that the constraint only restricts (int_lin_le(h, x),
+   * int_ne(x3, d0)). Taken as fixed by the output, -a printed an output once per value of it: 6
+   * lines for the 3 values of x on the search of the annotation, and 40 lines for one output under
+   * free search with relax_and_reconstruct. Only a constraint that fixes the variable counts now.
+   */
+  @Test
+  void nonFunctionalDefinitionsDoNotRepeatOutputsUnderAllSolutions() throws IOException {
+    String restricts =
+        """
+        var 1..3: x :: output_var;
+        var 1..5: h :: is_defined_var;
+        var 1..3: g;
+        constraint int_lin_le([1,-1],[h,x],0) :: defines_var(h);
+        constraint int_ne(g,h);
+        solve :: int_search([h],input_order,indomain_min,complete)
+          :: relax_and_reconstruct([x,h],50) satisfy;
+        """;
+    String out = run(restricts, "-a", "--lcg", "off")[0];
+    List<String> solutions = printedSolutions(out);
+    assertEquals(3, solutions.size(), out);
+    assertEquals(3, new HashSet<>(solutions).size(), out);
+    assertTrue(out.contains("=========="), out);
+    String differs =
+        """
+        var {-2,1,6}: x0 :: output_var;
+        var bool: x1;
+        var -3..0: x2 :: output_var;
+        var {0,3,4,5}: x3;
+        array [1..4] of var bool: a1 :: output_array([1..4]) = [x1,x1,x1,false];
+        var -20..20: d0 :: is_defined_var;
+        constraint int_min(x2,x3,x0);
+        constraint int_lin_ne([-2, 2, 1],[x3,x2,x0],7);
+        constraint int_times(x2,x0,x3);
+        constraint int_le_reif(x0,x2,x1);
+        constraint int_ne(x3,d0) :: defines_var(d0);
+        solve :: int_search([x0,x3,x2],dom_w_deg,indomain_min,complete)
+          :: relax_and_reconstruct([x0,x2],30) satisfy;
+        """;
+    for (String[] options : new String[][] {{"-a", "-f", "--lcg", "off"}, {"-a", "--lcg", "off"}}) {
+      out = run(differs, options)[0];
+      assertEquals(1, printedSolutions(out).size(), Arrays.toString(options) + out);
+      assertTrue(out.contains("=========="), out);
+    }
+  }
+
+  /**
+   * A defines_var on a constraint that fixes the variable from the others (the result m of
+   * jacop_minimum(m, x), y of jacop_array_var_int_element_nonshifted(i, xs, y, min)) lets the
+   * output determine it, so -a keeps no output of the solutions to tell repeats apart: without
+   * this, a model with millions of solutions ran out of memory. A definition by a variable that
+   * occurs twice (int_plus(d, a, d) fixes a = 0, not d) is not trusted, and its output is printed
+   * once.
+   */
+  @Test
+  void functionalDefinitionsKeepNoOutputsUnderAllSolutions() throws IOException {
+    String[] functional = {
+      "constraint jacop_minimum(m,[x,y]) :: defines_var(m);",
+      "constraint jacop_maximum(m,[x,y]) :: defines_var(m);",
+      "constraint jacop_array_var_int_element_nonshifted(x,[x,y,1,2],m,0) :: defines_var(m);",
+      "constraint int_lin_eq([2,-1,-1],[m,x,y],0) :: defines_var(m);",
+    };
+    for (String definition : functional) {
+      String model =
+          """
+          var 0..3: x :: output_var;
+          var 0..3: y :: output_var;
+          var -10..10: m :: is_defined_var;
+          %s
+          solve :: int_search([m,x,y],input_order,indomain_min,complete) satisfy;
+          """
+              .formatted(definition);
+      String out = run(model, "-a", "--lcg", "off", "-s", "--search-statistics")[0];
+      assertTrue(out.contains("%%%mzn-stat: solutions="), out);
+      List<String> solutions = printedSolutions(out);
+      int expected = definition.contains("int_lin_eq") ? 8 : 16;
+      assertEquals(expected, new HashSet<>(solutions).size(), definition + out);
+      assertEquals(expected, solutions.size(), definition + out);
+      assertFalse(out.contains("peakOutputKeys"), definition + out);
+    }
+    String repeated =
+        """
+        var 0..3: a :: output_var;
+        var 1..3: d :: is_defined_var;
+        constraint int_plus(d,a,d) :: defines_var(d);
+        solve :: int_search([d,a],input_order,indomain_min,complete) satisfy;
+        """;
+    String out = run(repeated, "-a", "--lcg", "off", "-s")[0];
+    assertEquals(List.of("a = 0;\n"), printedSolutions(out), out);
+  }
+
+  /**
+   * -p is ignored for all solutions of a satisfaction model, but the single run then enumerated
+   * without LCG, as LCG on by default leaves -p to the portfolio: the lds(1) limit of the
+   * annotation, which LCG ignores, stopped -a -p 3 after 5 of the 6^4 = 1296 solutions without a
+   * status, where the run without -p printed all of them. Under the default LCG both print all.
+   */
+  @Test
+  void allSolutionsWithIgnoredPortfolioEnumerateAsOneThread() throws IOException {
+    String model =
+        """
+        var 1..6: a :: output_var; var 1..6: b :: output_var;
+        var 1..6: c :: output_var; var 1..6: d :: output_var;
+        constraint int_lin_le([1,1,1,1],[a,b,c,d],100);
+        solve :: int_search([a,b,c,d],input_order,indomain_min,lds(1)) satisfy;
+        """;
+    String lcg = System.clearProperty("jacop.lcg");
+    try {
+      String out = run(model, "-a", "-p", "3")[0];
+      List<String> solutions = printedSolutions(out);
+      assertEquals(
+          1296, new HashSet<>(solutions).size(), out.substring(0, Math.min(200, out.length())));
+      assertEquals(1296, solutions.size());
+      assertTrue(out.endsWith("==========\n"), out.substring(Math.max(0, out.length() - 200)));
+    } finally {
+      restoreProperty("jacop.lcg", lcg);
+    }
+  }
+
+  /**
+   * The completion search after a float_search annotation left out every float MiniZinc introduced,
+   * also the f of let {var -1.0..1.0: f} in f * (-f) >= 0.1, which no constraint defines: it was
+   * never split, and the unsatisfiable model printed a solution. With
+   * org.jacop.fz.splitComputedFloats set to leaf or solution it is split as the floats of the
+   * model; the default, false, keeps the completion search as it was.
+   */
+  @Test
+  void completionSplitsAnIntroducedFloatWithoutDefinition() throws IOException {
+    for (String mode : SPLIT_MODES) {
+      String model =
+          """
+          var -1.0..1.0: x:: output_var;
+          var -1.0..1.0: X_INTRODUCED_0_ ::var_is_introduced ;
+          var -1.0..1.0: X_INTRODUCED_2_ ::var_is_introduced :: is_defined_var;
+          var 0.1..1.0: X_INTRODUCED_3_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_4_ ::var_is_introduced  = [x];
+          constraint float_lin_eq([-1.0,-1.0],[X_INTRODUCED_0_,X_INTRODUCED_2_],-0.0):: defines_var(X_INTRODUCED_2_);
+          constraint float_times(X_INTRODUCED_0_,X_INTRODUCED_2_,X_INTRODUCED_3_):: defines_var(X_INTRODUCED_3_);
+          solve :: float_search(X_INTRODUCED_4_,0.001,input_order,indomain_split,complete) satisfy;
+          """;
+      String out = runSplitting(mode, model)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE=====") && !out.contains("----------"), out);
+    }
+  }
+
+  /**
+   * The minimum of u = x + f * f with f * f >= 0.25 is 0.25; with f, which no constraint defines,
+   * left out of the completion search the optimisation printed u = 0.0 and ==========.
+   */
+  @Test
+  void completionSplitsAnIntroducedFloatOfTheObjective() throws IOException {
+    for (String mode : SPLIT_MODES) {
+      String model =
+          """
+          array [1..3] of float: X_INTRODUCED_7_ = [1.0,-1.0,1.0];
+          var 0.0..1.0: x:: output_var;
+          var 0.0..1.0: u:: output_var:: is_defined_var;
+          var -1.0..1.0: X_INTRODUCED_1_ ::var_is_introduced ;
+          var -1.0..1.0: X_INTRODUCED_3_ ::var_is_introduced :: is_defined_var;
+          var -1.0..1.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          var 0.25..1.0: X_INTRODUCED_8_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_9_ ::var_is_introduced  = [x];
+          constraint float_lin_eq(X_INTRODUCED_7_,[u,x,X_INTRODUCED_4_],-0.0):: defines_var(u);
+          constraint float_lin_eq([-1.0,-1.0],[X_INTRODUCED_1_,X_INTRODUCED_3_],-0.0):: defines_var(X_INTRODUCED_3_);
+          constraint float_times(X_INTRODUCED_1_,X_INTRODUCED_3_,X_INTRODUCED_4_):: defines_var(X_INTRODUCED_4_);
+          constraint float_times(X_INTRODUCED_1_,X_INTRODUCED_1_,X_INTRODUCED_8_):: defines_var(X_INTRODUCED_8_);
+          solve :: float_search(X_INTRODUCED_9_,0.01,input_order,indomain_split,complete) minimize u;
+          """;
+      String out = runSplitting(mode, model)[0];
+      assertTrue(out.contains("=========="), out);
+      java.util.regex.Matcher u = java.util.regex.Pattern.compile("u = (\\S+);").matcher(out);
+      double last = Double.NaN;
+      while (u.find()) {
+        last = Double.parseDouble(u.group(1));
+      }
+      assertEquals(0.25, last, 0.01, out);
+    }
+  }
+
+  /**
+   * The complementary search (-cs) splits the printed floats and those that no constraint defines:
+   * an output y = x * x is a value, not the interval y::{2.249..2.251} that MiniZinc rejects; the f
+   * of let {var -1.0..1.0: f} in f * (-f) >= 0.1 is split, so the model stays unsatisfiable; and
+   * the minimum of u = x + f * f with f * f >= 0.25 stays 0.25.
+   */
+  @Test
+  void complementarySearchSplitsOutputsAndUndefinedIntroducedFloats() throws IOException {
+    for (String mode : SPLIT_MODES) {
+      String output =
+          """
+          var -2.0..2.0: x:: output_var;
+          var 1.0..4.0: y:: is_defined_var:: output_var;
+          var 0.0..2.0: X_INTRODUCED_0_ ::var_is_introduced ;
+          var -1.5..0.5: X_INTRODUCED_3_ ::var_is_introduced :: is_defined_var;
+          var 0.0..1.5: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_6_ ::var_is_introduced  = [x];
+          constraint float_sqrt(y,X_INTRODUCED_0_);
+          constraint float_abs(X_INTRODUCED_3_,X_INTRODUCED_4_):: ctx_neg:: defines_var(X_INTRODUCED_4_);
+          constraint float_times(x,x,y):: defines_var(y);
+          constraint float_lin_eq([1.0,-1.0],[X_INTRODUCED_0_,X_INTRODUCED_3_],1.5):: defines_var(X_INTRODUCED_3_);
+          solve :: float_search(X_INTRODUCED_6_,0.001,input_order,indomain_split,complete) minimize X_INTRODUCED_4_;
+          """;
+      String out = runSplitting(mode, output, "-cs")[0];
+      assertTrue(out.contains("==========") && !out.contains("{"), out);
+      String undefined =
+          """
+          var -1.0..1.0: x:: output_var;
+          var -1.0..1.0: X_INTRODUCED_0_ ::var_is_introduced ;
+          var -1.0..1.0: X_INTRODUCED_2_ ::var_is_introduced :: is_defined_var;
+          var 0.1..1.0: X_INTRODUCED_3_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_4_ ::var_is_introduced  = [x];
+          constraint float_lin_eq([-1.0,-1.0],[X_INTRODUCED_0_,X_INTRODUCED_2_],-0.0):: defines_var(X_INTRODUCED_2_);
+          constraint float_times(X_INTRODUCED_0_,X_INTRODUCED_2_,X_INTRODUCED_3_):: defines_var(X_INTRODUCED_3_);
+          solve :: float_search(X_INTRODUCED_4_,0.001,input_order,indomain_split,complete) satisfy;
+          """;
+      out = runSplitting(mode, undefined, "-cs")[0];
+      assertTrue(out.contains("=====UNSATISFIABLE=====") && !out.contains("----------"), out);
+      String objective =
+          """
+          array [1..3] of float: X_INTRODUCED_7_ = [1.0,-1.0,1.0];
+          var 0.0..1.0: x:: output_var;
+          var 0.0..1.0: u:: output_var:: is_defined_var;
+          var -1.0..1.0: X_INTRODUCED_1_ ::var_is_introduced ;
+          var -1.0..1.0: X_INTRODUCED_3_ ::var_is_introduced :: is_defined_var;
+          var -1.0..1.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          var 0.25..1.0: X_INTRODUCED_8_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_9_ ::var_is_introduced  = [x];
+          constraint float_lin_eq(X_INTRODUCED_7_,[u,x,X_INTRODUCED_4_],-0.0):: defines_var(u);
+          constraint float_lin_eq([-1.0,-1.0],[X_INTRODUCED_1_,X_INTRODUCED_3_],-0.0):: defines_var(X_INTRODUCED_3_);
+          constraint float_times(X_INTRODUCED_1_,X_INTRODUCED_3_,X_INTRODUCED_4_):: defines_var(X_INTRODUCED_4_);
+          constraint float_times(X_INTRODUCED_1_,X_INTRODUCED_1_,X_INTRODUCED_8_):: defines_var(X_INTRODUCED_8_);
+          solve :: float_search(X_INTRODUCED_9_,0.01,input_order,indomain_split,complete) minimize u;
+          """;
+      out = runSplitting(mode, objective, "-cs")[0];
+      assertTrue(out.contains("=========="), out);
+      java.util.regex.Matcher u = java.util.regex.Pattern.compile("u = (\\S+);").matcher(out);
+      double last = Double.NaN;
+      while (u.find()) {
+        last = Double.parseDouble(u.group(1));
+      }
+      assertEquals(0.25, last, 0.01, out);
+    }
+  }
+
+  /**
+   * A float that a constraint computes from the printed ones is only as narrow as the precision
+   * times the derivative of its definition: with x split to 0.001, h = 2000 x - 617 is 2 wide and h
+   * * (-h) >= 0.1 was not refuted, so the completion search, which left every introduced float to
+   * propagation, printed a solution of an unsatisfiable model. With
+   * org.jacop.fz.splitComputedFloats a computed float is split after the others while it is wider
+   * than the precision (leaf), or by a search run when a solution is about to be accepted
+   * (solution); a cycle of definitions (f = -nf, nf = -f) defines neither, and a float named by
+   * defines_var but not declared introduced is no intermediate result. The same holds with -cs.
+   */
+  @Test
+  void completionSplitsComputedFloatsThatStayWide() throws IOException {
+    for (String mode : SPLIT_MODES) {
+      String amplified =
+          """
+          array [1..2] of float: X_INTRODUCED_2_ = [1.0,-2000.0];
+          var 0.0..1.0: x:: output_var;
+          var -617.0..1383.0: h:: is_defined_var;
+          var -1383.0..617.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          var 0.1..853311.0: X_INTRODUCED_5_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_6_ ::var_is_introduced  = [x];
+          constraint float_lin_eq(X_INTRODUCED_2_,[h,x],-617.0):: defines_var(h);
+          constraint float_lin_eq([-1.0,-1.0],[h,X_INTRODUCED_4_],-0.0):: defines_var(X_INTRODUCED_4_);
+          constraint float_times(h,X_INTRODUCED_4_,X_INTRODUCED_5_):: defines_var(X_INTRODUCED_5_);
+          solve :: float_search(X_INTRODUCED_6_,0.001,input_order,indomain_split,complete) satisfy;
+          """;
+      String cycle =
+          """
+          var -1.0..1.0: x:: output_var;
+          var -1.0..1.0: f :: var_is_introduced :: is_defined_var;
+          var -1.0..1.0: nf :: var_is_introduced :: is_defined_var;
+          var 0.1..1.0: p :: var_is_introduced :: is_defined_var;
+          constraint float_lin_eq([1.0,1.0],[f,nf],0.0):: defines_var(nf);
+          constraint float_lin_eq([1.0,1.0],[nf,f],0.0):: defines_var(f);
+          constraint float_times(f,nf,p):: defines_var(p);
+          solve :: float_search([x],0.001,input_order,indomain_split,complete) satisfy;
+          """;
+      String plain =
+          """
+          array [1..2] of float: X_INTRODUCED_2_ = [1.0,-2000.0];
+          var 0.0..1.0: x:: output_var;
+          var -617.0..1383.0: h;
+          var -1383.0..617.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          var 0.1..853311.0: X_INTRODUCED_5_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_6_ ::var_is_introduced  = [x];
+          constraint float_lin_eq(X_INTRODUCED_2_,[h,x],-617.0):: defines_var(h);
+          constraint float_lin_eq([-1.0,-1.0],[h,X_INTRODUCED_4_],-0.0):: defines_var(X_INTRODUCED_4_);
+          constraint float_times(h,X_INTRODUCED_4_,X_INTRODUCED_5_):: defines_var(X_INTRODUCED_5_);
+          solve :: float_search(X_INTRODUCED_6_,0.001,input_order,indomain_split,complete) satisfy;
+          """;
+      for (String model : new String[] {amplified, cycle, plain}) {
+        for (String[] options : new String[][] {{}, {"-cs"}}) {
+          String out = runSplitting(mode, model, options)[0];
+          assertTrue(out.contains("=====UNSATISFIABLE=====") && !out.contains("----------"), out);
+        }
+      }
+    }
+  }
+
+  /**
+   * The optimum of minimize t with h * (-h) >= 0.1 - t, h = 2000 x - 617, is 0.1, and that of
+   * maximize obj = h * (-h) is 0: with h left wide the search claimed t = 0.0005 and obj = 0.33
+   * optimal, values no solution has. The printed x is a point of the box the check of a float
+   * objective found, not of the wider box above it: x = 0.30810546875, printed with t = 0.1001 and
+   * obj = -1.4e-5, has h * (-h) = -0.62.
+   */
+  @Test
+  void completionSplitsComputedFloatsOfTheObjective() throws IOException {
+    for (String mode : SPLIT_MODES) {
+      String minimize =
+          """
+          array [1..2] of float: X_INTRODUCED_7_ = [-1.0,-1.0];
+          var 0.0..1.0: x:: output_var;
+          var 0.0..1.0: t:: output_var;
+          var -617.0..1383.0: X_INTRODUCED_2_ ::var_is_introduced :: is_defined_var;
+          var -1383.0..617.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          var -1912689.0..853311.0: X_INTRODUCED_5_ ::var_is_introduced :: is_defined_var;
+          array [1..2] of var float: X_INTRODUCED_8_ ::var_is_introduced  = [x,t];
+          constraint float_lin_le(X_INTRODUCED_7_,[X_INTRODUCED_5_,t],-0.1);
+          constraint float_lin_eq([2000.0,-1.0],[x,X_INTRODUCED_2_],617.0):: defines_var(X_INTRODUCED_2_);
+          constraint float_lin_eq([-2000.0,-1.0],[x,X_INTRODUCED_4_],-617.0):: defines_var(X_INTRODUCED_4_);
+          constraint float_times(X_INTRODUCED_2_,X_INTRODUCED_4_,X_INTRODUCED_5_):: defines_var(X_INTRODUCED_5_);
+          solve :: float_search(X_INTRODUCED_8_,0.001,input_order,indomain_split,complete) minimize t;
+          """;
+      String maximize =
+          """
+          var 0.0..1.0: x:: output_var;
+          var -10.0..10.0: obj:: is_defined_var:: output_var;
+          var -617.0..1383.0: X_INTRODUCED_2_ ::var_is_introduced :: is_defined_var;
+          var -1383.0..617.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_6_ ::var_is_introduced  = [x];
+          constraint float_times(X_INTRODUCED_2_,X_INTRODUCED_4_,obj):: defines_var(obj);
+          constraint float_lin_eq([2000.0,-1.0],[x,X_INTRODUCED_2_],617.0):: defines_var(X_INTRODUCED_2_);
+          constraint float_lin_eq([-2000.0,-1.0],[x,X_INTRODUCED_4_],-617.0):: defines_var(X_INTRODUCED_4_);
+          solve :: float_search(X_INTRODUCED_6_,0.001,input_order,indomain_split,complete) maximize obj;
+          """;
+      for (String[] options : new String[][] {{}, {"-cs"}}) {
+        String out = runSplitting(mode, minimize, options)[0];
+        assertTrue(out.contains("=========="), out);
+        assertEquals(0.1, lastValue(out, "t"), 0.001, out);
+        // every printed point is a solution: h * (-h) >= 0.1 - t with h = 2000 x - 617
+        for (String solution : out.split("----------")) {
+          if (solution.contains("x = ")) {
+            double h = 2000 * lastValue(solution, "x") - 617;
+            assertTrue(-h * h >= 0.1 - lastValue(solution, "t") - 0.002, solution);
+          }
+        }
+        out = runSplitting(mode, maximize, options)[0];
+        assertTrue(out.contains("=========="), out);
+        assertEquals(0.0, lastValue(out, "obj"), 0.001, out);
+        // and its obj is h * (-h) at the printed x
+        for (String solution : out.split("----------")) {
+          if (solution.contains("x = ")) {
+            double h = 2000 * lastValue(solution, "x") - 617;
+            assertEquals(-h * h, lastValue(solution, "obj"), 0.002, solution);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * The printed x0 of sin(2400004 x0 + 735982.44) = 1 is a point where the sine is 1: the computed
+   * argument, 2400 wide when x0 is 0.001 wide, is split to the precision, and the box it is split
+   * to narrows x0. The solution check used to undo that box, and x0 = -1.9996, with a sine of 0.83,
+   * was printed.
+   */
+  @Test
+  void completionPrintsTheFloatsOfTheBoxOfTheComputedOnes() throws IOException {
+    String model =
+        """
+        array [1..1] of float: X_INTRODUCED_0_ = [600000.0];
+        var -2.0..3.0: x0:: output_var;
+        var -4064025.56..7935994.439999999: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+        array [1..1] of var float: X_INTRODUCED_8_ ::var_is_introduced  = [x0];
+        constraint float_sin(X_INTRODUCED_4_,1.0);
+        constraint float_lin_le(X_INTRODUCED_0_,[x0],-183995.6);
+        constraint float_lin_eq([2400004.0,-1.0],[x0,X_INTRODUCED_4_],-735982.4399999999):: defines_var(X_INTRODUCED_4_);
+        solve :: float_search(X_INTRODUCED_8_,0.001,input_order,indomain_split,complete) satisfy;
+        """;
+    for (String mode : SPLIT_MODES) {
+      String out = runSplitting(mode, model)[0];
+      assertTrue(out.contains("----------"), out);
+      assertEquals(1.0, Math.sin(2400004.0 * lastValue(out, "x0") + 735982.4399999999), 0.01, out);
+    }
+  }
+
+  /** The values of org.jacop.fz.splitComputedFloats that split the computed floats. */
+  private static final String[] SPLIT_MODES = {"leaf", "solution"};
+
+  /** Runs the model with org.jacop.fz.splitComputedFloats set to the mode. */
+  private String[] runSplitting(String mode, String model, String... options) throws IOException {
+    String previous = System.getProperty("org.jacop.fz.splitComputedFloats");
+    System.setProperty("org.jacop.fz.splitComputedFloats", mode);
+    try {
+      return run(model, options);
+    } finally {
+      if (previous == null) {
+        System.clearProperty("org.jacop.fz.splitComputedFloats");
+      } else {
+        System.setProperty("org.jacop.fz.splitComputedFloats", previous);
+      }
+    }
+  }
+
+  private static double lastValue(String out, String name) {
+    java.util.regex.Matcher m =
+        java.util.regex.Pattern.compile("(?m)^" + name + " = (\\S+);").matcher(out);
+    double last = Double.NaN;
+    while (m.find()) {
+      last = Double.parseDouble(m.group(1));
+    }
+    return last;
+  }
+
+  // a var float declared without bounds is created over JaCoP's float range, -1e150..1e150, without
+  // being noted as narrowed: f >= 1e200 failed while it was read and answered UNSATISFIABLE, and
+  // so did g = f * f with f >= 1e100, and a search that failed only because g cannot pass 1e150
+  @Test
+  void floatDeclaredWithoutBoundsProvesNoUnsatisfiability() throws IOException {
+    String search =
+        """
+        var float: f :: output_var;
+        var float: g :: output_var;
+        var bool: c1 :: output_var;
+        var bool: c2 :: output_var;
+        var bool: c3 :: output_var;
+        array [1..4] of var 1..3: x :: output_array([1..4]);
+        var bool: e12;
+        var bool: e13;
+        var bool: e14;
+        var bool: e23;
+        var bool: e24;
+        var bool: e34;
+        constraint int_ne_reif(x[1],x[2],e12);
+        constraint int_ne_reif(x[1],x[3],e13);
+        constraint int_ne_reif(x[1],x[4],e14);
+        constraint int_ne_reif(x[2],x[3],e23);
+        constraint int_ne_reif(x[2],x[4],e24);
+        constraint int_ne_reif(x[3],x[4],e34);
+        constraint array_bool_and([e12,e13,e14,e23,e24,e34],c3);
+        constraint float_times(f,f,g);
+        constraint float_le_reif(1.0e100,f,c1);
+        constraint float_le_reif(f,-1.0e100,c2);
+        constraint bool_clause([c1,c2,c3],[]);
+        solve satisfy;
+        """;
+    String[] models = {
+      "var float: f :: output_var;\nconstraint float_le(1.0e200,f);\nsolve satisfy;\n",
+      "array [1..2] of var float: a :: output_array([1..2]);\n"
+          + "constraint float_lin_le([1.0,-1.0],a,-3.0e150);\nsolve satisfy;\n",
+      "var float: f :: output_var;\nvar float: g :: output_var;\nconstraint float_times(f,f,g);\n"
+          + "constraint float_le(1.0e100,f);\nsolve minimize f;\n",
+      search,
+      // f = 0, fixed by g = 1e140 f + 1e150 at the end of the range, was folded into the row
+      // x0 + x2 - f <= 0 as a constant, so the relaxation's proof over its rows rested on the range
+      // too; f = 20 and x0 = x2 = 5 is a solution
+      """
+      var float: f :: output_var;
+      var float: g :: output_var;
+      var float: x0 :: output_var;
+      var float: x2 :: output_var;
+      var float: obj :: output_var;
+      constraint float_le(0.0,f);
+      constraint float_lin_eq([1.0,-1.0e140],[g,f],1.0e150);
+      constraint float_lin_le([1.0,1.0,-1.0],[x0,x2,f],0.0);
+      constraint float_lin_le([-1.0,-1.0],[x0,x2],-10.0);
+      constraint float_lin_eq([1.0,3.0,-1.0],[x0,x2,obj],0.0);
+      solve minimize obj;
+      """,
+      // a var float equal to one without bounds, and an element of an array with a value
+      "var float: f :: output_var;\nvar float: g :: output_var = f;\n"
+          + "constraint float_le(1.0e200,g);\nsolve satisfy;\n",
+      "var float: f;\narray[1..2] of var float: a :: output_array([1..2]) = [1.0,f];\n"
+          + "constraint float_le(1.0e200,a[2]);\nsolve satisfy;\n",
+      // exp of an integer image may pass the range: g = exp(1e6) is no proof
+      "var 0..1000000: x;\nvar float: f;\nvar float: g :: output_var;\n"
+          + "constraint int2float(x,f);\nconstraint float_exp(f,g);\n"
+          + "constraint float_le(1.0e200,g);\nsolve satisfy;\n",
+      // images of bounded arguments beyond 1e140: a product, a quotient by a small divisor and a
+      // power with a negative exponent of a small base, each reaching 1e160 or more
+      "var 0.0..1.0e100: a;\nvar 0.0..1.0e100: b;\nvar float: c;\n"
+          + "constraint float_times(a,b,c);\nconstraint float_le(1.0e160,c);\nsolve satisfy;\n",
+      "var 1.0e-100..1.0: b;\nvar 0.0..1.0e100: a;\nvar float: c;\n"
+          + "constraint float_div(a,b,c);\nconstraint float_le(1.0e160,c);\nsolve satisfy;\n",
+      "var 1.0e-100..1.0: x;\nvar -2.0..-1.0: y;\nvar float: z;\n"
+          + "constraint float_pow(x,y,z);\nconstraint float_le(1.0e160,z);\nsolve satisfy;\n"
+    };
+    for (String model : models) {
+      for (String[] options : new String[][] {{}, {"--lcg", "off"}}) {
+        String out = run(model, options)[0];
+        assertTrue(out.contains("=====UNKNOWN=====\n"), out);
+        assertFalse(out.contains("UNSATISFIABLE"), out);
+      }
+    }
+    // a var float equal to a bounded one, or declared with bounds, still proves
+    String bounded =
+        """
+        var 0.0..1.0: g :: output_var;
+        var float: f :: output_var = g;
+        constraint float_le(2.0,f);
+        solve satisfy;
+        """;
+    assertTrue(run(bounded)[0].contains("=====UNSATISFIABLE=====\n"));
+    // a var float that no constraint names, or that only int2float sets from an integer, takes no
+    // value beyond the range: the unsatisfiable integer part still proves
+    String channel =
+        """
+        var float: f :: output_var;
+        var float: u :: output_var;
+        var 0..3: x :: output_var;
+        var 0..3: y :: output_var;
+        constraint int2float(x,f);
+        constraint int_lt(x,y);
+        constraint int_lt(y,x);
+        solve satisfy;
+        """;
+    // the int2float image of an integer is bounded by it, also when other constraints name it
+    // (FloatBuiltinsFuzzTest); a var float with a value is a constant that the rows of the
+    // relaxation may take as one
+    String image =
+        """
+        var 2..3: x0;
+        var float: f0;
+        var 0..2: x1;
+        var -10.0..10.0: f1;
+        constraint int2float(x0,f0);
+        constraint int2float(x1,f1);
+        constraint float_lin_eq([-0.25,-3.00],[f0,f1],-1.50);
+        solve satisfy;
+        """;
+    String constant =
+        """
+        var float: x :: output_var;
+        var float: y :: output_var;
+        var float: obj :: output_var;
+        var float: k :: output_var = 3.0;
+        constraint float_lin_le([1.0,1.0],[x,y],0.0);
+        constraint float_lin_le([-1.0,-1.0],[x,y],-10.0);
+        constraint float_lin_eq([1.0,3.0,-1.0],[x,y,obj],0.0);
+        solve minimize obj;
+        """;
+    // the logarithm of an integer image is bounded too, whatever constraints name it
+    String logarithm =
+        """
+        var -1..-1: x0 :: output_var;
+        var float: f0;
+        var bool: b :: output_var;
+        var float: r;
+        constraint int2float(x0,f0);
+        constraint float_log2(f0,r);
+        constraint float_le_reif(r,-3.50,b);
+        solve satisfy;
+        """;
+    for (String model : new String[] {channel, image, constant, logarithm}) {
+      for (String[] options : new String[][] {{}, {"--lcg", "off"}, {"--lcg", "on"}}) {
+        String out = run(model, options)[0];
+        assertTrue(out.contains("=====UNSATISFIABLE=====\n"), out);
+      }
+    }
+  }
+
+  // an initial value a[i] beyond the array threw ArrayIndexOutOfBoundsException, reported as a
+  // JaCoP internal error, and x[1] on a variable that is no array a NullPointerException with its
+  // stack trace; reached by the goals too, whose copies are declared equal to the goal
+  @Test
+  void initialValueOfAnElementOutsideAnArrayIsAnError() throws IOException {
+    String[][] cases = {
+      {
+        "array[1..2] of var 0..3: a;\nvar int: g :: output_var = a[3];\nsolve satisfy;\n",
+        "%% Error: Index out of bound for a[3]"
+      },
+      {
+        "var 0..3: x :: output_var;\nvar int: g :: output_var = x[1];\nsolve satisfy;\n",
+        "%% Error: Symbol \"x\" does not have assigned value when refered; execution aborted"
+      },
+      {
+        "array[1..2] of var 0..3: a :: output_array([1..2]);\n"
+            + "solve :: goal_hierarchy([max_goal(a[3]),max_goal(a[1])]) satisfy;\n",
+        "%% Error: Index out of bound for a[3]"
+      },
+      {
+        "array[1..2] of int: a = [1,2];\nvar int: g :: output_var = a[3];\nsolve satisfy;\n",
+        "%% Error: Index out of bound for a[3]"
+      },
+      {
+        "array[1..2] of float: a = [1.0,2.0];\nvar float: g :: output_var = a[3];\nsolve satisfy;\n",
+        "%% Error: Index out of bound for a[3]"
+      },
+      {
+        "var 0..3: x :: output_var;\n"
+            + "solve :: goal_hierarchy([max_goal(x[1]),min_goal(x)]) satisfy;\n",
+        "%% Error: Symbol \"x\" does not have assigned value when refered; execution aborted"
+      }
+    };
+    for (String[] c : cases) {
+      String[] out = run(c[0]);
+      String all = out[0] + out[1];
+      assertTrue(all.contains(c[1] + "\n"), all);
+      assertFalse(all.contains("Exception"), all);
+    }
+  }
+
+  // float_pow with a variable exponent pruned a negative base, posting x^y as exp(y * ln(x)):
+  // (-2)^2 = 4 and (-2)^3 = -8 were lost and the model answered UNSATISFIABLE. A negative base has
+  // a power for an integral exponent, |x|^y with the sign of the parity of y
+  @Test
+  void floatPowerOfANegativeBaseWithAVariableIntegralExponent() throws IOException {
+    String model =
+        """
+        var -2..-2: x :: output_var;
+        var 2..3: y :: output_var;
+        var float: f;
+        var float: g;
+        var float: z;
+        var bool: b :: output_var;
+        constraint int2float(x,f);
+        constraint int2float(y,g);
+        constraint float_pow(f,g,z);
+        constraint float_lt_reif(z,0.0,b);
+        solve :: seq_search([int_search([x,y],input_order,indomain_min,complete),\
+        bool_search([b],input_order,indomain_min,complete)]) satisfy;
+        """;
+    String all =
+        "x = -2;\ny = 2;\nb = false;\n----------\nx = -2;\ny = 3;\nb = true;\n----------\n"
+            + "==========\n";
+    for (String[] options : new String[][] {{"-a"}, {"-a", "-f"}, {"-a", "--presolve", "on"}}) {
+      assertEquals(all, run(model, options)[0]);
+    }
+    // a non-integral exponent leaves a negative base no power
+    String fractional =
+        """
+        var -2.0..-1.0: x;
+        var 0.25..0.75: y;
+        var float: z;
+        constraint float_pow(x,y,z);
+        solve satisfy;
+        """;
+    assertTrue(run(fractional)[0].contains("=====UNSATISFIABLE====="));
+  }
+
+  // a comparison of a variable fixed beyond JaCoP's range (a constant element of an array of
+  // variables) with a constant beyond the range was decided as if the variable were 0: int_le(
+  // 600000000, a[1]) with a[1] = 600000000 answered UNSATISFIABLE and int_le_reif set b to false
+  @Test
+  void comparisonOfAVariableFixedBeyondTheRangeWithAConstantBeyondIt() throws IOException {
+    String[] operators = {"eq", "ne", "le", "lt", "ge", "gt"};
+    int[][] pairs = {
+      {600000000, 600000000},
+      {600000000, 700000000},
+      {600000000, -600000000},
+      {-600000000, -600000001},
+      {Integer.MAX_VALUE, Integer.MAX_VALUE},
+      {Integer.MIN_VALUE, 600000000}
+    };
+    for (int[] pair : pairs) {
+      for (String op : operators) {
+        for (String form : new String[] {"", "_reif", "_imp"}) {
+          if ((op.equals("ge") || op.equals("gt")) && !form.equals("_imp")) {
+            continue;
+          }
+          for (boolean constantFirst : new boolean[] {false, true}) {
+            String args = constantFirst ? pair[1] + ",a[1]" : "a[1]," + pair[1];
+            int left = constantFirst ? pair[1] : pair[0];
+            int right = constantFirst ? pair[0] : pair[1];
+            boolean holds =
+                switch (op) {
+                  case "eq" -> left == right;
+                  case "ne" -> left != right;
+                  case "le" -> left <= right;
+                  case "lt" -> left < right;
+                  case "ge" -> left >= right;
+                  default -> left > right;
+                };
+            String model =
+                "var 0..1: x :: output_var;\narray [1..2] of var int: a = ["
+                    + pair[0]
+                    + ", x];\nvar bool: b :: output_var;\nconstraint int_"
+                    + op
+                    + form
+                    + "("
+                    + args
+                    + (form.isEmpty() ? "" : ",b")
+                    + ");\nsolve satisfy;\n";
+            Set<String> expected = new TreeSet<>();
+            for (int x = 0; x <= 1; x++) {
+              for (boolean b : new boolean[] {false, true}) {
+                boolean ok =
+                    switch (form) {
+                      case "" -> holds;
+                      case "_reif" -> b == holds;
+                      default -> !b || holds;
+                    };
+                if (ok) {
+                  expected.add("x = " + x + ";\nb = " + b + ";\n");
+                }
+              }
+            }
+            for (String[] options : new String[][] {{"-a"}, {"-a", "--lcg", "on"}}) {
+              String out = run(model, options)[0];
+              Set<String> got = new TreeSet<>();
+              for (String solution : out.split("----------\n")) {
+                if (solution.startsWith("x = ")) {
+                  got.add(solution);
+                }
+              }
+              assertEquals(expected, got, model + out);
+              assertTrue(
+                  out.endsWith(expected.isEmpty() ? "=====UNSATISFIABLE=====\n" : "==========\n"),
+                  model + out);
+            }
+          }
+        }
+      }
+    }
+    // a parameter beyond the range, alone or as an element of an int array, compares by its value
+    // too, without a warning, and so does a variable fixed beyond it against a fixed Boolean
+    String[][] cases = {
+      {
+        "int: k = 600000000;\nvar 0..1: x :: output_var;\nconstraint int_eq(k, 600000000);\n",
+        "x = 0;\n----------\nx = 1;\n----------\n==========\n"
+      },
+      {
+        "array [1..2] of int: kk = [600000000,1];\nvar 0..1: x :: output_var;\n"
+            + "constraint int_le(-600000000, kk[1]);\n",
+        "x = 0;\n----------\nx = 1;\n----------\n==========\n"
+      },
+      {
+        "array [1..2] of int: kk = [600000000,1];\nvar 0..1: x :: output_var;\n"
+            + "var bool: b :: output_var;\nconstraint int_le_reif(600000000, kk[1], b);\n",
+        "x = 0;\nb = true;\n----------\nx = 1;\nb = true;\n----------\n==========\n"
+      },
+      {
+        "var 0..1: x :: output_var;\narray [1..2] of var int: a = [600000000, x];\n"
+            + "constraint int_le_reif(600000000, a[1], true);\n",
+        "x = 0;\n----------\nx = 1;\n----------\n==========\n"
+      },
+      {
+        "var 0..1: x :: output_var;\narray [1..2] of var int: a = [600000000, x];\n"
+            + "constraint int_le_reif(600000000, a[1], false);\n",
+        "=====UNSATISFIABLE=====\n"
+      },
+      {
+        "var 0..1: x :: output_var;\narray [1..2] of var int: a = [-600000000, x];\n"
+            + "var bool: b;\nconstraint bool_eq(b, false);\n"
+            + "constraint int_lt_imp(a[1], -600000001, b);\n",
+        "x = 0;\n----------\nx = 1;\n----------\n==========\n"
+      }
+    };
+    for (String[] c : cases) {
+      String[] out = run(c[0] + "solve satisfy;\n", "-a");
+      assertEquals(c[1], out[0].replace("%% problem detected for int_le_reif\n", ""), c[0]);
+      assertFalse(out[0].contains("Warning") || out[1].contains("Warning"), c[0] + out[1]);
+    }
+  }
+
+  // an element outside a set array, of a set variable array, an objective, a float objective or a
+  // warm start value outside its array threw ArrayIndexOutOfBoundsException, reported as a JaCoP
+  // internal error, and a set element of an unknown array a NullPointerException with its trace
+  @Test
+  void elementOutsideAnArrayOfSetsObjectiveOrWarmStartIsAnError() throws IOException {
+    String sets = "array [1..2] of set of int: s = [{1,2},{3}];\n";
+    String[][] cases = {
+      {
+        sets
+            + "set of int: q = s[3];\nvar 1..3: x :: output_var;\nconstraint set_in(x, q);\n"
+            + "solve satisfy;\n",
+        "%% Error: Index out of bound for s[3]"
+      },
+      {
+        sets + "set of int: q = s[0];\nvar 1..3: x :: output_var;\nsolve satisfy;\n",
+        "%% Error: Index out of bound for s[0]"
+      },
+      {
+        sets
+            + "array [1..2] of set of int: t = [s[1], s[3]];\nvar 1..3: x :: output_var;\n"
+            + "constraint set_in(x, t[1]);\nsolve satisfy;\n",
+        "%% Error: Index out of bound for s[3]"
+      },
+      {
+        sets + "var set of 1..3: t :: output_var = s[3];\nsolve satisfy;\n",
+        "%% Error: Index out of bound for s[3]"
+      },
+      {
+        "set of int: q = nosuch[1];\nvar 1..3: x :: output_var;\nsolve satisfy;\n",
+        "%% Error: Symbol \"nosuch\" does not have assigned value when refered; execution aborted"
+      },
+      {
+        sets
+            + "var set of 1..3: u;\n"
+            + "array [1..2] of var set of int: t :: output_array([1..2]) = [u, s[3]];\n"
+            + "solve satisfy;\n",
+        "%% Error: Index out of bound for s[3]"
+      },
+      {
+        "var set of 1..3: u;\narray [1..2] of var set of 1..3: vs = [u,u];\n"
+            + "var set of 1..3: w :: output_var = vs[3];\nsolve satisfy;\n",
+        "%% Error: Index out of bound for vs[3]"
+      },
+      {
+        "var 1..3: u :: output_var;\narray [1..2] of var int: vs = [u,u];\nsolve minimize vs[3];\n",
+        "%% Error: Index out of bound for vs[3]"
+      },
+      {
+        "var 1.0..2.0: u :: output_var;\narray [1..2] of var float: vs = [u,u];\n"
+            + "solve minimize vs[3];\n",
+        "%% Error: Index out of bound for vs[3]"
+      },
+      {
+        "array [1..2] of int: ps = [1,2];\nvar 1..3: u :: output_var;\n"
+            + "solve :: int_search([u],input_order,indomain_min,complete)"
+            + " :: warm_start([u],[ps[3]]) satisfy;\n",
+        "%% Error: Index out of bound for ps[3]"
+      }
+    };
+    for (String[] c : cases) {
+      String[] out = run(c[0]);
+      String all = out[0] + out[1];
+      assertTrue(all.contains(c[1] + "\n"), c[0] + all);
+      assertFalse(all.contains("Exception"), c[0] + all);
+    }
+    // the presolve freezes the objective before the model is read
+    String floats =
+        "var 1.0..2.0: u :: output_var;\nvar 3.0..4.0: u2 :: output_var;\n"
+            + "array [1..2] of var float: fs = [u,u2];\n";
+    for (String objective : new String[] {"minimize fs[3]", "maximize fs[0]"}) {
+      String[] out = run(floats + "solve " + objective + ";\n", "--presolve", "on");
+      String all = out[0] + out[1];
+      String index = objective.substring(objective.indexOf("fs"));
+      assertTrue(all.contains("%% Error: Index out of bound for " + index + "\n"), all);
+      assertFalse(all.contains("Exception"), all);
+    }
+  }
+
+  /**
+   * float_pow of a negative base and a variable exponent kept only the exponents within JaCoP's
+   * integer range: (-1)^536870910 = 1 was cut and the model reported unsatisfiable. The parity of
+   * an exponent beyond the range is exact up to 2^53, and every double from 2^53 up is even.
+   */
+  @Test
+  void floatPowOfANegativeBaseKeepsExponentsBeyondTheIntegerRange() throws IOException {
+    String template =
+        "var -1.0..-1.0: x :: output_var;\nvar %s..%s: y :: output_var;\n"
+            + "var -10.0..10.0: z :: output_var;\nconstraint float_pow(x,y,z);\n%s"
+            + "solve satisfy;\n";
+    // {low, high, extra constraint, expected output}
+    String[][] cases = {
+      {"536870900.0", "600000010.0", "constraint float_le(536870910.0, y);\n", "z = "},
+      {"600000000.0", "600000010.0", "constraint float_lt(z, 0.0);\n", "z = -1.0;"},
+      {"600000000.0", "600000010.0", "constraint float_lt(0.0, z);\n", "z = 1.0;"},
+      {"-600000010.0", "-600000000.0", "constraint float_lt(z, 0.0);\n", "z = -1.0;"},
+      {"9007199254740982.0", "9007199254741002.0", "constraint float_lt(z, 0.0);\n", "z = -1.0;"},
+      {"9007199254740993.0", "1.0e30", "constraint float_lt(0.0, z);\n", "z = 1.0;"},
+      {"9007199254740993.0", "1.0e30", "constraint float_lt(z, 0.0);\n", "UNSATISFIABLE"},
+      {"-1.0e30", "-9007199254740993.0", "constraint float_lt(z, 0.0);\n", "UNSATISFIABLE"},
+      {"1099511627776.25", "1099511627776.75", "", "UNSATISFIABLE"}
+    };
+    for (String[] c : cases) {
+      String model = String.format(template, c[0], c[1], c[2]);
+      String out = run(model)[0];
+      assertTrue(out.contains(c[3]), model + out);
+      assertFalse(c[3].equals("UNSATISFIABLE") == out.contains("----------"), model + out);
+    }
+    // every exponent of 600000000..600000005, with the sign of its parity
+    String out = run(String.format(template, "600000000.0", "600000005.0", ""), "-a")[0];
+    for (int k = 0; k <= 5; k++) {
+      assertTrue(
+          out.contains(
+              "y = " + (600000000.0 + k) + ";\nz = " + (k % 2 == 0 ? "1.0" : "-1.0") + ";"),
+          out);
+    }
+    assertTrue(out.endsWith("==========\n"), out);
+    // the parity of exponents next to -2^53, |k| = 2^28 a + b keeping every term below 2^53
+    double low = -0x1p53 + 2;
+    String band = String.format(template, low, low + 7, "constraint float_lt(z, 0.0);\n");
+    out = run(band.replace("satisfy", "maximize y"))[0];
+    assertTrue(out.endsWith("y = " + (low + 7) + ";\nz = -1.0;\n----------\n==========\n"), out);
+    out =
+        run(band.replace("float_lt(z, 0.0)", "float_lt(0.0, z)").replace("satisfy", "minimize y"))[
+            0];
+    assertTrue(out.endsWith("y = " + low + ";\nz = 1.0;\n----------\n==========\n"), out);
+    out = run(String.format(template, low, low + 6, ""), "-a")[0];
+    assertEquals(7, out.split("----------", -1).length - 1, out);
+    for (int k = 0; k <= 6; k++) {
+      assertTrue(
+          out.contains("y = " + (low + k) + ";\nz = " + (k % 2 == 0 ? "1.0" : "-1.0") + ";"), out);
+    }
+    assertTrue(out.endsWith("==========\n"), out);
+    // 2^53 - 2 .. 2^53 counts as one value and prints as the odd 2^53 - 1: no claim of completeness
+    String[] edge = run(String.format(template, 0x1p53 - 9, 0x1p53, ""), "-a");
+    assertTrue(edge[0].contains("y = " + (0x1p53 - 9) + ";\nz = -1.0;"), edge[0]);
+    assertFalse(edge[0].contains("=========="), edge[0]);
+    assertTrue(edge[1].contains("cannot tell those exponents apart"), edge[1]);
+    assertEquals(1, edge[1].split("cannot tell", -1).length - 1, edge[1]);
+    // |z| = |x|^y: exp(y ln |x|) of a ranged base is far from the power for a huge y, so the sign
+    // alone left z = 0.5 for |x| >= 1 and a search with z near 0 that did not end
+    String ranged =
+        "var %s: x :: output_var;\nvar %s: y :: output_var;\nvar -0.5..0.5: z :: output_var;\n"
+            + "constraint float_pow(x,y,z);\n%ssolve satisfy;\n";
+    out = run(String.format(ranged, "-2.0..-1.0", "5.0..9007199254740978.0", ""))[0];
+    assertTrue(out.endsWith("=====UNSATISFIABLE=====\n"), out);
+    out =
+        run(
+            String.format(
+                ranged,
+                "-1.0..0.0",
+                "-4503599627370494.0..4503599627370494.0",
+                "constraint float_le(y,1935923875027709.0);\n"),
+            "-t",
+            "20000")[0];
+    assertTrue(out.endsWith("----------\n"), out);
+    // the edge is noted only once the search reaches it, not for a wide declared exponent
+    String[] wide =
+        run(
+            "var -2.0..2.0: x :: output_var;\nvar -1e30..1e30: y :: output_var;\n"
+                + "var -10.0..10.0: z :: output_var;\nconstraint float_pow(x,y,z);\n"
+                + "constraint float_le(y,5.0);\nconstraint float_le(1.0,y);\n"
+                + "constraint float_lt(z,-17.5);\nsolve satisfy;\n");
+    assertTrue(wide[0].endsWith("=====UNSATISFIABLE=====\n"), wide[0]);
+    assertFalse(wide[1].contains("cannot tell"), wide[1]);
+    // 2^53 - 1 .. 2^53 counts as a value too, so a positive power there needs y >= 2^53: y = w +
+    // 9007199254740000 with w in 991..991.5 holds only y = 2^53 - 1, whose power is -1
+    String linked =
+        "var -1.0..-1.0: x :: output_var;\nvar %s..%s: y :: output_var;\nvar %s..%s: w :: output_var;\n"
+            + "var -10.0..10.0: z :: output_var;\nconstraint float_pow(x,y,z);\n"
+            + "constraint float_plus(y,%s,w);\n%s";
+    out =
+        run(
+            String.format(
+                linked,
+                "9007199254740000.0",
+                "9007199254741002.0",
+                "991.0",
+                "991.5",
+                "-9007199254740000.0",
+                "solve maximize z;\n"))[0];
+    assertTrue(out.endsWith("z = -1.0;\n----------\n==========\n"), out);
+    out =
+        run(
+            String.format(
+                linked,
+                "-9007199254741002.0",
+                "-9007199254740000.0",
+                "-991.5",
+                "-991.0",
+                "9007199254740000.0",
+                "solve maximize z;\n"))[0];
+    assertTrue(out.endsWith("z = -1.0;\n----------\n==========\n"), out);
+    out =
+        run(
+            String.format(
+                linked,
+                "9007199254740000.0",
+                "9007199254741002.0",
+                "991.0",
+                "991.5",
+                "-9007199254740000.0",
+                "constraint float_lt(0.0,z);\nsolve satisfy;\n"))[0];
+    assertTrue(out.endsWith("=====UNSATISFIABLE=====\n"), out);
+    out =
+        run(
+            String.format(
+                linked,
+                "9007199254740000.0",
+                "9007199254741002.0",
+                "991.0",
+                "1000.0",
+                "-9007199254740000.0",
+                "constraint float_lt(0.0,z);\nsolve minimize w;\n"))[0];
+    assertTrue(out.contains("w = 992.0;"), out);
+    assertTrue(out.endsWith("==========\n"), out);
   }
 }

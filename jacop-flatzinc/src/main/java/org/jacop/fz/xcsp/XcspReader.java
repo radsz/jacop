@@ -1383,6 +1383,23 @@ public final class XcspReader {
     if (xs.size() <= 1) {
       return;
     }
+    List<Expr> except = list(c, "except", args, rest);
+    if (except != null && !except.isEmpty()) {
+      // the values that are not excepted are equal
+      constants(except);
+      Expr set = Expr.op("set", except.toArray(new Expr[0]));
+      for (int i = 0; i < xs.size(); i++) {
+        for (int j = i + 1; j < xs.size(); j++) {
+          ec.post(
+              Expr.op(
+                  "or",
+                  Expr.op("in", xs.get(i), set),
+                  Expr.op("in", xs.get(j), set),
+                  Expr.op("eq", xs.get(i), xs.get(j))));
+        }
+      }
+      return;
+    }
     if (xs.size() == 2) {
       ec.post(Expr.op("eq", xs.get(0), xs.get(1)));
       return;
@@ -1431,6 +1448,9 @@ public final class XcspReader {
     List<List<Expr>> lists = new ArrayList<>();
     Elem matrix = c.child("matrix");
     if (matrix != null) {
+      if (c.child("limit") != null) {
+        throw new XcspException("lex matrix with a limit");
+      }
       List<List<Expr>> rows = matrix(matrix, args, rest);
       lexChain(rows, op);
       List<List<Expr>> cols = new ArrayList<>();
@@ -1446,6 +1466,16 @@ public final class XcspReader {
     }
     for (Elem l : c.all("list")) {
       lists.add(items(l.text.toString(), args, rest));
+    }
+    // the standard form of a list compared with values has integers in its second <list>; a
+    // <limit> child, which the official parsers do not define and which was dropped silently, is
+    // read as that second vector
+    List<Expr> limit = list(c, "limit", args, rest);
+    if (limit != null) {
+      if (lists.size() != 1 || lists.get(0).size() != limit.size()) {
+        throw new XcspException("lex with a limit of another shape");
+      }
+      lists.add(limit);
     }
     lexChain(lists, op);
   }
@@ -2384,6 +2414,13 @@ public final class XcspReader {
     Condition cond = condition(c, args, rest);
     if (cond == null) {
       throw new XcspException("cumulative without condition");
+    }
+    // a negative height lowers the load of the tasks it overlaps, which jacop_cumulative does not
+    // take
+    for (Expr x : h) {
+      if (ec.lin(x).min() < 0) {
+        throw new XcspException("cumulative with negative heights");
+      }
     }
     if (ends != null) {
       for (int i = 0; i < s.size(); i++) {

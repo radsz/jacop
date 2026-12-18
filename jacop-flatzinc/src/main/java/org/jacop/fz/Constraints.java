@@ -39,6 +39,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.jacop.constraints.lp.TimeIndexedBound;
@@ -206,6 +207,21 @@ public class Constraints implements ParserTreeConstants {
   void generateAllConstraints(SimpleNode astTree) throws Throwable {
 
     dictionary.searchAnnotated = searchAnnotated(astTree);
+    // before any constraint is posted, so that a failure while the model is read knows it too;
+    // the floats of bounded values (int2float, sin) first, which no other constraint makes capped
+    List<ASTConstElem> read = new ArrayList<>();
+    for (int i = 0; i < astTree.jjtGetNumChildren(); i++) {
+      SimpleNode items = (SimpleNode) astTree.jjtGetChild(i);
+      if (items.getId() == JJTCONSTRAINTITEMS) {
+        for (int j = 0; j < items.jjtGetNumChildren(); j++) {
+          if (items.jjtGetChild(j).jjtGetChild(0) instanceof ASTConstElem c) {
+            read.add(c);
+          }
+        }
+      }
+    }
+    dictionary.untrackBoundedImages(read);
+    read.forEach(dictionary::noteCappedFloatUses);
     // an objective declared beyond the integer range is divided by the factor its definition
     // forces on it, instead of being narrowed
     ObjectiveScaling.apply(support, astTree);

@@ -114,6 +114,7 @@ import org.jacop.fz.constraints.ClausalCompiler;
 import org.jacop.fz.constraints.ClausalModel;
 import org.jacop.fz.constraints.CostNetworkDetector;
 import org.jacop.fz.constraints.ObjectiveDetector;
+import org.jacop.fz.constraints.ObjectiveScaling;
 import org.jacop.fz.constraints.Support;
 import org.jacop.jasat.cdcl.CdclSolver;
 import org.jacop.jasat.lcg.CoreSearch;
@@ -354,6 +355,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   private static final int FLOAT_LP_ROWS = Integer.getInteger("org.jacop.fz.floatLpRows", 5000);
 
   private LinearFloatRelaxation floatRelaxation;
+  // whether no declared float variable was fixed when the rows of floatRelaxation were read
+  private boolean floatRowsOfModel;
 
   // the bisection of a float objective first tries the point of the relaxation (pointProbe)
   private static final boolean FLOAT_LP_POINT =
@@ -407,6 +410,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   DepthFirstSearch<T> completionChild;
   // splits the float variables it leaves out, below completionSearch or in its place
   DepthFirstSearch<T> floatCompletion;
+  // the computed hidden floats that the completion search splits last, while they are wide
+  private FloatVar[] computedFloats = new FloatVar[0];
+  // org.jacop.fz.splitComputedFloats: how the completion search treats the float variables
+  // MiniZinc introduced. "false" (the default) leaves them all to propagation; "leaf" (or "true")
+  // splits those without a definition as the others and the computed ones after them while they
+  // are wider than the precision; "solution" splits the computed ones only at each box the
+  // completion is about to accept, by a find-one search whose box then narrows it
+  private final String splitComputedFloats = splitComputedFloatsMode();
   // Values for search created from flatzinc
   DepthFirstSearch<T> flatzincDfs;
   SelectChoicePoint<T> flatzincVariableSelection;
@@ -2312,6 +2323,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         if (a == null) {
           a = dictionary.getVariableFloatArray(cost.getIdent());
         }
+        if (a != null) {
+          ObjectiveScaling.checkIndex(cost, a.length);
+        }
         frozen.add(a[cost.getIndex()]);
       }
     }
@@ -2828,6 +2842,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       costVar = setupCostVariable(kind, solveKind);
       if (costVar instanceof FloatVar floatCost && FLOAT_LP) {
         floatRelaxation = LinearFloatRelaxation.ofModel(store, floatCost, FLOAT_LP_ROWS);
+        // the rows took the variables fixed when they were built as constants, which a fixed
+        // value from the end of the float range makes no rows of the model
+        floatRowsOfModel = !dictionary.declaredFloatFixed();
         if (floatRelaxation != null) {
           store.impose(floatRelaxation);
         }
@@ -6403,12 +6420,14 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   /**
    * Makes the solutions LCG prints under -a and -n N of a satisfaction model be kept ({@link
    * #recordEnumerated}), as LCG is set to enumerate them, when the search without learning can take
-   * the enumeration over: the annotation's search or free search, and no set variable printed.
+   * the enumeration over: the annotation's search or free search, and no set variable printed. An
+   * annotation with an LDS or credit exploration does not take it over: LCG enumerates every
+   * solution whatever its exploration, and the annotation's search would cut the rest short.
    */
   private void recordEnumeration() {
     if (lcg != null
         && ENUM_CP_AFTER > 0
-        && (options.freeSearch() || fixedLabel != null)
+        && (options.freeSearch() || fixedLabel != null && (si == null || annotationExploresAll()))
         && printedVariables().stream().noneMatch(SetVar.class::isInstance)) {
       enumRecordedVars =
           printedVariables().stream()
@@ -11510,7 +11529,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * found is still the optimum of the model when only the objective was cut, on its worse side.
    */
   private boolean clampedDomainsKeepOptimum() {
-    if (dictionary.floatDomainsNarrowed() || dictionary.constantBeyondRange()) {
+    if (floatAtRangeEnd && !relaxationProvesBest()
+        || dictionary.floatDomainsNarrowed()
+        || dictionary.constantBeyondRange()) {
       return false;
     }
     if (!dictionary.domainsClamped()
@@ -11551,6 +11572,67 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return clampHarmless;
   }
 
+  // whether the best solution printed has a float variable declared without bounds at the end of
+  // the float range, and its cost (minimised)
+  private volatile boolean floatAtRangeEnd;
+
+  private volatile double floatAtRangeEndCost;
+
+  /**
+   * Tells whether the float relaxation proves the best solution optimal for the model whose var
+   * floats declared without bounds are free beyond JaCoP's float range. At the root, the relaxation
+   * solves the rows over the domains with every end beyond 1e12 taken as infinite and checks its
+   * optimal point in exact arithmetic (LinearFloatRelaxation.rootBound and rootCost); when the rows
+   * are the whole model, its optimum lies between that bound and the cost of that point, whatever
+   * values the variables at the end of the range take. The best cost must lie within a tolerance of
+   * both: of the bound, or a better solution may exist, and of the cost of the point, or the best
+   * solution, which holds only by cancellation at the end of the range, costs less than the optimum
+   * (obj = -1e9 printed for the optimum -1e10 / 70). A bound alone would not do: on an infeasible
+   * model every bound holds. The tolerance does not follow a coarse float_search precision, whose
+   * gap 10 * 1e150 admitted any cost.
+   */
+  private boolean relaxationProvesBest() {
+    if (floatRelaxation == null || !floatRelaxation.isLinearModel()) {
+      return false;
+    }
+    double best = floatAtRangeEndCost;
+    double tolerance = Math.min(gap(best), RELAXATION_TOLERANCE * Math.max(1, Math.abs(best)));
+    return floatRelaxation.rootBound() >= best - tolerance
+        && floatRelaxation.rootCost() <= best + tolerance;
+  }
+
+  // the relative tolerance within which relaxationProvesBest takes the best cost as the optimum
+  private static final double RELAXATION_TOLERANCE = 1e-6;
+
+  // The magnitude beyond which a var float declared without bounds counts as at the end of JaCoP's
+  // float range (1e150): its square root. The search reaches such values only from the end: the
+  // default split halves from +-1e150 and needs 250 halvings to come below 1e75, and the gap stop
+  // of a float_search precision p ends within a factor 1 + p of the end (precision 0.1 stopped at
+  // 9.98e149, beyond any fixed relative distance from it). Rows through such a value hold only
+  // within its rounding error, an ulp of 1e59 times their weights, so a solution there may hold
+  // only by cancellation (x0 = -7.5e149, x1 = 7.5e149 printed obj = -1e9 for the optimum -1.43e8,
+  // and an LP infeasible by 1e-8 printed a solution), and a product of two such values leaves the
+  // range. A bound declared by the model is its own and never counts.
+  private static final double RANGE_END = Math.sqrt(VariablesParameters.MAX_FLOAT);
+
+  /**
+   * Tells whether, in the current solution, the objective or a constrained float variable declared
+   * without bounds (var float) lies beyond RANGE_END, the square root of JaCoP's float range, in
+   * magnitude. The end of the range is no bound of the model, so the better solutions beyond it are
+   * not refuted, and a solution near it may hold only within rounding errors. A bound declared at
+   * the end of the range (var -1.0e150..2.5) is the model's own and does not count.
+   */
+  private boolean unboundedFloatAtRangeEnd() {
+    for (FloatVar v : dictionary.unboundedFloatVariables()) {
+      if (v != null
+          && (v.min() < -RANGE_END || v.max() > RANGE_END)
+          && (v == objectiveVariable || v == costVariable || v.sizeConstraintsOriginal() > 0)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // the best cost for which clampHarmless was computed
   private int clampCheckedCost = Integer.MAX_VALUE;
   private boolean clampHarmless;
@@ -11560,6 +11642,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   /** Whether the narrowing of declared domains may hide a solution of a satisfaction problem. */
   private boolean clampedDomainsHideSolutions() {
     return dictionary.floatDomainsNarrowed()
+        // a var float declared without bounds is created over JaCoP's float range, which may
+        // cut off every solution (float_le(1.0e200, f)), unless the rows of the float relaxation
+        // alone have none
+        || dictionary.floatWithoutBounds()
+            && !(floatRelaxation != null
+                && floatRowsOfModel
+                && floatRelaxation.rootInfeasibleWithoutRange())
         || dictionary.constantBeyondRange()
         || dictionary.domainsClamped()
             && (!dictionary.clampsHarmless(null, -ClampedBounds.INF, ClampedBounds.INF)
@@ -11762,7 +11851,6 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       boolean noOutputToLabel =
           outputVarsOnly
               && label == null
-              && !options.freeSearch()
               && noSearchVariables(
                   intSearchVariables,
                   boolSearchVariables,
@@ -12388,6 +12476,122 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   /**
+   * The mode of org.jacop.fz.splitComputedFloats; any value but false, leaf, true and solution is
+   * reported and read as false.
+   */
+  private static String splitComputedFloatsMode() {
+    String mode = Tables.splitComputedFloatsMode();
+    if (mode == null) {
+      FzConsole.printlnErr(
+          "%% Warning: org.jacop.fz.splitComputedFloats="
+              + System.getProperty("org.jacop.fz.splitComputedFloats")
+              + " is not false, leaf or solution; false is used");
+      return "false";
+    }
+    return mode;
+  }
+
+  /**
+   * With org.jacop.fz.splitComputedFloats set to leaf or solution, the float variables that
+   * MiniZinc introduced (var_is_introduced or is_defined_var), that are not printed, and that the
+   * constraint of their defines_var annotation computes from other floats (the result of
+   * float_times, a term of float_lin_eq), but not through themselves: a cycle of definitions
+   * decides none of its floats. Their bounds are only as narrow as the precision times the
+   * derivative of the definition (h = 2000 x - 617 stays 2 wide when x is 0.001 wide), so the
+   * completion splits those still wider than the precision after the others ({@link
+   * ThenSplitFloat}, leaf) or once the others are split (solution). Unset or false, the completion
+   * leaves every introduced float to propagation and this set is not used.
+   */
+  private Set<Var> computedHiddenFloats() {
+    Set<Var> computed = Collections.newSetFromMap(new IdentityHashMap<>());
+    computed.addAll(dictionary.functionalFloatVariables());
+    computed.retainAll(new HashSet<>(dictionary.introducedFloatVariables()));
+    dictionary.outputVariables.forEach(computed::remove);
+    for (OutputArrayAnnotation a : dictionary.outputArray) {
+      for (Var v : a.getArray()) {
+        computed.remove(v);
+      }
+    }
+    computed.removeAll(onDefinitionCycles(computed));
+    return computed;
+  }
+
+  // the variables of the set that depend on themselves through the definitions of the set's
+  // variables: Tarjan's strongly connected components, iterative, over the arguments in the set
+  private Set<Var> onDefinitionCycles(Set<Var> nodes) {
+    Map<Var, Integer> index = new IdentityHashMap<>();
+    Map<Var, Integer> low = new IdentityHashMap<>();
+    Set<Var> onStack = Collections.newSetFromMap(new IdentityHashMap<>());
+    ArrayDeque<Var> stack = new ArrayDeque<>();
+    Set<Var> cyclic = Collections.newSetFromMap(new IdentityHashMap<>());
+    int counter = 0;
+    for (Var root : nodes) {
+      if (index.containsKey(root)) {
+        continue;
+      }
+      ArrayDeque<Object[]> work = new ArrayDeque<>();
+      work.push(new Object[] {root, 0});
+      index.put(root, counter);
+      low.put(root, counter++);
+      stack.push(root);
+      onStack.add(root);
+      while (!work.isEmpty()) {
+        Object[] frame = work.peek();
+        Var v = (Var) frame[0];
+        int next = (Integer) frame[1];
+        Var[] arguments = dictionary.functionalFloatArguments(v);
+        if (arguments != null && next < arguments.length) {
+          frame[1] = next + 1;
+          Var w = arguments[next];
+          if (w == v) {
+            cyclic.add(v);
+          } else if (nodes.contains(w)) {
+            if (!index.containsKey(w)) {
+              index.put(w, counter);
+              low.put(w, counter++);
+              stack.push(w);
+              onStack.add(w);
+              work.push(new Object[] {w, 0});
+            } else if (onStack.contains(w)) {
+              low.put(v, Math.min(low.get(v), index.get(w)));
+            }
+          }
+          continue;
+        }
+        work.pop();
+        if (!work.isEmpty()) {
+          Var parent = (Var) work.peek()[0];
+          low.put(parent, Math.min(low.get(parent), low.get(v)));
+        }
+        if (low.get(v).equals(index.get(v))) {
+          List<Var> component = new ArrayList<>();
+          Var w;
+          do {
+            w = stack.pop();
+            onStack.remove(w);
+            component.add(w);
+          } while (w != v);
+          if (component.size() > 1) {
+            cyclic.addAll(component);
+          }
+        }
+      }
+    }
+    return cyclic;
+  }
+
+  // a split of the floats, then of the computed ones that are still wide
+  @SuppressWarnings("unchecked")
+  private SelectChoicePoint<T> splitThenComputed(
+      SelectChoicePoint<Var> split, FloatVar[] computed) {
+    if (computed.length == 0) {
+      return (SelectChoicePoint<T>) split;
+    }
+    return (SelectChoicePoint<T>)
+        new ThenSplitFloat<Var>(split, new SplitSelectFloat<>(store, computed, null));
+  }
+
+  /**
    * Adds a search on the set, integer and Boolean variables that the search on output variables
    * leaves out. Propagation alone does not guarantee that they can take values consistent with the
    * output variables, so a solution is reported only once they do. One assignment is enough: the
@@ -12402,14 +12606,25 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     rest.addAll(Arrays.asList(allVars.getBoolVars()));
     // the untouched output variables are labelled below
     rest.removeAll(untouched);
-    // the float variables whose constraints a reformulation replaced take any value, and those
-    // MiniZinc introduced are intermediate results that the others define
+    // the float variables whose constraints a reformulation replaced take any value; with
+    // org.jacop.fz.splitComputedFloats those that a constraint computes from the others are split
+    // last, while still wide, and a float MiniZinc introduced without such a definition (the f of
+    // let {var float: f} in f * -f >= 0.1) is free and split as the others
     Set<Var> unused = new HashSet<>(dictionary.unusedVariables);
-    unused.addAll(dictionary.introducedFloatVariables());
     unused.addAll(untouched);
+    if ("false".equals(splitComputedFloats)) {
+      // every float MiniZinc introduced is left to propagation, which can leave one wide enough
+      // to hold no solution (h * (-h) >= 0.1 with h = 2000 x - 617)
+      unused.addAll(dictionary.introducedFloatVariables());
+    }
+    Set<Var> computed = "false".equals(splitComputedFloats) ? Set.of() : computedHiddenFloats();
     FloatVar[] floats =
         Arrays.stream(allVars.getFloatVars())
-            .filter(v -> !unused.contains(v))
+            .filter(v -> !unused.contains(v) && !computed.contains(v))
+            .toArray(FloatVar[]::new);
+    computedFloats =
+        Arrays.stream(allVars.getFloatVars())
+            .filter(v -> !unused.contains(v) && computed.contains(v))
             .toArray(FloatVar[]::new);
     floatCompletion = null;
     completionChild = null;
@@ -12484,7 +12699,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   @SuppressWarnings("unchecked")
   private DepthFirstSearch<T> addFloatCompletion(
       DepthFirstSearch<T> lastSearch, FloatVar[] floats) {
-    if (floats.length == 0) {
+    if (floats.length == 0 && computedFloats.length == 0) {
       return null;
     }
     // under a float objective the split only shows that a solution exists and is undone:
@@ -12492,17 +12707,25 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // so each completed solution improved on the last by a few floats (ex2_1_1 with its squares
     // plain variables: 1001 solutions and no proof in 30 s; with the check, the optimum in 61 s,
     // since it refutes most boxes of x that the search accepts, and 22 s without any completion)
+    boolean atSolution = "solution".equals(splitComputedFloats) && computedFloats.length > 0;
     DepthFirstSearch<T> completion =
         costVariable instanceof FloatVar
-            ? new FloatExtensionCheck(floats)
+            ? new FloatExtensionCheck(floats, computedFloats, atSolution)
             : new DepthFirstSearch<>();
     if (options.debug()) {
       completion.setConsistencyListener(failStatistics);
     }
+    if (atSolution && !(costVariable instanceof FloatVar)) {
+      completion.setConsistencyListener(
+          new ComputedFloatCheck(
+              floats, computedFloats, options.debug() ? failStatistics : null, completion));
+    }
     completion.setSelectChoicePoint(
         costVariable instanceof FloatVar
             ? (SelectChoicePoint<T>) new SimpleSelect<>(new IntVar[0], null, new IndomainMin<>())
-            : (SelectChoicePoint<T>) new SplitSelectFloat<>(store, floats, null));
+            : atSolution
+                ? (SelectChoicePoint<T>) new SplitSelectFloat<>(store, floats, null)
+                : splitThenComputed(new SplitSelectFloat<>(store, floats, null), computedFloats));
     completion.setPrintInfo(false);
     lastSearch.setSolutionListener(new SimpleSolutionListener<>());
     completion.setSolutionListener(new CostListener<>());
@@ -12534,9 +12757,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    */
   private final class FloatExtensionCheck extends DepthFirstSearch<T> {
     private final FloatVar[] floats;
+    private final FloatVar[] computed;
+    private final boolean atSolution;
 
-    FloatExtensionCheck(FloatVar[] floats) {
+    FloatExtensionCheck(FloatVar[] floats, FloatVar[] computed, boolean atSolution) {
       this.floats = floats;
+      this.computed = computed;
+      this.atSolution = atSolution;
     }
 
     @Override
@@ -12549,6 +12776,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       SimpleSolutionListener<Var> listener = new SimpleSolutionListener<>();
       listener.searchAll(false);
       check.setSolutionListener(listener);
+      if (atSolution) {
+        check.setConsistencyListener(new ComputedFloatCheck(floats, computed, null, check));
+      }
+      boolean keepBox = !"false".equals(splitComputedFloats);
+      if (keepBox) {
+        // the box the check finds narrows the node, so the printed floats and the cost recorded
+        // are those of a box with a solution, not of the wider box above it
+        List<Var> boxed = new ArrayList<>(Arrays.asList(floats));
+        boxed.addAll(Arrays.asList(computed));
+        listener.setVariables(boxed);
+      }
       int to = options.getRemainingTimeOut();
       if (to > 0) {
         check.setTimeOutMilliseconds(to);
@@ -12556,7 +12794,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       boolean extended;
       s.setLevel(level + 1);
       try {
-        extended = check.labeling(s, new SplitSelectFloat<>(s, floats, null));
+        SelectChoicePoint<Var> split = new SplitSelectFloat<>(s, floats, null);
+        extended =
+            check.labeling(
+                s,
+                computed.length == 0 || atSolution
+                    ? split
+                    : new ThenSplitFloat<>(split, new SplitSelectFloat<>(s, computed, null)));
       } finally {
         s.removeLevel(level + 1);
         s.setLevel(level);
@@ -12565,7 +12809,97 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         timeOutOccured = true;
         return false;
       }
+      if (extended && keepBox && !listener.assignSolution(s, 0)) {
+        return false;
+      }
       return extended && super.labeling();
+    }
+  }
+
+  /**
+   * Accepts a node of a completion search once its float variables are split only when the computed
+   * floats still wider than the precision have a box consistent with it: a find-one split of them
+   * at a level of its own, whose box then narrows the node. The nodes above the box pass unchecked.
+   */
+  private final class ComputedFloatCheck implements ConsistencyListener {
+    private final FloatVar[] floats;
+    private final FloatVar[] computed;
+    private final ConsistencyListener statistics;
+    private final DepthFirstSearch<?> owner;
+
+    ComputedFloatCheck(
+        FloatVar[] floats,
+        FloatVar[] computed,
+        ConsistencyListener statistics,
+        DepthFirstSearch<?> owner) {
+      this.floats = floats;
+      this.computed = computed;
+      this.statistics = statistics;
+      this.owner = owner;
+    }
+
+    @Override
+    public boolean executeAfterConsistency(boolean consistent) {
+      if (statistics != null) {
+        consistent = statistics.executeAfterConsistency(consistent);
+      }
+      if (!consistent) {
+        return false;
+      }
+      for (FloatVar v : floats) {
+        if (!v.singleton()) {
+          return true;
+        }
+      }
+      List<FloatVar> wide = new ArrayList<>();
+      for (FloatVar v : computed) {
+        if (!v.singleton()) {
+          wide.add(v);
+        }
+      }
+      if (wide.isEmpty()) {
+        return true;
+      }
+      DepthFirstSearch<Var> check = new DepthFirstSearch<>();
+      check.setPrintInfo(false);
+      check.setAssignSolution(false);
+      SimpleSolutionListener<Var> listener = new SimpleSolutionListener<>();
+      listener.searchAll(false);
+      check.setSolutionListener(listener);
+      int to = options.getRemainingTimeOut();
+      if (to > 0) {
+        check.setTimeOutMilliseconds(to);
+      }
+      int level = store.level;
+      store.setLevel(level + 1);
+      boolean found;
+      try {
+        found =
+            check.labeling(
+                store, new SplitSelectFloat<>(store, wide.toArray(new FloatVar[0]), null));
+      } finally {
+        store.removeLevel(level + 1);
+        store.setLevel(level);
+      }
+      if (check.timeOutOccured) {
+        // a check cut short shows no box and refutes none: the search it belongs to is not
+        // complete
+        owner.timeOutOccured = true;
+        return false;
+      }
+      // the box found narrows the node, so the printed floats are those of the box and not any
+      // point of the wider box that holds it
+      return found && listener.assignSolution(store, 0);
+    }
+
+    @Override
+    public void setChildrenListeners(ConsistencyListener[] children) {
+      throw new UnsupportedOperationException("a computed float check has no children");
+    }
+
+    @Override
+    public void setChildrenListeners(ConsistencyListener child) {
+      throw new UnsupportedOperationException("a computed float check has no children");
     }
   }
 
@@ -12576,7 +12910,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
             && setVars.length == 0
             && floatVars.length == 0)
         || (options.complementarySearch() && !options.getAll())
-        || options.freeSearch();
+        // all solutions of a satisfaction model are told apart by the outputs, which free search
+        // without its own engine (relax_and_reconstruct, --free-engine legacy) then labels first
+        // and completes once: labelling every variable printed an output once per assignment of
+        // the hidden variables
+        || options.freeSearch() && (!options.getAll() || costVariable != null);
   }
 
   private boolean noSearchVariables(
@@ -12734,8 +13072,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   /**
    * Handles option -a. For satisfaction problems it asks for all solutions, which restart search
-   * cannot enumerate. For optimization it only prints every improving solution, which restart
-   * search does as it finds them, so the search itself is left as it is.
+   * cannot enumerate; -n N searches without restarts instead, unless on_restart built-ins restrict
+   * the runs. For optimization it only prints every improving solution, which restart search does
+   * as it finds them, so the search itself is left as it is.
    */
   private void ensureAllSolutionsIfRequested(DepthFirstSearch<T> masterLabel, int solveKind) {
     if (!options.getAll()) {
@@ -12743,6 +13082,16 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     if (restartCalculator != null) {
       // the FreeSearch engine finds all solutions without restarts
+      if (solveKind == 0
+          && !useFreeSearchEngine(null)
+          && options.getNumberSolutions() != Integer.MAX_VALUE
+          && dictionary.onRestart == null) {
+        // -n N asks for at most N solutions, which the search without restarts finds: the restarts
+        // only change the order of the search (an on_restart built-in would change its space)
+        restartCalculator = null;
+        searchForAll(masterLabel);
+        return;
+      }
       if (solveKind == 0 && !useFreeSearchEngine(null)) {
         throw new IllegalArgumentException(
             "Flatzinc option for search for all solutions (-a) cannot be used in restart search"
@@ -13422,6 +13771,18 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       }
       bestPrintedCost.accumulateAndGet(cost.value(), Math::min);
     }
+    if (costVariable != null) {
+      // a variable declared without bounds at the end of JaCoP's float range, which is no bound
+      // of the model, in the best solution: the objective (g4 = -6 / g1^3 maximised as g1 tends
+      // to 0), or a variable it depends on (o = 0.5 * x minimised), may have better values beyond
+      // the range. A better solution within the range clears it (maximize y1 with atanh(y1)
+      // first at y1 = -1). The float relaxation may still prove it optimal
+      // (relaxationProvesBest)
+      if (costVariable instanceof FloatVar cost) {
+        floatAtRangeEndCost = cost.max();
+      }
+      floatAtRangeEnd = unboundedFloatAtRangeEnd();
+    }
 
     if (presolve != null) {
       presolve.returnSolution();
@@ -13638,6 +13999,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       return a[index];
     }
     int[] costInt = dictionary.getIntArray(ident);
+    if (costInt != null && (index < 0 || index >= costInt.length)) {
+      throw new IllegalArgumentException(
+          "Index out of bound for " + ident + "[" + (index + 1) + "]");
+    }
     if (costInt != null) {
       return new IntVar(store, costInt[index], costInt[index]);
     }
@@ -13670,6 +14035,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       }
     } else if (node.getType() == 1) { // array access
       FloatVar[] a = dictionary.getVariableFloatArray(node.getIdent());
+      ObjectiveScaling.checkIndex(node, a.length);
       return a[node.getIndex()];
     } else {
       throw new IllegalArgumentException("Wrong cost function specification " + node);

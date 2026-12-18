@@ -106,6 +106,9 @@ final class PureClauseModel {
   // DIMACS variable i + 1 is vars[i]
   private final IntVar[] vars;
 
+  // the 0/1 variables of the sums left out ({@link SplitSums#terms})
+  private List<IntVar> sumTerms = List.of();
+
   private PureClauseModel(IntVar[] vars) {
     this.vars = vars;
   }
@@ -178,6 +181,7 @@ final class PureClauseModel {
     model.shapedConstraints = shapes.shaped;
     model.lexPairs = shapes.lexPairs.size();
     model.cardinalityRows = shapes.cardinalities.size();
+    model.sumTerms = shapes.splits.terms;
     model.solver.ensureVars(n);
     int[] lits = new int[16];
     List<int[]> added = new ArrayList<>(clauses.size());
@@ -580,6 +584,17 @@ final class PureClauseModel {
     // the block sums of split rows follow from their blocks
     if (!store.consistency()) {
       throw new IllegalStateException("the store rejects the model of the clauses");
+    }
+    // a term of a sum left out that is in no clause (the bounds of its sum always hold) takes any
+    // value, and the sum follows from its terms: fixed to its least value alone, the sum broke its
+    // definition (s + b1 + 2 b2 = 3 printed s = 0 with b1 = b2 = 0)
+    for (IntVar x : sumTerms) {
+      if (!x.singleton()) {
+        x.domain.in(store.level, x, x.min(), x.min());
+        if (!store.consistency()) {
+          throw new IllegalStateException("the store rejects the model of the clauses");
+        }
+      }
     }
     for (Var v : store.variablesHashMap.values()) {
       if (v instanceof IntVar x && !x.singleton()) {
