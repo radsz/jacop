@@ -20790,4 +20790,77 @@ class FlatzincFrontEndTest {
                 + "constraint float_times(q,1e60,u);\nsolve minimize p;\n")[0];
     assertTrue(declared.endsWith("----------\n"), declared);
   }
+
+  /**
+   * float_div moves a divisor bound 0 to 4.9e-324, which cuts the reals in (0, 4.9e-324) that an
+   * underflowed exp or product stands for: exp(p1) / exp(p2) with p1 = -800, p2 = -799 and x1 * x1
+   * / (x2 * x2) with x1 = 1e-200, x2 = 2e-200 claimed UNSATISFIABLE. Such a cut now makes no claim,
+   * whatever the order of the constraints; a divisor that is no underflowed result, x in y = x * x,
+   * z = y / x, still proves.
+   */
+  @Test
+  void floatDivisionByAnUnderflowedDivisorClaimsNoUnsatisfiability() throws IOException {
+    String[] models = {
+      """
+      var -801.0..-799.0: p1 :: output_var;
+      var -799.5..-798.5: p2 :: output_var;
+      var 0.0..1.0: q1 :: output_var;
+      var 0.0..1.0: q2 :: output_var;
+      var 0.0..1000.0: r :: output_var;
+      constraint float_exp(p1,q1);
+      constraint float_exp(p2,q2);
+      constraint float_div(q1,q2,r);
+      solve satisfy;
+      """,
+      """
+      var 1.0e-200..1.0e-200: x1 :: output_var;
+      var 2.0e-200..2.0e-200: x2 :: output_var;
+      var 0.0..1.0: z1 :: output_var;
+      var 0.0..1.0: z2 :: output_var;
+      var 0.0..1000.0: r :: output_var;
+      constraint float_times(x1,x1,z1);
+      constraint float_times(x2,x2,z2);
+      constraint float_div(z1,z2,r);
+      solve satisfy;
+      """,
+      // the division posted before the exps
+      """
+      var -801.0..-799.0: p1 :: output_var;
+      var -799.5..-798.5: p2 :: output_var;
+      var 0.0..1.0: q1 :: output_var;
+      var 0.0..1.0: q2 :: output_var;
+      var 0.0..1000.0: r :: output_var;
+      constraint float_div(q1,q2,r);
+      constraint float_exp(p1,q1);
+      constraint float_exp(p2,q2);
+      solve satisfy;
+      """,
+      // the products posted after the division
+      """
+      var 1.0e-200..1.0e-200: x1 :: output_var;
+      var 2.0e-200..2.0e-200: x2 :: output_var;
+      var 0.0..1.0: z1 :: output_var;
+      var 0.0..1.0: z2 :: output_var;
+      var 0.0..1000.0: r :: output_var;
+      constraint float_div(z1,z2,r);
+      constraint float_times(x1,x1,z1);
+      constraint float_times(x2,x2,z2);
+      solve satisfy;
+      """
+    };
+    for (String model : models) {
+      String out = run(model)[0];
+      assertFalse(out.contains("UNSATISFIABLE"), out);
+    }
+    String ordinary =
+        """
+        var 0.0..1.0: x :: output_var;
+        var 0.0..1.0: y :: output_var;
+        var 5.0..1000.0: z :: output_var;
+        constraint float_times(x,x,y);
+        constraint float_div(y,x,z);
+        solve satisfy;
+        """;
+    assertTrue(run(ordinary)[0].contains("=====UNSATISFIABLE=====\n"));
+  }
 }

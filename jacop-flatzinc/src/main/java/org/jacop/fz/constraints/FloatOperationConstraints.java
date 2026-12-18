@@ -26,6 +26,9 @@
 package org.jacop.fz.constraints;
 
 import java.math.BigDecimal;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import org.jacop.constraints.And;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.IfThen;
@@ -603,7 +606,35 @@ class FloatOperationConstraints implements ParserTreeConstants {
     ASTScalarFlatExpr p2 = (ASTScalarFlatExpr) node.jjtGetChild(1);
     ASTScalarFlatExpr p3 = (ASTScalarFlatExpr) node.jjtGetChild(2);
 
-    support.pose(new PdivQeqR(divArgument(p1), divArgument(p2), support.getFloatVariable(p3)));
+    PdivQeqR division =
+        new PdivQeqR(divArgument(p1), divArgument(p2), support.getFloatVariable(p3));
+    division.setZeroCutListener(this::noteZeroCut);
+    support.pose(division);
+  }
+
+  // the divisions that cut a bound 0 of a divisor not known then to hold an underflowed value
+  private final Set<PdivQeqR> laterCheckedCuts = Collections.newSetFromMap(new IdentityHashMap<>());
+
+  // a cut of a bound 0 of a divisor that may hold an underflowed value (exp(-800), 1e-200 *
+  // 1e-200) may remove every solution. The divisor's operation may be posted after the division,
+  // or its arguments bounded later, so a cut not known to be one is checked again at the claim
+  private void noteZeroCut(PdivQeqR division) {
+    if (division.divisorMayHoldUnderflow()) {
+      warnUnderflowCut();
+    } else if (laterCheckedCuts.add(division)) {
+      support.dictionary.noteInexactFloatCheck(
+          () -> division.divisorMayHaveUnderflowed() && warnUnderflowCut());
+    }
+  }
+
+  private boolean warnUnderflowCut() {
+    if (support.dictionary.noteInexactFloatConstraint()) {
+      FzConsole.printlnWarningErr(
+          "%% WARNING: constraint float_div removed 0 from a divisor that may hold a value"
+              + " below 4.9e-324 (an underflowed exp, product, quotient or power); a"
+              + " completed search is reported neither as unsatisfiable nor as complete");
+    }
+    return true;
   }
 
   // a literal that is not its decimal (0.009) is the interval of the doubles next to it, which

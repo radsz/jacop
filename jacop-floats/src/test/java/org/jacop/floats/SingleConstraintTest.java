@@ -3052,4 +3052,94 @@ class SingleConstraintTest {
       assertThat(t.max()).as("ln %s", a).isGreaterThan(ln).isLessThanOrEqualTo(Math.nextUp(ln));
     }
   }
+
+  /**
+   * Moving a divisor bound 0 to 4.9e-324 cuts the reals in (0, 4.9e-324) that an underflowed result
+   * stands for: exp(p1) / exp(p2) = r with p1 = -800, p2 = -799 and r = 1 / e failed. Each cut is
+   * reported to the listener, and divisorMayHoldUnderflow tells whether the divisor is such a
+   * result (an exp below -744.4, a product of small factors away from 0), also when the exp is
+   * imposed after the division, and not for a divisor that is no result (x in y = x * x, z = y /
+   * x).
+   */
+  @Test
+  void divisionReportsACutOfAnUnderflowedDivisor() {
+    List<PdivQeqR> cuts = new ArrayList<>();
+    Store store = new Store();
+    FloatVar p1 = new FloatVar(store, "p1", -801, -799);
+    FloatVar p2 = new FloatVar(store, "p2", -799.5, -798.5);
+    FloatVar q1 = new FloatVar(store, "q1", 0, 1);
+    FloatVar q2 = new FloatVar(store, "q2", 0, 1);
+    FloatVar r = new FloatVar(store, "r", 0, 1000);
+    store.impose(new ExpPeqR(p1, q1));
+    store.impose(new ExpPeqR(p2, q2));
+    PdivQeqR division = new PdivQeqR(q1, q2, r);
+    division.setZeroCutListener(cuts::add);
+    store.impose(division);
+    store.consistency();
+    assertThat(cuts).isNotEmpty();
+    assertThat(division.divisorMayHoldUnderflow()).isTrue();
+
+    // the division imposed first cuts the divisor before it is known as the result of an exp
+    cuts.clear();
+    store = new Store();
+    p2 = new FloatVar(store, "p2", -799.5, -798.5);
+    q2 = new FloatVar(store, "q2", 0, 1);
+    r = new FloatVar(store, "r", 0, 1000);
+    division = new PdivQeqR(new FloatVar(store, "n", 0, 1e-300), q2, r);
+    division.setZeroCutListener(cuts::add);
+    store.impose(division);
+    store.consistency();
+    assertThat(cuts).isNotEmpty();
+    assertThat(division.divisorMayHoldUnderflow()).isFalse();
+    store.impose(new ExpPeqR(p2, q2));
+    assertThat(division.divisorMayHoldUnderflow()).isTrue();
+    // the cut makes the exp fail; its argument still reaches below -744.4
+    assertThat(store.consistency()).isFalse();
+    assertThat(division.divisorMayHaveUnderflowed()).isTrue();
+
+    // products of factors away from 0 imposed after the cut
+    store = new Store();
+    FloatVar f1 = new FloatVar(store, "f1", 1e-200, 1e-200);
+    FloatVar g1 = new FloatVar(store, "g1", 0, 1);
+    FloatVar f2 = new FloatVar(store, "f2", 2e-200, 2e-200);
+    FloatVar g2 = new FloatVar(store, "g2", 0, 1);
+    division = new PdivQeqR(g1, g2, new FloatVar(store, "r", 0, 1000));
+    store.impose(division);
+    assertThat(store.consistency()).isTrue();
+    store.impose(new PmulQeqR(f1, f1, g1));
+    store.impose(new PmulQeqR(f2, f2, g2));
+    assertThat(store.consistency()).isFalse();
+    assertThat(division.divisorMayHaveUnderflowed()).isTrue();
+
+    cuts.clear();
+    store = new Store();
+    FloatVar x1 = new FloatVar(store, "x1", 1e-200, 1e-200);
+    FloatVar x2 = new FloatVar(store, "x2", 2e-200, 2e-200);
+    FloatVar z1 = new FloatVar(store, "z1", 0, 1);
+    FloatVar z2 = new FloatVar(store, "z2", 0, 1);
+    r = new FloatVar(store, "r", 0, 1000);
+    store.impose(new PmulQeqR(x1, x1, z1));
+    store.impose(new PmulQeqR(x2, x2, z2));
+    division = new PdivQeqR(z1, z2, r);
+    division.setZeroCutListener(cuts::add);
+    store.impose(division);
+    store.consistency();
+    assertThat(cuts).isNotEmpty();
+    assertThat(division.divisorMayHoldUnderflow()).isTrue();
+
+    // the divisor x is a factor, not a result: the cut is no underflow and the failure stands
+    cuts.clear();
+    store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 1);
+    FloatVar y = new FloatVar(store, "y", 0, 1);
+    FloatVar z = new FloatVar(store, "z", 5, 1000);
+    store.impose(new PmulQeqR(x, x, y));
+    division = new PdivQeqR(y, x, z);
+    division.setZeroCutListener(cuts::add);
+    store.impose(division);
+    assertThat(store.consistency()).isFalse();
+    assertThat(cuts).isNotEmpty();
+    assertThat(division.divisorMayHoldUnderflow()).isFalse();
+    assertThat(division.divisorMayHaveUnderflowed()).isFalse();
+  }
 }

@@ -42,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import org.jacop.api.VarMap;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.Routes;
@@ -631,8 +632,24 @@ public class Tables {
    * @return true if a declared float domain was narrowed.
    */
   public boolean floatDomainsNarrowed() {
+    for (int i = 0; !floatDomainsNarrowed && i < inexactFloatChecks.size(); i++) {
+      floatDomainsNarrowed = inexactFloatChecks.get(i).getAsBoolean();
+    }
     return floatDomainsNarrowed;
   }
+
+  /**
+   * Notes a check made when a completed search would claim unsatisfiability or optimality: when it
+   * holds, a float constraint was inexact, as for {@link #noteInexactFloatConstraint()}, which the
+   * check may call itself.
+   *
+   * @param check tells whether a float constraint turned out inexact.
+   */
+  public void noteInexactFloatCheck(BooleanSupplier check) {
+    inexactFloatChecks.add(check);
+  }
+
+  private final List<BooleanSupplier> inexactFloatChecks = new ArrayList<>();
 
   private boolean floatDomainsNarrowed;
 
@@ -1356,7 +1373,7 @@ public class Tables {
     if (unsatisfiableByArguments) {
       return false;
     }
-    if (floatDomainsNarrowed
+    if (floatDomainsNarrowed()
         || floatWithoutBounds
         || constantBeyondRange()
         || variableBeyondRangeGiven) {
@@ -1720,6 +1737,7 @@ public class Tables {
     t.expArguments.addAll(map.get(expArguments));
     t.expResults.addAll(map.get(expResults));
     constantFactors.forEach(v -> t.constantFactors.add(map.get(v)));
+    t.inexactFloatChecks.addAll(inexactFloatChecks);
     t.floatWithoutBounds = floatWithoutBounds;
     t.setDomainsNarrowed = setDomainsNarrowed;
     t.constantBeyondRange = constantBeyondRange;
