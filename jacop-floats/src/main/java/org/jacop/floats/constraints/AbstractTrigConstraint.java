@@ -50,6 +50,9 @@ import org.jacop.floats.core.FloatVar;
  */
 public abstract class AbstractTrigConstraint extends Constraint {
 
+  /** The smallest derivative of sin or cos whose sign {@link #mayContainExtremum} trusts. */
+  private static final double MIN_RELIABLE_SLOPE = 1e-12;
+
   /** It contains variable p. */
   protected final FloatVar p;
 
@@ -226,6 +229,44 @@ public abstract class AbstractTrigConstraint extends Constraint {
     }
     // point is the first one at or above min up to the error; the one before it may also be in
     return point - error <= max || point - period + error >= min;
+  }
+
+  /**
+   * Checks whether an interval narrower than 2 * PI may contain a maximum or a minimum of sin or
+   * cos, given the derivative of the function at its bounds. The derivative (cos or -sin) is
+   * evaluated with Math.cos or Math.sin, which reduce their argument exactly, so its sign is right
+   * however large the bounds are, whereas a point offset + k * period computed in doubles is a few
+   * ulps of the bound off. A maximum lies where the derivative goes from positive to negative and a
+   * minimum where it goes back; consecutive ones are PI apart. When the signs at the bounds differ
+   * the interval holds one extremum, of the type the signs give; when they agree it holds none if
+   * it is narrower than PI and one of each type if it is wider. A derivative too close to 0 to
+   * trust its sign falls back to {@link #mayContain}.
+   *
+   * @param min the lower bound of the interval
+   * @param max the upper bound of the interval, less than min + 2 * PI
+   * @param slopeAtMin the derivative of the function at min
+   * @param slopeAtMax the derivative of the function at max
+   * @param maximum true to ask for a maximum, false for a minimum
+   * @param offset an extremum of the asked type (for the fallback)
+   * @return false only if no extremum of the asked type lies in min..max
+   */
+  static boolean mayContainExtremum(
+      double min,
+      double max,
+      double slopeAtMin,
+      double slopeAtMax,
+      boolean maximum,
+      double offset) {
+    if (!(Math.abs(slopeAtMin) > MIN_RELIABLE_SLOPE && Math.abs(slopeAtMax) > MIN_RELIABLE_SLOPE)) {
+      return mayContain(min, max, offset, 2 * FloatDomain.PI);
+    }
+    boolean risingAtMin = slopeAtMin > 0;
+    boolean risingAtMax = slopeAtMax > 0;
+    if (risingAtMin != risingAtMax) {
+      return risingAtMin == maximum;
+    }
+    // no extremum or one of each type; the exact width is at most nextUp of the rounded one
+    return Math.nextUp(max - min) >= Math.nextDown(FloatDomain.PI);
   }
 
   /**

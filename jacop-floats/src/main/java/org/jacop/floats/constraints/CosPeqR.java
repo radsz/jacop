@@ -84,12 +84,15 @@ public class CosPeqR extends AbstractTrigConstraint
       double max = p.max();
       double atMin = Math.cos(min);
       double atMax = Math.cos(max);
+      // the derivative of cos is -sin
+      double slopeAtMin = min < max ? -Math.sin(min) : 0.0;
+      double slopeAtMax = min < max ? -Math.sin(max) : 0.0;
       double qMin =
-          min < max && mayContain(min, max, FloatDomain.PI, 2 * FloatDomain.PI)
+          min < max && mayContainExtremum(min, max, slopeAtMin, slopeAtMax, false, FloatDomain.PI)
               ? -1.0
               : FloatDomain.down(Math.min(atMin, atMax));
       double qMax =
-          min < max && mayContain(min, max, 0.0, 2 * FloatDomain.PI)
+          min < max && mayContainExtremum(min, max, slopeAtMin, slopeAtMax, true, 0.0)
               ? 1.0
               : FloatDomain.up(Math.max(atMin, atMax));
 

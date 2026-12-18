@@ -91,12 +91,17 @@ public class SinPeqR extends AbstractTrigConstraint
       double max = p.max();
       double atMin = Math.sin(min);
       double atMax = Math.sin(max);
+      double slopeAtMin = min < max ? Math.cos(min) : 0.0;
+      double slopeAtMax = min < max ? Math.cos(max) : 0.0;
       double qMin =
-          min < max && mayContain(min, max, -FloatDomain.PI / 2, 2 * FloatDomain.PI)
+          min < max
+                  && mayContainExtremum(
+                      min, max, slopeAtMin, slopeAtMax, false, -FloatDomain.PI / 2)
               ? -1.0
               : FloatDomain.down(Math.min(atMin, atMax));
       double qMax =
-          min < max && mayContain(min, max, FloatDomain.PI / 2, 2 * FloatDomain.PI)
+          min < max
+                  && mayContainExtremum(min, max, slopeAtMin, slopeAtMax, true, FloatDomain.PI / 2)
               ? 1.0
               : FloatDomain.up(Math.max(atMin, atMax));
 

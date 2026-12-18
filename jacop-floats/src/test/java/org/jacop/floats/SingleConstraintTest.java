@@ -3142,4 +3142,55 @@ class SingleConstraintTest {
     assertThat(division.divisorMayHoldUnderflow()).isFalse();
     assertThat(division.divisorMayHaveUnderflowed()).isFalse();
   }
+
+  /**
+   * Far from zero sin and cos located their extrema in doubles, padded by 4 ulps of the argument,
+   * so an extremum a few ulps outside p counted as inside and q kept 1 or -1: wrong optima and
+   * solutions of unsatisfiable models. The signs of the derivative at the bounds decide it now.
+   */
+  @Test
+  public void trigExtremumJustOutsideHugeDomainIsNotContained() {
+    // exact sin over the box: 0.71055282587177902..0.79273546691063158
+    double sinMin = -652844726334388.875;
+    double sinMax = -652844726334388.75;
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", sinMin, sinMax);
+    FloatVar q = new FloatVar(store, "q", -1, 1);
+    store.impose(new SinPeqR(x, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(q.max()).isBetween(0.7927354669106315, 0.79273546691064);
+    assertThat(q.min()).isBetween(0.71055282587177, 0.710552825871779);
+
+    store = new Store();
+    x = new FloatVar(store, "x", sinMin, sinMax);
+    q = new FloatVar(store, "q", 0.9, 1);
+    store.impose(new SinPeqR(x, q));
+    assertThat(store.consistency()).isFalse();
+
+    // exact cos over the box: -0.99957346841843216..0.99992042399897071, the minimum of cos lies
+    // 0.029 (3.7 ulps) beyond the upper bound
+    double cosMin = -66535699609302.625;
+    double cosMax = -66535699609299.5;
+    store = new Store();
+    x = new FloatVar(store, "x", cosMin, cosMax);
+    q = new FloatVar(store, "q", -1, 1);
+    store.impose(new CosPeqR(x, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(q.min()).isBetween(-0.99957346841844, -0.99957346841843);
+
+    store = new Store();
+    x = new FloatVar(store, "x", cosMin, cosMax);
+    q = new FloatVar(store, "q", -1, -0.9999);
+    store.impose(new CosPeqR(x, q));
+    assertThat(store.consistency()).isFalse();
+
+    // a maximum of sin inside a 2-ulp box at 1e15 still gives 1
+    store = new Store();
+    x = new FloatVar(store, "x", 999999999999999.375, 999999999999999.625);
+    q = new FloatVar(store, "q", -1, 1);
+    store.impose(new SinPeqR(x, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(q.max()).isEqualTo(1.0);
+    assertThat(q.min()).isLessThanOrEqualTo(0.9865981439752312);
+  }
 }
