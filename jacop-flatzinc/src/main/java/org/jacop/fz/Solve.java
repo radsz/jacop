@@ -4981,14 +4981,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    *
    * @param conflicts the conflicts of LCG search
    * @param decisions the decisions of LCG search, its nodes in the statistics
+   * @param peakSearchDepth the peak decision level of LCG search, its depth in the statistics
    * @param deadline the deadline of LCG search, a time of its clock
    * @param clock the clock of LCG search, still running
    */
-  record SlowLcg(long conflicts, long decisions, long deadline, LongSupplier clock) {
+  record SlowLcg(
+      long conflicts, long decisions, int peakSearchDepth, long deadline, LongSupplier clock) {
     static SlowLcg of(LcgSolver solver) {
       return new SlowLcg(
           solver.sat().conflicts,
           solver.sat().decisions,
+          solver.sat().peakSearchDepth,
           solver.sat().deadline(),
           solver.sat().stoppedClock());
     }
@@ -7800,8 +7803,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     printResultStatus(
         interrupted, numberSolutions > 0, !complete && !limitReached, complete && !interrupted);
     if (options.getStatistics()) {
-      printStatisticsOutput(
-          searchNodes(), (int) lcgSat().conflicts, lcgSat().peakSearchDepth, numberSolutions);
+      printStatisticsOutput(numberSolutions);
       if (numberSolutions > 0 && costVariable instanceof IntVar) {
         // the cost variable is the negated objective under maximisation
         int value = lcgLastCost;
@@ -11752,11 +11754,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       if (options.getStatistics()) {
         // the solutions printed, as for the other searches: LCG or local search before free search
         // printed solutions that free search did not find (an enumeration LCG handed over)
-        printStatisticsOutput(
-            searchNodes(),
-            (int) freeSearch.getFailures(),
-            freeSearch.getMaxDepth(),
-            numberSolutions);
+        printStatisticsOutput(numberSolutions);
         if (slowLcg != null && options.searchStatistics()) {
           // the conflicts of LCG free search before it gave way
           IO.println("%%%mzn-stat: lcgSlowConflicts=" + slowLcg.sat().conflicts);
@@ -11780,11 +11778,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
             && (rs == null || !rs.restartsLimitReached()));
 
     if (options.getStatistics()) {
-      int[] stats = gatherSingleSearchStats();
       // the searches below the first one count the solutions of their own and of each other
       // (with a completion of hidden floats below that of hidden integers, 2 for one solution), so
       // count the solutions that were reported instead
-      printStatisticsOutput(searchNodes(), stats[1], stats[2], numberSolutions);
+      printStatisticsOutput(numberSolutions);
     }
   }
 
@@ -13184,10 +13181,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         !heuristicSeqSearch && (rs == null || !rs.restartsLimitReached()));
 
     if (options.getStatistics()) {
-      int[] stats = gatherSequenceSearchStats();
       // each search of the sequence counts the solutions of its own phase, so count the
       // solutions that were reported instead
-      printStatisticsOutput(searchNodes(), stats[1], stats[2], numberSolutions);
+      printStatisticsOutput(numberSolutions);
     }
   }
 
@@ -13205,14 +13201,6 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return new int[] {nodes, wrong, depth, solutions};
   }
 
-  /**
-   * Prints the common statistics output block shared by single and sequence search.
-   *
-   * @param nodes total nodes explored.
-   * @param wrong total wrong decisions (failures).
-   * @param depth peak search depth.
-   * @param solutions total solutions found.
-   */
   /**
    * The propagations of the search: the calls of the store's propagators and, with lazy clause
    * generation, the literals JaSAT propagates on its clauses. Under --lcg a constraint posted as
@@ -13251,7 +13239,55 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return nodes;
   }
 
-  private void printStatisticsOutput(long nodes, int wrong, int depth, int solutions) {
+  /**
+   * The failures and the peak depth of the search so far, over the same engines as {@link
+   * #searchNodes}: the conflicts and peak decision level of LCG (or of LCG before it gave way), the
+   * failures and depth of free search and those of the searches of the annotation (the search
+   * without learning that LCG's taste or slow check handed over to included). Failures add up over
+   * the engines; the depth is the largest of them.
+   *
+   * @return the failures and the peak depth
+   */
+  private long[] searchFailuresAndDepth() {
+    CdclSolver solver = lcgSat();
+    long failures = 0;
+    long depth = 0;
+    if (solver != null) {
+      failures += solver.conflicts;
+      depth = solver.peakSearchDepth;
+    } else if (slowLcg != null) {
+      failures += slowLcg.conflicts();
+      depth = slowLcg.peakSearchDepth();
+    }
+    if (freeSearch != null) {
+      failures += freeSearch.getFailures();
+      depth = Math.max(depth, freeSearch.getMaxDepth());
+    }
+    int[] stats = null;
+    if (singleSearch && label != null && finalSearch != null) {
+      stats = gatherSingleSearchStats();
+    } else if (listSeqSearches != null) {
+      stats = gatherSequenceSearchStats();
+    }
+    if (stats != null) {
+      failures += stats[1];
+      depth = Math.max(depth, stats[2]);
+    }
+    return new long[] {failures, depth};
+  }
+
+  /**
+   * Prints the common statistics output block shared by every search: nodes ({@link
+   * #searchNodes}), failures and peak depth ({@link #searchFailuresAndDepth}) over the same engines.
+   *
+   * @param solutions total solutions found.
+   */
+  private void printStatisticsOutput(int solutions) {
+    // nodes, failures and depth over the same engines, so that they describe one search
+    long nodes = searchNodes();
+    long[] failuresAndDepth = searchFailuresAndDepth();
+    long wrong = failuresAndDepth[0];
+    long depth = failuresAndDepth[1];
     long restarts = rs != null ? rs.restarts() : 0;
     if (freeSearch != null) {
       restarts = freeSearch.getRestarts();
