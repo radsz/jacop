@@ -20944,4 +20944,62 @@ class FlatzincFrontEndTest {
     out = run(twice, "--lcg", "on")[0];
     assertTrue(out.contains("=====UNSATISFIABLE====="), out);
   }
+
+  /**
+   * The objective statistic of LCG is the cost of the last solution printed, also when search
+   * without learning printed it: the annotation's search before LCG (fixedSearchFirst) found the
+   * optimum o = 5 at once, and the LP probe, an LCG solver that printed nothing better, proved it.
+   * The statistic printed objective=0, which lcgLastCost held as no solution was printed while an
+   * LCG solver existed. Here o = 6 holds 9 values pairwise different (their differences d are
+   * nonzero) in 1..8, which the search without learning does not refute in its slice.
+   */
+  @Test
+  void theLcgObjectiveStatisticIsTheCostOfSolutionsPrintedWithoutLearning() throws IOException {
+    int n = 9;
+    StringBuilder declarations = new StringBuilder();
+    StringBuilder constraints = new StringBuilder();
+    declarations.append(
+        "array [1..%d] of var 1..%d: x :: output_array([1..%d]);\n".formatted(n, n, n));
+    declarations.append("var 5..6: o :: output_var;\n");
+    StringJoiner differences = new StringJoiner(",");
+    for (int v = -n; v <= n; v++) {
+      if (v != 0) {
+        differences.add(String.valueOf(v));
+      }
+    }
+    for (int i = 1; i <= n; i++) {
+      constraints.append("constraint int_lin_le([1,1],[x[%d],o],%d);\n".formatted(i, n + 5));
+      for (int j = i + 1; j <= n; j++) {
+        declarations.append("var {%s}: d%d_%d;\n".formatted(differences, i, j));
+        constraints.append(
+            "constraint int_lin_eq([1,-1,-1],[x[%d],x[%d],d%d_%d],0);\n".formatted(i, j, i, j));
+      }
+    }
+    String model = declarations + constraints.toString() + "solve maximize o;\n";
+    String probe = System.getProperty("org.jacop.fz.lpProbe");
+    String probeSize = System.getProperty("org.jacop.fz.lpProbeSize");
+    System.setProperty("org.jacop.fz.lpProbe", "20000");
+    System.setProperty("org.jacop.fz.lpProbeSize", "0");
+    try {
+      // the annotation's first slice, at most 20 ms, finds o = 5 and must not decide the model
+      // (250 ms); in 5 ms it often found no solution in a cold JVM
+      String out =
+          run(
+              model,
+              "--lcg",
+              "on",
+              "-f",
+              "-s",
+              "-t",
+              "20000",
+              "--free-config",
+              "fixed-first-max=20")[0];
+      assertTrue(out.contains("o = 5;"), out);
+      assertTrue(out.contains("=========="), out);
+      assertTrue(out.contains("%%%mzn-stat: objective=5\n"), out);
+    } finally {
+      restoreProperty("org.jacop.fz.lpProbe", probe);
+      restoreProperty("org.jacop.fz.lpProbeSize", probeSize);
+    }
+  }
 }

@@ -3982,12 +3982,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     } else if (freeFirstValues != null && (scheduled == null || freeFirstCost <= scheduledCost)) {
       // the best solution of free search without learning, which ran first
       lcg.setIncumbent(freeFirstVars, freeFirstValues);
-      lcgLastCost = freeFirstCost;
+      // the annotation's slice after it may have printed a better solution
+      lcgLastCost = Math.min(freeFirstCost, bestPrintedCost.get());
     } else if (scheduled != null) {
       // the schedule is the solver's first solution: branch and bound and neighbourhood search
       // go on from it (as a bound and phase alone, neighbourhood search never ran: j60_45_1)
       lcg.setIncumbent(scheduled.vars, scheduled.values);
-      lcgLastCost = scheduledCost;
+      lcgLastCost = Math.min(scheduledCost, bestPrintedCost.get());
       if (scheduled == tabuHint) {
         // the tabu search's cost also as a bound from the start: with the incumbent alone, the
         // proof of low autocorrelation n = 20 took 100 s instead of 5 s
@@ -13766,8 +13767,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
     StringBuffer printBuffer = new StringBuffer();
     if (costVariable instanceof IntVar cost && cost.singleton()) {
+      // also without a solver: the LCG statistics print this cost after search without learning
+      // that ran before LCG (fixedSearchFirst) or after it gave way (releaseSlowLcg)
+      lcgLastCost = cost.value();
       if (lcg != null) {
-        lcgLastCost = cost.value();
         int previous = bestPrintedCost.get();
         if (cost.value() < previous) {
           synchronized (lcgImprovements) {
