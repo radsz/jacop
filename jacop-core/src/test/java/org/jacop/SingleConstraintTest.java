@@ -64,6 +64,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.jacop.api.Copyable;
+import org.jacop.api.SatisfiedPresent;
 import org.jacop.api.Stateful;
 import org.jacop.api.VarMap;
 import org.jacop.constraints.AbsXeqY;
@@ -234,6 +235,7 @@ import org.jacop.constraints.geost.InArea;
 import org.jacop.constraints.geost.NonOverlapping;
 import org.jacop.constraints.geost.Shape;
 import org.jacop.constraints.graph.ArborescenceBound;
+import org.jacop.constraints.graph.BoundedPath;
 import org.jacop.constraints.graph.ColouredSpanningTreeBound;
 import org.jacop.constraints.graph.Forest;
 import org.jacop.constraints.graph.Reachable;
@@ -23496,6 +23498,49 @@ class SingleConstraintTest extends TestHelper {
         assertThat(store.consistency() ? noOfAllSolutions(store, new IntVar[] {z}) : 0)
             .as("rows=%d lt=%b", rows, lt)
             .isEqualTo(expected);
+      }
+    }
+  }
+
+  @Test
+  void pathCostBoundFailsSelectedEdgeItWouldRemove() {
+    // edge 2-3 leads into the excluded node 3, so no path from 0 back to 0 uses it: the bound
+    // removed it while open but accepted it once selected (and claimed satisfied), so the LCG
+    // explanation checker found a "solution" to the clause of the removal
+    for (int e2 = 0; e2 <= 1; e2++) {
+      Store store = new Store();
+      int[] from = {3, 2, 2, 0, 0};
+      int[] to = {2, 1, 3, 1, 1};
+      int[] w = {2, 1, 2, 3, 3};
+      IntVar s = new IntVar(store, "s", 0, 0);
+      IntVar t = new IntVar(store, "t", 0, 0);
+      IntVar[] ns = {
+        new IntVar(store, "n0", 1, 1),
+        new IntVar(store, "n1", 1, 1),
+        new IntVar(store, "n2", 1, 1),
+        new IntVar(store, "n3", 0, 0)
+      };
+      IntVar[] es = {
+        new IntVar(store, "e0", 0, 0),
+        new IntVar(store, "e1", 1, 1),
+        new IntVar(store, "e2", e2, 1),
+        new IntVar(store, "e3", 1, 1),
+        new IntVar(store, "e4", 1, 1)
+      };
+      // with every variable fixed the bound must not claim satisfaction either
+      IntVar cost = new IntVar(store, "cost", e2 == 0 ? 1 : 11, 11);
+      // BoundedPath.decompose adds PathCostBound (package-private) last
+      List<Constraint> parts =
+          new BoundedPath(from, to, w, s, t, ns, es, cost, 0, false).decompose(store);
+      Constraint bound = parts.get(parts.size() - 1);
+      assertThat(bound).isInstanceOf(SatisfiedPresent.class);
+      store.impose(bound);
+      if (e2 == 0) {
+        assertThat(store.consistency()).isTrue();
+        assertThat(es[2].max()).isZero();
+      } else {
+        assertThat(((SatisfiedPresent) bound).satisfied()).isFalse();
+        assertThat(store.consistency()).isFalse();
       }
     }
   }

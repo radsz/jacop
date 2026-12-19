@@ -2309,6 +2309,28 @@ class FloatPropagationFuzzTest {
             v -> new Min(new FloatVar[] {fv(v[0]), fv(v[1]), fv(v[0])}, fv(v[2])),
             false));
     cases.add(
+        function(
+            "Max x,x",
+            kinds(F, F),
+            r(-10, -10),
+            r(10, 10),
+            1,
+            x -> x[0],
+            x -> x[0],
+            v -> new Max(new FloatVar[] {fv(v[0]), fv(v[0])}, fv(v[1])),
+            false));
+    cases.add(
+        function(
+            "Min x,x",
+            kinds(F, F),
+            r(-10, -10),
+            r(10, 10),
+            1,
+            x -> x[0],
+            x -> x[0],
+            v -> new Min(new FloatVar[] {fv(v[0]), fv(v[0])}, fv(v[1])),
+            false));
+    cases.add(
         predicate(
             "AbsPeqR x=x",
             kinds(F),

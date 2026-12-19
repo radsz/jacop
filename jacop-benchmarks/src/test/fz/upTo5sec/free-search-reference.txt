@@ -824,7 +824,6 @@ numbrix/numbrix SAT
 numeric_keypad/numeric_keypad SAT
 numerica_p20/numerica_p20 SAT
 numerica_p21/numerica_p21 SAT
-numerica_p24/numerica_p24 SAT
 nurse_rostering_with_availability/nurse_rostering_with_availability SAT
 nurses/nurses SAT
 nurses/nurses_let SAT

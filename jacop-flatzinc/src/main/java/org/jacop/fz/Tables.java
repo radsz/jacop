@@ -2745,13 +2745,13 @@ public class Tables {
   }
 
   /**
-   * The value of the system property org.jacop.fz.splitComputedFloats: "false" (also when it is not
-   * set), "leaf" (also for "true") or "solution", and null for any other value.
+   * The value of the system property org.jacop.fz.splitComputedFloats: "leaf" (also when it is not
+   * set, and for "true"), "false" or "solution", and null for any other value.
    *
    * @return the mode of the completion search for the floats MiniZinc introduced
    */
   public static String splitComputedFloatsMode() {
-    String value = System.getProperty("org.jacop.fz.splitComputedFloats", "false");
+    String value = System.getProperty("org.jacop.fz.splitComputedFloats", "leaf");
     return switch (value) {
       case "false" -> "false";
       case "leaf", "true" -> "leaf";

@@ -36,6 +36,9 @@ import org.jacop.core.BooleanVar;
 import org.jacop.core.IntDomain;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
+import org.jacop.floats.core.FloatInterval;
+import org.jacop.floats.core.FloatIntervalDomain;
+import org.jacop.floats.core.FloatVar;
 import org.jacop.set.core.SetVar;
 
 /**
@@ -145,9 +148,42 @@ public class OutputArrayAnnotation {
       appendBooleanVarToString(s, var1);
     } else if (v instanceof SetVar setVar) {
       appendSetVarToString(s, setVar);
+    } else if (v instanceof FloatVar f && withinPrecision(f) != null) {
+      s.append(withinPrecision(f));
     } else {
       s.append(v.dom().toString());
     }
+  }
+
+  /**
+   * The value printed for a float variable whose domain is several intervals that lie within the
+   * precision together, as when float_ne removed a value from an interval already within it: the
+   * search takes it as fixed, but its domain is no singleton and printed as {a, b}, which is no
+   * FlatZinc value. It is printed as the one interval of its hull (its middle, or min..max under
+   * -i), or as its widest interval when the middle of the hull is not in the domain.
+   *
+   * @param v the float variable
+   * @return the value, or null when the domain is one interval or wider than the precision
+   */
+  static String withinPrecision(FloatVar v) {
+    if (!(v.dom() instanceof FloatIntervalDomain d) || d.size < 2) {
+      return null;
+    }
+    FloatInterval hull = new FloatInterval(d.min(), d.max());
+    if (!hull.singleton()) {
+      return null;
+    }
+    double middle = d.min() / 2 + d.max() / 2;
+    if (d.contains(middle)) {
+      return hull.toString();
+    }
+    FloatInterval widest = d.intervals[0];
+    for (int i = 1; i < d.size; i++) {
+      if (d.intervals[i].max() - d.intervals[i].min() > widest.max() - widest.min()) {
+        widest = d.intervals[i];
+      }
+    }
+    return widest.toString();
   }
 
   private void appendBooleanVarToString(StringBuilder s, BooleanVar var1) {

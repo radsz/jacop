@@ -80,6 +80,7 @@ import org.jacop.constraints.IncreasingNValue;
 import org.jacop.constraints.IncreasingSum;
 import org.jacop.constraints.LexChain;
 import org.jacop.constraints.LexOrder;
+import org.jacop.constraints.LinearBool;
 import org.jacop.constraints.LinearInt;
 import org.jacop.constraints.Max;
 import org.jacop.constraints.MaxSimple;
@@ -8577,5 +8578,50 @@ class LcgSolverTest {
     assertThatThrownBy(() -> solver.probeRoot(Long.MAX_VALUE))
         .isInstanceOf(OutOfMemoryError.class)
         .hasMessage("simulated");
+  }
+
+  /**
+   * The annotation's runs take an assignment as a model only once every unfixed variable is free of
+   * open constraints, the Boolean variables included, which the store's variable array does not
+   * hold, and the variables of a long LinearBool, which watches values and is in no domain's
+   * constraint list. The annotation and the printed variables are y, then x. No subset of {3, 5, 7,
+   * 9, 11} sums to 13 (the solver answered y = 13), and a sum of 40 Boolean variables of 20 does
+   * not hold with the variables that the solver left open at their minimum (x, in no constraint).
+   */
+  @Test
+  void annotationCompletionSeesBooleansAndUnlistedConstraints() {
+    Store store = new Store();
+    IntervalDomain thirteenOrSixteen = new IntervalDomain(13, 13);
+    thirteenOrSixteen.unionAdapt(16, 16);
+    IntVar y = new IntVar(store, "y", thirteenOrSixteen);
+    IntVar[] five = new IntVar[5];
+    for (int i = 0; i < five.length; i++) {
+      five[i] = new BooleanVar(store, "c" + i);
+    }
+    store.impose(new LinearBool(five, new int[] {3, 5, 7, 9, 11}, "==", y));
+    LcgSolver solver = new LcgSolver(store);
+    solver.setAnnotation(new SimpleSelect<>(new IntVar[] {y}, null, new IndomainMin<>()), false);
+    solver.setCompletion(List.of(y));
+    assertThat(solver.solve()).isEqualTo(CdclSolver.SAT);
+    assertThat(solver.value(y)).isEqualTo(16);
+
+    int[] ones = new int[40];
+    Arrays.fill(ones, 1);
+    store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar[] b = new IntVar[40];
+    for (int i = 0; i < b.length; i++) {
+      b[i] = new BooleanVar(store, "b" + i);
+    }
+    store.impose(new LinearBool(b, ones, "==", 20));
+    solver = new LcgSolver(store);
+    solver.setAnnotation(new SimpleSelect<>(new IntVar[] {x}, null, new IndomainMin<>()), false);
+    solver.setCompletion(List.of(x));
+    assertThat(solver.solve()).isEqualTo(CdclSolver.SAT);
+    int sum = 0;
+    for (IntVar v : b) {
+      sum += solver.value(v);
+    }
+    assertThat(sum).isEqualTo(20);
   }
 }

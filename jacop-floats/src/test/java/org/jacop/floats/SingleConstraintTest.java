@@ -3142,4 +3142,97 @@ class SingleConstraintTest {
     assertThat(division.divisorMayHoldUnderflow()).isFalse();
     assertThat(division.divisorMayHaveUnderflowed()).isFalse();
   }
+
+  /**
+   * Far from zero sin and cos located their extrema in doubles, padded by 4 ulps of the argument,
+   * so an extremum a few ulps outside p counted as inside and q kept 1 or -1: wrong optima and
+   * solutions of unsatisfiable models. The signs of the derivative at the bounds decide it now.
+   */
+  @Test
+  public void trigExtremumJustOutsideHugeDomainIsNotContained() {
+    // exact sin over the box: 0.71055282587177902..0.79273546691063158
+    double sinMin = -652844726334388.875;
+    double sinMax = -652844726334388.75;
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", sinMin, sinMax);
+    FloatVar q = new FloatVar(store, "q", -1, 1);
+    store.impose(new SinPeqR(x, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(q.max()).isBetween(0.7927354669106315, 0.79273546691064);
+    assertThat(q.min()).isBetween(0.71055282587177, 0.710552825871779);
+
+    store = new Store();
+    x = new FloatVar(store, "x", sinMin, sinMax);
+    q = new FloatVar(store, "q", 0.9, 1);
+    store.impose(new SinPeqR(x, q));
+    assertThat(store.consistency()).isFalse();
+
+    // exact cos over the box: -0.99957346841843216..0.99992042399897071, the minimum of cos lies
+    // 0.029 (3.7 ulps) beyond the upper bound
+    double cosMin = -66535699609302.625;
+    double cosMax = -66535699609299.5;
+    store = new Store();
+    x = new FloatVar(store, "x", cosMin, cosMax);
+    q = new FloatVar(store, "q", -1, 1);
+    store.impose(new CosPeqR(x, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(q.min()).isBetween(-0.99957346841844, -0.99957346841843);
+
+    store = new Store();
+    x = new FloatVar(store, "x", cosMin, cosMax);
+    q = new FloatVar(store, "q", -1, -0.9999);
+    store.impose(new CosPeqR(x, q));
+    assertThat(store.consistency()).isFalse();
+
+    // a maximum of sin inside a 2-ulp box at 1e15 still gives 1
+    store = new Store();
+    x = new FloatVar(store, "x", 999999999999999.375, 999999999999999.625);
+    q = new FloatVar(store, "q", -1, 1);
+    store.impose(new SinPeqR(x, q));
+    assertThat(store.consistency()).isTrue();
+    assertThat(q.max()).isEqualTo(1.0);
+    assertThat(q.min()).isLessThanOrEqualTo(0.9865981439752312);
+  }
+
+  /**
+   * Float Min and Max with one variable at several positions (g = min(x, x), as FlatZinc posts
+   * float_min(x, x, g)) pushed no bound of g back to x, since every position counted as a candidate
+   * of its own; floor(g) and ceil(2x) then took different points of the box of x.
+   */
+  @Test
+  public void testFloatMinMaxRepeatedVariableBoundsGoBack() {
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", -2.25, 3.1875);
+    FloatVar g = new FloatVar(store, "g", -1000, 1000);
+    store.impose(new Min(new FloatVar[] {x, x}, g));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    g.domain.in(store.level, g, -1.5, 0.5);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(-1.5);
+    assertThat(x.max()).isEqualTo(0.5);
+
+    store = new Store();
+    x = new FloatVar(store, "x", -2.25, 3.1875);
+    g = new FloatVar(store, "g", -1000, 1000);
+    store.impose(new Max(new FloatVar[] {x, x}, g));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    g.domain.in(store.level, g, 0.25, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(0.25);
+    assertThat(x.max()).isEqualTo(1.0);
+
+    store = new Store();
+    x = new FloatVar(store, "x", -2.25, 3.1875);
+    FloatVar y = new FloatVar(store, "y", 5, 6);
+    FloatVar h = new FloatVar(store, "h", -1000, 1000);
+    store.impose(new Min(new FloatVar[] {x, y, x}, h));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    h.domain.in(store.level, h, -1, 2);
+    assertThat(store.consistency()).isTrue();
+    assertThat(x.min()).isEqualTo(-1.0);
+    assertThat(x.max()).isEqualTo(2.0);
+  }
 }

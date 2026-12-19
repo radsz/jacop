@@ -234,7 +234,7 @@ public class Support implements ParserTreeConstants {
     this.sat = sat;
     // only the completion search of org.jacop.fz.splitComputedFloats reads the functional floats
     String mode = Tables.splitComputedFloatsMode();
-    this.noteFunctionalFloats = mode != null && !"false".equals(mode);
+    this.noteFunctionalFloats = !"false".equals(mode);
   }
 
   /**
@@ -2519,16 +2519,20 @@ public class Support implements ParserTreeConstants {
   }
 
   /**
-   * Forgets the reified pairs x = v whose Boolean has no constraint left, because a detector
-   * replaced the constraints that defined it (an internal variable of a tabulated group). A
-   * detector that reads the reified literal of x = v would otherwise take a free variable for it.
+   * Forgets the reified and half-reified pairs x = v whose Boolean or whose x has no constraint
+   * left, because a detector replaced the constraints that defined it (an internal variable of a
+   * tabulated group). A detector that reads the reified literal of x = v would otherwise take a
+   * free variable for it, and a channel would be posted on a variable listed as unused.
    *
    * @param dropped the variables the detectors left without constraints
    */
   public void forgetDroppedReifications(Collection<? extends Var> dropped) {
-    if (!dropped.isEmpty() && !reif.cs.isEmpty()) {
-      reif.forget(new HashSet<>(dropped));
+    if (dropped.isEmpty() || reif.cs.isEmpty() && imply.cs.isEmpty()) {
+      return;
     }
+    Set<Var> droppedSet = new HashSet<>(dropped);
+    reif.forget(droppedSet);
+    imply.forget(droppedSet);
   }
 
   /**

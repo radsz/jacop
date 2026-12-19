@@ -82,27 +82,45 @@ class ChannelMap {
   }
 
   /**
-   * Forgets the pairs x = v whose Boolean a detector dropped with the constraints that defined it,
-   * so that no detector takes it for the literal [x = v]. The other Booleans collected for such a
-   * pair are no longer handled by a channel: their constraints are posted on their own.
+   * Forgets the pairs x = v whose Boolean or whose x a detector dropped with the constraints that
+   * defined it, so that no detector takes it for the literal [x = v] and no channel is posted on a
+   * dropped x. The other Booleans collected for such a pair are no longer handled by a channel:
+   * their constraints are posted on their own.
    *
    * @param dropped the variables without constraints
    */
   void forget(Set<? extends Var> dropped) {
+    // the values kept for each x that lost pairs, empty when x itself was dropped: the collected
+    // triples are filtered in one pass, since a pass for each x made loading quadratic (60,000
+    // dropped variables: 120 s instead of 6 s)
+    Map<IntVar, Set<Integer>> keptValues = new HashMap<>();
     for (Iterator<Map.Entry<IntVar, Map<Integer, IntVar>>> it = cs.entrySet().iterator();
         it.hasNext(); ) {
       Map.Entry<IntVar, Map<Integer, IntVar>> e = it.next();
       IntVar x = e.getKey();
       Map<Integer, IntVar> values = e.getValue();
+      if (dropped.contains(x)) {
+        // x went with the constraints that defined its Booleans (int_mod and int_eq_reif as one
+        // table): a channel would keep a constraint on a variable without any
+        keptValues.put(x, Set.of());
+        it.remove();
+        continue;
+      }
       if (values.values().stream().noneMatch(dropped::contains)) {
         continue;
       }
       values.entrySet().removeIf(vb -> dropped.contains(vb.getValue()));
-      Set<Integer> kept = values.keySet();
-      collected.removeIf(entry -> entry.x() == x && !kept.contains(entry.v()));
+      keptValues.put(x, new HashSet<>(values.keySet()));
       if (values.isEmpty()) {
         it.remove();
       }
+    }
+    if (!keptValues.isEmpty()) {
+      collected.removeIf(
+          entry -> {
+            Set<Integer> kept = keptValues.get(entry.x());
+            return kept != null && !kept.contains(entry.v());
+          });
     }
   }
 

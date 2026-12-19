@@ -9710,6 +9710,9 @@ public final class LcgSolver implements ExternalPropagator {
   // on from completionResume, the store index of that variable, at the next decision level
   private int completionBlocker = -1;
   private int completionResume;
+  // the part of the test that completionResume indexes: 0 the store's variables, 1 its Boolean
+  // variables, 2 the constraints that the domains do not list
+  private int completionPhase;
   // the blockers decided on the current branch since its first test; past COMPLETION_BLOCKERS the
   // test stops for the branch, which the solver's own branching then completes
   private int completionBlocks;
@@ -9765,6 +9768,13 @@ public final class LcgSolver implements ExternalPropagator {
    * the blockers never ran out and fixing each at its minimum, 2.4 million decisions, replaced the
    * saved phases of the best solution (98 -> 99 at 240 s). So the blockers are decided only while
    * they pay: after 256 of them, at most 64 for each model they completed (5.6 on 6Ships).
+   *
+   * <p>The test takes the store's variables, then its Boolean variables, which the store's variable
+   * array does not hold, then the constraints that no domain lists (those that watch values or
+   * literals, such as a long LinearBool, which watches only a prefix of its variables): a variable
+   * of such a constraint that is not entailed is not free. With the array alone an open Boolean
+   * variable under a propagator ({@code b <-> (2 * b <= v)}, a LinearBool with one variable twice)
+   * passed, and the solver printed an assignment that is no solution.
    */
   private static boolean allFixed(Collection<? extends Var> variables) {
     for (Var v : variables) {
@@ -9785,37 +9795,141 @@ public final class LcgSolver implements ExternalPropagator {
       completionBlocker = -1;
       return false;
     }
-    int from = completionBlocker >= 0 ? completionResume : 0;
+    boolean resumed = completionBlocker >= 0;
+    int from = resumed ? completionResume : 0;
+    int phase = resumed ? completionPhase : 0;
     completionBlocker = -1;
-    if (from == 0) {
+    if (!resumed) {
       completionBlocks = 0;
     }
     completionTested = level;
-    if (from == 0 && !allFixed(mustBeFixed)) {
+    if (!resumed && !allFixed(mustBeFixed)) {
       // a printed variable need not be one of the store's variables (the Boolean b of
       // bool2int(b, i) is printed while the store holds only i), so it is tested here
       return false;
     }
-    for (int k = from; k < store.size(); k++) {
-      Var v = store.vars[k];
-      if (v == null || v.singleton()) {
+    if (phase == 0) {
+      for (int k = from; k < store.size(); k++) {
+        if (!freeOfConstraints(store.vars[k], 0, k)) {
+          return false;
+        }
+      }
+      phase = 1;
+      from = 0;
+    }
+    if (refreshCompletionScope()) {
+      phase = 1; // the indices of a resumed test do not hold any more
+      from = 0;
+    }
+    if (phase == 1) {
+      // the store's variable array has no Boolean variables
+      for (int k = from; k < completionBooleans.length; k++) {
+        if (!freeOfConstraints(completionBooleans[k], 1, k)) {
+          return false;
+        }
+      }
+      phase = 2;
+      from = 0;
+    }
+    // the constraints in no domain's constraint list: a variable of such a constraint that is not
+    // entailed is not free, whether the constraint watches one of its values or not yet
+    for (int k = from; k < completionWatchers.length; k++) {
+      Constraint c = completionWatchers[k];
+      if (c.isEntailed()) {
         continue;
       }
-      if (!(v instanceof IntVar x) || idOf(x) < 0 || mustBeFixed.contains(v)) {
-        return false;
-      }
-      for (Constraint c : v.dom().constraints()) {
-        if (!c.isEntailed() && !(c instanceof LinearRelaxation)) {
-          if (++completionBlocks <= COMPLETION_BLOCKERS
-              && (completionDecisions < 256 || completionDecisions <= 64 * completedModels)) {
-            completionBlocker = idOf(x);
-            completionResume = k;
+      for (Var v : completionWatcherScopes[k]) {
+        if (!v.singleton()) {
+          if (v instanceof IntVar x && idOf(x) >= 0 && !mustBeFixed.contains(v)) {
+            block(x, 2, k);
           }
           return false;
         }
       }
     }
     completed = true;
+    return true;
+  }
+
+  /**
+   * Whether a variable leaves the assignment a model: it is fixed, or an integer variable of the
+   * solver, not printed, whose domain lists no constraint that is not entailed. Otherwise a
+   * variable of the solver becomes the blocker, to resume from at the given phase and index.
+   */
+  private boolean freeOfConstraints(Var v, int phase, int k) {
+    if (v == null || v.singleton()) {
+      return true;
+    }
+    if (!(v instanceof IntVar x) || idOf(x) < 0 || mustBeFixed.contains(v)) {
+      return false;
+    }
+    for (Constraint c : v.dom().constraints()) {
+      if (!c.isEntailed() && !(c instanceof LinearRelaxation)) {
+        block(x, phase, k);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private void block(IntVar x, int phase, int k) {
+    if (++completionBlocks <= COMPLETION_BLOCKERS
+        && (completionDecisions < 256 || completionDecisions <= 64 * completedModels)) {
+      completionBlocker = idOf(x);
+      completionPhase = phase;
+      completionResume = k;
+    }
+  }
+
+  // the Boolean variables of the store (which its variable array does not hold) and the constraints
+  // in no domain's constraint list (they watch values or literals, or are unlisted) with their
+  // scopes, for completedByAnnotation
+  private BooleanVar[] completionBooleans = new BooleanVar[0];
+  private Constraint[] completionWatchers = new Constraint[0];
+  private Var[][] completionWatcherScopes = new Var[0][];
+  // the store's variables, constraints and unlisted constraints and the encoded constraints
+  private final int[] completionScopeCounts = {-1, -1, -1, -1};
+
+  /**
+   * Takes the Boolean variables and the constraints that the domains do not list again when the
+   * store has new variables or constraints or the solver has encoded constraints since.
+   *
+   * @return whether they were taken again
+   */
+  private boolean refreshCompletionScope() {
+    int[] counts = {
+      store.variablesHashMap.size(),
+      store.numberConstraints(),
+      store.unlistedConstraints().size(),
+      encodedConstraints.size()
+    };
+    if (Arrays.equals(counts, completionScopeCounts)) {
+      return false;
+    }
+    System.arraycopy(counts, 0, completionScopeCounts, 0, counts.length);
+    List<BooleanVar> booleans = new ArrayList<>();
+    for (Var v : store.variablesHashMap.values()) {
+      if (v instanceof BooleanVar b) {
+        booleans.add(b);
+      }
+    }
+    completionBooleans = booleans.toArray(new BooleanVar[0]);
+    Set<Constraint> watchers = new LinkedHashSet<>(store.unlistedConstraints());
+    watchers.addAll(store.watchedLiteralConstraints());
+    for (int i = 0; i < store.size(); i++) {
+      watchers.addAll(store.valueWatchers(store.vars[i]));
+    }
+    for (BooleanVar b : completionBooleans) {
+      watchers.addAll(store.valueWatchers(b));
+    }
+    // constraints that the solver encoded as clauses, which clausesSatisfied tests
+    encodedConstraints.forEach(watchers::remove);
+    watchers.removeIf(c -> c instanceof LinearRelaxation);
+    completionWatchers = watchers.toArray(new Constraint[0]);
+    completionWatcherScopes = new Var[completionWatchers.length][];
+    for (int k = 0; k < completionWatchers.length; k++) {
+      completionWatcherScopes[k] = completionWatchers[k].arguments().toArray(new Var[0]);
+    }
     return true;
   }
 
