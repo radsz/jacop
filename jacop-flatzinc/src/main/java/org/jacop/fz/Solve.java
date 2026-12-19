@@ -13830,6 +13830,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         printBuffer.append(v.dom().toString());
       }
       printBuffer.append(";\n");
+    } else if (v instanceof FloatVar f && OutputArrayAnnotation.withinPrecision(f) != null) {
+      // a domain of several intervals within the precision together is printed as a value
+      printBuffer
+          .append(v.id())
+          .append(" = ")
+          .append(OutputArrayAnnotation.withinPrecision(f))
+          .append(";\n");
     } else if (v instanceof IntVar x && v.singleton() && output.outputScale(v.id()) != 1) {
       // the variable holds the objective divided by the scale (ObjectiveScaling)
       printBuffer

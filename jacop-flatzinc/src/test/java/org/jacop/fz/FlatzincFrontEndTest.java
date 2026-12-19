@@ -21186,4 +21186,42 @@ class FlatzincFrontEndTest {
             || out.contains("=========="),
         out);
   }
+
+  /**
+   * float_ne(f3, f3 * f3) removes one value from a domain of f3 already within the precision, which
+   * leaves two intervals: the search takes f3 as fixed, but its domain is no singleton and the
+   * solution printed f3::{1.0000000000068208, 1.000000000009095}; and a[1] the same braces in an
+   * output array, neither of them a FlatZinc value. The value is printed as for any float within
+   * the precision, the middle of its hull, or the hull itself under -i.
+   */
+  @Test
+  void aFloatWithinThePrecisionWithAHoleIsPrintedAsAValue() throws IOException {
+    String declarations =
+        """
+        var 0.5..11.5: g1;
+        var float: X_INTRODUCED_10_ :: var_is_introduced :: is_defined_var;
+        var -1000.0..1000.0: X_INTRODUCED_11_ :: var_is_introduced :: is_defined_var;
+        constraint float_ne(f3,X_INTRODUCED_11_);
+        constraint float_le(g1,X_INTRODUCED_11_);
+        constraint float_times(f3,f3,X_INTRODUCED_10_) :: defines_var(X_INTRODUCED_10_);
+        constraint float_times(f3,f3,X_INTRODUCED_11_) :: defines_var(X_INTRODUCED_11_);
+        solve satisfy;
+        """;
+    String single = "var 1.0..6.0: f3 :: output_var;\n" + declarations;
+    String out = run(single, "-t", "10000")[0];
+    assertTrue(Pattern.compile("(?m)^f3 = 1\\.0000000000\\d*;$").matcher(out).find(), out);
+    assertFalse(out.contains("::"), out);
+    out = run(single, "-i", "-t", "10000")[0];
+    assertTrue(
+        Pattern.compile("(?m)^f3 = 1\\.0000000000\\d*\\.\\.1\\.0000000000\\d*;$")
+            .matcher(out)
+            .find(),
+        out);
+    String array =
+        "var 1.0..6.0: f3;\narray [1..1] of var float: a :: output_array([1..1]) = [f3];\n"
+            + declarations;
+    out = run(array, "-t", "10000")[0];
+    assertTrue(out.contains("a = array1d(1..1, [1.0000000000"), out);
+    assertFalse(out.contains("{"), out);
+  }
 }
