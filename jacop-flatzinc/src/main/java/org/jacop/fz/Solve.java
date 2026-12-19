@@ -369,6 +369,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // the node budget of the branch and bound that checks a float optimum within the precision
   private static final long VERIFY_NODES = Long.getLong("org.jacop.fz.floatVerifyNodes", 5_000);
 
+  // the node budget of the completion that splits the floats left out by the search below one
+  // node of it: a box it does not decide within the budget is not reported, and the run no longer
+  // claims optimality or unsatisfiability (m2759: a cost bound infeasible by less than the
+  // precision made one check enumerate precision-size boxes for ever)
+  private static final long FLOAT_CHECK_NODES =
+      Long.getLong("org.jacop.fz.floatCheckNodes", 10_000);
+
   // free search splits the float variables of the model before the ones MiniZinc introduced
   private static final boolean FLOAT_DECISION_FIRST =
       !"false".equals(System.getProperty("org.jacop.fz.floatDecisionFirst"));
@@ -410,12 +417,15 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   DepthFirstSearch<T> completionChild;
   // splits the float variables it leaves out, below completionSearch or in its place
   DepthFirstSearch<T> floatCompletion;
-  // the computed hidden floats that the completion search splits last, while they are wide
+  // the computed hidden floats that the completion search splits first, while they are wide
   private FloatVar[] computedFloats = new FloatVar[0];
+  // a float completion gave up a box within its node budget (FLOAT_CHECK_NODES), so the search
+  // did not explore everything
+  private boolean floatCheckGaveUp;
   // org.jacop.fz.splitComputedFloats: how the completion search treats the float variables
   // MiniZinc introduced. "false" leaves them all to propagation; "leaf" (the default, or "true")
-  // splits those without a definition as the others and the computed ones after them while they
-  // are wider than the precision; "solution" splits the computed ones only at each box the
+  // splits the computed ones while they are wider than the precision and then those without a
+  // definition as the others; "solution" splits the computed ones only at each box the
   // completion is about to accept, by a find-one search whose box then narrows it
   private final String splitComputedFloats = splitComputedFloatsMode();
   // Values for search created from flatzinc
@@ -11444,6 +11454,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    */
   void printResultStatus(
       boolean interrupted, boolean result, boolean timeoutOccurred, boolean isComplete) {
+    // a box the float completion gave up may hold a solution, or a better one
+    isComplete &= !floatCheckGaveUp;
     if (result || (rs != null && rs.atLeastOneSolution() && !interrupted)) {
       printResultStatusWhenSolutionFound(interrupted, timeoutOccurred, isComplete);
       return;
@@ -11496,7 +11508,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       boolean interrupted, boolean timeoutOccurred, boolean isComplete) {
     if (gapReached() && !interrupted) {
       // stopped by --gap: the best solution is optimal only when the bound reached it
-      if (objectiveGap.proved() && relaxedSearchComplete() && clampedDomainsKeepOptimum()) {
+      if (objectiveGap.proved()
+          && !floatCheckGaveUp
+          && relaxedSearchComplete()
+          && clampedDomainsKeepOptimum()) {
         IO.println(SEPARATOR_LINE);
       }
       return;
@@ -12587,7 +12602,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     return cyclic;
   }
 
-  // a split of the floats, then of the computed ones that are still wide
+  // a split of the computed floats that are still wide, then of the floats: split last, the
+  // computed ones paired every box of a free float with the same refutation (7462: X12 =
+  // sqrt(X10), X12 * X12 != X10 and a free introduced float; a time-out, UNSAT at once this way)
   @SuppressWarnings("unchecked")
   private SelectChoicePoint<T> splitThenComputed(
       SelectChoicePoint<Var> split, FloatVar[] computed) {
@@ -12595,7 +12612,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       return (SelectChoicePoint<T>) split;
     }
     return (SelectChoicePoint<T>)
-        new ThenSplitFloat<Var>(split, new SplitSelectFloat<>(store, computed, null));
+        new ThenSplitFloat<Var>(new SplitSelectFloat<>(store, computed, null), split);
   }
 
   /**
@@ -12615,7 +12632,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     rest.removeAll(untouched);
     // the float variables whose constraints a reformulation replaced take any value; with
     // org.jacop.fz.splitComputedFloats those that a constraint computes from the others are split
-    // last, while still wide, and a float MiniZinc introduced without such a definition (the f of
+    // first, while still wide, and a float MiniZinc introduced without such a definition (the f of
     // let {var float: f} in f * -f >= 0.1) is free and split as the others
     Set<Var> unused = new HashSet<>(dictionary.unusedVariables);
     unused.addAll(untouched);
@@ -12718,7 +12735,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     DepthFirstSearch<T> completion =
         costVariable instanceof FloatVar
             ? new FloatExtensionCheck(floats, computedFloats, atSolution)
-            : new DepthFirstSearch<>();
+            : atSolution ? new DepthFirstSearch<>() : new BudgetedFloatCompletion();
     if (options.debug()) {
       completion.setConsistencyListener(failStatistics);
     }
@@ -12766,11 +12783,29 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     private final FloatVar[] floats;
     private final FloatVar[] computed;
     private final boolean atSolution;
+    // the node limit of the chain (setChainNodesOut), in the nodes getNodes() counts
+    private long chainOut = Long.MAX_VALUE;
+    // the nodes of the checks so far
+    private long checkNodes;
 
     FloatExtensionCheck(FloatVar[] floats, FloatVar[] computed, boolean atSolution) {
       this.floats = floats;
       this.computed = computed;
       this.atSolution = atSolution;
+    }
+
+    /**
+     * The nodes of this search and of its checks, so that a node budget of the chain counts them.
+     */
+    @Override
+    public int getNodes() {
+      return (int) Math.min(Integer.MAX_VALUE, super.getNodes() + checkNodes);
+    }
+
+    @Override
+    public void setNodesOut(long out) {
+      chainOut = out;
+      super.setNodesOut(out);
     }
 
     @Override
@@ -12798,6 +12833,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       if (to > 0) {
         check.setTimeOutMilliseconds(to);
       }
+      // the check stops at its own budget or at what is left of the budget of the chain
+      long left = chainOut == Long.MAX_VALUE ? Long.MAX_VALUE : Math.max(0, chainOut - getNodes());
+      boolean ownBudget = FLOAT_CHECK_NODES < left;
+      check.setNodesOut(Math.min(FLOAT_CHECK_NODES, left));
       boolean extended;
       s.setLevel(level + 1);
       try {
@@ -12807,12 +12846,19 @@ public class Solve<T extends Var> implements ParserTreeConstants {
                 s,
                 computed.length == 0 || atSolution
                     ? split
-                    : new ThenSplitFloat<>(split, new SplitSelectFloat<>(s, computed, null)));
+                    : new ThenSplitFloat<>(new SplitSelectFloat<>(s, computed, null), split));
       } finally {
         s.removeLevel(level + 1);
         s.setLevel(level);
+        checkNodes += check.getNodes();
       }
       if (check.timeOutOccured) {
+        if (ownBudget && check.getNodes() > FLOAT_CHECK_NODES && options.timeLeft()) {
+          // the box is not reported, and the search above goes on without it
+          floatCheckGaveUp = true;
+          return false;
+        }
+        // the time-out, or the node budget of the chain
         timeOutOccured = true;
         return false;
       }
@@ -12820,6 +12866,40 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         return false;
       }
       return extended && super.labeling();
+    }
+  }
+
+  /**
+   * The search that splits the float variables a search on output variables leaves out, below one
+   * node of it, within a node budget of its own (FLOAT_CHECK_NODES) on top of any budget of the
+   * chain: a node it does not decide within it is not reported and the search above goes on.
+   */
+  private final class BudgetedFloatCompletion extends DepthFirstSearch<T> {
+    // the node limit of the chain (setChainNodesOut)
+    private long chainOut = Long.MAX_VALUE;
+
+    @Override
+    public void setNodesOut(long out) {
+      chainOut = out;
+      super.setNodesOut(out);
+    }
+
+    @Override
+    public boolean labeling() {
+      long own = getNodes() + FLOAT_CHECK_NODES;
+      boolean ownBudget = own < chainOut;
+      super.setNodesOut(Math.min(own, chainOut));
+      try {
+        boolean found = super.labeling();
+        if (!found && timeOutOccured && ownBudget && getNodes() > own && options.timeLeft()) {
+          floatCheckGaveUp = true;
+          timeOutOccured = false;
+          return false;
+        }
+        return found;
+      } finally {
+        super.setNodesOut(chainOut);
+      }
     }
   }
 

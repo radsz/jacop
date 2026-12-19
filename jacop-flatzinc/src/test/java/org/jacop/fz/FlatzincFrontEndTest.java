@@ -13781,7 +13781,8 @@ class FlatzincFrontEndTest {
         constraint float_times(X0,X0,X32):: defines_var(X32);
         solve :: float_search(x,0.001,input_order,indomain_split,complete) satisfy;
         """;
-    String[] out = run(model, "-s");
+    // about propagation: the leaf completion refutes each box of x by splitting its 21 products
+    String[] out = runSplitting("false", model, "-s");
     assertTrue(out[0].startsWith("x = array1d(1..6, [-0.841372509868991, "), out[0]);
     Matcher propagations = Pattern.compile("%%%mzn-stat: propagations=(\\d+)").matcher(out[0]);
     assertTrue(propagations.find(), out[0]);
@@ -19931,7 +19932,7 @@ class FlatzincFrontEndTest {
    * times the derivative of its definition: with x split to 0.001, h = 2000 x - 617 is 2 wide and h
    * * (-h) >= 0.1 was not refuted, so the completion search, which left every introduced float to
    * propagation, printed a solution of an unsatisfiable model. With
-   * org.jacop.fz.splitComputedFloats a computed float is split after the others while it is wider
+   * org.jacop.fz.splitComputedFloats a computed float is split before the others while it is wider
    * than the precision (leaf), or by a search run when a solution is about to be accepted
    * (solution); a cycle of definitions (f = -nf, nf = -f) defines neither, and a float named by
    * defines_var but not declared introduced is no intermediate result. The same holds with -cs.
@@ -21053,5 +21054,136 @@ class FlatzincFrontEndTest {
         assertTrue(solution.contains("b1 = " + !even + ";"), solution);
       }
     }
+  }
+
+  /**
+   * Under a float objective the leaf completion checks each box by a find-one search of its own,
+   * whose nodes no budget counted: under a cost bound infeasible by less than the precision it
+   * enumerated precision-size boxes, and the bisection and the verification of the optimum, whose
+   * node budgets stop the run, never got control back (m2759: no answer without -t, a time-out with
+   * it, where the old default proves 281.25 in a second). The check now counts its nodes into the
+   * chain and has a budget of its own. The run has no -t, whose dive cut would make the answer
+   * depend on the clock; the test's own time-out stops a regression.
+   */
+  @Test
+  void floatCompletionCheckCountsIntoTheChainBudget() throws IOException {
+    String model =
+        """
+        array [1..2] of float: X_INTRODUCED_5_ = [1.0,1.0];
+        array [1..3] of float: X_INTRODUCED_7_ = [1.0,1.0,-1.0];
+        array [1..3] of float: X_INTRODUCED_9_ = [1.0,-1.0,-1.0];
+        var -2.75..0.75: x1:: output_var;
+        var -2.5..2.5: x2:: output_var;
+        var bool: b1:: output_var;
+        var bool: b2:: output_var;
+        var -13750.0..13750.0: X_INTRODUCED_0_:: is_defined_var;
+        var -6.875..6.875: X_INTRODUCED_1_ ::var_is_introduced :: is_defined_var;
+        var -10000.0..10000.0: X_INTRODUCED_3_ ::var_is_introduced ;
+        var -1.0..1.0: X_INTRODUCED_4_ ::var_is_introduced :: is_defined_var;
+        var -1.0..100000000.0: X_INTRODUCED_10_ ::var_is_introduced :: is_defined_var;
+        array [1..1] of var float: X_INTRODUCED_12_ ::var_is_introduced  = [x1];
+        constraint float_cos(x1,X_INTRODUCED_4_):: defines_var(X_INTRODUCED_4_);
+        constraint float_lin_le(X_INTRODUCED_7_,[X_INTRODUCED_4_,x2,X_INTRODUCED_3_],-0.0);
+        constraint float_lin_le(X_INTRODUCED_9_,[X_INTRODUCED_3_,x2,X_INTRODUCED_4_],1.0);
+        constraint float_lin_eq(X_INTRODUCED_5_,[x1,x2],0.75);
+        constraint float_lin_eq([2000.0,-1.0],[X_INTRODUCED_1_,X_INTRODUCED_0_],-0.0)\
+        :: defines_var(X_INTRODUCED_0_);
+        constraint float_times(x2,x1,X_INTRODUCED_1_):: defines_var(X_INTRODUCED_1_);
+        constraint float_times(X_INTRODUCED_3_,X_INTRODUCED_3_,X_INTRODUCED_10_)\
+        :: defines_var(X_INTRODUCED_10_);
+        solve :: float_search(X_INTRODUCED_12_,1e-07,input_order,indomain_split,complete)\
+         maximize X_INTRODUCED_0_;
+        """;
+    String out = assertTimeoutPreemptively(Duration.ofSeconds(60), () -> run(model)[0]);
+    assertTrue(out.contains("==========") && !out.contains("TIME-OUT"), out);
+    assertEquals(0.375, lastValue(out, "x1"), 1e-3, out);
+  }
+
+  /**
+   * The leaf completion split the floats without a definition before the computed ones, so every
+   * box of a free float was paired with the same refutation of the computed ones: X12 = sqrt(X10),
+   * X13 = X12 * X12 and X13 != X10 timed out where splitting the computed floats first refutes each
+   * x1 at once (unsatisfiable over the reals; the old default printed x1 = 3 as optimal), and
+   * maximising f1 * f1 found no solution in 60 s.
+   */
+  @Test
+  void floatCompletionSplitsComputedFloatsFirst() throws IOException {
+    String sqrt =
+        """
+        var {0,1,2,3}: x1 :: output_var;
+        var {0,2,3}: x2 :: output_var;
+        var -10.0..10.0: X_INTRODUCED_54_ :: var_is_introduced;
+        var float: X_INTRODUCED_10_ :: var_is_introduced :: is_defined_var;
+        var -1000.0..1000.0: X_INTRODUCED_11_ :: var_is_introduced :: is_defined_var;
+        var float: X_INTRODUCED_12_ :: var_is_introduced :: is_defined_var;
+        var float: X_INTRODUCED_13_ :: var_is_introduced :: is_defined_var;
+        constraint float_sqrt(X_INTRODUCED_10_,X_INTRODUCED_12_) :: defines_var(X_INTRODUCED_12_);
+        constraint float_lt(X_INTRODUCED_54_,-2.0);
+        constraint float_le(X_INTRODUCED_54_,X_INTRODUCED_12_);
+        constraint int2float(x1,X_INTRODUCED_10_) :: defines_var(X_INTRODUCED_10_);
+        constraint float_div(X_INTRODUCED_10_,0.5,X_INTRODUCED_11_) :: defines_var(X_INTRODUCED_11_);
+        constraint float_times(X_INTRODUCED_12_,X_INTRODUCED_12_,X_INTRODUCED_13_)\
+         :: defines_var(X_INTRODUCED_13_);
+        constraint float_lin_le([-1.0,-1.0,-2.0],[X_INTRODUCED_11_,X_INTRODUCED_10_,X_INTRODUCED_10_],8.0);
+        constraint float_ne(X_INTRODUCED_13_,X_INTRODUCED_10_);
+        solve :: seq_search([int_search([x2,x1],first_fail,indomain_split,complete),\
+        int_search([x1],input_order,indomain_split,complete)]) maximize x1;
+        """;
+    String out = run(sqrt, "-t", "10000")[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+    String square =
+        """
+        var 1.0..4.5: f1 :: output_var;
+        var 1..3: i1 :: output_var;
+        var 2..5: i2 :: output_var;
+        var 0.5..1001.5: X_INTRODUCED_52_ :: var_is_introduced;
+        var 0.5..2.5: X_INTRODUCED_53_ :: var_is_introduced;
+        var -1000.0..1000.0: X_INTRODUCED_10_ :: var_is_introduced :: is_defined_var;
+        var -1000.0..1000.0: X_INTRODUCED_11_ :: var_is_introduced :: is_defined_var;
+        constraint float_le(X_INTRODUCED_53_,X_INTRODUCED_10_);
+        constraint float_ne(f1,X_INTRODUCED_11_);
+        constraint float_le(f1,X_INTRODUCED_10_);
+        constraint array_var_float_element(i1,[f1,f1],X_INTRODUCED_10_) :: defines_var(X_INTRODUCED_10_);
+        constraint float_le(X_INTRODUCED_53_,X_INTRODUCED_11_);
+        constraint float_le(X_INTRODUCED_52_,X_INTRODUCED_10_);
+        constraint float_le(X_INTRODUCED_52_,f1);
+        constraint float_times(f1,f1,X_INTRODUCED_11_) :: defines_var(X_INTRODUCED_11_);
+        solve :: seq_search([int_search([i2,i1],first_fail,indomain_min,complete),\
+        int_search([i2],first_fail,indomain_min,complete)]) maximize X_INTRODUCED_11_;
+        """;
+    out = run(square, "-t", "10000")[0];
+    assertTrue(out.contains("==========") && !out.contains("TIME-OUT"), out);
+    assertEquals(4.5, lastValue(out, "f1"), 1e-6, out);
+  }
+
+  /**
+   * A box the leaf completion does not decide within its node budget is not reported, and the run
+   * claims neither unsatisfiability nor optimality from the boxes it gave up: without X54 <= X12,
+   * the computed floats of X13 = sqrt(X10)^2 != X10 are refuted at no x1 within the budget, and the
+   * run ended at the time-out (or never without -t); it now answers UNKNOWN at once.
+   */
+  @Test
+  void floatCompletionThatGivesUpClaimsNothing() throws IOException {
+    String model =
+        """
+        var {0,1,2,3}: x1 :: output_var;
+        var {0,2,3}: x2 :: output_var;
+        var float: X_INTRODUCED_10_ :: var_is_introduced :: is_defined_var;
+        var float: X_INTRODUCED_12_ :: var_is_introduced :: is_defined_var;
+        var float: X_INTRODUCED_13_ :: var_is_introduced :: is_defined_var;
+        constraint float_sqrt(X_INTRODUCED_10_,X_INTRODUCED_12_) :: defines_var(X_INTRODUCED_12_);
+        constraint float_times(X_INTRODUCED_12_,X_INTRODUCED_12_,X_INTRODUCED_13_)\
+         :: defines_var(X_INTRODUCED_13_);
+        constraint float_ne(X_INTRODUCED_13_,X_INTRODUCED_10_);
+        solve :: seq_search([int_search([x2,x1],first_fail,indomain_split,complete),\
+        int_search([x1],input_order,indomain_split,complete)]) maximize x1;
+        """;
+    String out = run(model, "-t", "20000")[0];
+    assertTrue(out.contains("=====UNKNOWN====="), out);
+    assertFalse(
+        out.contains("TIME-OUT")
+            || out.contains("=====UNSATISFIABLE=====")
+            || out.contains("=========="),
+        out);
   }
 }
