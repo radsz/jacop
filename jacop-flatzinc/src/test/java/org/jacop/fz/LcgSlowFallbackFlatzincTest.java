@@ -729,6 +729,28 @@ class LcgSlowFallbackFlatzincTest {
   }
 
   @Test
+  void statisticsCountTheSearchWithoutLearning() throws IOException {
+    // the taste kept: nodes count LCG's decisions and the nodes of the search without learning,
+    // and so must failures and peakDepth. They used to read LCG's alone (costas-array 19 at 600 s:
+    // 35M nodes next to 55k failures and a depth of 13). The search without learning explores
+    // the whole tree of 10 pigeons in 9 holes, about one failure for every two nodes
+    String out = runFixed(pigeonsInputOrder(), "lcg-fixed-at=0.0001,lcg-fixed-ratio=-1");
+    assertTrue(out.contains("lcgFixedTaste=cp"), out);
+    long nodes = stat(out, "nodes");
+    long failures = stat(out, "failures");
+    long depth = stat(out, "peakDepth");
+    assertTrue(nodes > 1000, out);
+    assertTrue(failures * 3 > nodes, out);
+    assertTrue(depth >= 8, out);
+  }
+
+  private static long stat(String out, String name) {
+    Matcher m = Pattern.compile("%%%mzn-stat: " + name + "=(\\d+)").matcher(out);
+    assertTrue(m.find(), out);
+    return Long.parseLong(m.group(1));
+  }
+
+  @Test
   void fixedOptimisationTastesTheSearchWithoutLearning() throws IOException {
     // fixed search of an optimisation model before its first solution tastes the search without
     // learning as satisfaction does; kept, it proves the model has no solution, or finds and
