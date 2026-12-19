@@ -234,7 +234,7 @@ public class Support implements ParserTreeConstants {
     this.sat = sat;
     // only the completion search of org.jacop.fz.splitComputedFloats reads the functional floats
     String mode = Tables.splitComputedFloatsMode();
-    this.noteFunctionalFloats = mode != null && !"false".equals(mode);
+    this.noteFunctionalFloats = !"false".equals(mode);
   }
 
   /**

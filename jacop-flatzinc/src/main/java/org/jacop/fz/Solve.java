@@ -413,7 +413,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   // the computed hidden floats that the completion search splits last, while they are wide
   private FloatVar[] computedFloats = new FloatVar[0];
   // org.jacop.fz.splitComputedFloats: how the completion search treats the float variables
-  // MiniZinc introduced. "false" (the default) leaves them all to propagation; "leaf" (or "true")
+  // MiniZinc introduced. "false" leaves them all to propagation; "leaf" (the default, or "true")
   // splits those without a definition as the others and the computed ones after them while they
   // are wider than the precision; "solution" splits the computed ones only at each box the
   // completion is about to accept, by a find-one search whose box then narrows it
@@ -12483,7 +12483,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   /**
    * The mode of org.jacop.fz.splitComputedFloats; any value but false, leaf, true and solution is
-   * reported and read as false.
+   * reported and read as leaf.
    */
   private static String splitComputedFloatsMode() {
     String mode = Tables.splitComputedFloatsMode();
@@ -12491,8 +12491,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       FzConsole.printlnErr(
           "%% Warning: org.jacop.fz.splitComputedFloats="
               + System.getProperty("org.jacop.fz.splitComputedFloats")
-              + " is not false, leaf or solution; false is used");
-      return "false";
+              + " is not false, leaf or solution; leaf is used");
+      return "leaf";
     }
     return mode;
   }

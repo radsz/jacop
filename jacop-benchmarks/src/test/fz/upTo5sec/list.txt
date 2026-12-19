@@ -936,7 +936,6 @@ numeric_keypad/numeric_keypad
 numerica_p20/numerica_p20
 numerica_p21/numerica_p21
 numerica_p23/numerica_p23
-numerica_p24/numerica_p24
 nurse_rostering_with_availability/nurse_rostering_with_availability
 nurses/nurses
 nurses/nurses_let

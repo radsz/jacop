@@ -19805,8 +19805,8 @@ class FlatzincFrontEndTest {
    * The completion search after a float_search annotation left out every float MiniZinc introduced,
    * also the f of let {var -1.0..1.0: f} in f * (-f) >= 0.1, which no constraint defines: it was
    * never split, and the unsatisfiable model printed a solution. With
-   * org.jacop.fz.splitComputedFloats set to leaf or solution it is split as the floats of the
-   * model; the default, false, keeps the completion search as it was.
+   * org.jacop.fz.splitComputedFloats set to leaf (the default) or solution it is split as the
+   * floats of the model; false keeps the completion search as it was.
    */
   @Test
   void completionSplitsAnIntroducedFloatWithoutDefinition() throws IOException {
@@ -20070,6 +20070,37 @@ class FlatzincFrontEndTest {
       String out = runSplitting(mode, model)[0];
       assertTrue(out.contains("----------"), out);
       assertEquals(1.0, Math.sin(2400004.0 * lastValue(out, "x0") + 735982.4399999999), 0.01, out);
+    }
+  }
+
+  /**
+   * Without org.jacop.fz.splitComputedFloats the completion search splits the floats MiniZinc
+   * introduced as leaf does: the unsatisfiable model of {@link
+   * #completionSplitsAnIntroducedFloatWithoutDefinition()} printed a solution by default.
+   */
+  @Test
+  void completionSplitsIntroducedFloatsByDefault() throws IOException {
+    String previous = System.getProperty("org.jacop.fz.splitComputedFloats");
+    System.clearProperty("org.jacop.fz.splitComputedFloats");
+    try {
+      assertEquals("leaf", Tables.splitComputedFloatsMode());
+      String model =
+          """
+          var -1.0..1.0: x:: output_var;
+          var -1.0..1.0: X_INTRODUCED_0_ ::var_is_introduced ;
+          var -1.0..1.0: X_INTRODUCED_2_ ::var_is_introduced :: is_defined_var;
+          var 0.1..1.0: X_INTRODUCED_3_ ::var_is_introduced :: is_defined_var;
+          array [1..1] of var float: X_INTRODUCED_4_ ::var_is_introduced  = [x];
+          constraint float_lin_eq([-1.0,-1.0],[X_INTRODUCED_0_,X_INTRODUCED_2_],-0.0):: defines_var(X_INTRODUCED_2_);
+          constraint float_times(X_INTRODUCED_0_,X_INTRODUCED_2_,X_INTRODUCED_3_):: defines_var(X_INTRODUCED_3_);
+          solve :: float_search(X_INTRODUCED_4_,0.001,input_order,indomain_split,complete) satisfy;
+          """;
+      String out = run(model)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE=====") && !out.contains("----------"), out);
+    } finally {
+      if (previous != null) {
+        System.setProperty("org.jacop.fz.splitComputedFloats", previous);
+      }
     }
   }
 
