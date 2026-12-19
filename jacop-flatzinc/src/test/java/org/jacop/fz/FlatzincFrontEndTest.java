@@ -21002,4 +21002,56 @@ class FlatzincFrontEndTest {
       restoreProperty("org.jacop.fz.lpProbeSize", probeSize);
     }
   }
+
+  /**
+   * A variable that IntensionTableDetector dropped with the constraints that defined it keeps no
+   * channel: m = x mod 2 and its reifications b0 <-> m = 0, b1 <-> m = 1 became one table over x,
+   * b0 and b1, yet the reifications collected for the channel of m posted ChannelReif on m, which
+   * the list of unused variables (LCG's setUnusedVariables) says is in no constraint. The same with
+   * the implications b0 -> m = 0, b1 -> m = 1 and ChannelImply.
+   */
+  @Test
+  void aVariableDroppedByTheIntensionTableKeepsNoChannel() throws Exception {
+    for (String kind : new String[] {"reif", "imp"}) {
+      String model =
+          """
+          var 0..8: x :: output_var;
+          var 0..1: m :: var_is_introduced;
+          var bool: b0 :: output_var;
+          var bool: b1 :: output_var;
+          constraint int_mod(x,2,m);
+          constraint int_eq_%s(m,0,b0);
+          constraint int_eq_%s(m,1,b1);
+          solve satisfy;
+          """
+              .formatted(kind, kind);
+      Path fzn = tmp.resolve("channel.fzn");
+      Files.writeString(fzn, model, StandardCharsets.UTF_8);
+      PrintStream out = System.out;
+      FlatzincLoader loader;
+      try (PrintStream quiet = new PrintStream(OutputStream.nullOutputStream())) {
+        System.setOut(quiet);
+        loader = new FlatzincLoader(new String[] {fzn.toString()});
+        loader.load();
+      } finally {
+        System.setOut(out);
+      }
+      IntVar m = (IntVar) loader.getStore().findVariable("m");
+      assertTrue(
+          loader.getTables().unusedVariables.contains(m),
+          kind + ": " + loader.getTables().unusedVariables);
+      assertEquals(0, m.dom().sizeConstraints(), kind + ": " + m.dom().constraints());
+      String solution = run(model, "--lcg", "on")[0];
+      Matcher x = Pattern.compile("x = (\\d+);").matcher(solution);
+      assertTrue(x.find(), solution);
+      boolean even = Integer.parseInt(x.group(1)) % 2 == 0;
+      // b0 holds only for an even x and b1 only for an odd one, both when reified
+      assertFalse(solution.contains("b0 = true;") && !even, solution);
+      assertFalse(solution.contains("b1 = true;") && even, solution);
+      if ("reif".equals(kind)) {
+        assertTrue(solution.contains("b0 = " + even + ";"), solution);
+        assertTrue(solution.contains("b1 = " + !even + ";"), solution);
+      }
+    }
+  }
 }
