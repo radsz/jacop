@@ -20863,4 +20863,54 @@ class FlatzincFrontEndTest {
         """;
     assertTrue(run(ordinary)[0].contains("=====UNSATISFIABLE=====\n"));
   }
+
+  /**
+   * Under LCG the annotation's runs take an assignment as a solution only once every unfixed
+   * variable is free of open constraints, Boolean variables included, which the store's variable
+   * array does not hold. A hidden Boolean b1 with b1 <-> (2 * b1 <= v2) left open printed v2 = 0 as
+   * the optimum, a sum of hidden Booleans printed y = 13, which no subset of {3, 5, 7, 9, 11}
+   * gives, and 2 * b2 = 1 printed a solution.
+   */
+  @Test
+  void lcgCompletionDoesNotLeaveHiddenBooleansOpen() throws IOException {
+    String reified =
+        """
+        array [1..2] of int: w = [2,-1];
+        var 0..5: v1;
+        var 0..3: v2:: output_var;
+        var 0..3: v3:: output_var;
+        var bool: b1;
+        var 0..1: i1 :: var_is_introduced :: is_defined_var;
+        constraint int_lin_le_reif(w,[i1,v2],0,b1);
+        constraint bool2int(b1,i1) :: defines_var(i1);
+        solve :: int_search([v1],first_fail,indomain_max,complete) minimize v1;
+        """;
+    String out = run(reified, "--lcg", "on")[0];
+    assertTrue(out.contains("v2 = 2;"), out);
+    assertFalse(out.contains("v2 = 0;") || out.contains("v2 = 1;"), out);
+    String sum =
+        """
+        var {13,16}: y :: output_var;
+        array [1..5] of var bool: b;
+        array [1..5] of var 0..1: i;
+        constraint int_lin_eq([3,5,7,9,11,-1],[i[1],i[2],i[3],i[4],i[5],y],0);
+        constraint bool2int(b[1],i[1]);
+        constraint bool2int(b[2],i[2]);
+        constraint bool2int(b[3],i[3]);
+        constraint bool2int(b[4],i[4]);
+        constraint bool2int(b[5],i[5]);
+        solve :: int_search([y],input_order,indomain_min,complete) satisfy;
+        """;
+    out = run(sum, "--lcg", "on")[0];
+    assertTrue(out.contains("y = 16;"), out);
+    String twice =
+        """
+        var 0..1: x1 :: output_var;
+        var bool: b2;
+        constraint bool_lin_eq([1,1],[b2,b2],1);
+        solve :: int_search([x1],input_order,indomain_min,complete) satisfy;
+        """;
+    out = run(twice, "--lcg", "on")[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+  }
 }
