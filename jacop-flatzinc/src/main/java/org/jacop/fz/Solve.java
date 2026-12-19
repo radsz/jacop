@@ -13277,8 +13277,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   /**
-   * Prints the common statistics output block shared by every search: nodes ({@link
-   * #searchNodes}), failures and peak depth ({@link #searchFailuresAndDepth}) over the same engines.
+   * Prints the common statistics output block shared by every search: nodes ({@link #searchNodes}),
+   * failures and peak depth ({@link #searchFailuresAndDepth}) over the same engines.
    *
    * @param solutions total solutions found.
    */
