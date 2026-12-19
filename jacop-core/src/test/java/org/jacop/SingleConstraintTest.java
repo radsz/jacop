@@ -23529,12 +23529,11 @@ class SingleConstraintTest extends TestHelper {
       };
       // with every variable fixed the bound must not claim satisfaction either
       IntVar cost = new IntVar(store, "cost", e2 == 0 ? 1 : 11, 11);
-      Constraint bound =
-          new BoundedPath(from, to, w, s, t, ns, es, cost, 0, false)
-              .decompose(store).stream()
-                  .filter(c -> c.getClass().getSimpleName().equals("PathCostBound"))
-                  .findFirst()
-                  .orElseThrow();
+      // BoundedPath.decompose adds PathCostBound (package-private) last
+      List<Constraint> parts =
+          new BoundedPath(from, to, w, s, t, ns, es, cost, 0, false).decompose(store);
+      Constraint bound = parts.get(parts.size() - 1);
+      assertThat(bound).isInstanceOf(SatisfiedPresent.class);
       store.impose(bound);
       if (e2 == 0) {
         assertThat(store.consistency()).isTrue();
