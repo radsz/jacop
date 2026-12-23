@@ -10739,9 +10739,12 @@ public class Solve<T extends Var> implements ParserTreeConstants {
             last[0] = best;
             bisect[0] |= ++solutions[0] > FLOAT_CRAWL;
           }
+          // below best also when the precision is 0.0 (float_search of precision 0.0): a bound
+          // of best itself lets the same solution be found again and again
+          double next = FloatDomain.previousForMinimization(best);
           return bisect[0] || far(lo[0], best, farOff[0] || !farRun[0])
-              ? floatCostBound(lo[0], best, gap(best))
-              : FloatDomain.previousForMinimization(best);
+              ? Math.min(floatCostBound(lo[0], best, gap(best)), next)
+              : next;
         };
     label.setFloatCostBound(bound);
     SimpleSolutionListener<T> listener =

@@ -21299,4 +21299,51 @@ class FlatzincFrontEndTest {
           }
         });
   }
+
+  /**
+   * The cost of a float solution is the middle of its singleton domain, min / 2 + max / 2, which
+   * for the singleton -4.9E-324 rounds to -0.0, above the domain: the next solution was bounded by
+   * the float below -0.0, -4.9E-324 again, and -a printed the same solution until the time-out
+   * (also for maximize, whose cost is the negated objective). The middle is now kept within the
+   * domain, and the bound of the bisection is below the best cost also with a precision of 0.0.
+   */
+  @Test
+  void aSubnormalFloatCostIsBoundedBelowItself() {
+    String[] models = {
+      """
+      var -4.9e-324..1.0: x :: output_var;
+      var 0.0..1.0: y :: output_var;
+      constraint float_lt(x, 0.0);
+      solve :: float_search([y], 0.0, input_order, indomain_split, complete) minimize x;
+      """,
+      """
+      var -1.0..4.9e-324: x :: output_var;
+      var 0.0..1.0: y :: output_var;
+      constraint float_lt(0.0, x);
+      solve :: float_search([y], 0.0, input_order, indomain_split, complete) maximize x;
+      """
+    };
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(120),
+        () -> {
+          for (String model : models) {
+            for (String[] options :
+                List.of(new String[] {"-a", "-n", "5"}, new String[] {"-a", "-f", "-n", "5"})) {
+              String out = run(model, options)[0];
+              assertEquals(1, out.split("----------", -1).length - 1, out);
+              assertTrue(out.endsWith("==========\n"), out);
+            }
+          }
+          // a cost bound equal to the best cost (precision 0.0, singleton 4.9E-324) found the same
+          // solution again: the search ends once the cost is down to the smallest float
+          String fine =
+              """
+              var -1.0e-300..-4.9e-324: x :: output_var;
+              var 0.0..1.0: y :: output_var;
+              solve :: float_search([y], 0.0, input_order, indomain_split, complete) maximize x;
+              """;
+          String out = run(fine, "-a")[0];
+          assertTrue(out.endsWith("==========\n"), out);
+        });
+  }
 }
