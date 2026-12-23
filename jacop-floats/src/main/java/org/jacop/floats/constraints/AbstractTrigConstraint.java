@@ -119,14 +119,8 @@ public abstract class AbstractTrigConstraint extends Constraint {
   static boolean satisfiedWithTrigFunctionStatic(
       FloatVar p, FloatVar q, DoubleUnaryOperator trigFunction) {
     if (p.singleton() && q.singleton()) {
-      if (p.min() == 0.0 && p.max() == 0.0) {
-        // f(0) is exactly 0 or 1 for sin, tan, sinh, tanh, cos, cosh, exp and pow, and their
-        // propagation gives exactly it: a q one float off (-4.9E-324 for sin(0)) is within the
-        // precision of it but no solution
-        double image = trigFunction.applyAsDouble(0.0);
-        if (image == 0.0 || image == 1.0) {
-          return exactImage(p, q, 0.0, image);
-        }
+      if (hasExactImageAtZero(p, trigFunction)) {
+        return exactImage(p, q, 0.0, trigFunction.applyAsDouble(0.0));
       }
       double trigMin = trigFunction.applyAsDouble(p.min());
       double trigMax = trigFunction.applyAsDouble(p.max());
@@ -149,6 +143,23 @@ public abstract class AbstractTrigConstraint extends Constraint {
     } else {
       return false;
     }
+  }
+
+  /**
+   * Tells whether p is exactly 0 and the function maps 0 to exactly 0 or 1, as sin, tan, sinh,
+   * tanh, cos, cosh, exp and pow do. Their propagation gives exactly that image, so a q one float
+   * off (-4.9E-324 for sin(0)) is within the precision of it but no solution.
+   *
+   * @param p the input variable
+   * @param trigFunction the function
+   * @return true if p is exactly 0 and the image of 0 is exactly 0 or 1
+   */
+  private static boolean hasExactImageAtZero(FloatVar p, DoubleUnaryOperator trigFunction) {
+    if (p.min() != 0.0 || p.max() != 0.0) {
+      return false;
+    }
+    double image = trigFunction.applyAsDouble(0.0);
+    return image == 0.0 || image == 1.0;
   }
 
   /**
