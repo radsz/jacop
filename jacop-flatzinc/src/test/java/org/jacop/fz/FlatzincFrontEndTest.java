@@ -21371,4 +21371,199 @@ class FlatzincFrontEndTest {
       assertTrue(out.endsWith("==========\n"), out);
     }
   }
+
+  /**
+   * A constant that is not its decimal is widened to the doubles next to it, but the smallest
+   * double 4.9e-324 (5.0e-324 in the model) is next to zero: the widening must neither reach zero
+   * nor change the sign of the constant, so x = 0.0 satisfies none of these relations.
+   */
+  @Test
+  void theSmallestFloatConstantIsNotWidenedToZero() throws Exception {
+    String[][] unsat = {
+      {"0.0..2.0", "float_le(x, -5.0e-324)"},
+      {"0.0..2.0", "float_le(x, -4.9e-324)"},
+      {"0.0..2.0", "float_le_reif(x, -5.0e-324, b)", "bool_eq(b, true)"},
+      {"-2.0..0.0", "float_le(5.0e-324, x)"},
+      {"-2.0..0.0", "float_le_reif(5.0e-324, x, b)", "bool_eq(b, true)"},
+      {"0.0..2.0", "float_lin_le([1.0], [x], -5.0e-324)"},
+      {"0.0..2.0", "float_lin_le_reif([1.0], [x], -5.0e-324, b)", "bool_eq(b, true)"},
+      {"-1.0..1.0", "float_lin_eq([1.0], [x], 5.0e-324)", "float_le(x, 0.0)"},
+      {"-1.0..1.0", "float_eq(x, 5.0e-324)", "float_le(x, 0.0)"},
+      {"-1.0..1.0", "float_eq(x, -5.0e-324)", "float_le(0.0, x)"},
+      // x = 9.9E-324 is not the decimal 4.9e-324, which lies between 0.0 and 4.9E-324
+      {
+        "0.0..1.0",
+        "float_lin_eq([1.0], [x], 4.9e-324)",
+        "float_le(9.9e-324, x)",
+        "float_le(x, 9.8e-324)"
+      },
+      {"0.0..1.0", "float_lin_eq([1.0], [x], 5.0e-324)", "float_lin_eq([1.0], [x], 1.0e-323)"},
+      {
+        "-1.0..0.0",
+        "float_lin_eq([1.0], [x], -4.9e-324)",
+        "float_le(x, -9.9e-324)",
+        "float_le(-9.8e-324, x)"
+      },
+      {
+        "0.0..1.0",
+        "float_lin_ne_reif([1.0], [x], 4.9e-324, b)",
+        "bool_eq(b, false)",
+        "float_le(9.9e-324, x)",
+        "float_le(x, 9.8e-324)"
+      },
+      {
+        "0.0..1.0",
+        "float_ne_reif(x, 4.9e-324, b)",
+        "bool_eq(b, false)",
+        "float_le(9.9e-324, x)",
+        "float_le(x, 9.8e-324)"
+      },
+      {
+        "0.0..1.0",
+        "float_lin_eq_reif([1.0], [x], 4.9e-324, b)",
+        "bool_eq(b, true)",
+        "float_le(9.9e-324, x)",
+        "float_le(x, 9.8e-324)"
+      },
+      {
+        "0.0..1.0",
+        "float_eq_reif(x, 4.9e-324, b)",
+        "bool_eq(b, true)",
+        "float_le(9.9e-324, x)",
+        "float_le(x, 9.8e-324)"
+      },
+      {
+        "-1.0..0.0",
+        "float_lin_ne_reif([1.0], [x], -4.9e-324, b)",
+        "bool_eq(b, false)",
+        "float_le(x, -9.9e-324)",
+        "float_le(-9.8e-324, x)"
+      },
+      {
+        "-1.0..0.0",
+        "float_lin_eq_reif([1.0], [x], -4.9e-324, b)",
+        "bool_eq(b, true)",
+        "float_le(x, -9.9e-324)",
+        "float_le(-9.8e-324, x)"
+      },
+      {"-1.0..1.0", "float_eq_reif(x, 5.0e-324, b)", "bool_eq(b, true)", "float_le(x, 0.0)"},
+      {"-1.0..1.0", "float_times(x, 5.0e-324, 0.0)", "float_eq(x, 1.0)"},
+      {"5.0e-324..5.0e-324", "float_le(x, 0.0)"},
+      {"-1.0..1.0 = 5.0e-324", "float_le(x, 0.0)"},
+    };
+    for (String[] c : unsat) {
+      StringBuilder model = new StringBuilder();
+      String[] domain = c[0].split(" = ");
+      model.append("var ").append(domain[0]).append(": x :: output_var");
+      model.append(domain.length > 1 ? " = " + domain[1] : "").append(";\n");
+      model.append("var bool: b :: output_var;\n");
+      for (int i = 1; i < c.length; i++) {
+        model.append("constraint ").append(c[i]).append(";\n");
+      }
+      model.append("solve satisfy;\n");
+      String out = run(model.toString())[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), model + out);
+    }
+    String ne =
+        """
+        var 0.0..0.0: x :: output_var;
+        var bool: b :: output_var;
+        constraint float_ne_reif(x, 5.0e-324, b);
+        solve satisfy;
+        """;
+    String out = run(ne)[0];
+    assertTrue(out.contains("b = true;"), out);
+  }
+
+  /**
+   * The doubles around a decimal next to zero still hold the decimal: the smallest double is above
+   * 4.9e-324, so it satisfies float_lt(4.9e-324, x) and its reification, a product of decimals
+   * equal to 4.9e-324 keeps its solution, and a reification of a row with 5.0e-324 is true at x =
+   * 0.0 and x = -4.9e-324.
+   */
+  @Test
+  void theSmallestFloatConstantKeepsItsDecimalInside() throws Exception {
+    String[][] sat = {
+      {
+        "var 0.0..1.0: x :: output_var;",
+        "float_lt(4.9e-324, x)",
+        "float_lt_reif(4.9e-324, x, b)",
+        "float_le(x, 4.9e-324)",
+        "x = 4.9E-324;",
+        "b = true;"
+      },
+      {
+        "var -1.0..0.0: x :: output_var;",
+        "float_lt(x, -4.9e-324)",
+        "float_lt_reif(x, -4.9e-324, b)",
+        "float_le(-4.9e-324, x)",
+        "x = -4.9E-324;",
+        "b = true;"
+      },
+      {
+        "var 0.0..1.0: x :: output_var;",
+        "float_lin_lt([-1.0], [x], -4.9e-324)",
+        "float_lin_lt_reif([-1.0], [x], -4.9e-324, b)",
+        "float_le(x, 4.9e-324)",
+        "x = 4.9E-324;",
+        "b = true;"
+      },
+      {
+        "var 0.0..1.0: x :: output_var; var 0.0..1.0: y :: output_var;",
+        "float_lin_lt([-1.0, -0.1], [x, y], -4.9e-324)",
+        "float_le(x, 4.9e-324)",
+        "float_le(y, 0.0)",
+        "x = 4.9E-324;",
+        "y = 0.0;"
+      },
+      {
+        "var -1.0..1.0: x :: output_var; var 0.0..1.0: a; var 0.0..1.0: c;",
+        "float_eq(a, 1.0e-162)",
+        "float_eq(c, 4.9e-162)",
+        "float_times(a, c, x)",
+        "float_eq(x, 4.9e-324)",
+        "----------",
+        "b = false;"
+      },
+      {
+        "var 0.0..1.0: x :: output_var; var 0.0..1.0: y :: output_var;",
+        "float_lin_eq([1.0, 1.0], [x, y], 5.0e-324)",
+        "float_le(0.0, x)",
+        "float_le(0.0, y)",
+        "----------",
+        "b = false;"
+      },
+    };
+    for (String[] c : sat) {
+      StringBuilder model = new StringBuilder(c[0]).append("\nvar bool: b :: output_var;\n");
+      for (int i = 1; i < c.length - 2; i++) {
+        model.append("constraint ").append(c[i]).append(";\n");
+      }
+      model.append("solve satisfy;\n");
+      String out = run(model.toString())[0];
+      assertTrue(out.contains(c[c.length - 2]) && out.contains(c[c.length - 1]), model + out);
+    }
+    // the reification of x + y != 5.0e-324 dropped as satisfied on a box holding 0.0 and
+    // 4.9E-324, and was not checked once the element made x = 0.0
+    String element =
+        """
+        var 1..5: i :: output_var;
+        var -2.0..2.0: x :: output_var;
+        var -2.0..2.0: y;
+        var bool: b0 :: output_var;
+        var bool: b1 :: output_var;
+        var bool: b2 :: output_var;
+        constraint array_float_element(i, [-1.0, -4.9e-324, 0.0, 4.9e-324, 1.0], x);
+        constraint float_eq(y, 0.0);
+        constraint float_lin_le_reif([1.0, 1.0], [x, y], -0.5, b0);
+        constraint float_lin_ne_reif([1.0, 1.0], [x, y], 5.0e-324, b2);
+        constraint float_lin_ne_reif([1.0], [x], 1.0, b1);
+        solve satisfy;
+        """;
+    String out = run(element, "-a")[0];
+    assertTrue(out.contains("i = 3;\nx = 0.0;\nb0 = false;\nb1 = true;\nb2 = true;"), out);
+    assertTrue(out.contains("i = 2;\nx = -0.0;\nb0 = false;\nb1 = true;\nb2 = true;"), out);
+    assertTrue(out.contains("i = 4;\nx = 0.0;\nb0 = false;\nb1 = true;\nb2 = false;"), out);
+    assertFalse(out.contains("i = 3;\nx = 0.0;\nb0 = false;\nb1 = true;\nb2 = false;"), out);
+  }
 }
