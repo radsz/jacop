@@ -21269,4 +21269,34 @@ class FlatzincFrontEndTest {
           }
         });
   }
+
+  /**
+   * With x2 exactly -4.9E-324 and x1 fixed to exactly 1 by int2float, ExpPeqR.satisfied() took
+   * exp(-4.9E-324) = 1.0 as a match, so ln(1) = -4.9E-324 was printed as a solution, although the
+   * propagation of ln(1) gives exactly 0.
+   */
+  @Test
+  void theLogarithmOfOneIsExactlyZero() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(120),
+        () -> {
+          for (String constraint : List.of("float_ln(x1, x2)", "float_exp(x2, x1)")) {
+            String model =
+                """
+                var 0..2: i :: output_var;
+                var float: x1 :: output_var;
+                var -4.9e-324..1.0e-13: x2 :: output_var;
+                constraint %s;
+                constraint float_lt(x2, 0.0);
+                constraint int2float(i, x1);
+                solve satisfy;
+                """
+                    .formatted(constraint);
+            for (String[] options : List.of(new String[] {"-a"}, new String[] {"-a", "-f"})) {
+              String out = run(model, options)[0];
+              assertTrue(out.contains("=====UNSATISFIABLE====="), constraint + "\n" + out);
+            }
+          }
+        });
+  }
 }
