@@ -21224,4 +21224,49 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("a = array1d(1..1, [1.0000000000"), out);
     assertFalse(out.contains("{"), out);
   }
+
+  /**
+   * float_lt(x2, 0.0) narrowed the image x2 of atan to below 0 before its argument x1 was fixed;
+   * once int2float fixed x1 to exactly 0, satisfied() took x2 = -4.9E-324 as atan(0) within the
+   * precision and the constraint was dropped, although its propagation gives exactly 0: x1 = 0 with
+   * x2 < 0 was printed as a solution. The same for sin, tan and asin at 0 and acos at 1.
+   */
+  @Test
+  void anExactImageOfZeroOrOneIsNotTakenAsAFloatNextToIt() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(120),
+        () -> {
+          for (String function : List.of("float_atan", "float_asin", "float_sin", "float_tan")) {
+            String model =
+                """
+                var -1..1: i :: output_var;
+                var -1.0..1.0: x1 :: output_var;
+                var -1.0e-13..1.0: x2 :: output_var;
+                constraint %s(x1, x2);
+                constraint float_lt(x2, 0.0);
+                constraint int2float(i, x1);
+                solve satisfy;
+                """
+                    .formatted(function);
+            for (String[] options : List.of(new String[] {"-a"}, new String[] {"-a", "-f"})) {
+              String out = run(model, options)[0];
+              assertTrue(out.contains("=====UNSATISFIABLE====="), function + "\n" + out);
+            }
+          }
+          String acos =
+              """
+              var 0..2: i :: output_var;
+              var 0.5..2.0: x1 :: output_var;
+              var -1.0e-13..1.0e-13: x2 :: output_var;
+              constraint float_acos(x1, x2);
+              constraint float_lt(0.0, x2);
+              constraint int2float(i, x1);
+              solve satisfy;
+              """;
+          for (String[] options : List.of(new String[] {"-a"}, new String[] {"-a", "-f"})) {
+            String out = run(acos, options)[0];
+            assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+          }
+        });
+  }
 }

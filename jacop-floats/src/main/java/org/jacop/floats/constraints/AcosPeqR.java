@@ -91,7 +91,8 @@ public class AcosPeqR extends CosPeqR {
     // function is not (tan near its poles, sin and cos near their extrema)
     return (super.satisfied() || satisfiedWithTrigFunctionStatic(q, p, Math::acos))
         && p.min() >= FloatDomain.down(0.0)
-        && p.max() <= FloatDomain.up(FloatDomain.PI);
+        && p.max() <= FloatDomain.up(FloatDomain.PI)
+        && exactImage(q, p, 1.0, 0.0);
   }
 
   @Override

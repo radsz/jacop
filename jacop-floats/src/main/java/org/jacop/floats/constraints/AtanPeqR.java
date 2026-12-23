@@ -113,7 +113,8 @@ public class AtanPeqR extends TanPeqR {
     return (super.satisfied()
             || AbstractTrigConstraint.satisfiedWithTrigFunctionStatic(q, p, Math::atan))
         && p.min() >= FloatDomain.down(-FloatDomain.PI / 2)
-        && p.max() <= FloatDomain.up(FloatDomain.PI / 2);
+        && p.max() <= FloatDomain.up(FloatDomain.PI / 2)
+        && AbstractTrigConstraint.exactImage(q, p, 0.0, 0.0);
   }
 
   @Override
