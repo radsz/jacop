@@ -6103,10 +6103,15 @@ public final class LcgSolver implements ExternalPropagator {
   /**
    * Whether ties between variables of equal activity, in the activity heaps of the model's
    * variables and of the solver's literals, go to the variable of greater impact ({@code
-   * jacop.lcg.impactTies}, on), see {@link #impactTies}. Off, the shapes of the heaps break them.
+   * jacop.lcg.impactTies}, off), see {@link #impactTies}. Off, the shapes of the heaps break them;
+   * they follow the order in which the variables and the literals were made, which no longer
+   * depends on the variables' names (the store's map of names keeps the order the variables were
+   * made in). On the MiniZinc Challenge wide-quick set at 240 s (2026-12-23), on top of that order:
+   * total time 0.993 with default options, 1.085 with -f (open-stacks, steelmillslab, mapping and
+   * evm slower; celar graph11 at 3,088 instead of 187,340), so it is opt-in.
    */
   static final boolean IMPACT_TIES =
-      Boolean.parseBoolean(System.getProperty("jacop.lcg.impactTies", "true"));
+      Boolean.parseBoolean(System.getProperty("jacop.lcg.impactTies", "false"));
 
   /** The most root probes for {@link #IMPACT_TIES} ({@code jacop.lcg.impactProbes}, 4096). */
   static final long IMPACT_PROBES = Long.getLong("jacop.lcg.impactProbes", 4096L);
