@@ -166,23 +166,23 @@ public class Tables {
   final HashMap<Integer, BooleanVar> constantTableBoolean = new HashMap<>();
   final HashMap<Double, FloatVar> constantFloatTable = new HashMap<>();
   // intTable keeps both int & bool (0=false, 1=true) parameters
-  final HashMap<String, Integer> intTable = new HashMap<>();
-  final HashMap<String, Double> floatTable = new HashMap<>();
+  final HashMap<String, Integer> intTable = new LinkedHashMap<>();
+  final HashMap<String, Double> floatTable = new LinkedHashMap<>();
   final HashMap<String, int[]> intArrayTable =
       new HashMap<>(); // boolean are also stored here as 0/1 values
   // arrays of parameters read as arrays of constants while the constraints are posted: each
   // detector that looked at an element read the array again, boxing every entry (2000 elements
   // over one array of 20,000 integers: 5 GB of Integer allocated by six detectors)
-  private final HashMap<String, IntVar[]> constantArrayTable = new HashMap<>();
-  final HashMap<String, double[]> floatArrayTable = new HashMap<>();
-  final HashMap<String, IntDomain> setTable = new HashMap<>();
-  final HashMap<String, IntDomain[]> setArrayTable = new HashMap<>();
-  final HashMap<String, IntVar> variableTable = new HashMap<>();
-  final HashMap<String, IntVar[]> variableArrayTable = new HashMap<>();
-  final HashMap<String, FloatVar> variableFloatTable = new HashMap<>();
-  final HashMap<String, FloatVar[]> variableFloatArrayTable = new HashMap<>();
-  final HashMap<String, SetVar> setVariableTable = new HashMap<>();
-  final HashMap<String, SetVar[]> setVariableArrayTable = new HashMap<>();
+  private final HashMap<String, IntVar[]> constantArrayTable = new LinkedHashMap<>();
+  final HashMap<String, double[]> floatArrayTable = new LinkedHashMap<>();
+  final HashMap<String, IntDomain> setTable = new LinkedHashMap<>();
+  final HashMap<String, IntDomain[]> setArrayTable = new LinkedHashMap<>();
+  final HashMap<String, IntVar> variableTable = new LinkedHashMap<>();
+  final HashMap<String, IntVar[]> variableArrayTable = new LinkedHashMap<>();
+  final HashMap<String, FloatVar> variableFloatTable = new LinkedHashMap<>();
+  final HashMap<String, FloatVar[]> variableFloatArrayTable = new LinkedHashMap<>();
+  final HashMap<String, SetVar> setVariableTable = new LinkedHashMap<>();
+  final HashMap<String, SetVar[]> setVariableArrayTable = new LinkedHashMap<>();
   final ArrayList<Var> outputVariables = new ArrayList<>();
   final ArrayList<OutputArrayAnnotation> outputArray = new ArrayList<>();
   final ArrayList<Var> defaultSearchVariables = new ArrayList<>();

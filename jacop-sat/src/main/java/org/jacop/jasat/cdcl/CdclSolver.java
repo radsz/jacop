@@ -169,6 +169,37 @@ public final class CdclSolver {
 
   private final VarHeap order = new VarHeap();
 
+  // per variable: the key that breaks ties between equal activities, the smaller first; null leaves
+  // them to the shape of the heap (see useTieKeys)
+  private long[] tieKey;
+
+  /**
+   * Breaks ties between variables of equal activity by keys, the smaller first, instead of by the
+   * shape of the activity heap, which follows the order in which the variables were made. Every
+   * variable starts with the largest key; {@link #setTieKey} sets one.
+   */
+  public void useTieKeys() {
+    if (tieKey == null) {
+      tieKey = new long[Math.max(16, activity.length)];
+      Arrays.fill(tieKey, Long.MAX_VALUE);
+      order.setTieKeys(tieKey);
+    }
+  }
+
+  /**
+   * Sets the tie key of a variable, see {@link #useTieKeys}, which must have been called.
+   *
+   * @param d the DIMACS variable
+   * @param key its key, the smaller first among equal activities
+   */
+  public void setTieKey(int d, long key) {
+    int v = d - 1;
+    if (tieKey[v] != key) {
+      tieKey[v] = key;
+      order.tieChanged(v);
+    }
+  }
+
   // --- the VMTF decision queue of focused mode (CaDiCaL, Kissat), used when vmtf is on: a doubly
   // linked list of the variables in the order of their last bump, the most recent last. Each
   // variable carries the stamp of its last bump, and qSearch is a variable from which every later
@@ -711,6 +742,12 @@ public final class CdclSolver {
       qStamp = Arrays.copyOf(qStamp, c);
     }
     order.grow(n, activity);
+    if (tieKey != null && tieKey.length < n) {
+      int old = tieKey.length;
+      tieKey = Arrays.copyOf(tieKey, Math.max(n, 2 * old));
+      Arrays.fill(tieKey, old, tieKey.length, Long.MAX_VALUE);
+      order.setTieKeys(tieKey);
+    }
     for (int v = n - 1; v >= numVars; v--) {
       queueAppend(v); // the first variable last, so decided first
       qSearch = v;

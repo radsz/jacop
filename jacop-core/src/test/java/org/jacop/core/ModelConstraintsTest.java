@@ -249,4 +249,30 @@ class ModelConstraintsTest {
     }
     return result;
   }
+
+  /**
+   * The store's map of names walks its variables, and so getConstraints() its constraints, in the
+   * order they were made, whatever the names (issue #1020: a HashMap walked them in the order of
+   * the names' hashes, and the search of lazy clause generation followed it).
+   */
+  @Test
+  void storeWalksVariablesInTheOrderTheyWereMade() {
+    for (int scheme = 0; scheme < 2; scheme++) {
+      Store store = new Store();
+      List<Var> made = new ArrayList<>();
+      List<Constraint> imposed = new ArrayList<>();
+      for (int i = 0; i < 40; i++) {
+        String name = scheme == 0 ? "x" + i : "v" + Integer.toHexString(i * 0x9E3779B1) + "_" + i;
+        IntVar x = i % 2 == 0 ? new IntVar(store, name, 0, 5) : new BooleanVar(store, "b" + name);
+        made.add(x);
+        if (i >= 2) {
+          Constraint c = new XneqY((IntVar) made.get(i - 2), x);
+          store.impose(c);
+          imposed.add(c);
+        }
+      }
+      assertThat(new ArrayList<>(store.variablesHashMap.values())).isEqualTo(made);
+      assertThat(new ArrayList<>(store.getConstraints())).isEqualTo(imposed);
+    }
+  }
 }

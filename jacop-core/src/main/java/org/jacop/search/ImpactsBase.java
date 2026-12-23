@@ -61,6 +61,9 @@ public abstract class ImpactsBase {
 
   private boolean initialised;
 
+  /** The most probes before search, whatever the time; see {@link #setProbeLimit}. */
+  long probeLimit = Long.MAX_VALUE;
+
   private long tieSeed;
 
   /** Statistics: probes made to initialise the impacts and to compute node impacts. */
@@ -90,6 +93,29 @@ public abstract class ImpactsBase {
   public ImpactsBase setProbeBudget(long millis) {
     probeNanos = Math.max(0, millis) * 1_000_000L;
     return this;
+  }
+
+  /**
+   * Sets the most probes that probing before search may make, whatever the time. A count of probes,
+   * unlike the time budget, makes the impacts the same from run to run.
+   *
+   * @param probes the number of probes.
+   * @return this.
+   */
+  public ImpactsBase setProbeLimit(long probes) {
+    probeLimit = Math.max(0, probes);
+    return this;
+  }
+
+  /**
+   * Initialises the impacts by probing at the current level of the store, once, within the probe
+   * budget and the probe limit, as a search does before its first decision. The store is left as it
+   * was.
+   *
+   * @param store the store of the variables.
+   */
+  public final void probeRoot(Store store) {
+    initialise(store);
   }
 
   /**
