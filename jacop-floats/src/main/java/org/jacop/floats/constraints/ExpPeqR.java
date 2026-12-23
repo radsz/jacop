@@ -198,9 +198,11 @@ public class ExpPeqR extends Constraint
 
   @Override
   public boolean satisfied() {
-    // also compare ln(q) with p, which is better conditioned for large p
-    return AbstractTrigConstraint.satisfiedWithTrigFunctionStatic(p, q, Math::exp)
-        || AbstractTrigConstraint.satisfiedWithTrigFunctionStatic(q, p, Math::log);
+    // also compare ln(q) with p, which is better conditioned for large p; ln(1) is exactly 0,
+    // which exp(p) = 1.0 for p = -4.9E-324 does not tell
+    return (AbstractTrigConstraint.satisfiedWithTrigFunctionStatic(p, q, Math::exp)
+            || AbstractTrigConstraint.satisfiedWithTrigFunctionStatic(q, p, Math::log))
+        && AbstractTrigConstraint.exactImage(q, p, 1.0, 0.0);
   }
 
   @Override

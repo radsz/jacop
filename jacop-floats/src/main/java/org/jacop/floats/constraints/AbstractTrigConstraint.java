@@ -119,6 +119,9 @@ public abstract class AbstractTrigConstraint extends Constraint {
   static boolean satisfiedWithTrigFunctionStatic(
       FloatVar p, FloatVar q, DoubleUnaryOperator trigFunction) {
     if (p.singleton() && q.singleton()) {
+      if (hasExactImageAtZero(p, trigFunction)) {
+        return exactImage(p, q, 0.0, trigFunction.applyAsDouble(0.0));
+      }
       double trigMin = trigFunction.applyAsDouble(p.min());
       double trigMax = trigFunction.applyAsDouble(p.max());
       if (!Double.isFinite(trigMin) || !Double.isFinite(trigMax)) {
@@ -140,6 +143,39 @@ public abstract class AbstractTrigConstraint extends Constraint {
     } else {
       return false;
     }
+  }
+
+  /**
+   * Tells whether p is exactly 0 and the function maps 0 to exactly 0 or 1, as sin, tan, sinh,
+   * tanh, cos, cosh, exp and pow do. Their propagation gives exactly that image, so a q one float
+   * off (-4.9E-324 for sin(0)) is within the precision of it but no solution.
+   *
+   * @param p the input variable
+   * @param trigFunction the function
+   * @return true if p is exactly 0 and the image of 0 is exactly 0 or 1
+   */
+  private static boolean hasExactImageAtZero(FloatVar p, DoubleUnaryOperator trigFunction) {
+    if (p.min() != 0.0 || p.max() != 0.0) {
+      return false;
+    }
+    double image = trigFunction.applyAsDouble(0.0);
+    return image == 0.0 || image == 1.0;
+  }
+
+  /**
+   * Tells whether q is exactly image when p is exactly input. The propagation of the functions and
+   * their inverses gives an exact image for such an input (sin(0) = 0, acos(1) = 0, ln(1) = 0),
+   * while the comparison within the precision of {@link #satisfiedWithTrigFunctionStatic} also
+   * accepts a value one float off, such as -4.9E-324, which a reified comparison can leave.
+   *
+   * @param p the input variable
+   * @param q the output variable
+   * @param input the input whose image is exact
+   * @param image the exact image of input
+   * @return false if p is exactly input and q is not exactly image, true otherwise
+   */
+  static boolean exactImage(FloatVar p, FloatVar q, double input, double image) {
+    return p.min() != input || p.max() != input || q.min() == image && q.max() == image;
   }
 
   /**

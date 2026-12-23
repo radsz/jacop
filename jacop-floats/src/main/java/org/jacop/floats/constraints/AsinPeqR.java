@@ -100,7 +100,8 @@ public class AsinPeqR extends SinPeqR {
     // function is not (tan near its poles, sin and cos near their extrema)
     return (super.satisfied() || satisfiedWithTrigFunctionStatic(q, p, Math::asin))
         && p.min() >= FloatDomain.down(-FloatDomain.PI / 2)
-        && p.max() <= FloatDomain.up(FloatDomain.PI / 2);
+        && p.max() <= FloatDomain.up(FloatDomain.PI / 2)
+        && exactImage(q, p, 0.0, 0.0);
   }
 
   @Override
