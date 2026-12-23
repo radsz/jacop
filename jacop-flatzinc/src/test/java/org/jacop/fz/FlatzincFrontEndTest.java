@@ -21346,4 +21346,29 @@ class FlatzincFrontEndTest {
           assertTrue(out.endsWith("==========\n"), out);
         });
   }
+
+  /**
+   * A float cost fixed to zero through int2float and float_abs has the domain [0.0, -0.0]; the cost
+   * of such a solution must not fail as an empty range.
+   */
+  @Test
+  void aFloatCostFixedToZeroOfEitherSignIsACost() throws Exception {
+    String model =
+        """
+        var 0..1: i :: output_var;
+        var -3.0..3.0: x :: output_var;
+        var -3.0..3.0: y :: output_var;
+        constraint int2float(i, x);
+        constraint float_abs(x, y);
+        solve maximize x;
+        """;
+    for (String[] options :
+        List.of(
+            new String[0], new String[] {"-a"}, new String[] {"-f"}, new String[] {"-a", "-f"})) {
+      String out = run(model, options)[0];
+      assertFalse(out.contains("Error"), out);
+      assertTrue(out.contains("x = 1.0;"), out);
+      assertTrue(out.endsWith("==========\n"), out);
+    }
+  }
 }
