@@ -1209,6 +1209,13 @@ public class Constraints implements ParserTreeConstants {
       // another variable on its own object; gen_bool2int posts the equality
       return;
     }
+    if (!v1.domain.isIntersecting(v2.domain)) {
+      // bool2int(b, x) with x declared without 0 and 1: the model fails. It fails when
+      // gen_bool2int posts the equality, once the constraints are read and the narrowing of
+      // domains can be shown harmless; failing here, before, gave UNKNOWN for a model with a var
+      // int anywhere
+      return;
+    }
     dictionary.addAlias(v1, v2);
     // v1 stands for v2 from now on, so it takes the declared domain of v2 (var 2..20: i)
     v1.domain.in(store.level, v1, v2.domain);

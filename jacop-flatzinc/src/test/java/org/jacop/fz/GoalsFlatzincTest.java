@@ -616,7 +616,9 @@ class GoalsFlatzincTest {
         constraint bool2int(b,x);
         """;
     String unsat = "=====UNSATISFIABLE=====\n";
-    assertEquals(unsat, run(body + "solve satisfy;\n"));
+    // bool2int fails when it is posted, with the comment of a constraint that fails while read;
+    // the goal runs leave that comment out
+    assertEquals("%% problem detected for bool2int\n" + unsat, run(body + "solve satisfy;\n"));
     assertEquals(
         unsat, run(body + "solve :: goal_hierarchy([max_goal(y),min_goal(x)]) satisfy;\n"));
     assertEquals(unsat, run(body + "solve :: pareto([max_goal(y),min_goal(x)]) satisfy;\n"));

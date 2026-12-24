@@ -21844,4 +21844,23 @@ class FlatzincFrontEndTest {
     assertEquals(4, out.split("----------", -1).length - 1, out);
     assertTrue(out.contains("=========="), out);
   }
+
+  @Test
+  void bool2intOfDomainWithoutZeroAndOneIsUnsatisfiable() throws IOException {
+    // bool2int(b, i) with i declared 2..5 failed while the aliases were read, before the
+    // constraints that show the narrowing of the var int d harmless: UNKNOWN instead of
+    // UNSATISFIABLE
+    String fzn =
+        """
+        var 1..2: x;
+        var int: d :: output_var;
+        var bool: b :: output_var;
+        var 2..5: i;
+        constraint int_lin_eq([1, -1], [x, d], -1);
+        constraint bool2int(b, i);
+        solve satisfy;
+        """;
+    String out = run(fzn)[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+  }
 }
