@@ -1345,7 +1345,7 @@ class FlatzincFrontEndTest {
             solve maximize x;
             """);
     assertTrue(out[0].endsWith("x = 3;\n----------\n==========\n"), out[0]);
-    // bounded only through a constraint the bounds of the rows do not read: no claim
+    // bounded through membership in a constant set: optimal too
     out =
         run(
             """
@@ -1355,7 +1355,17 @@ class FlatzincFrontEndTest {
             constraint int_le(y, x);
             solve maximize x;
             """);
-    assertTrue(out[0].endsWith("x = 9;\n----------\n"), out[0]);
+    assertTrue(out[0].endsWith("x = 9;\n----------\n==========\n"), out[0]);
+    // bounded only through a constraint the bounds of the rows do not read: no claim
+    out =
+        run(
+            """
+            var 0..4722438400: x :: output_var;
+            var 0..3: y;
+            constraint jacop_lex_lesseq_int([x], [y]);
+            solve maximize x;
+            """);
+    assertTrue(out[0].endsWith("x = 3;\n----------\n"), out[0]);
 
     // the row x <= -11 keeps x within the range, so the failure while the model is translated cuts
     // off no solution: unsatisfiable, as a search that completes without one
@@ -1402,7 +1412,7 @@ class FlatzincFrontEndTest {
             solve maximize c;
             """);
     assertEquals("c = 10;\ny = 5;\n----------\n==========\n", out[0]);
-    // without a row or a function the bounds read: no claim
+    // bounded by membership in a constant set: optimal
     out =
         run(
             """
@@ -1412,7 +1422,17 @@ class FlatzincFrontEndTest {
             constraint int_le(y, c);
             solve maximize c;
             """);
-    assertTrue(out[0].endsWith("c = 25;\ny = 1;\n----------\n"), out[0]);
+    assertTrue(out[0].endsWith("c = 25;\ny = 1;\n----------\n==========\n"), out[0]);
+    // without a row or a function the bounds read: no claim
+    out =
+        run(
+            """
+            var 0..2014326920: c :: output_var;
+            var 1..5: y :: output_var;
+            constraint jacop_lex_lesseq_int([c], [y]);
+            solve maximize c;
+            """);
+    assertTrue(out[0].endsWith("c = 5;\ny = 5;\n----------\n"), out[0]);
     // an array element of the objective's array narrowed too; a[2] <= 4 bounds it
     out =
         run(
@@ -21775,6 +21795,457 @@ class FlatzincFrontEndTest {
             out.split("\n----------\n", -1).length - 1,
             model + Arrays.toString(options) + out);
         assertFalse(out.contains(negative + " = -1;"), out);
+      }
+    }
+  }
+
+  @Test
+  void softGccVariableBasedRepeatedCounterKeepsExplanationsChecked() throws Exception {
+    // x3 is a variable and the soft counter of 3: the network gives the counter a copy of x3, and
+    // a copy of the network for the explanation checker made a fresh copy of its own, so the atoms
+    // of the reasons on the network's copy were left unconstrained and a correct reason was
+    // reported wrong (IllegalStateException under -Djacop.lcg.check=true)
+    String model =
+        """
+        var -1..3: x0 :: output_var;
+        var -1..3: x1 :: output_var;
+        var -1..3: x2 :: output_var;
+        var -1..3: x3 :: output_var;
+        var 1..2: x4 :: output_var;
+        var 0..4: x5 :: output_var;
+        var 1..3: x6 :: output_var;
+        var 0..2: x7 :: output_var;
+        constraint jacop_softgcc_var([x0,x1,x2,x3],[-1,3],[x4,x5],[x6,x3],x7);
+        solve satisfy;
+        """;
+    System.setProperty("jacop.lcg.check", "true");
+    try {
+      for (String[] options :
+          new String[][] {{"-a"}, {"-a", "--lcg", "on"}, {"-a", "--lcg", "off"}}) {
+        String out = run(model, options)[0];
+        assertEquals(
+            486, out.split("\n----------\n", -1).length - 1, Arrays.toString(options) + out);
+      }
+    } finally {
+      System.clearProperty("jacop.lcg.check");
+    }
+  }
+
+  @Test
+  void emptySeqSearchNextToOtherSearchAnnotationsIsIgnored() throws IOException {
+    // seq_search([]) as one of several search annotations of the solve item was chained as a
+    // search of its own: it has none, and the run aborted with a NullPointerException
+    String head =
+        """
+        var 1..3: x :: output_var;
+        var 1..2: y :: output_var;
+        constraint int_ne(x, y);
+        """;
+    for (String annotations :
+        List.of(
+            "seq_search([]) :: int_search([x], input_order, indomain_min, complete)",
+            "int_search([x], input_order, indomain_min, complete) :: seq_search([])",
+            "int_search([x], input_order, indomain_min, complete) :: seq_search([seq_search([])])"
+                + " :: int_search([y], input_order, indomain_max, complete)")) {
+      String out = run(head + "solve :: " + annotations + " satisfy;\n", "-a")[0];
+      assertEquals(4, out.split("----------", -1).length - 1, annotations + "\n" + out);
+      assertTrue(out.contains("=========="), annotations + "\n" + out);
+    }
+  }
+
+  @Test
+  void intPlusBoundsVarIntResultForCompleteEnumeration() throws IOException {
+    // z = x + y declared var int is narrowed to JaCoP's range; ClampedBounds did not read
+    // int_plus as the row x + y - z = 0, so the narrowing could not be shown harmless and -a
+    // printed every solution without ==========
+    String fzn =
+        """
+        var 1..2: x :: output_var;
+        var 1..2: y :: output_var;
+        var int: z :: var_is_introduced :: is_defined_var;
+        constraint int_plus(x, y, z) :: defines_var(z);
+        solve satisfy;
+        """;
+    String out = run(fzn, "-a")[0];
+    assertEquals(4, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  @Test
+  void bool2intOfDomainWithoutZeroAndOneIsUnsatisfiable() throws IOException {
+    // bool2int(b, i) with i declared 2..5 failed while the aliases were read, before the
+    // constraints that show the narrowing of the var int d harmless: UNKNOWN instead of
+    // UNSATISFIABLE
+    String fzn =
+        """
+        var 1..2: x;
+        var int: d :: output_var;
+        var bool: b :: output_var;
+        var 2..5: i;
+        constraint int_lin_eq([1, -1], [x, d], -1);
+        constraint bool2int(b, i);
+        solve satisfy;
+        """;
+    String out = run(fzn)[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+  }
+
+  @Test
+  void countingResultsBoundVarIntForCompleteSearch() throws IOException {
+    // a var int that only counts (count, among, nvalue, gcc, set_card, bool_lin_eq), indexes
+    // (arg_max) or sums (bin_packing loads, subcircuit_cost) is narrowed to JaCoP's range;
+    // ClampedBounds took no bound from these, so -a printed every solution without ==========,
+    // an optimum was not proven and an unsatisfiable model answered UNKNOWN
+    // x and y are printed: the cases over other variables count 9 solutions for each of theirs
+    String head = "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\n";
+    String[][] cases = {
+      {"var int: z :: output_var;\nconstraint jacop_count([x,y],2,z);\n", "9"},
+      {"var int: z :: output_var;\nconstraint jacop_count_var([x,y],x,z);\n", "9"},
+      {"var int: z :: output_var;\nconstraint jacop_among([x,y],{1,2},z);\n", "9"},
+      {"var int: z :: output_var;\nconstraint jacop_nvalue(z,[x,y]);\n", "9"},
+      {
+        "var int: z :: output_var;\nvar int: w :: output_var;\nconstraint jacop_gcc([x,y],[z,w],1);\n",
+        "4"
+      },
+      {"var int: z :: output_var;\nconstraint jacop_maximum_arg_int([x,y],z,1);\n", "9"},
+      {
+        "var int: z :: output_var;\nvar int: w :: output_var;\nvar int: u :: output_var;\n"
+            + "constraint jacop_bin_packing([x,y],[z,w,u],[2,3],1);\n",
+        "9"
+      },
+      {"var int: z :: output_var;\nconstraint jacop_subcircuit_cost([x,y],[1,2,3,4],z);\n", "2"},
+      {
+        "var set of 1..3: s :: output_var;\nvar int: z :: output_var;\nconstraint set_card(s,z);\n",
+        "72"
+      },
+      {
+        "var bool: a :: output_var;\nvar bool: b :: output_var;\nvar int: z :: output_var;\n"
+            + "constraint bool_lin_eq([1,2],[a,b],z);\n",
+        "36"
+      }
+    };
+    for (String[] c : cases) {
+      String out = run(head + c[0] + "solve satisfy;\n", "-a")[0];
+      assertEquals(Integer.parseInt(c[1]), out.split("----------", -1).length - 1, c[0] + out);
+      assertTrue(out.contains("=========="), c[0] + out);
+    }
+    String optimum =
+        run(
+            head
+                + "var int: z :: output_var;\nconstraint jacop_count([x,y],2,z);\nsolve maximize z;\n")[
+            0];
+    assertTrue(optimum.contains("z = 2;") && optimum.contains("=========="), optimum);
+    String unsat =
+        run(
+            head
+                + "var int: z;\nconstraint jacop_count([x,y],2,z);\nconstraint int_ne(z,0);\n"
+                + "constraint int_ne(z,1);\nconstraint int_ne(z,2);\nsolve satisfy;\n")[0];
+    assertTrue(unsat.contains("=====UNSATISFIABLE====="), unsat);
+    String gcc =
+        run(
+            head
+                + "array[1..2] of var int: c :: output_array([1..2]);\n"
+                + "constraint jacop_gcc([x,y],c,1);\nconstraint int_lin_le([-1,-1],c,-3);\n"
+                + "solve satisfy;\n")[0];
+    assertTrue(gcc.contains("=====UNSATISFIABLE====="), gcc);
+  }
+
+  @Test
+  void countingResultsKeepCutSolutionsIncomplete() throws IOException {
+    // the bounds of a count or a Boolean sum do not reach a var int that is only bounded on one
+    // side by it: maximising it stops at the end of JaCoP's range without a proof, and a model
+    // whose solutions all lie beyond the range is not unsatisfiable
+    String head = "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\n";
+    String[] cases = {
+      // w >= count, unbounded above
+      "var int: z;\nvar int: w :: output_var;\nconstraint jacop_count([x,y],2,z);\n"
+          + "constraint int_le(z,w);\n",
+      // w >= a, a row read one way only
+      "var bool: a :: output_var;\nvar int: w :: output_var;\nconstraint bool_lin_le([1],[a],w);\n",
+      // the count bounds z, not the value counted
+      "var int: w :: output_var;\nvar int: z;\nconstraint jacop_count_var([x,y],w,z);\n",
+      // set_card bounds the cardinality, not a variable above it
+      "var set of 1..3: s;\nvar int: z;\nvar int: w :: output_var;\nconstraint set_card(s,z);\n"
+          + "constraint int_lin_le([1,-1],[z,w],0);\n",
+      // a load bounds the load, not the bin
+      "var int: w :: output_var;\nvar int: z;\nvar int: u;\nvar int: v;\nconstraint int_le(x,w);\n"
+          + "constraint jacop_bin_packing([x,y],[z,u,v],[2,3],1);\n"
+    };
+    for (String c : cases) {
+      String out = run(head + c + "solve maximize w;\n")[0];
+      assertFalse(out.contains("=========="), c + out);
+      // every solution has w beyond JaCoP's range
+      String beyond = run(head + c + "constraint int_le(536870910,w);\nsolve satisfy;\n")[0];
+      assertFalse(beyond.contains("UNSATISFIABLE"), c + beyond);
+      assertTrue(beyond.contains("=====UNKNOWN====="), c + beyond);
+    }
+    // a constant of a Boolean sum that the narrowing makes a singleton is not fixed in the model:
+    // c in {0, 1000000000} or 536870909..1073741818 keeps its declared bounds
+    String[] narrowedConstants = {
+      "var bool: b1 :: output_var;\nvar bool: b2 :: output_var;\nvar {0, 1000000000}: c :: output_var;\n"
+          + "constraint bool_lin_le([1,1],[b1,b2],c);\n"
+          + "solve :: int_search([b1,b2],input_order,indomain_max,complete) maximize b1;\n",
+      "var bool: b1 :: output_var;\nvar 536870909..1073741818: c :: output_var;\n"
+          + "constraint bool_lin_le([536870909,536870909],[b1,true],c);\n"
+          + "solve :: int_search([b1,c],input_order,indomain_max,complete) maximize b1;\n",
+      "var 536870909..1073741818: c :: output_var;\n"
+          + "constraint bool_lin_le([536870909,536870909],[true,true],c);\nsolve satisfy;\n",
+      "var bool: b1 :: output_var;\nvar {0, 1000000000}: c :: output_var;\n"
+          + "constraint bool_lin_le([1],[b1],c);\nsolve satisfy;\n"
+    };
+    for (String model : narrowedConstants) {
+      for (String[] options : new String[][] {{}, {"-a"}}) {
+        String out = run(model, options)[0];
+        assertFalse(out.contains("==========") || out.contains("UNSATISFIABLE"), model + out);
+      }
+    }
+  }
+
+  @Test
+  void reificationsClausesAndMembershipBoundVarIntForCompleteSearch() throws IOException {
+    // a var int finite only through membership in a constant set, a reification fixed by a
+    // constant, or a clause over reified equalities and ranges was not bounded by ClampedBounds:
+    // -a printed no ==========, an optimum was not proven, an unsatisfiable model answered UNKNOWN
+    String[][] cases = {
+      // membership
+      {"constraint set_in(z,{1,5,9});\n", "3"},
+      {"constraint set_in_reif(z,1..4,true);\n", "4"},
+      {"var set of 1..3: s;\nconstraint set_in(z,s);\n", "3"},
+      // reifications whose Boolean is a constant: the rows they state
+      {"var 1..3: x;\nconstraint int_eq_reif(x,z,true);\n", "3"},
+      {"var 1..3: x;\nconstraint int_eq_imp(x,z,true);\n", "3"},
+      {"var 1..3: x;\nconstraint int_ne_reif(x,z,false);\n", "3"},
+      {
+        "var 1..3: x;\nconstraint int_le_reif(x,z,true);\nconstraint int_lt_reif(x,z,false);\n", "3"
+      },
+      {"var 1..3: x;\nconstraint int_lin_eq_reif([1,-1],[x,z],0,true);\n", "3"},
+      {"var 1..3: x;\nconstraint int_lin_eq_imp([1,-1],[x,z],0,true);\n", "3"},
+      {"var 1..3: x;\nconstraint int_lin_ne_reif([1,-1],[x,z],0,false);\n", "3"},
+      {
+        "constraint int_lin_le_reif([1],[z],5,false);\nconstraint int_lin_le_reif([1],[z],9,true);\n",
+        "4"
+      },
+      // fixed by a clause of one literal, a bool_eq or a constant false literal
+      {
+        "var 1..3: x;\nvar bool: b;\nconstraint int_eq_reif(x,z,b);\nconstraint bool_clause([b],[]);\n",
+        "3"
+      },
+      {"var bool: b;\nconstraint int_ne_reif(z,3,b);\nconstraint bool_eq(b,false);\n", "1"},
+      {
+        "var bool: b;\nconstraint int_lin_le_reif([1],[z],5,b);\nconstraint int_lin_le_reif([-1],[z],-2,b);\n"
+            + "constraint bool_clause([b,false],[]);\n",
+        "4"
+      },
+      // disjunctions of reified equalities and ranges
+      {
+        "var bool: b1;\nvar bool: b2;\nconstraint int_eq_reif(z,3,b1);\nconstraint int_eq_reif(z,5,b2);\n"
+            + "constraint bool_clause([b1,b2],[]);\n",
+        "2"
+      },
+      {
+        "var bool: b1;\nvar bool: b2;\nconstraint int_eq_reif(z,3,b1);\nconstraint int_eq_reif(z,5,b2);\n"
+            + "constraint array_bool_or([b1,b2],true);\n",
+        "2"
+      },
+      {
+        "var bool: b1;\nvar bool: b2;\nconstraint int_eq_reif(z,3,b1);\nconstraint int_eq_reif(z,5,b2);\n"
+            + "constraint bool_xor(b1,b2,true);\n",
+        "2"
+      },
+      {
+        "var bool: b1;\nvar bool: b2;\nconstraint set_in_reif(z,1..3,b1);\nconstraint set_in_reif(z,7..9,b2);\n"
+            + "constraint bool_clause([b1,b2],[]);\n",
+        "6"
+      },
+      {
+        "var bool: b1;\nvar bool: b2;\nconstraint int_ne_reif(z,3,b1);\nconstraint int_ne_reif(z,5,b2);\n"
+            + "constraint bool_clause([],[b1,b2]);\n",
+        "2"
+      },
+      {
+        "var bool: b;\nvar bool: nb;\nconstraint bool_not(b,nb);\nconstraint int_le_imp(z,3,b);\n"
+            + "constraint int_le_imp(1,z,b);\nconstraint int_eq_imp(z,9,nb);\n",
+        "4"
+      },
+      {
+        "var 1..3: x;\nvar 7..8: y;\nvar bool: b1;\nvar bool: b2;\nconstraint int_eq_reif(z,x,b1);\n"
+            + "constraint int_eq_imp(z,y,b2);\nconstraint bool_clause([b1,b2],[]);\n",
+        "5"
+      }
+    };
+    for (String[] c : cases) {
+      String model = "var int: z :: output_var;\n" + c[0];
+      // under LCG: depth-first search without it splits a narrowed z that only the clauses bound
+      // into a billion values
+      String out = run(model + "solve satisfy;\n", "-a", "--lcg", "on")[0];
+      assertEquals(Integer.parseInt(c[1]), out.split("----------", -1).length - 1, c[0] + out);
+      assertTrue(out.contains("=========="), c[0] + out);
+      String max = run(model + "solve maximize z;\n")[0];
+      assertTrue(max.contains("=========="), c[0] + max);
+      // above every value it may take: unsatisfiable
+      String unsat = run(model + "constraint int_le(10,z);\nsolve satisfy;\n")[0];
+      assertTrue(unsat.contains("=====UNSATISFIABLE====="), c[0] + unsat);
+    }
+  }
+
+  @Test
+  void reificationsClausesAndMembershipKeepCutSolutionsIncomplete() throws IOException {
+    // clauses with a literal that does not bound z, implications read the wrong way, ranges open
+    // on one side and results that are not fixed leave z unbounded: no claim on the narrowed model
+    // a case open on one side only starts with < (below) or > (above)
+    String[] cases = {
+      // a third literal not tied to z
+      "var bool: b1;\nvar bool: b2;\nvar bool: b3;\nconstraint int_eq_reif(z,3,b1);\n"
+          + "constraint int_eq_reif(z,5,b2);\nconstraint bool_clause([b1,b2,b3],[]);\n",
+      // implications as negative literals state nothing
+      "var bool: b1;\nvar bool: b2;\nconstraint int_eq_imp(z,3,b1);\nconstraint int_eq_imp(z,5,b2);\n"
+          + "constraint bool_clause([],[b1,b2]);\n",
+      // disequalities as positive literals
+      "var bool: b1;\nvar bool: b2;\nconstraint int_ne_reif(z,3,b1);\nconstraint int_ne_reif(z,5,b2);\n"
+          + "constraint bool_clause([b1,b2],[]);\n",
+      // both ranges open below
+      "<var bool: b1;\nvar bool: b2;\nconstraint int_le_reif(z,3,b1);\nconstraint int_le_reif(z,5,b2);\n"
+          + "constraint bool_clause([b1,b2],[]);\n",
+      // set_in_reif false keeps z out of a set only
+      "constraint set_in_reif(z,1..4,false);\n",
+      // the bound is on b, the partner of the Boolean that is a literal of the clause
+      "var bool: b;\nvar bool: nb;\nconstraint bool_not(b,nb);\nconstraint int_le_imp(z,3,b);\n"
+          + "constraint int_le_imp(1,z,b);\nconstraint int_eq_imp(z,9,b);\n",
+      // an or and a xor whose result is not fixed
+      "var bool: b1;\nvar bool: b2;\nvar bool: r;\nconstraint int_eq_reif(z,3,b1);\n"
+          + "constraint int_eq_reif(z,5,b2);\nconstraint array_bool_or([b1,b2],r);\n",
+      "var bool: b1;\nvar bool: b2;\nvar bool: r;\nconstraint int_eq_reif(z,3,b1);\n"
+          + "constraint int_eq_reif(z,5,b2);\nconstraint bool_xor(b1,b2,r);\n",
+      // a fixed reification of a disequality, or of a range one way
+      "var 1..3: x;\nconstraint int_eq_reif(x,z,false);\n",
+      ">var 1..3: x;\nconstraint int_le_reif(x,z,true);\n",
+      // not (z < x) is x <= z again
+      ">var 1..3: x;\nconstraint int_le_reif(x,z,true);\nconstraint int_lt_reif(z,x,false);\n",
+      ">constraint int_lin_le_reif([1],[z],5,false);\n",
+      // an implication whose Boolean is false
+      "var 1..3: x;\nconstraint int_eq_imp(x,z,false);\n",
+      // a clause literal that is a constant true
+      "var bool: b;\nconstraint int_eq_reif(z,3,b);\nconstraint bool_clause([b,true],[]);\n"
+    };
+    for (String marked : cases) {
+      String c = marked.replaceFirst("^[<>]", "");
+      String model = "var int: z :: output_var;\n" + c;
+      if (!marked.startsWith("<")) {
+        String max =
+            run(model + "solve :: int_search([z],input_order,indomain_max,complete) maximize z;\n")[
+                0];
+        assertFalse(max.contains("=========="), c + max);
+        // the solutions with z beyond JaCoP's range
+        String beyond = run(model + "constraint int_le(536870910,z);\nsolve satisfy;\n")[0];
+        assertFalse(beyond.contains("UNSATISFIABLE"), c + beyond);
+      }
+      if (!marked.startsWith(">")) {
+        String below = run(model + "constraint int_le(z,-536870911);\nsolve satisfy;\n")[0];
+        assertFalse(below.contains("UNSATISFIABLE") || below.contains("=========="), c + below);
+        String min =
+            run(model + "solve :: int_search([z],input_order,indomain_min,complete) minimize z;\n")[
+                0];
+        assertFalse(min.contains("=========="), c + min);
+      }
+    }
+  }
+
+  @Test
+  void functionsReadBackwardsAndPermutationsBoundVarIntForCompleteSearch() throws IOException {
+    // a var int finite only as the argument of a function of a bounded result (abs, a product or
+    // a division by a constant, max with a constant), as a successor of a circuit, or through
+    // member, all_equal, sort, a minimum and maximum or an if-then-else was not bounded by
+    // ClampedBounds: -a printed no ==========, an unsatisfiable model answered UNKNOWN
+    String[][] cases = {
+      {"var -2..2: x;\nconstraint int_abs(z,x);\n", "5"},
+      {"var 1..3: x;\nconstraint int_times(z,2,x);\n", "1"},
+      {"var 1..3: x;\nconstraint int_times(-3,z,x);\n", "1"},
+      {"var 1..3: x;\nconstraint int_div(z,2,x);\n", "6"},
+      {"var 1..3: x;\nconstraint int_div(z,-2,x);\n", "6"},
+      {"var -3..-1: x;\nconstraint int_div(z,-2,x);\n", "6"},
+      {"var 1..3: x;\nconstraint int_max(z,0,x);\n", "3"},
+      {"var -3..-1: x;\nconstraint int_min(0,z,x);\n", "3"},
+      {"var int: w;\nconstraint jacop_circuit([z,w]);\n", "1"},
+      {"var int: w;\nconstraint jacop_subcircuit([z,w]);\n", "2"},
+      {"var int: w;\nvar int: v;\nconstraint jacop_circuit_offset([z,w,v],0);\n", "2"},
+      {"var 1..3: x;\nvar 1..3: y;\nconstraint jacop_member_int([x,y],z);\n", "3"},
+      {"var 1..3: x;\nconstraint jacop_all_equal_int([x,z]);\n", "3"},
+      {"var 1..3: x;\nvar 1..3: y;\nvar int: w;\nconstraint jacop_sort([x,y],[z,w]);\n", "3"},
+      {
+        "var int: w;\nconstraint jacop_alldiff([z,w]);\n"
+            + "constraint jacop_minimum(1,[z,w]);\nconstraint jacop_maximum(3,[z,w]);\n",
+        "2"
+      },
+      {"var bool: a;\nconstraint jacop_if_then_else_int([a,true],[4,7],z);\n", "2"}
+    };
+    for (String[] c : cases) {
+      String model = "var int: z :: output_var;\n" + c[0];
+      String out = run(model + "solve satisfy;\n", "-a")[0];
+      assertEquals(Integer.parseInt(c[1]), out.split("----------", -1).length - 1, c[0] + out);
+      assertTrue(out.contains("=========="), c[0] + out);
+      String unsat = run(model + "constraint int_le(10,z);\nsolve satisfy;\n")[0];
+      assertTrue(unsat.contains("=====UNSATISFIABLE====="), c[0] + unsat);
+    }
+  }
+
+  @Test
+  void functionsReadBackwardsKeepCutSolutionsIncomplete() throws IOException {
+    // an argument a result does not bound stays unbounded: a factor 0 or one that may be 0, a
+    // divisor, max(z, 0) = x with x = 0 possible, all-different alone, a member list or an
+    // all_equal with a free variable, an if-then-else without a constant true condition, the
+    // other side of a minimum
+    String[] cases = {
+      "var 0..3: x;\nconstraint int_times(0,z,x);\n",
+      "var 0..1: f;\nvar 0..3: x;\nconstraint int_times(f,z,x);\n",
+      "var 1..3: x;\nvar 0..0: y;\nconstraint int_div(x,z,y);\n",
+      "<var 0..3: x;\nconstraint int_max(z,0,x);\n",
+      "var int: w;\nconstraint jacop_alldiff([z,w]);\n",
+      "var 1..3: x;\nvar int: y;\nconstraint jacop_member_int([x,z],y);\n",
+      "var int: w;\nconstraint jacop_all_equal_int([w,z]);\n",
+      "var bool: a;\nvar bool: b;\nconstraint jacop_if_then_else_int([a,b],[4,7],z);\n",
+      // sort([x,z],[w,x]) makes z = w <= x, unbounded below
+      "<var 1..3: x;\nvar int: w;\nconstraint jacop_sort([x,z],[w,x]);\n",
+      ">var 1..3: x;\nvar int: m;\nconstraint jacop_minimum(m,[x,z]);\nconstraint int_le(1,m);\n"
+    };
+    for (String marked : cases) {
+      String c = marked.replaceFirst("^[<>]", "");
+      String model = "var int: z :: output_var;\n" + c;
+      if (!marked.startsWith("<")) {
+        String max =
+            run(model + "solve :: int_search([z],input_order,indomain_max,complete) maximize z;\n")[
+                0];
+        assertFalse(max.contains("=========="), c + max);
+        String beyond = run(model + "constraint int_le(536870910,z);\nsolve satisfy;\n")[0];
+        assertFalse(beyond.contains("UNSATISFIABLE"), c + beyond);
+      }
+      if (!marked.startsWith(">")) {
+        String min =
+            run(model + "solve :: int_search([z],input_order,indomain_min,complete) minimize z;\n")[
+                0];
+        assertFalse(min.contains("=========="), c + min);
+        String below = run(model + "constraint int_le(z,-536870911);\nsolve satisfy;\n")[0];
+        assertFalse(below.contains("UNSATISFIABLE"), c + below);
+      }
+    }
+    // a factor that the narrowing makes a singleton is not a constant of the model:
+    // c in {2, 1000000000} or 536870909..536870911 keeps its declared bounds
+    String[] narrowedFactors = {
+      "var int: z :: output_var;\nvar {2, 1000000000}: c :: output_var;\nvar -3..3: y :: output_var;\n"
+          + "constraint int_times(y,c,z);\nconstraint int_le(z,-5);\n"
+          + "solve :: int_search([y,c,z],input_order,indomain_max,complete) maximize y;\n",
+      "var int: z :: output_var;\nvar {2, 1000000000}: c :: output_var;\nvar -3..3: y :: output_var;\n"
+          + "constraint int_times(y,c,z);\nconstraint int_le(z,-7);\nsolve satisfy;\n",
+      "var int: z :: output_var;\nvar 536870909..536870911: c :: output_var;\n"
+          + "var 536870908..536870911: w :: output_var;\nvar 1..1: y :: output_var;\n"
+          + "constraint int_times(c,y,z);\nconstraint int_le(536870910,z);\nconstraint int_le(z,w);\n"
+          + "solve satisfy;\n",
+      "var int: z :: output_var;\nvar 536870909..536870911: w :: output_var;\nvar 0..2: x :: output_var;\n"
+          + "constraint int_times(x,w,z);\nconstraint int_times(z,1,w);\nsolve satisfy;\n"
+    };
+    for (String model : narrowedFactors) {
+      for (String[] options : new String[][] {{}, {"-a"}}) {
+        String out = run(model, options)[0];
+        assertFalse(out.contains("==========") || out.contains("UNSATISFIABLE"), model + out);
       }
     }
   }
