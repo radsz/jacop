@@ -312,6 +312,14 @@ public final class ClampedBounds {
               "int_eq".equals(name));
           return true;
         }
+        case "int_plus" -> {
+          // x + y = z, the row x + y - z = 0
+          IntVar x = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
+          IntVar y = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+          IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+          add(new long[] {1, 1, -1}, new IntVar[] {x, y, z}, 0, true);
+          return true;
+        }
         default -> {
           return false;
         }

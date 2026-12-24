@@ -21826,4 +21826,22 @@ class FlatzincFrontEndTest {
       assertTrue(out.contains("=========="), annotations + "\n" + out);
     }
   }
+
+  @Test
+  void intPlusBoundsVarIntResultForCompleteEnumeration() throws IOException {
+    // z = x + y declared var int is narrowed to JaCoP's range; ClampedBounds did not read
+    // int_plus as the row x + y - z = 0, so the narrowing could not be shown harmless and -a
+    // printed every solution without ==========
+    String fzn =
+        """
+        var 1..2: x :: output_var;
+        var 1..2: y :: output_var;
+        var int: z :: var_is_introduced :: is_defined_var;
+        constraint int_plus(x, y, z) :: defines_var(z);
+        solve satisfy;
+        """;
+    String out = run(fzn, "-a")[0];
+    assertEquals(4, out.split("----------", -1).length - 1, out);
+    assertTrue(out.contains("=========="), out);
+  }
 }
