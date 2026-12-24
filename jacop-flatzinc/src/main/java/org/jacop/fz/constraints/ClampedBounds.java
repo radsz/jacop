@@ -294,11 +294,34 @@ public final class ClampedBounds {
     }
   }
 
+  private static final String INT_TIMES = "int_times";
+
   // a row over variable ids, which a literal states: sum(c * x) <= b, or = b when eq
-  private record Condition(long[] c, int[] x, long b, boolean eq) {}
+  private record Condition(long[] c, int[] x, long b, boolean eq) {
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof Condition other
+          && b == other.b
+          && eq == other.eq
+          && Arrays.equals(c, other.c)
+          && Arrays.equals(x, other.x);
+    }
+
+    @Override
+    public int hashCode() {
+      return 31 * (31 * (31 * Arrays.hashCode(c) + Arrays.hashCode(x)) + Long.hashCode(b))
+          + Boolean.hashCode(eq);
+    }
+
+    @Override
+    public String toString() {
+      return Arrays.toString(c) + " * " + Arrays.toString(x) + (eq ? " = " : " <= ") + b;
+    }
+  }
 
   // the rows each value of a Boolean states (reifications and implications), by the Boolean:
-  // {when false, when true}
+  // the rows for false first, then those for true
   private final Map<IntVar, List<Condition>[]> conditions = new IdentityHashMap<>();
   // the Booleans a bool_not makes the negation of a Boolean, and those a bool_eq makes equal
   private final Map<IntVar, List<IntVar>> negations = new IdentityHashMap<>();
@@ -307,13 +330,31 @@ public final class ClampedBounds {
   private final List<Object[]> clauses = new ArrayList<>();
 
   // a variable that some literal of a clause bounds in each: z lies in the hull of the bounds the
-  // rows of each literal give it, {z, rows of the first literal, of the second, ...}
-  private record Disjunction(int z, Condition[][] literals) {}
+  // rows of each literal give it: z, then the rows of the first literal, of the second and so on
+  private record Disjunction(int z, Condition[][] literals) {
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof Disjunction other
+          && z == other.z
+          && Arrays.deepEquals(literals, other.literals);
+    }
+
+    @Override
+    public int hashCode() {
+      return 31 * z + Arrays.deepHashCode(literals);
+    }
+
+    @Override
+    public String toString() {
+      return "x" + z + " in the hull of " + Arrays.deepToString(literals);
+    }
+  }
 
   private final List<Disjunction> disjunctions = new ArrayList<>();
 
-  // the row the reification node states when its Boolean takes the value, or null; {coefficients,
-  // variables, rhs, eq}
+  // the row the reification node states when its Boolean takes the value, or null: the
+  // coefficients, the variables, the right-hand side and whether it is an equality
   private static Object[] conditionRow(Support support, ASTConstElem node, long value) {
     String name = node.getName();
     boolean imp = name.endsWith("_imp");
@@ -689,7 +730,7 @@ public final class ClampedBounds {
           add((long[]) r[0], (IntVar[]) r[1], (Long) r[2], (Boolean) r[3]);
           return true;
         }
-        case "int_times" -> {
+        case INT_TIMES -> {
           // a product with a factor the declarations fix to c != 0 is the row c * y - z = 0; with
           // 0, or two variables, it is read as a function. Fixed by the declared bounds, not by
           // the store: a factor narrowed to a singleton (var {2, 1000000000}) is not fixed
@@ -729,13 +770,13 @@ public final class ClampedBounds {
     String name = node.getName();
     try {
       switch (name) {
-        case "int_times", "int_max", "int_min", "int_div", "int_mod", "int_pow" -> {
+        case INT_TIMES, "int_max", "int_min", "int_div", "int_mod", "int_pow" -> {
           IntVar x = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
           IntVar y = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
           IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
           int kind =
               switch (name) {
-                case "int_times" -> TIMES;
+                case INT_TIMES -> TIMES;
                 case "int_max" -> MAX;
                 case "int_min" -> MIN;
                 case "int_div" -> DIV;
@@ -813,11 +854,10 @@ public final class ClampedBounds {
             }
           }
         }
-        case "bool_clause" -> {
-          clause(
-              support.getVarArray((SimpleNode) node.jjtGetChild(0)),
-              support.getVarArray((SimpleNode) node.jjtGetChild(1)));
-        }
+        case "bool_clause" ->
+            clause(
+                support.getVarArray((SimpleNode) node.jjtGetChild(0)),
+                support.getVarArray((SimpleNode) node.jjtGetChild(1)));
         case "array_bool_or" -> {
           IntVar r = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
           if (r.singleton(1)) {
