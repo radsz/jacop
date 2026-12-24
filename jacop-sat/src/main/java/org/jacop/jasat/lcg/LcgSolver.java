@@ -6283,6 +6283,17 @@ public final class LcgSolver implements ExternalPropagator {
         rank[i] = next++;
       }
     }
+    if (RucopTrace.IMPACT_TIES) {
+      for (int r = 0; r < m; r++) {
+        int k = byTie[r];
+        IntVar x = open.get(k);
+        RucopTrace.line(
+            String.format(
+                "%%%% TIE %d %s %d %d %d..%d %d",
+                r, x.id(), quantised[k], degree[k], x.min(), x.max(), x.getSize()));
+      }
+      RucopTrace.line("%% TIE probes=" + impacts.probes + " failed=" + impacts.failedProbes);
+    }
     tieRank = rank;
     heap.setTieKeys(rank);
     wide.setTieKeys(rank);

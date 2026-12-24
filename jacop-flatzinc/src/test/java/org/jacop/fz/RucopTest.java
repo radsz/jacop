@@ -297,6 +297,19 @@ class RucopTest {
     assertTrue(out.contains("%% ATOM "), out);
   }
 
+  /** The variables of the model that are still open, and the probes at the root. */
+  @Test
+  void ranksOfImpactTies() throws Exception {
+    String out =
+        FlatzincJvm.run(
+            tmp,
+            LINEAR,
+            List.of("-Drucop.impactTies=true", "-Djacop.lcg.impactTies=true"),
+            List.of());
+    assertTrue(out.contains("%% TIE 1 x[0] "), out);
+    assertTrue(out.contains("%% TIE probes="), out);
+  }
+
   @Test
   void countersOfLearning() throws Exception {
     assertEquals(
