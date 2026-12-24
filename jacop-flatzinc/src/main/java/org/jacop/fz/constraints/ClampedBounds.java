@@ -971,6 +971,23 @@ public final class ClampedBounds {
             functions.add(new long[] {ELEMENT_CONST, id(v), offset, offset + x.length - 1});
           }
         }
+        case "jacop_graph_match",
+            "jacop_digraph_match",
+            "jacop_sub_graph_match",
+            "jacop_sub_digraph_match",
+            "jacop_graph_isomorphism" -> {
+          // the images are nodes of the graph mapped to: those of the pattern for graph_match,
+          // numbered from the min index, and those of the target otherwise, numbered from the
+          // first target node
+          boolean match = name.endsWith("graph_match") && !name.startsWith("jacop_sub");
+          int[] types = support.getIntArray((SimpleNode) node.jjtGetChild(match ? 3 : 2));
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(4));
+          int first = name.equals("jacop_graph_isomorphism") || match ? 5 : 6;
+          long low = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(first));
+          for (IntVar v : x) {
+            functions.add(new long[] {ELEMENT_CONST, id(v), low, low + types.length - 1});
+          }
+        }
         case "jacop_member_int" -> {
           // y is one of x
           IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));

@@ -2341,6 +2341,42 @@ class FlatzincFrontEndTest {
     assertEquals(0, allSolutions(cycle.formatted("{}")));
   }
 
+  // the images of a graph match lie among the nodes of the graph mapped to: a match declared var
+  // int was clamped to JaCoP's range with no constraint known to bound it, so an unsatisfiable
+  // model was UNKNOWN and an optimum was never proved
+  @Test
+  void aGraphMatchBoundsItsVarIntImages() throws IOException {
+    String vars =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        """;
+    // a triangle is no induced subgraph of a 4-cycle
+    String triangle =
+        "constraint jacop_sub_graph_match([1,2,2,3,3,4,4,1],[1,2,2,3,3,1],[1,1,1,1],[1,1,1],"
+            + "[x1,x2,x3],1,1);\nsolve satisfy;\n";
+    assertTrue(run(vars + triangle)[0].contains("=====UNSATISFIABLE====="));
+    String path =
+        "var int: z :: output_var;\n"
+            + "constraint jacop_graph_match([1,2,2,3],[1,2,2,3],[1,1,1],[1,1,1],[x1,x2,x3],1);\n"
+            + "constraint int_lin_eq([1,10,100,-1],[x1,x2,x3,z],0);\nsolve maximize z;\n";
+    String out = run(vars + path)[0];
+    assertTrue(out.contains("z = 321;") && out.contains("=========="), out);
+    String cycle =
+        "constraint jacop_graph_isomorphism([{2},{3},{1}],[{2},{3},{1}],[1,1,1],[1,1,1],"
+            + "[x1,x2,x3],1,1);\nconstraint int_eq(x1,2);\nsolve satisfy;\n";
+    out = run(vars + cycle, "-a")[0];
+    assertTrue(out.contains("x3 = 1;") && out.contains("=========="), out);
+    // the arc 2 -> 1 is the image of 2 -> 3 and of 1 -> 2 of the path 1 -> 2 -> 3
+    String digraph =
+        "var int: y1 :: output_var;\nvar int: y2 :: output_var;\n"
+            + "constraint jacop_sub_digraph_match([1,2,2,3],[2,1],[1,1,1],[1,1],[y1,y2],1,1);\n"
+            + "solve satisfy;\n";
+    out = run(digraph, "-a")[0];
+    assertTrue(out.split("----------", -1).length == 3 && out.contains("=========="), out);
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
