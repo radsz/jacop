@@ -184,6 +184,7 @@ public final class ClampedBounds {
     for (IntVar[][] ite : trueIfThenElses) {
       chosenValue(ite[0], ite[1]);
     }
+    resolveClauses();
   }
 
   /**
@@ -285,6 +286,331 @@ public final class ClampedBounds {
     }
   }
 
+  // a row over variable ids, which a literal states: sum(c * x) <= b, or = b when eq
+  private record Condition(long[] c, int[] x, long b, boolean eq) {}
+
+  // the rows each value of a Boolean states (reifications and implications), by the Boolean:
+  // {when false, when true}
+  private final Map<IntVar, List<Condition>[]> conditions = new IdentityHashMap<>();
+  // the Booleans a bool_not makes the negation of a Boolean, and those a bool_eq makes equal
+  private final Map<IntVar, List<IntVar>> negations = new IdentityHashMap<>();
+  private final Map<IntVar, List<IntVar>> equals = new IdentityHashMap<>();
+  // the clauses of the model, each {Booleans, values}: some Boolean takes its value
+  private final List<Object[]> clauses = new ArrayList<>();
+
+  // a variable that some literal of a clause bounds in each: z lies in the hull of the bounds the
+  // rows of each literal give it, {z, rows of the first literal, of the second, ...}
+  private record Disjunction(int z, Condition[][] literals) {}
+
+  private final List<Disjunction> disjunctions = new ArrayList<>();
+
+  // the row the reification node states when its Boolean takes the value, or null; {coefficients,
+  // variables, rhs, eq}
+  private static Object[] conditionRow(Support support, ASTConstElem node, long value) {
+    String name = node.getName();
+    boolean imp = name.endsWith("_imp");
+    if (imp && value == 0) {
+      return null; // an implication states nothing when its Boolean is false
+    }
+    boolean lin = name.startsWith("int_lin_");
+    String op = name.substring(lin ? 8 : 4, name.lastIndexOf('_'));
+    long[] c;
+    IntVar[] x;
+    long b;
+    if (lin) {
+      int[] a = support.getIntArray((SimpleNode) node.jjtGetChild(0));
+      x = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+      if (a == null || a.length != x.length) {
+        return null;
+      }
+      c = new long[a.length];
+      for (int i = 0; i < a.length; i++) {
+        c[i] = a[i];
+      }
+      b = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
+    } else {
+      // x - y against 0
+      x =
+          new IntVar[] {
+            support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0)),
+            support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1))
+          };
+      c = new long[] {1, -1};
+      b = 0;
+    }
+    boolean holds = value == 1;
+    switch (op) {
+      case "eq", "ne" -> {
+        // eq when true, ne when false: the equality holds when the value matches
+        if (holds != op.equals("eq")) {
+          return null;
+        }
+        return new Object[] {c, x, b, true};
+      }
+      case "le", "lt" -> {
+        long rhs = op.equals("lt") ? b - 1 : b;
+        if (holds) {
+          return new Object[] {c, x, rhs, false};
+        }
+        // sum > rhs: -sum <= -rhs - 1
+        long[] negated = new long[c.length];
+        for (int i = 0; i < c.length; i++) {
+          negated[i] = -c[i];
+        }
+        return new Object[] {negated, x, -rhs - 1, false};
+      }
+      default -> {
+        return null;
+      }
+    }
+  }
+
+  // the Boolean of a reification node: the last argument
+  private static IntVar reificationBoolean(Support support, ASTConstElem node) {
+    return support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(node.jjtGetNumChildren() - 1));
+  }
+
+  // the row of a reification whose Boolean the declarations fix, or null
+  private static Object[] reifiedRow(Support support, ASTConstElem node) {
+    IntVar b = reificationBoolean(support, node);
+    return b.singleton() ? conditionRow(support, node, b.value()) : null;
+  }
+
+  private Condition condition(Object[] r) {
+    IntVar[] x = (IntVar[]) r[1];
+    int[] ix = new int[x.length];
+    for (int i = 0; i < x.length; i++) {
+      ix[i] = id(x[i]);
+    }
+    return new Condition((long[]) r[0], ix, (Long) r[2], (Boolean) r[3]);
+  }
+
+  @SuppressWarnings("unchecked")
+  private void addCondition(IntVar b, long value, Condition c) {
+    conditions
+        .computeIfAbsent(b, _ -> new List[] {new ArrayList<>(), new ArrayList<>()})[(int) value]
+        .add(c);
+  }
+
+  // the rows a reification with an open Boolean states for each value of it
+  private void reification(Support support, ASTConstElem node) {
+    IntVar b = reificationBoolean(support, node);
+    if (b.singleton()) {
+      return;
+    }
+    for (long value = 0; value <= 1; value++) {
+      Object[] r = conditionRow(support, node, value);
+      if (r != null) {
+        addCondition(b, value, condition(r));
+      }
+    }
+  }
+
+  // z in the hull of a constant set, as two rows: z <= max and -z <= -min; nothing for an empty set
+  private Condition[] inHull(IntVar z, IntDomain set) {
+    if (set.isEmpty()) {
+      return new Condition[0];
+    }
+    int id = id(z);
+    return new Condition[] {
+      new Condition(new long[] {1}, new int[] {id}, set.max(), false),
+      new Condition(new long[] {-1}, new int[] {id}, -(long) set.min(), false)
+    };
+  }
+
+  private void clause(IntVar[] x, long[] values) {
+    clauses.add(new Object[] {x, values});
+  }
+
+  private void clause(IntVar[] pos, IntVar[] neg) {
+    IntVar[] x = Arrays.copyOf(pos, pos.length + neg.length);
+    System.arraycopy(neg, 0, x, pos.length, neg.length);
+    long[] values = new long[x.length];
+    Arrays.fill(values, 0, pos.length, 1);
+    clause(x, values);
+  }
+
+  private static void link(Map<IntVar, List<IntVar>> m, IntVar a, IntVar b) {
+    m.computeIfAbsent(a, _ -> new ArrayList<>()).add(b);
+    m.computeIfAbsent(b, _ -> new ArrayList<>()).add(a);
+  }
+
+  // the rows that hold when b takes the value, also through a bool_not or bool_eq partner
+  private List<Condition> rowsOfLiteral(IntVar b, long value) {
+    List<Condition> rows = new ArrayList<>();
+    List<Condition>[] own = conditions.get(b);
+    if (own != null) {
+      rows.addAll(own[(int) value]);
+    }
+    for (IntVar w : negations.getOrDefault(b, List.of())) {
+      List<Condition>[] c = conditions.get(w);
+      if (c != null) {
+        rows.addAll(c[1 - (int) value]);
+      }
+    }
+    for (IntVar w : equals.getOrDefault(b, List.of())) {
+      List<Condition>[] c = conditions.get(w);
+      if (c != null) {
+        rows.addAll(c[(int) value]);
+      }
+    }
+    return rows;
+  }
+
+  // reads the clauses once every reification is known: the rows of a literal that a clause of one
+  // literal makes true are rows of the model, and a variable that every literal of a clause bounds
+  // lies in the hull of those bounds
+  private void resolveClauses() {
+    for (Object[] cl : clauses) {
+      IntVar[] x = (IntVar[]) cl[0];
+      long[] values = (long[]) cl[1];
+      List<IntVar> open = new ArrayList<>();
+      List<Long> openValues = new ArrayList<>();
+      boolean satisfied = false;
+      for (int i = 0; i < x.length && !satisfied; i++) {
+        if (x[i].singleton()) {
+          // a fixed literal: true leaves nothing to read, false is no alternative
+          satisfied = x[i].value() == values[i];
+        } else {
+          open.add(x[i]);
+          openValues.add(values[i]);
+        }
+      }
+      if (satisfied || open.isEmpty()) {
+        continue;
+      }
+      Condition[][] literals = new Condition[open.size()][];
+      for (int i = 0; i < open.size(); i++) {
+        literals[i] = rowsOfLiteral(open.get(i), openValues.get(i)).toArray(new Condition[0]);
+      }
+      if (literals.length == 1) {
+        for (Condition c : literals[0]) {
+          addRow(c.c(), c.x(), c.b(), c.eq());
+        }
+        continue;
+      }
+      // the variables every literal has a row over
+      Set<Integer> common = mentioned(literals[0]);
+      for (int i = 1; i < literals.length && !common.isEmpty(); i++) {
+        common.retainAll(mentioned(literals[i]));
+      }
+      for (int z : common) {
+        Condition[][] over = new Condition[literals.length][];
+        for (int i = 0; i < literals.length; i++) {
+          over[i] =
+              Arrays.stream(literals[i])
+                  .filter(c -> Arrays.stream(c.x()).anyMatch(v -> v == z))
+                  .toArray(Condition[]::new);
+        }
+        disjunctions.add(new Disjunction(z, over));
+      }
+    }
+  }
+
+  private static Set<Integer> mentioned(Condition[] rows) {
+    Set<Integer> s = new java.util.HashSet<>();
+    for (Condition c : rows) {
+      for (int v : c.x()) {
+        s.add(v);
+      }
+    }
+    return s;
+  }
+
+  // the bounds {low, high} one row gives z from the bounds of its other variables; unbounded on a
+  // side the row does not reach, or when z occurs more than once
+  private static long[] rowBound(Condition r, int z, long[] lo, long[] hi) {
+    long[] none = {-INF, INF};
+    int at = -1;
+    for (int i = 0; i < r.x().length; i++) {
+      if (r.x()[i] == z) {
+        if (at >= 0) {
+          return none;
+        }
+        at = i;
+      }
+    }
+    if (at < 0 || r.c()[at] == 0) {
+      return none;
+    }
+    long minOthers = 0;
+    long maxOthers = 0;
+    boolean minFinite = true;
+    boolean maxFinite = true;
+    for (int i = 0; i < r.x().length; i++) {
+      if (i == at) {
+        continue;
+      }
+      long tMin = termMin(r.c()[i], lo[r.x()[i]], hi[r.x()[i]]);
+      long tMax = termMax(r.c()[i], lo[r.x()[i]], hi[r.x()[i]]);
+      minFinite &= tMin > -INF && tMin < INF;
+      maxFinite &= tMax > -INF && tMax < INF;
+      if (minFinite) {
+        minOthers += tMin;
+        minFinite = Math.abs(minOthers) <= 2 * INF;
+      }
+      if (maxFinite) {
+        maxOthers += tMax;
+        maxFinite = Math.abs(maxOthers) <= 2 * INF;
+      }
+    }
+    long a = r.c()[at];
+    long low = -INF;
+    long high = INF;
+    // a * z <= b - (min of the others)
+    if (minFinite) {
+      long bound = r.b() - minOthers;
+      if (bound < INF && bound > -INF) {
+        if (a > 0) {
+          high = Math.floorDiv(bound, a);
+        } else {
+          low = ceilDiv(bound, a);
+        }
+      }
+    }
+    // a * z >= b - (max of the others)
+    if (r.eq() && maxFinite) {
+      long bound = r.b() - maxOthers;
+      if (bound < INF && bound > -INF) {
+        if (a > 0) {
+          low = Math.max(low, ceilDiv(bound, a));
+        } else {
+          high = Math.min(high, Math.floorDiv(bound, a));
+        }
+      }
+    }
+    return new long[] {Math.max(-INF, low), Math.min(INF, high)};
+  }
+
+  // narrows each variable of a disjunction to the hull of the bounds its literals give it; false
+  // when no literal is possible
+  private boolean propagateDisjunctions(long[] lo, long[] hi, boolean[] changed) {
+    for (Disjunction d : disjunctions) {
+      int z = d.z();
+      long low = INF;
+      long high = -INF;
+      for (Condition[] literal : d.literals()) {
+        long l = lo[z];
+        long h = hi[z];
+        for (Condition c : literal) {
+          long[] b = rowBound(c, z, lo, hi);
+          l = Math.max(l, b[0]);
+          h = Math.min(h, b[1]);
+        }
+        if (l <= h) {
+          low = Math.min(low, l);
+          high = Math.max(high, h);
+        }
+      }
+      if (low > high) {
+        return false;
+      }
+      changed[0] |= raise(lo, z, low);
+      changed[0] |= lower(hi, z, high);
+    }
+    return true;
+  }
+
   // adds the constraint as a linear row when it is one
   private boolean row(Support support, ASTConstElem node) {
     String name = node.getName();
@@ -331,6 +657,28 @@ public final class ClampedBounds {
               new IntVar[] {x, y},
               "int_lt".equals(name) ? -1 : 0,
               "int_eq".equals(name));
+          return true;
+        }
+        case "int_eq_reif",
+            "int_ne_reif",
+            "int_le_reif",
+            "int_lt_reif",
+            "int_eq_imp",
+            "int_ne_imp",
+            "int_le_imp",
+            "int_lt_imp",
+            "int_lin_eq_reif",
+            "int_lin_ne_reif",
+            "int_lin_le_reif",
+            "int_lin_eq_imp",
+            "int_lin_ne_imp",
+            "int_lin_le_imp" -> {
+          // a reification whose Boolean the declarations fix: the row it then states, if any
+          Object[] r = reifiedRow(support, node);
+          if (r == null) {
+            return false;
+          }
+          add((long[]) r[0], (IntVar[]) r[1], (Long) r[2], (Boolean) r[3]);
           return true;
         }
         case "int_plus" -> {
@@ -404,6 +752,92 @@ public final class ClampedBounds {
           IntVar v = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
           IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
           equalityReifications.computeIfAbsent(b, _ -> new ArrayList<>()).add(new IntVar[] {u, v});
+          reification(support, node);
+        }
+        case "int_ne_reif",
+            "int_le_reif",
+            "int_lt_reif",
+            "int_eq_imp",
+            "int_le_imp",
+            "int_lt_imp",
+            "int_lin_eq_reif",
+            "int_lin_ne_reif",
+            "int_lin_le_reif",
+            "int_lin_eq_imp",
+            "int_lin_le_imp" ->
+            reification(support, node);
+        case "set_in", "set_in_reif", "set_in_imp" -> {
+          // z in a set: within the hull of its elements, always (set_in) or when the Boolean is
+          // true
+          IntDomain set = setUpperBound(support, node, 1);
+          if (set != null) {
+            IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
+            IntVar b =
+                name.equals("set_in")
+                    ? null
+                    : support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+            boolean holds = b == null || b.singleton(1);
+            if (holds && set.isEmpty()) {
+              functions.add(new long[] {ELEMENT_CONST, id(z), 1, 0}); // no value at all
+            } else if (holds) {
+              functions.add(new long[] {ELEMENT_CONST, id(z), set.min(), set.max()});
+            } else if (!b.singleton()) {
+              for (Condition c : inHull(z, set)) {
+                addCondition(b, 1, c);
+              }
+            }
+          }
+        }
+        case "bool_clause" -> {
+          clause(
+              support.getVarArray((SimpleNode) node.jjtGetChild(0)),
+              support.getVarArray((SimpleNode) node.jjtGetChild(1)));
+        }
+        case "array_bool_or" -> {
+          IntVar r = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+          if (r.singleton(1)) {
+            clause(support.getVarArray((SimpleNode) node.jjtGetChild(0)), new IntVar[0]);
+          }
+        }
+        case "array_bool_and" -> {
+          IntVar r = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+          if (r.singleton(1)) {
+            for (IntVar x : support.getVarArray((SimpleNode) node.jjtGetChild(0))) {
+              clause(new IntVar[] {x}, new IntVar[0]);
+            }
+          }
+        }
+        case "bool_or", "bool_xor" -> {
+          // a or b, which a xor b implies, when the result is true (or absent: bool_xor(a, b))
+          IntVar a = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
+          IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+          boolean holds =
+              node.jjtGetNumChildren() == 2
+                  ? name.equals("bool_xor")
+                  : support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2)).singleton(1);
+          if (holds) {
+            clause(new IntVar[] {a, b}, new IntVar[0]);
+          }
+        }
+        case "bool_eq", "bool_not" -> {
+          IntVar a = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
+          IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+          boolean not = name.equals("bool_not");
+          if (node.jjtGetNumChildren() != 2) {
+            break;
+          }
+          if (a.singleton() || b.singleton()) {
+            // the other one is fixed: a clause of one literal
+            IntVar open = a.singleton() ? b : a;
+            long value = (a.singleton() ? a : b).value();
+            clause(new IntVar[] {open}, new long[] {not ? 1 - value : value});
+          } else {
+            link(not ? negations : equals, a, b);
+            if (not) {
+              clause(new IntVar[] {a, b}, new IntVar[0]);
+              clause(new IntVar[0], new IntVar[] {a, b});
+            }
+          }
         }
         case "jacop_if_then_else_bool" -> {
           IntVar[] c = support.getVarArray((SimpleNode) node.jjtGetChild(0));
@@ -538,10 +972,10 @@ public final class ClampedBounds {
         }
         case "set_card" -> {
           // at most the elements of the set's declared universe
-          long size = universeSize(support, node, 0);
+          IntDomain universe = setUpperBound(support, node, 0);
           IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
-          if (size >= 0) {
-            functions.add(new long[] {ELEMENT_CONST, id(z), 0, size});
+          if (universe != null) {
+            functions.add(new long[] {ELEMENT_CONST, id(z), 0, universe.getSize()});
           }
         }
         default -> {
@@ -553,30 +987,31 @@ public final class ClampedBounds {
     }
   }
 
-  // the number of elements of the declared universe of a set argument (the elements of a constant
-  // set, the upper bound of a set variable as declared, before any constraint is posted), or -1
-  private static long universeSize(Support support, SimpleNode parent, int index) {
+  // the elements a set argument may hold: a constant set, or the upper bound of a set variable as
+  // declared (read before any constraint is posted; a set declared over elements beyond JaCoP's
+  // range disables every claim); null for a form not read here
+  private static IntDomain setUpperBound(Support support, SimpleNode parent, int index) {
     SimpleNode node = (SimpleNode) parent.jjtGetChild(index);
     if (node instanceof ASTSetLiteral) {
-      return support.getSetLiteral(parent, index).getSize();
+      return support.getSetLiteral(parent, index);
     }
     if (!(node instanceof ASTScalarFlatExpr e)) {
-      return -1;
+      return null;
     }
     if (e.getType() == 2) {
       SetVar v = support.dictionary.getSetVariable(e.getIdent());
-      IntDomain s = v == null ? support.dictionary.getSet(e.getIdent()) : v.domain.lub();
-      return s == null ? -1 : s.getSize();
+      return v == null ? support.dictionary.getSet(e.getIdent()) : v.domain.lub();
     }
     if (e.getType() == 3) {
+      int i = e.getInt();
       SetVar[] a = support.dictionary.getSetVariableArrayOrNull(e.getIdent());
       if (a != null) {
-        return e.getInt() >= 0 && e.getInt() < a.length ? a[e.getInt()].domain.lub().getSize() : -1;
+        return i >= 0 && i < a.length ? a[i].domain.lub() : null;
       }
       IntDomain[] c = support.dictionary.getSetArray(e.getIdent());
-      return c != null && e.getInt() >= 0 && e.getInt() < c.length ? c[e.getInt()].getSize() : -1;
+      return c != null && i >= 0 && i < c.length ? c[i] : null;
     }
-    return -1;
+    return null;
   }
 
   // the terms of a float array argument, each a FloatVar or a Double constant; null for a form
@@ -797,6 +1232,15 @@ public final class ClampedBounds {
       }
     }
     return true;
+  }
+
+  // a row over ids, added after the constraints are read: its variables count as occurring in a
+  // constraint that is no row, which the reification or clause that states it is
+  private void addRow(long[] c, int[] ix, long b, boolean eq) {
+    coefficients.add(c);
+    rowVars.add(ix);
+    rhs.add(new long[] {b});
+    equal.set(coefficients.size() - 1, eq);
   }
 
   private void add(long[] c, IntVar[] x, long b, boolean eq) {
@@ -1133,7 +1577,8 @@ public final class ClampedBounds {
       }
       boolean[] functionChanged = {false};
       if (!propagateFunctions(lo, hi, functionChanged)
-          || !propagateFloatRows(lo, hi, functionChanged)) {
+          || !propagateFloatRows(lo, hi, functionChanged)
+          || !propagateDisjunctions(lo, hi, functionChanged)) {
         return false;
       }
       if (!changed && !functionChanged[0]) {

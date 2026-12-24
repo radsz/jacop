@@ -1345,7 +1345,7 @@ class FlatzincFrontEndTest {
             solve maximize x;
             """);
     assertTrue(out[0].endsWith("x = 3;\n----------\n==========\n"), out[0]);
-    // bounded only through a constraint the bounds of the rows do not read: no claim
+    // bounded through membership in a constant set: optimal too
     out =
         run(
             """
@@ -1355,7 +1355,17 @@ class FlatzincFrontEndTest {
             constraint int_le(y, x);
             solve maximize x;
             """);
-    assertTrue(out[0].endsWith("x = 9;\n----------\n"), out[0]);
+    assertTrue(out[0].endsWith("x = 9;\n----------\n==========\n"), out[0]);
+    // bounded only through a constraint the bounds of the rows do not read: no claim
+    out =
+        run(
+            """
+            var 0..4722438400: x :: output_var;
+            var 0..3: y;
+            constraint jacop_lex_lesseq_int([x], [y]);
+            solve maximize x;
+            """);
+    assertTrue(out[0].endsWith("x = 3;\n----------\n"), out[0]);
 
     // the row x <= -11 keeps x within the range, so the failure while the model is translated cuts
     // off no solution: unsatisfiable, as a search that completes without one
@@ -1402,7 +1412,7 @@ class FlatzincFrontEndTest {
             solve maximize c;
             """);
     assertEquals("c = 10;\ny = 5;\n----------\n==========\n", out[0]);
-    // without a row or a function the bounds read: no claim
+    // bounded by membership in a constant set: optimal
     out =
         run(
             """
@@ -1412,7 +1422,17 @@ class FlatzincFrontEndTest {
             constraint int_le(y, c);
             solve maximize c;
             """);
-    assertTrue(out[0].endsWith("c = 25;\ny = 1;\n----------\n"), out[0]);
+    assertTrue(out[0].endsWith("c = 25;\ny = 1;\n----------\n==========\n"), out[0]);
+    // without a row or a function the bounds read: no claim
+    out =
+        run(
+            """
+            var 0..2014326920: c :: output_var;
+            var 1..5: y :: output_var;
+            constraint jacop_lex_lesseq_int([c], [y]);
+            solve maximize c;
+            """);
+    assertTrue(out[0].endsWith("c = 5;\ny = 5;\n----------\n"), out[0]);
     // an array element of the objective's array narrowed too; a[2] <= 4 bounds it
     out =
         run(
@@ -21971,6 +21991,155 @@ class FlatzincFrontEndTest {
       for (String[] options : new String[][] {{}, {"-a"}}) {
         String out = run(model, options)[0];
         assertFalse(out.contains("==========") || out.contains("UNSATISFIABLE"), model + out);
+      }
+    }
+  }
+
+  @Test
+  void reificationsClausesAndMembershipBoundVarIntForCompleteSearch() throws IOException {
+    // a var int finite only through membership in a constant set, a reification fixed by a
+    // constant, or a clause over reified equalities and ranges was not bounded by ClampedBounds:
+    // -a printed no ==========, an optimum was not proven, an unsatisfiable model answered UNKNOWN
+    String[][] cases = {
+      // membership
+      {"constraint set_in(z,{1,5,9});\n", "3"},
+      {"constraint set_in_reif(z,1..4,true);\n", "4"},
+      {"var set of 1..3: s;\nconstraint set_in(z,s);\n", "3"},
+      // reifications whose Boolean is a constant: the rows they state
+      {"var 1..3: x;\nconstraint int_eq_reif(x,z,true);\n", "3"},
+      {"var 1..3: x;\nconstraint int_eq_imp(x,z,true);\n", "3"},
+      {"var 1..3: x;\nconstraint int_ne_reif(x,z,false);\n", "3"},
+      {
+        "var 1..3: x;\nconstraint int_le_reif(x,z,true);\nconstraint int_lt_reif(x,z,false);\n", "3"
+      },
+      {"var 1..3: x;\nconstraint int_lin_eq_reif([1,-1],[x,z],0,true);\n", "3"},
+      {"var 1..3: x;\nconstraint int_lin_eq_imp([1,-1],[x,z],0,true);\n", "3"},
+      {"var 1..3: x;\nconstraint int_lin_ne_reif([1,-1],[x,z],0,false);\n", "3"},
+      {
+        "constraint int_lin_le_reif([1],[z],5,false);\nconstraint int_lin_le_reif([1],[z],9,true);\n",
+        "4"
+      },
+      // fixed by a clause of one literal, a bool_eq or a constant false literal
+      {
+        "var 1..3: x;\nvar bool: b;\nconstraint int_eq_reif(x,z,b);\nconstraint bool_clause([b],[]);\n",
+        "3"
+      },
+      {"var bool: b;\nconstraint int_ne_reif(z,3,b);\nconstraint bool_eq(b,false);\n", "1"},
+      {
+        "var bool: b;\nconstraint int_lin_le_reif([1],[z],5,b);\nconstraint int_lin_le_reif([-1],[z],-2,b);\n"
+            + "constraint bool_clause([b,false],[]);\n",
+        "4"
+      },
+      // disjunctions of reified equalities and ranges
+      {
+        "var bool: b1;\nvar bool: b2;\nconstraint int_eq_reif(z,3,b1);\nconstraint int_eq_reif(z,5,b2);\n"
+            + "constraint bool_clause([b1,b2],[]);\n",
+        "2"
+      },
+      {
+        "var bool: b1;\nvar bool: b2;\nconstraint int_eq_reif(z,3,b1);\nconstraint int_eq_reif(z,5,b2);\n"
+            + "constraint array_bool_or([b1,b2],true);\n",
+        "2"
+      },
+      {
+        "var bool: b1;\nvar bool: b2;\nconstraint int_eq_reif(z,3,b1);\nconstraint int_eq_reif(z,5,b2);\n"
+            + "constraint bool_xor(b1,b2,true);\n",
+        "2"
+      },
+      {
+        "var bool: b1;\nvar bool: b2;\nconstraint set_in_reif(z,1..3,b1);\nconstraint set_in_reif(z,7..9,b2);\n"
+            + "constraint bool_clause([b1,b2],[]);\n",
+        "6"
+      },
+      {
+        "var bool: b1;\nvar bool: b2;\nconstraint int_ne_reif(z,3,b1);\nconstraint int_ne_reif(z,5,b2);\n"
+            + "constraint bool_clause([],[b1,b2]);\n",
+        "2"
+      },
+      {
+        "var bool: b;\nvar bool: nb;\nconstraint bool_not(b,nb);\nconstraint int_le_imp(z,3,b);\n"
+            + "constraint int_le_imp(1,z,b);\nconstraint int_eq_imp(z,9,nb);\n",
+        "4"
+      },
+      {
+        "var 1..3: x;\nvar 7..8: y;\nvar bool: b1;\nvar bool: b2;\nconstraint int_eq_reif(z,x,b1);\n"
+            + "constraint int_eq_imp(z,y,b2);\nconstraint bool_clause([b1,b2],[]);\n",
+        "5"
+      }
+    };
+    for (String[] c : cases) {
+      String model = "var int: z :: output_var;\n" + c[0];
+      // under LCG: depth-first search without it splits a narrowed z that only the clauses bound
+      // into a billion values
+      String out = run(model + "solve satisfy;\n", "-a", "--lcg", "on")[0];
+      assertEquals(Integer.parseInt(c[1]), out.split("----------", -1).length - 1, c[0] + out);
+      assertTrue(out.contains("=========="), c[0] + out);
+      String max = run(model + "solve maximize z;\n")[0];
+      assertTrue(max.contains("=========="), c[0] + max);
+      // above every value it may take: unsatisfiable
+      String unsat = run(model + "constraint int_le(10,z);\nsolve satisfy;\n")[0];
+      assertTrue(unsat.contains("=====UNSATISFIABLE====="), c[0] + unsat);
+    }
+  }
+
+  @Test
+  void reificationsClausesAndMembershipKeepCutSolutionsIncomplete() throws IOException {
+    // clauses with a literal that does not bound z, implications read the wrong way, ranges open
+    // on one side and results that are not fixed leave z unbounded: no claim on the narrowed model
+    // a case open on one side only starts with < (below) or > (above)
+    String[] cases = {
+      // a third literal not tied to z
+      "var bool: b1;\nvar bool: b2;\nvar bool: b3;\nconstraint int_eq_reif(z,3,b1);\n"
+          + "constraint int_eq_reif(z,5,b2);\nconstraint bool_clause([b1,b2,b3],[]);\n",
+      // implications as negative literals state nothing
+      "var bool: b1;\nvar bool: b2;\nconstraint int_eq_imp(z,3,b1);\nconstraint int_eq_imp(z,5,b2);\n"
+          + "constraint bool_clause([],[b1,b2]);\n",
+      // disequalities as positive literals
+      "var bool: b1;\nvar bool: b2;\nconstraint int_ne_reif(z,3,b1);\nconstraint int_ne_reif(z,5,b2);\n"
+          + "constraint bool_clause([b1,b2],[]);\n",
+      // both ranges open below
+      "<var bool: b1;\nvar bool: b2;\nconstraint int_le_reif(z,3,b1);\nconstraint int_le_reif(z,5,b2);\n"
+          + "constraint bool_clause([b1,b2],[]);\n",
+      // set_in_reif false keeps z out of a set only
+      "constraint set_in_reif(z,1..4,false);\n",
+      // the bound is on b, the partner of the Boolean that is a literal of the clause
+      "var bool: b;\nvar bool: nb;\nconstraint bool_not(b,nb);\nconstraint int_le_imp(z,3,b);\n"
+          + "constraint int_le_imp(1,z,b);\nconstraint int_eq_imp(z,9,b);\n",
+      // an or and a xor whose result is not fixed
+      "var bool: b1;\nvar bool: b2;\nvar bool: r;\nconstraint int_eq_reif(z,3,b1);\n"
+          + "constraint int_eq_reif(z,5,b2);\nconstraint array_bool_or([b1,b2],r);\n",
+      "var bool: b1;\nvar bool: b2;\nvar bool: r;\nconstraint int_eq_reif(z,3,b1);\n"
+          + "constraint int_eq_reif(z,5,b2);\nconstraint bool_xor(b1,b2,r);\n",
+      // a fixed reification of a disequality, or of a range one way
+      "var 1..3: x;\nconstraint int_eq_reif(x,z,false);\n",
+      ">var 1..3: x;\nconstraint int_le_reif(x,z,true);\n",
+      // not (z < x) is x <= z again
+      ">var 1..3: x;\nconstraint int_le_reif(x,z,true);\nconstraint int_lt_reif(z,x,false);\n",
+      ">constraint int_lin_le_reif([1],[z],5,false);\n",
+      // an implication whose Boolean is false
+      "var 1..3: x;\nconstraint int_eq_imp(x,z,false);\n",
+      // a clause literal that is a constant true
+      "var bool: b;\nconstraint int_eq_reif(z,3,b);\nconstraint bool_clause([b,true],[]);\n"
+    };
+    for (String marked : cases) {
+      String c = marked.replaceFirst("^[<>]", "");
+      String model = "var int: z :: output_var;\n" + c;
+      if (!marked.startsWith("<")) {
+        String max =
+            run(model + "solve :: int_search([z],input_order,indomain_max,complete) maximize z;\n")[
+                0];
+        assertFalse(max.contains("=========="), c + max);
+        // the solutions with z beyond JaCoP's range
+        String beyond = run(model + "constraint int_le(536870910,z);\nsolve satisfy;\n")[0];
+        assertFalse(beyond.contains("UNSATISFIABLE"), c + beyond);
+      }
+      if (!marked.startsWith(">")) {
+        String below = run(model + "constraint int_le(z,-536870911);\nsolve satisfy;\n")[0];
+        assertFalse(below.contains("UNSATISFIABLE") || below.contains("=========="), c + below);
+        String min =
+            run(model + "solve :: int_search([z],input_order,indomain_min,complete) minimize z;\n")[
+                0];
+        assertFalse(min.contains("=========="), c + min);
       }
     }
   }
