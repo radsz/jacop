@@ -13,7 +13,7 @@ predicate sub_digraph_match(array[int,int] of int: target, array[int,int] of int
         in
         assert( st2 = 2 /\  sp2 = 2,
 	    "graph_match: size of an edge must be 2 and min index of target, patter and match must be equal",
-                if use_jacop_graph_constraints == true then
+                if not (use_jacop_graph_constraints == false) then
                     fzn_sub_digraph_match(target, pattern, target_node_type, pattern_node_type, match, lm)
                 else
                    fzn_sub_digraph_match_decomposed(target, pattern, target_node_type, pattern_node_type, match)

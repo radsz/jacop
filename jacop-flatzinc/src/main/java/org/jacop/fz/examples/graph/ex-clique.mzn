@@ -1,5 +1,5 @@
 include "jacop.mzn";
-% use_jacop_graph_constraints = true;
+% use_jacop_graph_constraints = false;  % the MiniZinc decomposition instead of JaCoP's Clique
 
 int: N = 1534;
 

@@ -6,7 +6,7 @@ predicate graph_isomorphism(array[int] of set of int: target, array[int] of set 
 			    array[int] of var int: map) =
 assert(length(target) = length(target_type) /\ length(pattern) = length(pattern_type) /\ length(map) = length(pattern),
 	      "graph_isomorphism: size of pattern and match as target/pattern and their types must be equal",
-                if use_jacop_graph_constraints == true then
+                if not (use_jacop_graph_constraints == false) then
                     fzn_graph_isomorphism(target, pattern, target_type, pattern_type, map)
                 else
                     fzn_graph_isomorphism_decomposed(target, pattern, target_type, pattern_type, map)

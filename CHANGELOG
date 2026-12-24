@@ -10150,6 +10150,34 @@ Version 5.0 (unreleased)
    gives a total time of 0.980 with default options and 0.943 with -f;
    impact ties on top 0.993 and 1.085. Off by default.
 
+562. The graph matching and clique constraints of the MiniZinc library
+   (graph_match, digraph_match, sub_graph_match, sub_digraph_match,
+   graph_isomorphism, clique) now post JaCoP constraints of their own
+   by default. Since 4.9 the FlatZinc front end loaded them by name from
+   a package org.jacop.graph that never existed, so
+   use_jacop_graph_constraints = true failed with "not available in this
+   version"; without it the decompositions were posted. The new
+   constraints are in org.jacop.constraints.graph: GraphMatch (target
+   nodes to pattern nodes), SubGraphMatch (pattern nodes to target
+   nodes), GraphIsomorphism (out-neighbour sets) and Clique. The three
+   matches post the label and degree filter (a node maps only to nodes
+   of its type with at least as many other nodes of each relation kind:
+   none, edge out, edge in, both), Alldistinct, and
+   InducedSubgraphMatch, which forward checks the relations of a node
+   once it is mapped (S. Zampelli, Y. Deville and C. Solnon, Solving
+   subgraph isomorphism problems with constraint programming,
+   Constraints 15(3), 2010). Clique leaves out the non-neighbours of a
+   selected node, with memory linear in the graph instead of the
+   quadratic pairwise decomposition. Both explain their pruning for
+   lazy clause generation. On the example models in
+   jacop-flatzinc/src/main/java/org/jacop/fz/examples/graph the solution
+   counts are the same as with the decompositions, ex.mzn (200 nodes)
+   runs in 1.1 s instead of 4.9 s and ex-clique.mzn in 0.5 s instead of
+   1.5 s. use_jacop_graph_constraints = false keeps the decompositions.
+   jacop_sub_graph_match and jacop_sub_digraph_match take the first
+   target node as a seventh argument, and jacop_graph_isomorphism the
+   first target and pattern nodes in place of the offset.
+
 Version 4.11
 =============
 
