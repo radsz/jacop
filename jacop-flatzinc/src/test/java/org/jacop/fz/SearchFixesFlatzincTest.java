@@ -30,6 +30,7 @@
 
 package org.jacop.fz;
 
+import static org.jacop.fz.FlatzincJvm.PLAIN;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -38,11 +39,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -57,20 +56,6 @@ import org.junit.jupiter.api.io.TempDir;
  * @version 5.0
  */
 class SearchFixesFlatzincTest {
-
-  // the annotation's search alone: no learning, no rewriting of the model
-  private static final List<String> PLAIN =
-      List.of(
-          "--lcg",
-          "off",
-          "--presolve",
-          "off",
-          "--symmetry",
-          "off",
-          "--components",
-          "off",
-          "--lp",
-          "off");
 
   @TempDir Path tmp;
 
@@ -315,26 +300,6 @@ class SearchFixesFlatzincTest {
   // solves the model in a JVM of its own and returns what it printed
   private String run(String model, List<String> properties, List<String> options)
       throws IOException, InterruptedException {
-    Path fzn = tmp.resolve("model.fzn");
-    Files.writeString(fzn, model, StandardCharsets.UTF_8);
-    List<String> line = new ArrayList<>();
-    line.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
-    line.addAll(properties);
-    line.add("-cp");
-    line.add(System.getProperty("java.class.path"));
-    line.add("org.jacop.fz.Fz2jacop");
-    line.add("-s");
-    line.addAll(options);
-    line.add(fzn.toString());
-    ProcessBuilder pb = new ProcessBuilder(line);
-    pb.redirectErrorStream(true);
-    Process p = pb.start();
-    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    boolean ended = p.waitFor(60, TimeUnit.SECONDS);
-    if (!ended) {
-      p.destroyForcibly();
-    }
-    assertTrue(ended, out);
-    return out;
+    return FlatzincJvm.run(tmp, model, properties, options);
   }
 }

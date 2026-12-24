@@ -4852,7 +4852,17 @@ class GlobalConstraints implements ParserTreeConstants {
         length[j] = (int) (u - l);
       }
 
-      InArea constraint2 = new InArea(new Dbox(origin, length), null);
+      // rucop_geost_bb_holes gives holes in the area: the origin and the lengths of each
+      ArrayList<Dbox> holes = new ArrayList<>();
+      if (node.jjtGetNumChildren() > 8) {
+        int[] h = support.getIntArray((SimpleNode) node.jjtGetChild(8));
+        for (int j = 0; j < h.length; j += 2 * dim) {
+          holes.add(
+              new Dbox(
+                  Arrays.copyOfRange(h, j, j + dim), Arrays.copyOfRange(h, j + dim, j + 2 * dim)));
+        }
+      }
+      InArea constraint2 = new InArea(new Dbox(origin, length), holes);
       constraints.add(constraint2);
     }
 

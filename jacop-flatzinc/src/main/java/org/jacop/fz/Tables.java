@@ -49,6 +49,7 @@ import org.jacop.constraints.Constraint;
 import org.jacop.constraints.Routes;
 import org.jacop.constraints.TableCliques;
 import org.jacop.constraints.lp.TimeIndexedBound;
+import org.jacop.core.AffineView;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
@@ -1612,6 +1613,16 @@ public class Tables {
   public boolean isAlias(String ident) {
     IntVar v = variableTable.get(ident);
     return v != null && aliasTable.containsKey(v);
+  }
+
+  /**
+   * Makes constraints parsed from now on use a view in place of a variable.
+   *
+   * @param v the variable.
+   * @param view the view that stands for it, a variable whose value determines that of v.
+   */
+  public void replaceByView(IntVar v, AffineView view) {
+    putAlias(v, view);
   }
 
   private void putAlias(IntVar v, IntVar to) {
