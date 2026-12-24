@@ -2304,6 +2304,43 @@ class FlatzincFrontEndTest {
     assertEquals(0, allSolutions(model.formatted("2..20")));
   }
 
+  // a match declared var int: the Alldistinct of GraphMatch made tables over the whole int range
+  // before the In of the candidates narrowed it, and the run ran out of memory. The induced paths
+  // 1-2-3 of the cycle 1-2-3-4-1 are its 8 rotations and reflections.
+  @Test
+  void aGraphMatchOverVarIntImagesKeepsItsSolutions() throws IOException, ParseException {
+    String model =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        constraint jacop_sub_graph_match([1,2,2,3,3,4,4,1],[1,2,2,3],[1,1,1,1],[1,1,1],[x1,x2,x3],1,1);
+        solve satisfy;
+        """;
+    assertEquals(8, allSolutions(model));
+    String iso =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        constraint jacop_graph_match([1,2,2,3],[1,2,2,3],[1,1,1],[1,1,1],[x1,x2,x3],1);
+        solve satisfy;
+        """;
+    assertEquals(2, allSolutions(iso));
+    // a directed 3-cycle is the image of its 3 rotations, and no image of a path: no candidate
+    // for the first node of the path, which left the Alldistinct over the int range
+    String cycle =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        constraint jacop_graph_isomorphism([{2},{3},{1}],[{2},{3},%s],[1,1,1],[1,1,1],[x1,x2,x3],1,1);
+        solve satisfy;
+        """;
+    assertEquals(3, allSolutions(cycle.formatted("{1}")));
+    assertEquals(0, allSolutions(cycle.formatted("{}")));
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
