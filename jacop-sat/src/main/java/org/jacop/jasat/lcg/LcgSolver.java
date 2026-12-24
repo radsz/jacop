@@ -6111,7 +6111,7 @@ public final class LcgSolver implements ExternalPropagator {
    * evm slower; celar graph11 at 3,088 instead of 187,340), so it is opt-in.
    */
   static final boolean IMPACT_TIES =
-      Boolean.parseBoolean(System.getProperty("jacop.lcg.impactTies", "false"));
+      Boolean.parseBoolean(System.getProperty("jacop.lcg.impactTies", FALSE));
 
   /** The most root probes for {@link #IMPACT_TIES} ({@code jacop.lcg.impactProbes}, 4096). */
   static final long IMPACT_PROBES = Long.getLong("jacop.lcg.impactProbes", 4096L);
