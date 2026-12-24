@@ -34,6 +34,7 @@ import static org.jacop.constraints.netflow.Assert.checkFlow;
 import static org.jacop.constraints.netflow.Assert.checkStructure;
 import static org.jacop.core.Store.ASSERTS_ENABLED;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -111,6 +112,12 @@ public class NetworkFlow extends Constraint
 
   /** The network as given to the constructor, or null if it has handlers a copy cannot rebuild. */
   private final Definition definition;
+
+  /**
+   * While the constructor separates the roles of variables: the copies to use, by variable, for a
+   * copy of a network that already has them; null otherwise.
+   */
+  private Map<IntVar, ArrayDeque<IntVar>> presetCopies;
 
   /**
    * The network as built, before any propagation changes the nodes and arcs: nodes by name and
@@ -288,7 +295,11 @@ public class NetworkFlow extends Constraint
 
   // It can handle duplicates of variables thanks to using MultiVarHandler that takes care of this.
   private NetworkFlow(
-      List<Node> nodes, List<Arc> arcs, List<VarHandler> flowVariables, IntVar cost) {
+      List<Node> nodes,
+      List<Arc> arcs,
+      List<VarHandler> flowVariables,
+      IntVar cost,
+      Map<IntVar, ArrayDeque<IntVar>> presetCopies) {
 
     if (!balancesFitInt(nodes, arcs)) {
       throw new IllegalArgumentException(
@@ -300,8 +311,10 @@ public class NetworkFlow extends Constraint
     this.map = Var.createEmptyPositioning();
     this.queue = new HashSet<>();
     this.costVariable = cost;
+    this.presetCopies = presetCopies;
     // may replace costVariable by a copy
     separateRoles(flowVariables);
+    this.presetCopies = null;
 
     for (VarHandler ds : flowVariables) {
       for (IntVar v : ds.listVariables()) {
@@ -403,7 +416,11 @@ public class NetworkFlow extends Constraint
   }
 
   private IntVar copyOf(IntVar variable) {
-    IntVar copy = new IntVar(variable.getStore(), variable.dom().cloneLight());
+    ArrayDeque<IntVar> preset = presetCopies == null ? null : presetCopies.get(variable);
+    IntVar copy =
+        preset != null && !preset.isEmpty()
+            ? preset.poll()
+            : new IntVar(variable.getStore(), variable.dom().cloneLight());
     copies.add(new IntVar[] {variable, copy});
     return copy;
   }
@@ -415,7 +432,7 @@ public class NetworkFlow extends Constraint
    */
   public NetworkFlow(NetworkBuilder builder) {
 
-    this(builder.nodeList, builder.arcList, builder.handlerList, builder.costVariable);
+    this(builder.nodeList, builder.arcList, builder.handlerList, builder.costVariable, null);
   }
 
   /** The explanations for lazy clause generation, built on first use; null when there are none. */
@@ -462,7 +479,28 @@ public class NetworkFlow extends Constraint
     if (definition == null) {
       throw new UnsupportedOperationException("This network has handlers a copy cannot rebuild");
     }
-    return new NetworkFlow(definition.build(map));
+    // a variable in two roles gets the copy of the variable this network gave it, when the map
+    // has one: the explanations name that variable, so a copy with a fresh one left the atoms on
+    // it unconstrained (the explanation checker then reported a correct reason as wrong)
+    Map<IntVar, ArrayDeque<IntVar>> preset = new IdentityHashMap<>();
+    for (IntVar[] pair : copies) {
+      IntVar original;
+      IntVar copy;
+      try {
+        original = map.get(pair[0]);
+        copy = map.get(pair[1]);
+      } catch (IllegalArgumentException _) {
+        continue;
+      }
+      if (copy == null || original == null || copy == original) {
+        // an unmapped copy, or a map that merged the roles: a fresh copy keeps them apart
+        continue;
+      }
+      preset.computeIfAbsent(original, k -> new ArrayDeque<>()).add(copy);
+    }
+    NetworkBuilder builder = definition.build(map);
+    return new NetworkFlow(
+        builder.nodeList, builder.arcList, builder.handlerList, builder.costVariable, preset);
   }
 
   @Override
