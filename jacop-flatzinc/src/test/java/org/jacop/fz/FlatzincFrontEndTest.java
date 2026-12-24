@@ -21713,4 +21713,30 @@ class FlatzincFrontEndTest {
     String out = run(pair, "-a")[0];
     assertEquals(13, out.split("\n----------\n", -1).length - 1, out);
   }
+
+  @Test
+  void disjunctiveOptionalPrunesNegativeDurations() throws Exception {
+    // durations are at least 0, also of absent tasks, as in fzn_disjunctive_opt; lazy clause
+    // generation dropped the absent task and printed its duration -1, the search without it aborted
+    // in CumulativeUnaryOptional
+    String model =
+        """
+        var 0..3: s0 :: output_var;
+        var 0..3: s1 :: output_var;
+        var {-1,0,1}: d0 :: output_var;
+        var bool: o0 :: output_var;
+        constraint jacop_disjunctive_optional([s0,s1],[d0,1],[o0,true]);
+        solve satisfy;
+        """;
+    for (String[] options : new String[][] {{"-a"}, {"-a", "--lcg", "on"}}) {
+      String out = run(model, options)[0];
+      // absent: 16 starts times 2 durations; present: 16 with duration 0, 12 with duration 1
+      assertEquals(60, out.split("\n----------\n", -1).length - 1, Arrays.toString(options) + out);
+      assertFalse(out.contains("d0 = -1;"), out);
+      // an absent task, and o0 then free
+      out = run(model.replace("[o0,true]", "[false,true]"), options)[0];
+      assertEquals(64, out.split("\n----------\n", -1).length - 1, Arrays.toString(options) + out);
+      assertFalse(out.contains("d0 = -1;"), out);
+    }
+  }
 }

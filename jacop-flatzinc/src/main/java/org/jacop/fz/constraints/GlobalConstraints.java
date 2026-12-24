@@ -5323,6 +5323,7 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] dur = support.getVarArray((SimpleNode) node.jjtGetChild(1));
     IntVar[] opt = support.getVarArray((SimpleNode) node.jjtGetChild(2));
 
+    nonNegativeDurations(dur);
     IntVar one = support.dictionary.getConstant(1);
     if (optionalAsUse()) {
       // a task's presence is its use of the unary resource: CumulativeUnary explains its pruning
@@ -5337,6 +5338,20 @@ class GlobalConstraints implements ParserTreeConstants {
     c.doOptionalOverload(
         Boolean.parseBoolean(System.getProperty("fz_cumulative_optional_overload", FALSE)));
     support.pose(c);
+  }
+
+  /**
+   * Prunes every duration to d &ge; 0, also of a task that is absent, as JaCoP's
+   * fzn_disjunctive_opt and the disjunctive of the MiniZinc standard library over optional tasks
+   * do. Under lazy clause generation an absent task with a negative duration was dropped and its
+   * solutions printed, while CumulativeUnaryOptional rejected the negative duration and aborted.
+   */
+  private void nonNegativeDurations(IntVar[] dur) {
+    for (IntVar d : dur) {
+      if (d.min() < 0) {
+        d.domain.inMin(store.level, d, 0);
+      }
+    }
   }
 
   // the use of a task with resource r and presence o: r when present, 0 otherwise
