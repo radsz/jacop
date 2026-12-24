@@ -2377,7 +2377,7 @@ public final class LocalSearch {
     return false;
   }
 
-  private boolean addRow(LinearForm f, int[] enf, List<Object[]> rows, List<IntVar> varList) {
+  boolean addRow(LinearForm f, int[] enf, List<Object[]> rows, List<IntVar> varList) {
     // a variable may occur more than once in a form
     Map<IntVar, Long> merged = new IdentityHashMap<>();
     List<IntVar> distinct = new ArrayList<>();
@@ -2388,8 +2388,10 @@ public final class LocalSearch {
         long w = f.weights()[k];
         if (x.singleton()) {
           constant = Math.addExact(constant, Math.multiplyExact(w, x.value()));
-        } else if (merged.merge(x, w, Long::sum) == w) {
+        } else if (merged.putIfAbsent(x, w) == null) {
           distinct.add(x);
+        } else {
+          merged.merge(x, w, Long::sum);
         }
       }
     } catch (ArithmeticException _) {
