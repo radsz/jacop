@@ -2811,6 +2811,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       // a priority search over no variable has nothing to search, as for a single annotation
       return true;
     }
+    if (SEQ_SEARCH.equals(s.searchType) && s.getSearchItems().isEmpty()) {
+      // a seq_search with nothing to search (seq_search([]), or only ignored annotations) has no
+      // search to chain, as for a single annotation
+      return true;
+    }
     if (s.searchType.endsWith("_search")) {
       ns.add(s);
       return true;

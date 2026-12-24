@@ -21804,4 +21804,26 @@ class FlatzincFrontEndTest {
       System.clearProperty("jacop.lcg.check");
     }
   }
+
+  @Test
+  void emptySeqSearchNextToOtherSearchAnnotationsIsIgnored() throws IOException {
+    // seq_search([]) as one of several search annotations of the solve item was chained as a
+    // search of its own: it has none, and the run aborted with a NullPointerException
+    String head =
+        """
+        var 1..3: x :: output_var;
+        var 1..2: y :: output_var;
+        constraint int_ne(x, y);
+        """;
+    for (String annotations :
+        List.of(
+            "seq_search([]) :: int_search([x], input_order, indomain_min, complete)",
+            "int_search([x], input_order, indomain_min, complete) :: seq_search([])",
+            "int_search([x], input_order, indomain_min, complete) :: seq_search([seq_search([])])"
+                + " :: int_search([y], input_order, indomain_max, complete)")) {
+      String out = run(head + "solve :: " + annotations + " satisfy;\n", "-a")[0];
+      assertEquals(4, out.split("----------", -1).length - 1, annotations + "\n" + out);
+      assertTrue(out.contains("=========="), annotations + "\n" + out);
+    }
+  }
 }
