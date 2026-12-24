@@ -77,6 +77,9 @@ include "multi_inter_distance.mzn";
 include "reservoir.mzn";
 
 %% ===== JaCoP graph constraints =====
+%% graph_match, digraph_match, sub_graph_match, sub_digraph_match, graph_isomorphism and clique
+%% post JaCoP's own constraints (org.jacop.constraints.graph); a model that sets
+%% use_jacop_graph_constraints = false gets the MiniZinc decompositions instead
 opt bool: use_jacop_graph_constraints;
 
 include "graph/graph_match.mzn";

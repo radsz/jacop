@@ -136,6 +136,46 @@ class LinearConstraints implements ParserTreeConstants {
     }
   }
 
+  /**
+   * Whether the right-hand side of a bool_lin constraint is a variable: the library declares it
+   * {@code var int} for every relation, while int_lin takes an int.
+   *
+   * @param node the constraint node
+   * @return true for a variable right-hand side
+   */
+  boolean boolLinVariableRhs(SimpleNode node) {
+    ASTScalarFlatExpr rhs = (ASTScalarFlatExpr) node.jjtGetChild(2);
+    return switch (rhs.getType()) {
+      case 2 -> support.dictionary.checkInt(rhs.getIdent()) == null;
+      case 3 -> support.dictionary.getIntArray(rhs.getIdent()) == null;
+      default -> false;
+    };
+  }
+
+  /**
+   * Poses bool_lin with a variable right-hand side c as sum(a * x) - c rel 0, reified by the fourth
+   * argument when there is one.
+   *
+   * @param relation the relation of the row: "==", "!=", "<" or "<="
+   * @param node the constraint node
+   * @param reified whether the node has a Boolean fourth argument
+   */
+  void gen_bool_lin_variable_rhs(String relation, SimpleNode node, boolean reified) {
+    int[] a = support.getIntArray((SimpleNode) node.jjtGetChild(0));
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+    IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+    IntVar[] vars = Arrays.copyOf(x, x.length + 1);
+    vars[x.length] = c;
+    int[] weights = Arrays.copyOf(a, a.length + 1);
+    weights[a.length] = -1;
+    LinearInt row = new LinearInt(vars, weights, relation, 0);
+    if (reified) {
+      support.pose(new Reified(row, support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3))));
+    } else {
+      support.pose(row);
+    }
+  }
+
   void gen_int_lin_eq(SimpleNode node) {
     int_lin_relation(Support.EQ, node);
   }

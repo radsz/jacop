@@ -716,7 +716,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
   private void checkStrictRelationWhenGround(byte rel) {
 
     if (decimalWeights != null) {
-      if (rel == NE && entailed(EQ)) {
+      if ((rel == NE && entailed(EQ)) || (sumNextToZero() && entailed(NEG_REL[rel]))) {
         throw Store.failException;
       }
       if ((rel == LT || rel == GT) && !holdsOnDecimalsWhenGround(rel)) {
@@ -982,7 +982,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
           return rel == LT ? comparison < 0 : comparison > 0;
         }
       }
-      return entailed(rel);
+      return entailed(rel, true);
     }
 
     if (rel == LT || rel == GT || rel == NE) {
@@ -1015,6 +1015,19 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
    * its pruned bounds tighten, so they can lag behind the domains.
    */
   private boolean entailed(byte rel) {
+    return entailed(rel, false);
+  }
+
+  /**
+   * Whether the relation holds over the bounds of the weighted sum (see {@link #entailed(byte)});
+   * reported for satisfied() or notSatisfied(), an equality with a decimal next to zero holds only
+   * on a box without zero.
+   *
+   * @param rel the relation.
+   * @param reported whether satisfied() or notSatisfied() asks.
+   * @return whether the relation holds for all values in the domains.
+   */
+  private boolean entailed(byte rel, boolean reported) {
 
     if (mayOverflow) {
       return exactlyEntailed(rel);
@@ -1032,7 +1045,56 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     if (decimalWeights == null) {
       return entailed(rel, lb, ub, sum, sum);
     }
+    if (sumNextToZero()) {
+      int side = sideOfNonzeroDecimalSum(lb, ub);
+      if (side != 0) {
+        return switch (rel) {
+          case EQ -> false;
+          case NE -> true;
+          case LT, LE -> side < 0;
+          default -> side > 0;
+        };
+      }
+      boolean positive = decimalSum.signum() > 0;
+      if (rel == EQ && (lb < sumLow || ub > sumHigh)) {
+        // a box within the precision beyond the doubles around the decimal holds zero and may
+        // hold values of the other sign, which differ from the decimal: the disequality must not
+        // fail there
+        return false;
+      }
+      if (reported && rel == EQ && (positive ? lb <= 0 : ub >= 0)) {
+        // a box within the precision that ends at zero is equal to the decimal only up to zero:
+        // a reification or a constraint that reports itself satisfied is dropped, and zero then
+        // goes unchecked; the disequality still fails on such a box, as on any box within the
+        // precision of the decimal
+        return false;
+      }
+    }
     return entailed(rel, lb, ub, sumLow, sumHigh);
+  }
+
+  /** Whether the doubles around the nonzero decimal sum of a row of decimal constants hold zero. */
+  private boolean sumNextToZero() {
+    return decimalSum.signum() != 0 && (sumLow == 0 || sumHigh == 0);
+  }
+
+  /**
+   * The side of a nonzero decimal sum on which the weighted sum lies for every value of the
+   * domains, when the sign tells it: -1 when the weighted sum is at most zero and the decimal sum
+   * positive, 1 when it is at least zero and the decimal sum negative, else 0. The doubles around a
+   * decimal next to zero (4.9e-324 lies between 0.0 and the smallest double) hold zero, which is
+   * not the decimal: x &lt;= -5.0e-324, x == 5.0e-324 and not x != 5.0e-324 do not hold for x =
+   * 0.0, while the doubles around the decimal still bound the row.
+   */
+  private int sideOfNonzeroDecimalSum(double lb, double ub) {
+    int sign = decimalSum.signum();
+    if (sign > 0 && ub <= 0) {
+      return -1;
+    }
+    if (sign < 0 && lb >= 0) {
+      return 1;
+    }
+    return 0;
   }
 
   /**

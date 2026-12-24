@@ -403,13 +403,18 @@ class FloatComparisonConstraints implements ParserTreeConstants {
 
   // a constant that is not its decimal (0.1) stands for the decimal: equal to it are the doubles
   // next to it, which hold the decimal (and print as it), and a bound moves to the double on the
-  // other side of the decimal when the double of the constant is on the wrong side of it
+  // other side of the decimal when the double of the constant is on the wrong side of it, but
+  // never to zero: a nonzero decimal is not 0.0 (x <= -5.0e-324 is x <= -4.9E-324), and the doubles
+  // next to +-4.9e-324 also hold zero, which the decimal row of the equality excludes
   private void floatComparisonNonReifiedFloatVar(int operation, double i1, FloatVar v2) {
     int above = aboveDecimal(i1);
     switch (operation) {
       case Support.EQ:
         if (above != 0) {
           v2.domain.in(store.level, v2, Math.nextDown(i1), Math.nextUp(i1));
+          if (Support.nextToZero(i1)) {
+            support.pose(Support.decimalEquality(v2, i1));
+          }
         } else {
           v2.domain.in(store.level, v2, i1, i1);
         }
@@ -421,7 +426,7 @@ class FloatComparisonConstraints implements ParserTreeConstants {
         within(v2, above > 0 ? i1 : FloatDomain.next(i1), VariablesParameters.MAX_FLOAT);
         break;
       case Support.LE:
-        within(v2, above > 0 ? Math.nextDown(i1) : i1, VariablesParameters.MAX_FLOAT);
+        within(v2, above > 0 ? Support.nextDownSameSign(i1) : i1, VariablesParameters.MAX_FLOAT);
         break;
       default:
         throw new RuntimeException("Internal error in " + getClass().getName());
@@ -434,6 +439,9 @@ class FloatComparisonConstraints implements ParserTreeConstants {
       case Support.EQ:
         if (above != 0) {
           v1.domain.in(store.level, v1, Math.nextDown(i2), Math.nextUp(i2));
+          if (Support.nextToZero(i2)) {
+            support.pose(Support.decimalEquality(v1, i2));
+          }
         } else {
           v1.domain.in(store.level, v1, i2, i2);
         }
@@ -445,7 +453,7 @@ class FloatComparisonConstraints implements ParserTreeConstants {
         within(v1, VariablesParameters.MIN_FLOAT, above < 0 ? i2 : FloatDomain.previous(i2));
         break;
       case Support.LE:
-        within(v1, VariablesParameters.MIN_FLOAT, above < 0 ? Math.nextUp(i2) : i2);
+        within(v1, VariablesParameters.MIN_FLOAT, above < 0 ? Support.nextUpSameSign(i2) : i2);
         break;
       default:
         throw new RuntimeException("Internal error in " + getClass().getName());

@@ -30,20 +30,17 @@
 
 package org.jacop.fz.constraints;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
-import java.util.Arrays;
-import org.jacop.constraints.Constraint;
-import org.jacop.constraints.DecomposedConstraint;
-import org.jacop.constraints.XplusCeqZ;
 import org.jacop.constraints.graph.BoundedPath;
+import org.jacop.constraints.graph.Clique;
 import org.jacop.constraints.graph.Dag;
+import org.jacop.constraints.graph.GraphIsomorphism;
+import org.jacop.constraints.graph.GraphMatch;
 import org.jacop.constraints.graph.Path;
 import org.jacop.constraints.graph.Reachable;
 import org.jacop.constraints.graph.Steiner;
+import org.jacop.constraints.graph.SubGraphMatch;
 import org.jacop.constraints.graph.Tree;
 import org.jacop.constraints.graph.WeightedSpanningTree;
-import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.fz.ASTScalarFlatExpr;
@@ -57,8 +54,6 @@ import org.jacop.fz.SimpleNode;
  */
 class GraphConstraints implements ParserTreeConstants {
 
-  private static final String GRAPH_PACKAGE_PREFIX = "org.jacop.graph.";
-
   final Store store;
   final Support support;
 
@@ -67,153 +62,97 @@ class GraphConstraints implements ParserTreeConstants {
     this.support = support;
   }
 
-  @SuppressWarnings("unchecked")
-  <T extends Constraint> void gen_jacop_graph_isomorphism(SimpleNode node) {
-
-    IntDomain[] t = support.getSetArray((SimpleNode) node.jjtGetChild(0));
-    IntDomain[] p = support.getSetArray((SimpleNode) node.jjtGetChild(1));
-    int[] targetType = support.getIntArray((SimpleNode) node.jjtGetChild(2));
-    int[] patternType = support.getIntArray((SimpleNode) node.jjtGetChild(3));
-    IntVar[] m = support.getVarArray((SimpleNode) node.jjtGetChild(4));
-    int offset = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(5));
-    String cName = "GraphIsomorphism";
-
-    try {
-      Class<?> c = Class.forName(GRAPH_PACKAGE_PREFIX + cName);
-      Constructor<?> cons =
-          c.getConstructor(
-              IntDomain[].class,
-              IntDomain[].class,
-              int[].class,
-              int[].class,
-              IntVar[].class,
-              int.class);
-      Object constraint = cons.newInstance(t, p, targetType, patternType, m, offset);
-      support.poseDc((DecomposedConstraint<T>) constraint);
-
-    } catch (ClassNotFoundException
-        | InvocationTargetException
-        | IllegalAccessException
-        | InstantiationException
-        | NoSuchMethodException _) {
-      // a constraint this build cannot post is an error of the model, not a stack trace
-      throw new IllegalArgumentException(
-          "% Constraint "
-              + cName
-              + " is not available in this version; requires "
-              + GRAPH_PACKAGE_PREFIX);
-    }
+  /**
+   * jacop_graph_isomorphism: target, pattern (out-neighbour sets), target_type, pattern_type, map,
+   * the first target node and the first pattern node.
+   */
+  void gen_jacop_graph_isomorphism(SimpleNode node) {
+    support.poseDc(
+        new GraphIsomorphism(
+            support.getSetArray((SimpleNode) node.jjtGetChild(0)),
+            support.getSetArray((SimpleNode) node.jjtGetChild(1)),
+            ints(node, 2),
+            ints(node, 3),
+            vars(node, 4),
+            integer(node, 5),
+            integer(node, 6)));
   }
 
+  /** jacop_graph_match: target, pattern (edge pairs), types, match, the first node. */
   void gen_jacop_graph_match(SimpleNode node) {
-    genGraphMatchConstraint(node, "GraphMatch", true, false);
+    genGraphMatch(node, false);
   }
 
+  /** jacop_digraph_match: as jacop_graph_match, for directed graphs. */
   void gen_jacop_digraph_match(SimpleNode node) {
-    genGraphMatchConstraint(node, "GraphMatch", false, false);
-  }
-
-  void gen_jacop_sub_graph_match(SimpleNode node) {
-    genGraphMatchConstraint(node, "SubGraphMatch", true, true);
-  }
-
-  void gen_jacop_sub_digraph_match(SimpleNode node) {
-    genGraphMatchConstraint(node, "SubGraphMatch", false, true);
+    genGraphMatch(node, true);
   }
 
   /**
-   * Shared helper for graph/digraph match and sub-graph/sub-digraph match constraint generation.
-   *
-   * @param node the AST node containing constraint parameters.
-   * @param constraintName the constraint class name (e.g. "GraphMatch" or "SubGraphMatch").
-   * @param isUndirected true for undirected graph, false for directed graph.
-   * @param useTargetTypeForBound if true, uses target_type length for matchVars upper bound;
-   *     otherwise uses pattern_type length.
+   * jacop_sub_graph_match: target, pattern (edge pairs), types, match, the first pattern node and
+   * the first target node.
    */
-  private void genGraphMatchConstraint(
-      SimpleNode node, String constraintName, boolean isUndirected, boolean useTargetTypeForBound) {
-
-    int[] t = support.getIntArray((SimpleNode) node.jjtGetChild(0));
-    int[] p = support.getIntArray((SimpleNode) node.jjtGetChild(1));
-    int[] target_type = support.getIntArray((SimpleNode) node.jjtGetChild(2));
-    int[] pattern_type = support.getIntArray((SimpleNode) node.jjtGetChild(3));
-    IntVar[] match = support.getVarArray((SimpleNode) node.jjtGetChild(4));
-    int indexMin = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(5));
-
-    try {
-      IntVar[] matchVars;
-      if (indexMin == 0) {
-        matchVars = match;
-      } else {
-        int upperBound = (useTargetTypeForBound ? target_type.length : pattern_type.length) - 1;
-        matchVars = new IntVar[match.length];
-        for (int i = 0; i < match.length; i++) {
-          matchVars[i] = new IntVar(store, store.freshVariableId("node_" + i), 0, upperBound);
-          support.pose(new XplusCeqZ(matchVars[i], indexMin, match[i]));
-        }
-      }
-
-      Class<?> c = Class.forName(GRAPH_PACKAGE_PREFIX + constraintName);
-      Constructor<?> cons =
-          c.getConstructor(
-              Store.class,
-              int[].class,
-              int[].class,
-              int[].class,
-              int[].class,
-              int.class,
-              IntVar[].class,
-              boolean.class);
-      Object constraint =
-          cons.newInstance(
-              store, t, p, target_type, pattern_type, indexMin, matchVars, isUndirected);
-      support.pose((Constraint) constraint);
-
-    } catch (ClassNotFoundException
-        | InvocationTargetException
-        | IllegalAccessException
-        | InstantiationException
-        | NoSuchMethodException _) {
-      // a constraint this build cannot post is an error of the model, not a stack trace
-      throw new IllegalArgumentException(
-          "% Constraint "
-              + constraintName
-              + " is not available in this version; requires "
-              + GRAPH_PACKAGE_PREFIX);
-    }
+  void gen_jacop_sub_graph_match(SimpleNode node) {
+    genSubGraphMatch(node, false);
   }
 
+  /** jacop_sub_digraph_match: as jacop_sub_graph_match, for directed graphs. */
+  void gen_jacop_sub_digraph_match(SimpleNode node) {
+    genSubGraphMatch(node, true);
+  }
+
+  private void genGraphMatch(SimpleNode node, boolean directed) {
+    int[][] t = ends(ints(node, 0), "jacop_graph_match");
+    int[][] p = ends(ints(node, 1), "jacop_graph_match");
+    support.poseDc(
+        new GraphMatch(
+            t[0],
+            t[1],
+            p[0],
+            p[1],
+            ints(node, 2),
+            ints(node, 3),
+            vars(node, 4),
+            integer(node, 5),
+            directed));
+  }
+
+  private void genSubGraphMatch(SimpleNode node, boolean directed) {
+    int[][] t = ends(ints(node, 0), "jacop_sub_graph_match");
+    int[][] p = ends(ints(node, 1), "jacop_sub_graph_match");
+    support.poseDc(
+        new SubGraphMatch(
+            t[0],
+            t[1],
+            p[0],
+            p[1],
+            ints(node, 2),
+            ints(node, 3),
+            vars(node, 4),
+            integer(node, 5),
+            integer(node, 6),
+            directed));
+  }
+
+  /** jacop_clique: graph (edge pairs), c, the first node. */
   void gen_jacop_clique(SimpleNode node) {
-    int[] g = support.getIntArray((SimpleNode) node.jjtGetChild(0));
-    IntVar[] c = support.getVarArray((SimpleNode) node.jjtGetChild(1));
-    int indexMin = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
-    String cName = "Clique";
+    int[][] g = ends(ints(node, 0), "jacop_clique");
+    support.pose(new Clique(g[0], g[1], vars(node, 1), integer(node, 2)));
+  }
 
-    int[] type = new int[c.length];
-    Arrays.fill(type, 1);
-
-    IntVar cost = new IntVar(store, 0, IntDomain.MAX_INT);
-
-    try {
-      Class<?> cls = Class.forName(GRAPH_PACKAGE_PREFIX + cName);
-      Constructor<?> cons =
-          cls.getConstructor(
-              Store.class, int[].class, int[].class, int.class, IntVar[].class, IntVar.class);
-      Object constraint = cons.newInstance(store, g, type, indexMin, c, cost);
-      support.pose((Constraint) constraint);
-
-    } catch (ClassNotFoundException
-        | InvocationTargetException
-        | IllegalAccessException
-        | InstantiationException
-        | NoSuchMethodException _) {
-      // a constraint this build cannot post is an error of the model, not a stack trace
-      throw new IllegalArgumentException(
-          "% Constraint "
-              + cName
-              + " is not available in this version; requires "
-              + GRAPH_PACKAGE_PREFIX);
+  // the first and the second ends of the edges of a flattened n x 2 edge array
+  private static int[][] ends(int[] pairs, String name) {
+    if (pairs.length % 2 != 0) {
+      throw new IllegalArgumentException(name + ": an edge needs two ends");
     }
+    int m = pairs.length / 2;
+    int[] from = new int[m];
+    int[] to = new int[m];
+    for (int e = 0; e < m; e++) {
+      from[e] = pairs[2 * e];
+      to[e] = pairs[2 * e + 1];
+    }
+    return new int[][] {from, to};
   }
 
   // MiniZinc graph globals; node numbers start at base, the smallest index of ns

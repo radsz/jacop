@@ -348,10 +348,12 @@ public class PairCoverDetector {
   private void linearLe(ASTConstElem node) {
     int[] a = support.getIntArray((SimpleNode) node.jjtGetChild(0));
     IntVar[] v = support.getVarArray((SimpleNode) node.jjtGetChild(1));
-    int c = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
-    if (a == null || a.length != v.length || a.length < 2 || !allBinary(v)) {
+    // the right-hand side of bool_lin_le may be a variable
+    IntVar rhs = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+    if (a == null || a.length != v.length || a.length < 2 || !allBinary(v) || !rhs.singleton()) {
       return;
     }
+    int c = rhs.value();
     boolean plus = true;
     boolean minus = true;
     for (int x : a) {

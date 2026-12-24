@@ -3196,6 +3196,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    */
   private boolean startOnRestart(boolean runs) {
     OnRestart onRestart = dictionary.onRestart;
+    // the values of the built-ins before the first solution are those of the root's fixpoint
+    if (!rootFixpoint()) {
+      return false;
+    }
     onRestart.impose(store);
     if (runs || restartCalculator != null) {
       return true;

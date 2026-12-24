@@ -275,8 +275,14 @@ public class MaxCliqueDetector implements ParserTreeConstants {
       case "int_lin_le", "bool_lin_le" -> {
         int[] a = support.getIntArray(child(node, 0));
         IntVar[] x = support.getVarArray(child(node, 1));
-        int c = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
-        if (a != null && a.length == 2 && x.length == 2 && a[0] == 1 && a[1] == 1 && c == 1) {
+        // the right-hand side of bool_lin_le may be a variable
+        IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+        if (a != null
+            && a.length == 2
+            && x.length == 2
+            && a[0] == 1
+            && a[1] == 1
+            && c.singleton(1)) {
           pair(node, x[0], x[1]);
         } else {
           others++;
