@@ -21863,4 +21863,115 @@ class FlatzincFrontEndTest {
     String out = run(fzn)[0];
     assertTrue(out.contains("=====UNSATISFIABLE====="), out);
   }
+
+  @Test
+  void countingResultsBoundVarIntForCompleteSearch() throws IOException {
+    // a var int that only counts (count, among, nvalue, gcc, set_card, bool_lin_eq), indexes
+    // (arg_max) or sums (bin_packing loads, subcircuit_cost) is narrowed to JaCoP's range;
+    // ClampedBounds took no bound from these, so -a printed every solution without ==========,
+    // an optimum was not proven and an unsatisfiable model answered UNKNOWN
+    // x and y are printed: the cases over other variables count 9 solutions for each of theirs
+    String head = "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\n";
+    String[][] cases = {
+      {"var int: z :: output_var;\nconstraint jacop_count([x,y],2,z);\n", "9"},
+      {"var int: z :: output_var;\nconstraint jacop_count_var([x,y],x,z);\n", "9"},
+      {"var int: z :: output_var;\nconstraint jacop_among([x,y],{1,2},z);\n", "9"},
+      {"var int: z :: output_var;\nconstraint jacop_nvalue(z,[x,y]);\n", "9"},
+      {
+        "var int: z :: output_var;\nvar int: w :: output_var;\nconstraint jacop_gcc([x,y],[z,w],1);\n",
+        "4"
+      },
+      {"var int: z :: output_var;\nconstraint jacop_maximum_arg_int([x,y],z,1);\n", "9"},
+      {
+        "var int: z :: output_var;\nvar int: w :: output_var;\nvar int: u :: output_var;\n"
+            + "constraint jacop_bin_packing([x,y],[z,w,u],[2,3],1);\n",
+        "9"
+      },
+      {"var int: z :: output_var;\nconstraint jacop_subcircuit_cost([x,y],[1,2,3,4],z);\n", "2"},
+      {
+        "var set of 1..3: s :: output_var;\nvar int: z :: output_var;\nconstraint set_card(s,z);\n",
+        "72"
+      },
+      {
+        "var bool: a :: output_var;\nvar bool: b :: output_var;\nvar int: z :: output_var;\n"
+            + "constraint bool_lin_eq([1,2],[a,b],z);\n",
+        "36"
+      }
+    };
+    for (String[] c : cases) {
+      String out = run(head + c[0] + "solve satisfy;\n", "-a")[0];
+      assertEquals(Integer.parseInt(c[1]), out.split("----------", -1).length - 1, c[0] + out);
+      assertTrue(out.contains("=========="), c[0] + out);
+    }
+    String optimum =
+        run(
+            head
+                + "var int: z :: output_var;\nconstraint jacop_count([x,y],2,z);\nsolve maximize z;\n")[
+            0];
+    assertTrue(optimum.contains("z = 2;") && optimum.contains("=========="), optimum);
+    String unsat =
+        run(
+            head
+                + "var int: z;\nconstraint jacop_count([x,y],2,z);\nconstraint int_ne(z,0);\n"
+                + "constraint int_ne(z,1);\nconstraint int_ne(z,2);\nsolve satisfy;\n")[0];
+    assertTrue(unsat.contains("=====UNSATISFIABLE====="), unsat);
+    String gcc =
+        run(
+            head
+                + "array[1..2] of var int: c :: output_array([1..2]);\n"
+                + "constraint jacop_gcc([x,y],c,1);\nconstraint int_lin_le([-1,-1],c,-3);\n"
+                + "solve satisfy;\n")[0];
+    assertTrue(gcc.contains("=====UNSATISFIABLE====="), gcc);
+  }
+
+  @Test
+  void countingResultsKeepCutSolutionsIncomplete() throws IOException {
+    // the bounds of a count or a Boolean sum do not reach a var int that is only bounded on one
+    // side by it: maximising it stops at the end of JaCoP's range without a proof, and a model
+    // whose solutions all lie beyond the range is not unsatisfiable
+    String head = "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\n";
+    String[] cases = {
+      // w >= count, unbounded above
+      "var int: z;\nvar int: w :: output_var;\nconstraint jacop_count([x,y],2,z);\n"
+          + "constraint int_le(z,w);\n",
+      // w >= a, a row read one way only
+      "var bool: a :: output_var;\nvar int: w :: output_var;\nconstraint bool_lin_le([1],[a],w);\n",
+      // the count bounds z, not the value counted
+      "var int: w :: output_var;\nvar int: z;\nconstraint jacop_count_var([x,y],w,z);\n",
+      // set_card bounds the cardinality, not a variable above it
+      "var set of 1..3: s;\nvar int: z;\nvar int: w :: output_var;\nconstraint set_card(s,z);\n"
+          + "constraint int_lin_le([1,-1],[z,w],0);\n",
+      // a load bounds the load, not the bin
+      "var int: w :: output_var;\nvar int: z;\nvar int: u;\nvar int: v;\nconstraint int_le(x,w);\n"
+          + "constraint jacop_bin_packing([x,y],[z,u,v],[2,3],1);\n"
+    };
+    for (String c : cases) {
+      String out = run(head + c + "solve maximize w;\n")[0];
+      assertFalse(out.contains("=========="), c + out);
+      // every solution has w beyond JaCoP's range
+      String beyond = run(head + c + "constraint int_le(536870910,w);\nsolve satisfy;\n")[0];
+      assertFalse(beyond.contains("UNSATISFIABLE"), c + beyond);
+      assertTrue(beyond.contains("=====UNKNOWN====="), c + beyond);
+    }
+    // a constant of a Boolean sum that the narrowing makes a singleton is not fixed in the model:
+    // c in {0, 1000000000} or 536870909..1073741818 keeps its declared bounds
+    String[] narrowedConstants = {
+      "var bool: b1 :: output_var;\nvar bool: b2 :: output_var;\nvar {0, 1000000000}: c :: output_var;\n"
+          + "constraint bool_lin_le([1,1],[b1,b2],c);\n"
+          + "solve :: int_search([b1,b2],input_order,indomain_max,complete) maximize b1;\n",
+      "var bool: b1 :: output_var;\nvar 536870909..1073741818: c :: output_var;\n"
+          + "constraint bool_lin_le([536870909,536870909],[b1,true],c);\n"
+          + "solve :: int_search([b1,c],input_order,indomain_max,complete) maximize b1;\n",
+      "var 536870909..1073741818: c :: output_var;\n"
+          + "constraint bool_lin_le([536870909,536870909],[true,true],c);\nsolve satisfy;\n",
+      "var bool: b1 :: output_var;\nvar {0, 1000000000}: c :: output_var;\n"
+          + "constraint bool_lin_le([1],[b1],c);\nsolve satisfy;\n"
+    };
+    for (String model : narrowedConstants) {
+      for (String[] options : new String[][] {{}, {"-a"}}) {
+        String out = run(model, options)[0];
+        assertFalse(out.contains("==========") || out.contains("UNSATISFIABLE"), model + out);
+      }
+    }
+  }
 }

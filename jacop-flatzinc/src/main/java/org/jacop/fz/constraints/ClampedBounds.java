@@ -47,8 +47,10 @@ import org.jacop.core.IntVar;
 import org.jacop.floats.core.FloatVar;
 import org.jacop.fz.ASTConstElem;
 import org.jacop.fz.ASTScalarFlatExpr;
+import org.jacop.fz.ASTSetLiteral;
 import org.jacop.fz.Node;
 import org.jacop.fz.SimpleNode;
+import org.jacop.set.core.SetVar;
 
 /**
  * Decides whether narrowing declared domains to JaCoP's integer range cut off no solution that
@@ -302,6 +304,25 @@ public final class ClampedBounds {
           add(c, x, b, "int_lin_eq".equals(name));
           return true;
         }
+        case "bool_lin_eq", "bool_lin_le" -> {
+          // sum(a * x) = c (<= c) over Booleans, the row sum(a * x) - c = 0 (<= 0); c stays a
+          // term, with its declared bounds (a c narrowed to a singleton need not be fixed)
+          int[] a = support.getIntArray((SimpleNode) node.jjtGetChild(0));
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+          IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+          if (a == null || a.length != x.length) {
+            return false;
+          }
+          long[] coefficient = new long[a.length + 1];
+          IntVar[] terms = Arrays.copyOf(x, coefficient.length);
+          for (int i = 0; i < a.length; i++) {
+            coefficient[i] = a[i];
+          }
+          coefficient[a.length] = -1;
+          terms[a.length] = c;
+          add(coefficient, terms, 0, "bool_lin_eq".equals(name));
+          return true;
+        }
         case "int_eq", "int_le", "int_lt" -> {
           IntVar x = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
           IntVar y = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
@@ -444,6 +465,85 @@ public final class ClampedBounds {
           IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
           functions.add(new long[] {ELEMENT_CONST, id(z), 0, 1});
         }
+        case "jacop_count", "jacop_count_var", "jacop_among" -> {
+          // the number of positions of x that hold some value: 0..n
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+          functions.add(new long[] {ELEMENT_CONST, id(z), 0, x.length});
+        }
+        case "jacop_nvalue" -> {
+          // the number of distinct values of x: 0..n
+          IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+          functions.add(new long[] {ELEMENT_CONST, id(z), 0, x.length});
+        }
+        case "jacop_gcc" -> {
+          // each counter counts the positions of x that hold its value: 0..n
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          for (IntVar c : support.getVarArray((SimpleNode) node.jjtGetChild(1))) {
+            functions.add(new long[] {ELEMENT_CONST, id(c), 0, x.length});
+          }
+        }
+        case "jacop_maximum_arg_int",
+            "jacop_minimum_arg_int",
+            "jacop_maximum_arg_bool",
+            "jacop_minimum_arg_bool" -> {
+          // an index of x, which starts at the offset
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+          long offset = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
+          if (x.length > 0) {
+            functions.add(new long[] {ELEMENT_CONST, id(z), offset, offset + x.length - 1});
+          }
+        }
+        case "jacop_bin_packing" -> {
+          // a load is the sum of the weights of some items: within the sums of the negative and
+          // of the positive weights
+          IntVar[] load = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+          int[] w = support.getIntArray((SimpleNode) node.jjtGetChild(2));
+          if (w != null) {
+            long negative = 0;
+            long positive = 0;
+            for (int wi : w) {
+              negative += Math.min(0, wi);
+              positive += Math.max(0, wi);
+            }
+            for (IntVar l : load) {
+              functions.add(new long[] {ELEMENT_CONST, id(l), negative, positive});
+            }
+          }
+        }
+        case "jacop_subcircuit_cost" -> {
+          // the sum over the nodes of the cost of the arc a node takes, or nothing for a node left
+          // out: each term lies within its row of costs or is 0
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          int[] d = support.getIntArray((SimpleNode) node.jjtGetChild(1));
+          IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+          int n = x.length;
+          if (d != null && (long) n * n == d.length) {
+            long low = 0;
+            long high = 0;
+            for (int i = 0; i < n; i++) {
+              long rowLow = 0;
+              long rowHigh = 0;
+              for (int j = 0; j < n; j++) {
+                rowLow = Math.min(rowLow, d[i * n + j]);
+                rowHigh = Math.max(rowHigh, d[i * n + j]);
+              }
+              low += rowLow;
+              high += rowHigh;
+            }
+            functions.add(new long[] {ELEMENT_CONST, id(z), low, high});
+          }
+        }
+        case "set_card" -> {
+          // at most the elements of the set's declared universe
+          long size = universeSize(support, node, 0);
+          IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+          if (size >= 0) {
+            functions.add(new long[] {ELEMENT_CONST, id(z), 0, size});
+          }
+        }
         default -> {
           // no bound on a result
         }
@@ -451,6 +551,32 @@ public final class ClampedBounds {
     } catch (RuntimeException _) {
       // a form this reading does not cover: no bound is taken from it
     }
+  }
+
+  // the number of elements of the declared universe of a set argument (the elements of a constant
+  // set, the upper bound of a set variable as declared, before any constraint is posted), or -1
+  private static long universeSize(Support support, SimpleNode parent, int index) {
+    SimpleNode node = (SimpleNode) parent.jjtGetChild(index);
+    if (node instanceof ASTSetLiteral) {
+      return support.getSetLiteral(parent, index).getSize();
+    }
+    if (!(node instanceof ASTScalarFlatExpr e)) {
+      return -1;
+    }
+    if (e.getType() == 2) {
+      SetVar v = support.dictionary.getSetVariable(e.getIdent());
+      IntDomain s = v == null ? support.dictionary.getSet(e.getIdent()) : v.domain.lub();
+      return s == null ? -1 : s.getSize();
+    }
+    if (e.getType() == 3) {
+      SetVar[] a = support.dictionary.getSetVariableArrayOrNull(e.getIdent());
+      if (a != null) {
+        return e.getInt() >= 0 && e.getInt() < a.length ? a[e.getInt()].domain.lub().getSize() : -1;
+      }
+      IntDomain[] c = support.dictionary.getSetArray(e.getIdent());
+      return c != null && e.getInt() >= 0 && e.getInt() < c.length ? c[e.getInt()].getSize() : -1;
+    }
+    return -1;
   }
 
   // the terms of a float array argument, each a FloatVar or a Double constant; null for a form
