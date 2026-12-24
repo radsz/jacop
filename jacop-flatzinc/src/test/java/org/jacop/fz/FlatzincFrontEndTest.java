@@ -89,6 +89,7 @@ import org.jacop.fz.constraints.LinearOverlapDetector;
 import org.jacop.fz.constraints.PartialCopyDetector;
 import org.jacop.fz.constraints.Support;
 import org.jacop.search.DepthFirstSearch;
+import org.jacop.search.restart.RestartHook;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -21565,5 +21566,48 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("i = 2;\nx = -0.0;\nb0 = false;\nb1 = true;\nb2 = true;"), out);
     assertTrue(out.contains("i = 4;\nx = 0.0;\nb0 = false;\nb1 = true;\nb2 = false;"), out);
     assertFalse(out.contains("i = 3;\nx = 0.0;\nb0 = false;\nb1 = true;\nb2 = false;"), out);
+  }
+
+  @Test
+  void solBeforeTheFirstSolutionIgnoresTheBoundOfOtherThreads() throws Exception {
+    // before the first solution sol(x) takes the smallest value x had when the search started; a
+    // thread of a portfolio that took the bound of another thread's solution, which raised the
+    // smallest value of x, took sol(x) = 1, a value x had in no solution
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 5);
+    IntVar sx = new IntVar(store, "sx", 0, 5);
+    OnRestart onRestart = new OnRestart();
+    onRestart.addSol(x, sx);
+    onRestart.impose(store);
+    assertTrue(store.consistency());
+    store.setLevel(store.level + 1);
+    x.domain.inMin(store.level, x, 1);
+    store.setLevel(store.level + 1);
+    onRestart.restart(store, RestartHook.START);
+    assertEquals(0, sx.value());
+    // x = sol(x) maximizing 2 * x + y: every run fixes x to 0, and the best solution is obj = 5
+    String model =
+        """
+        predicate jacop_on_restart_sol_int(var int: input, var int: out);
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        var 0..15: obj :: output_var;
+        var 0..5: sx;
+        constraint jacop_on_restart_sol_int(x, sx);
+        constraint int_eq(x,sx);
+        constraint int_lin_eq([2,1,-1],[x,y,obj],0);
+        solve :: int_search([x,y],input_order,indomain_min,complete) :: restart_luby(3) maximize obj;
+        """;
+    for (String[] options :
+        new String[][] {
+          {"-p", "2", "-t", "1000"}, {"-f", "-p", "4", "-t", "1000"}, {"-p", "4", "-t", "1000"}
+        }) {
+      String out = run(model, options)[0];
+      assertTrue(
+          out.contains("x = 0;\ny = 5;\nobj = 5;\n----------"), Arrays.toString(options) + out);
+      assertFalse(out.contains("=========="), out);
+      assertFalse(
+          Pattern.compile("x = [1-5];").matcher(out).find(), Arrays.toString(options) + out);
+    }
   }
 }

@@ -52,9 +52,9 @@ import org.jacop.search.restart.RestartHook;
  * last run, to the value of the input variable in the last solution or the last value it was
  * assigned, or to a new random value. As in Chuffed, the status is START until the first solution
  * is found, so the neighbourhoods of a model, which use the last solution, apply only once there is
- * one. As in Gecode, before the first solution a {@code sol} output takes the smallest value of its
- * input, and before its input is first assigned a {@code last_val} output takes the smallest value
- * the input had when the search started.
+ * one. As in Gecode, before the first solution a {@code sol} output takes the smallest value its
+ * input had when the search started, and before its input is first assigned a {@code last_val}
+ * output takes the smallest value the input had when the search started.
  *
  * @author Krzysztof Kuchcinski and Radoslaw Szymanek
  * @version 5.0
@@ -66,10 +66,16 @@ public class OnRestart implements RestartHook {
   final List<IntVar> solIn = new ArrayList<>();
   final List<IntVar> solOut = new ArrayList<>();
   int[] solValues;
+  // the values of sol before the first solution: the smallest values of the inputs when the search
+  // starts. A thread of a portfolio takes the bound of the solutions of other threads, which
+  // can raise the smallest value later: sol(x) then took a value x had in no solution, and the
+  // thread printed a solution that no run of the model can give (x = sol(x) maximizing 2 * x + y)
+  int[] solStart;
 
   final List<FloatVar> solFloatIn = new ArrayList<>();
   final List<FloatVar> solFloatOut = new ArrayList<>();
   double[] solFloatValues;
+  double[] solFloatStart;
 
   final List<IntVar> lastValIn = new ArrayList<>();
   final List<IntVar> lastValOut = new ArrayList<>();
@@ -206,8 +212,10 @@ public class OnRestart implements RestartHook {
   }
 
   /**
-   * Imposes the constraint that records the values assigned to the inputs of {@code last_val} and
-   * watches the markers of {@code complete()}. It is called once, before the search.
+   * Records the values of {@code sol} and {@code last_val} before the first solution and imposes
+   * the constraint that records the values assigned to the inputs of {@code last_val} and watches
+   * the markers of {@code complete()}. It is called once, before the search, at a fixpoint of the
+   * root.
    *
    * @param store the constraint store.
    */
@@ -216,6 +224,14 @@ public class OnRestart implements RestartHook {
       return;
     }
     imposed = true;
+    solStart = new int[solIn.size()];
+    for (int i = 0; i < solStart.length; i++) {
+      solStart[i] = solIn.get(i).min();
+    }
+    solFloatStart = new double[solFloatIn.size()];
+    for (int i = 0; i < solFloatStart.length; i++) {
+      solFloatStart[i] = solFloatIn.get(i).min();
+    }
     lastValues = new int[lastValIn.size()];
     for (int i = 0; i < lastValues.length; i++) {
       lastValues[i] = lastValIn.get(i).min();
@@ -237,11 +253,11 @@ public class OnRestart implements RestartHook {
       s.domain.in(level, s, lastStatus, lastStatus);
     }
     for (int i = 0; i < solOut.size(); i++) {
-      int v = solValues != null ? solValues[i] : solIn.get(i).min();
+      int v = solValues != null ? solValues[i] : solStart[i];
       fix(level, solOut.get(i), v);
     }
     for (int i = 0; i < solFloatOut.size(); i++) {
-      double v = solFloatValues != null ? solFloatValues[i] : solFloatIn.get(i).min();
+      double v = solFloatValues != null ? solFloatValues[i] : solFloatStart[i];
       fix(level, solFloatOut.get(i), v);
     }
     for (int i = 0; i < lastValOut.size(); i++) {
