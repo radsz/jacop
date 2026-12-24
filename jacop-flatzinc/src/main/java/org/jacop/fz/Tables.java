@@ -39,6 +39,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1790,7 +1791,7 @@ public class Tables {
   final Set<IntVar> searchedAsIntegers = new HashSet<>();
 
   /** The 0..1 integer variables made aliases of Booleans by int_eq_reif(x, 1, b). */
-  final Set<IntVar> binaryEqAliases = new HashSet<>();
+  final Set<IntVar> binaryEqAliases = new LinkedHashSet<>();
 
   /**
    * Replaces the 0..1 integer variables made aliases of Booleans by their Booleans in the search.

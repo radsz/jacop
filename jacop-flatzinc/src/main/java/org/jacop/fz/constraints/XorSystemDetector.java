@@ -36,6 +36,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import org.jacop.constraints.XeqC;
@@ -562,7 +563,7 @@ public class XorSystemDetector implements ParserTreeConstants {
     if (clauses.isEmpty()) {
       return;
     }
-    java.util.Set<Columns> candidates = new java.util.LinkedHashSet<>(clauses.keySet());
+    java.util.Set<Columns> candidates = new LinkedHashSet<>(clauses.keySet());
     if (QUADRATIC) {
       candidates.addAll(extendedSets());
     }
@@ -1029,7 +1030,7 @@ public class XorSystemDetector implements ParserTreeConstants {
 
   // the terms of a row, repeated variables added up, without zero coefficients
   private static Map<IntVar, Integer> terms(int[] a, IntVar[] v) {
-    Map<IntVar, Integer> terms = new HashMap<>();
+    Map<IntVar, Integer> terms = new LinkedHashMap<>();
     for (int i = 0; i < v.length; i++) {
       terms.merge(v[i], a[i], Integer::sum);
     }
@@ -1070,7 +1071,7 @@ public class XorSystemDetector implements ParserTreeConstants {
     }
     int parity = rhs & 1;
     // odd coefficients per variable; a variable listed twice adds its coefficients
-    Map<IntVar, Integer> odd = new IdentityHashMap<>();
+    Map<IntVar, Integer> odd = new LinkedHashMap<>();
     for (int i = 0; i < v.length; i++) {
       if ((a[i] & 1) != 0) {
         odd.merge(v[i], 1, (p, q) -> p ^ q);

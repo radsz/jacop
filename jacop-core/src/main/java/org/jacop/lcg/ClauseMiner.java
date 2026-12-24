@@ -214,7 +214,7 @@ public final class ClauseMiner {
   }
 
   private void mine(IntVar[] x, int[] kind, int[] value, boolean[] positive) {
-    Set<IntVar> scope = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<IntVar> scope = new LinkedHashSet<>();
     java.util.Collections.addAll(scope, x);
     IntVar rarest = null;
     for (IntVar v : scope) {

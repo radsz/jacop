@@ -267,7 +267,7 @@ final class MaxSatModel {
       forms.put(c, f);
     }
     // the cost as a constant plus weighted 0/1 variables, through the definitions of the others
-    Map<IntVar, Long> terms = new IdentityHashMap<>();
+    Map<IntVar, Long> terms = new LinkedHashMap<>();
     terms.put(cost, 1L);
     long constant = 0;
     Set<Constraint> used = new HashSet<>();

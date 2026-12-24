@@ -36,8 +36,8 @@ import static org.jacop.core.Store.ASSERTS_ENABLED;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -298,7 +298,7 @@ public class NetworkFlow extends Constraint
     this.definition = Definition.of(nodes, arcs, flowVariables, cost);
     this.network = new Pruning(nodes, arcs, statistics);
     this.map = Var.createEmptyPositioning();
-    this.queue = new HashSet<>();
+    this.queue = new LinkedHashSet<>();
     this.costVariable = cost;
     // may replace costVariable by a copy
     separateRoles(flowVariables);

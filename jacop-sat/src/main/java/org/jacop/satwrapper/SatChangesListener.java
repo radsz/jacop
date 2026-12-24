@@ -36,6 +36,7 @@ import static org.jacop.core.Store.ASSERTS_ENABLED;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.IntVar;
@@ -56,7 +57,8 @@ public final class SatChangesListener {
 
   // set of variables to update
   private final BitSet intVarsToUpdate = new BitSet();
-  private final Set<BooleanVar> booleanVarsToUpdate = new HashSet<>();
+  // in the order of their first assertion, so that every run updates them in the same order
+  private final Set<BooleanVar> booleanVarsToUpdate = new LinkedHashSet<>();
   // the wrapper
   private SatWrapper wrapper;
 

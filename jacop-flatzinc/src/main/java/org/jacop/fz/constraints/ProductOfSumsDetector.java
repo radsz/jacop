@@ -36,6 +36,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -98,7 +99,7 @@ public class ProductOfSumsDetector implements ParserTreeConstants {
 
   private final List<ASTConstElem> rows = new ArrayList<>();
 
-  private final Set<Var> removed = new HashSet<>();
+  private final Set<Var> removed = new LinkedHashSet<>();
 
   private final Set<SimpleNode> skipped = new HashSet<>();
 

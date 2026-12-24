@@ -31,7 +31,7 @@
 package org.jacop.presolve;
 
 import java.util.ArrayList;
-import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -235,7 +235,7 @@ final class DualReductions implements Rule {
    *     solution.
    */
   boolean apply(Store store, int level, List<Constraint> constraints) {
-    Map<Var, Info> infos = new IdentityHashMap<>();
+    Map<Var, Info> infos = new LinkedHashMap<>();
     for (Var v : Derivation.variables(store)) {
       if (v instanceof IntVar iv && !iv.singleton() && !exempt.contains(v)) {
         infos.put(iv, new Info());
@@ -288,7 +288,7 @@ final class DualReductions implements Rule {
    * linear form if one is given, or else those the constraint has.
    */
   private static void lock(Map<Var, Info> infos, Constraint c, LinearForm form, boolean all) {
-    Map<Var, Report> reports = new IdentityHashMap<>();
+    Map<Var, Report> reports = new LinkedHashMap<>();
     Locks.Sink sink =
         (v, free, above, below) -> {
           if (infos.containsKey(v)) {

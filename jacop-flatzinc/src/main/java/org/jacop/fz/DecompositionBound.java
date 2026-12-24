@@ -279,7 +279,7 @@ final class DecompositionBound {
   /** A block: its variables, its objective terms, its rows. */
   static final class Block {
     final List<IntVar> vars = new ArrayList<>();
-    final Map<IntVar, Long> objective = new IdentityHashMap<>();
+    final Map<IntVar, Long> objective = new LinkedHashMap<>();
     // linear terms: row index, variable, weight; counted terms: row index, variable, value
     final List<long[]> linear = new ArrayList<>();
     final List<IntVar> linearVars = new ArrayList<>();
@@ -400,7 +400,7 @@ final class DecompositionBound {
       }
     }
     Map<Constraint, LinearForm> equations = new IdentityHashMap<>();
-    Map<IntVar, Constraint> defining = new IdentityHashMap<>();
+    Map<IntVar, Constraint> defining = new LinkedHashMap<>();
     Constraint definition = null;
     for (Constraint c : all) {
       LinearForm f = c instanceof BoolClause ? null : LinearForms.of(c);
@@ -426,12 +426,12 @@ final class DecompositionBound {
     }
     Set<Constraint> used = Collections.newSetFromMap(new IdentityHashMap<>());
     // the objective as a linear sum: cost = constant + sum of terms, cost = obj (or -obj)
-    Map<IntVar, Long> terms = new IdentityHashMap<>();
+    Map<IntVar, Long> terms = new LinkedHashMap<>();
     terms.put(objective, maximize ? -1L : 1L);
     long[] constant = {0};
     expand(terms, constant, null, equations, defining, used);
     // the candidate linking constraints, with their equations expanded
-    Set<Constraint> definitions = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<Constraint> definitions = new LinkedHashSet<>();
     definitions.addAll(defining.values());
     Map<Constraint, LinearForm> forms = new IdentityHashMap<>();
     List<Constraint> linear = new ArrayList<>();
@@ -455,7 +455,7 @@ final class DecompositionBound {
         continue;
       }
       LinearForm f = forms.get(c);
-      Map<IntVar, Long> row = new IdentityHashMap<>();
+      Map<IntVar, Long> row = new LinkedHashMap<>();
       long[] rc = {0};
       for (int i = 0; i < f.vars().length; i++) {
         IntVar v = f.vars()[i];
@@ -1459,8 +1459,8 @@ final class DecompositionBound {
   private Pricing price(int b, long k, long[] yk, long deadline) {
     Block block = blocks.get(b);
     // the reduced cost of each variable: a weight on its value and a cost on some values
-    Map<IntVar, long[]> linear = new IdentityHashMap<>();
-    Map<IntVar, Map<Integer, Long>> valued = new IdentityHashMap<>();
+    Map<IntVar, long[]> linear = new LinkedHashMap<>();
+    Map<IntVar, Map<Integer, Long>> valued = new LinkedHashMap<>();
     try {
       for (Map.Entry<IntVar, Long> e : block.objective.entrySet()) {
         long[] a = linear.computeIfAbsent(e.getKey(), x -> new long[1]);

@@ -31,9 +31,8 @@
 package org.jacop.presolve;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -63,12 +62,12 @@ final class Reconstruction implements VarMap {
   private final Store store = new Store();
   // parent variable to its copy here, in the order the definitions name them
   private final Map<Var, IntVar> copies = new LinkedHashMap<>();
-  private final Set<Var> eliminatedVars = Collections.newSetFromMap(new IdentityHashMap<>());
+  private final Set<Var> eliminatedVars = new LinkedHashSet<>();
   private final List<IntVar> labelling = new ArrayList<>();
 
   Reconstruction(List<IntVar> eliminated, List<Constraint> definitions) {
     eliminatedVars.addAll(eliminated);
-    Map<Var, IntVar> byIdentity = new IdentityHashMap<>();
+    Map<Var, IntVar> byIdentity = new LinkedHashMap<>();
     for (Constraint c : definitions) {
       for (Var v : c.arguments()) {
         byIdentity.computeIfAbsent(

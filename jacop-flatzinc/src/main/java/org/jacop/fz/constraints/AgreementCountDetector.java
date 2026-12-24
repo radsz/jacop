@@ -95,7 +95,7 @@ public class AgreementCountDetector {
   private record Indicator(IntVar r, boolean positive) {}
 
   // the first indicator of each pair, by both of its variables
-  private final Map<IntVar, Map<IntVar, Indicator>> pairs = new IdentityHashMap<>();
+  private final Map<IntVar, Map<IntVar, Indicator>> pairs = new LinkedHashMap<>();
 
   // the indicators, by their Boolean
   private final Map<IntVar, Indicator> indicators = new IdentityHashMap<>();
@@ -251,8 +251,8 @@ public class AgreementCountDetector {
     if (indicators.putIfAbsent(r, i) != null && indicators.get(r).positive() != positive) {
       return; // one Boolean as two indicators of opposite senses: not read
     }
-    if (pairs.computeIfAbsent(x, k -> new IdentityHashMap<>()).putIfAbsent(y, i) == null) {
-      pairs.computeIfAbsent(y, k -> new IdentityHashMap<>()).put(x, i);
+    if (pairs.computeIfAbsent(x, k -> new LinkedHashMap<>()).putIfAbsent(y, i) == null) {
+      pairs.computeIfAbsent(y, k -> new LinkedHashMap<>()).put(x, i);
     }
   }
 

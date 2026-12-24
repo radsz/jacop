@@ -32,9 +32,11 @@ package org.jacop.fz;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -269,6 +271,39 @@ class SearchFixesFlatzincTest {
             List.of());
     assertFalse(out.contains("wrong explanation"), out);
     assertTrue(out.contains("=========="), out);
+  }
+
+  /**
+   * Two runs of a model take the same course: the maps and sets of presolve, the detectors and the
+   * bounds are read in the order they were filled. Those keyed by identity hashes, which change
+   * from run to run, made this model take 315 or 316 propagations.
+   */
+  @Test
+  void searchDoesNotDependOnIdentityHashes() throws Exception {
+    String model;
+    try (InputStream in = getClass().getResourceAsStream("movie_scheduling.fzn")) {
+      assertNotNull(in);
+      model = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    }
+    List<String> first = List.of();
+    for (int hash = 1; hash <= 3; hash++) {
+      String out =
+          run(
+              model,
+              List.of(
+                  "-XX:+UnlockExperimentalVMOptions",
+                  "-XX:hashCode=" + hash,
+                  "-Djacop.virtualClock=true"),
+              List.of("--presolve", "on"));
+      List<String> counts = new ArrayList<>();
+      for (String s : List.of("nodes", "propagations", "failures", "peakDepth")) {
+        counts.add(s + "=" + statistic(out, s));
+      }
+      if (hash == 1) {
+        first = counts;
+      }
+      assertEquals(first, counts, out);
+    }
   }
 
   private static long statistic(String out, String name) {

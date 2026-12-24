@@ -34,8 +34,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
-import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -106,10 +106,10 @@ final class SatPresolve {
   /** Variables of the clause set, by index. */
   private final List<IntVar> vars = new ArrayList<>();
 
-  private final Map<IntVar, Integer> indexOf = new IdentityHashMap<>();
+  private final Map<IntVar, Integer> indexOf = new LinkedHashMap<>();
 
   /** Constraints taken into the clause set. */
-  private final Set<Constraint> absorbed = Collections.newSetFromMap(new IdentityHashMap<>());
+  private final Set<Constraint> absorbed = new LinkedHashSet<>();
 
   private final List<Constraint> collected;
   private final List<IntVar[][]> external;
@@ -247,7 +247,7 @@ final class SatPresolve {
 
   private List<int[]> load() {
     List<int[]> result = new ArrayList<>();
-    Set<Var> others = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<Var> others = new LinkedHashSet<>();
     for (Constraint c : collected) {
       List<int[]> cs = clausesOf(c);
       if (cs == null) {
@@ -1220,7 +1220,7 @@ final class SatPresolve {
    * @return the implied values.
    */
   Map<IntVar, Integer> implied() {
-    Map<IntVar, Integer> result = new IdentityHashMap<>();
+    Map<IntVar, Integer> result = new LinkedHashMap<>();
     for (int i = 0; i < units.size(); i++) {
       int lit = units.get(i);
       if (!vars.get(lit >> 1).singleton()) {
@@ -1368,7 +1368,7 @@ final class SatPresolve {
           val[e[0] >> 1] = 1 - (e[0] & 1);
         }
       }
-      Map<IntVar, Integer> result = new IdentityHashMap<>();
+      Map<IntVar, Integer> result = new LinkedHashMap<>();
       for (int v = 0; v < vars.length; v++) {
         if (used[v] && (eliminated[v] || val[v] != before[v])) {
           result.put(vars[v], val[v]);

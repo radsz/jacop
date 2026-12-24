@@ -44,6 +44,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -6462,7 +6463,7 @@ public final class LcgSolver implements ExternalPropagator {
 
   // the lazy counters still propagators, with the number of their explanations, in the order of
   // the store (constraints use identity hash codes, so the order does not depend on them)
-  private final Map<Constraint, int[]> lazyCounters = new java.util.LinkedHashMap<>();
+  private final Map<Constraint, int[]> lazyCounters = new LinkedHashMap<>();
 
   /** Statistics: lazy counters that became clauses. */
   public long lazyCountersEncoded;
@@ -9356,7 +9357,8 @@ public final class LcgSolver implements ExternalPropagator {
   }
 
   // with the checker on: the constraints whose explanations the clause being built combines
-  private final Set<Constraint> clauseSources = Collections.newSetFromMap(new IdentityHashMap<>());
+  // in order of insertion
+  private final Set<Constraint> clauseSources = new LinkedHashSet<>();
 
   /**
    * With the checker on, checks the clause handed to the solver, after every conversion of the

@@ -38,6 +38,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -303,7 +304,8 @@ public class IndexFunctionDetector implements ParserTreeConstants {
   // assignment of the indexes, [i = v] -> the comparisons with the functions evaluated
   private void unfold(ASTConstElem clause) {
     IntVar[] literals = support.getVarArray((SimpleNode) clause.jjtGetChild(0));
-    Set<IntVar> roots = Collections.newSetFromMap(new IdentityHashMap<>());
+    // in the order found, which is the order the products are posted in
+    Set<IntVar> roots = new LinkedHashSet<>();
     int defined = 0;
     for (IntVar b : literals) {
       Implied c = implied.get(b);

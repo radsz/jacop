@@ -33,7 +33,8 @@ package org.jacop.presolve;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -98,7 +99,7 @@ public final class CumulativeReductions implements Rule {
   private final boolean dual;
   private IntVar objective;
   private boolean minimize;
-  private final Set<Var> locked = Collections.newSetFromMap(new IdentityHashMap<>());
+  private final Set<Var> locked = new LinkedHashSet<>();
 
   private int fixedStarts;
   private int removedTasks;
@@ -287,7 +288,7 @@ public final class CumulativeReductions implements Rule {
    */
   private boolean fix(Context context, List<Resource> resources) {
     // directions in which each start may move: bit 0 earlier, bit 1 later
-    Map<IntVar, Integer> free = new IdentityHashMap<>();
+    Map<IntVar, Integer> free = new LinkedHashMap<>();
     for (Resource res : resources) {
       if (res.size() > MAX_TASKS) {
         continue;
@@ -296,7 +297,7 @@ public final class CumulativeReductions implements Rule {
       Arrays.fill(all, true);
       Profile p = profile(res, all);
       long cap = res.limit.min();
-      Map<IntVar, Integer> seen = new IdentityHashMap<>();
+      Map<IntVar, Integer> seen = new LinkedHashMap<>();
       for (int i = 0; i < res.size(); i++) {
         IntVar s = res.s[i];
         if (s.singleton()) {
@@ -330,7 +331,7 @@ public final class CumulativeReductions implements Rule {
           free.put(s, 0);
         }
       } else {
-        Map<IntVar, Integer> count = new IdentityHashMap<>();
+        Map<IntVar, Integer> count = new LinkedHashMap<>();
         for (IntVar s : res.s) {
           if (count.merge(s, 1, Integer::sum) > 1) {
             free.put(s, 0);
@@ -458,7 +459,7 @@ public final class CumulativeReductions implements Rule {
 
   /** Removes resources that another resource implies. */
   private void removeSubsumed(Context context, List<Resource> resources) {
-    Map<IntVar, List<Integer>> byStart = new IdentityHashMap<>();
+    Map<IntVar, List<Integer>> byStart = new LinkedHashMap<>();
     for (int k = 0; k < resources.size(); k++) {
       for (IntVar s : resources.get(k).s) {
         List<Integer> l = byStart.computeIfAbsent(s, x -> new ArrayList<>());

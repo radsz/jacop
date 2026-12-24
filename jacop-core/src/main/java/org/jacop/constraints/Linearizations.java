@@ -457,7 +457,7 @@ public final class Linearizations {
       return;
     }
     // the conjunctions b_v by selector s and variable x, then by value
-    Map<IntVar, Map<IntVar, Map<Integer, IntVar>>> bySelector = new IdentityHashMap<>();
+    Map<IntVar, Map<IntVar, Map<Integer, IntVar>>> bySelector = new LinkedHashMap<>();
     for (Constraint c : constraints) {
       IntVar p;
       IntVar q;
@@ -645,7 +645,7 @@ public final class Linearizations {
       return;
     }
     bySelector
-        .computeIfAbsent(s, k -> new IdentityHashMap<>())
+        .computeIfAbsent(s, k -> new LinkedHashMap<>())
         .computeIfAbsent(x, k -> new LinkedHashMap<>())
         .putIfAbsent(ofValue.get(e), b);
   }

@@ -35,6 +35,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -316,7 +317,8 @@ public class ProgressionTilingDetector {
     Set<IntVar> gapVars = null;
     for (IntVar[] a : alldiffs) {
       if (a.length == m) {
-        gapVars = Collections.newSetFromMap(new IdentityHashMap<>());
+        // in the order of the all different
+        gapVars = new LinkedHashSet<>();
         gapVars.addAll(Arrays.asList(a));
         // the starts' gaps must all come from one all different
         IntVar[] gaps = new IntVar[m];

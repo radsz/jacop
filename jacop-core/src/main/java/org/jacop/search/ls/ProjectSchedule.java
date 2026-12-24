@@ -32,6 +32,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
@@ -219,7 +220,8 @@ public final class ProjectSchedule {
     Map<IntVar, Integer> taskOf = new IdentityHashMap<>();
     List<IntVar> tasks = new ArrayList<>();
     List<Integer> durations = new ArrayList<>();
-    Map<IntVar, Integer> sink = new IdentityHashMap<>();
+    // in order of insertion, which numbers the tasks
+    Map<IntVar, Integer> sink = new LinkedHashMap<>();
     for (Constraint c : cost.dom().constraints()) {
       int[] lag = new int[1];
       IntVar s = sinkRow(c, cost, lag);

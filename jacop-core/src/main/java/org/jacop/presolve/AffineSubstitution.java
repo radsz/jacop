@@ -31,8 +31,8 @@
 package org.jacop.presolve;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -112,8 +112,8 @@ final class AffineSubstitution {
   private final boolean views;
   private final Predicate<Var> excluded;
   private final Predicate<Var> pinned;
-  private final Map<Var, Node> nodes = new IdentityHashMap<>();
-  private final Set<Constraint> defining = Collections.newSetFromMap(new IdentityHashMap<>());
+  private final Map<Var, Node> nodes = new LinkedHashMap<>();
+  private final Set<Constraint> defining = new LinkedHashSet<>();
 
   private AffineSubstitution(boolean views, Predicate<Var> excluded, Predicate<Var> pinned) {
     this.views = views;

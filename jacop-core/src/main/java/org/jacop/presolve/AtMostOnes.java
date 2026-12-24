@@ -32,8 +32,8 @@ package org.jacop.presolve;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -126,7 +126,7 @@ public final class AtMostOnes {
   private long work;
 
   // literal 2i is variable i, literal 2i + 1 its negation
-  private final Map<IntVar, Integer> ids = new IdentityHashMap<>();
+  private final Map<IntVar, Integer> ids = new LinkedHashMap<>();
   private final List<IntVar> vars = new ArrayList<>();
 
   /** A clique or a clause over literals, sorted; {@code equivalent} if it is the whole relation. */
@@ -285,7 +285,7 @@ public final class AtMostOnes {
       return;
     }
     // merge repeated variables and fold fixed ones into the right-hand side
-    Map<IntVar, Integer> position = new IdentityHashMap<>();
+    Map<IntVar, Integer> position = new LinkedHashMap<>();
     List<IntVar> order = new ArrayList<>();
     long[] weights = new long[f.vars().length];
     long rhs = f.c();
@@ -685,7 +685,7 @@ public final class AtMostOnes {
     }
     // cliques that imply two or more constraints; the candidates are the pure constraints with an
     // at-most-one on a literal of the clique
-    Set<Source> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<Source> seen = new LinkedHashSet<>();
     for (int[] q : maximal) {
       seen.clear();
       List<Source> candidates = new ArrayList<>();

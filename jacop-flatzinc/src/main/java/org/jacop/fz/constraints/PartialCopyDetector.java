@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -84,7 +85,8 @@ public class PartialCopyDetector implements ParserTreeConstants {
   private record Key(IntVar x, IntVar b, int k) {}
 
   private final Map<IntVar, List<VarImp>> varImps = new IdentityHashMap<>();
-  private final Map<IntVar, List<ConstImp>> constImps = new IdentityHashMap<>();
+  // in order of insertion, so that the first copy of each key is the same in every run
+  private final Map<IntVar, List<ConstImp>> constImps = new LinkedHashMap<>();
   private final Map<IntVar, List<SimpleNode>> binaryClauses = new IdentityHashMap<>();
   private final Map<IntVar, Integer> occurrences = new IdentityHashMap<>();
 
