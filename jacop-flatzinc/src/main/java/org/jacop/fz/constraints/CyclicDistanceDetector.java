@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -100,7 +101,7 @@ public class CyclicDistanceDetector implements ParserTreeConstants {
 
   private final Set<SimpleNode> replaced = new HashSet<>();
 
-  private final Set<Var> removed = new HashSet<>();
+  private final Set<Var> removed = new LinkedHashSet<>();
 
   private final Map<IntVar, List<Complement>> complements = new IdentityHashMap<>();
 

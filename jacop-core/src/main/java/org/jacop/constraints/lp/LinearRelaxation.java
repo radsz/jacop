@@ -61,6 +61,7 @@ import org.jacop.constraints.table.HybridTable;
 import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.lcg.AtomicTrail;
@@ -1317,6 +1318,10 @@ public class LinearRelaxation extends Constraint
       extraSide[i] = sides.get(base + i)[1];
     }
     int m = base;
+    if (RucopTrace.LP) {
+      traceRows(rc, rw, sides);
+      RucopTrace.line("%% ROWS base=" + base + " all=" + all.size() + " columns=" + columns.size());
+    }
     rowColumns = rc.subList(0, m).toArray(new int[0][]);
     rowWeights = rw.subList(0, m).toArray(new long[0][]);
     setRows = setRows(m);
@@ -1514,6 +1519,7 @@ public class LinearRelaxation extends Constraint
     List<LinearForm> encodings = new ArrayList<>();
     if (LINEARIZE) {
       encodings.addAll(Linearizations.encodings(constraints, encodingRowsOn ? linked : null));
+      trace("ENC", encodings);
     }
     for (Constraint c : constraints) {
       TreeCuts forest = TREE_CUTS && objective != null ? TreeCuts.of(c) : null;
@@ -1555,6 +1561,7 @@ public class LinearRelaxation extends Constraint
         tags.put(f, "row:" + c.getClass().getSimpleName());
       } else if (f == null && LINEARIZE && !linked.contains(c)) {
         List<LinearForm> rows = Linearizations.of(c);
+        trace("LIN " + c.getClass().getSimpleName(), rows);
         relaxed.addAll(rows);
         tag(tags, rows, "lin:" + c.getClass().getSimpleName());
       }
@@ -1660,6 +1667,9 @@ public class LinearRelaxation extends Constraint
     tag(tags, columnRows, "valueColumns");
     tag(tags, valueRows.tried(), "valueTried");
     tag(tags, valueRows.flow(), "flow");
+    trace("VAL valueColumns", valueRows.kept());
+    trace("VAL valueTried", valueRows.tried());
+    trace("VAL flow", valueRows.flow());
     tag(tags, tried, "tableCliques");
     List<LinearForm> candidates = new ArrayList<>();
     int exempt = 0;
@@ -1711,6 +1721,7 @@ public class LinearRelaxation extends Constraint
       List<LinearForm> networks = Linearizations.alldifferentNetworks(constraints);
       triedRows.addAll(networks);
       tag(tags, networks, "alldiffNetwork");
+      trace("VAL alldiffNetwork", networks);
     }
     // the candidates that keep their place ahead of the others when not all fit
     int first = exempt;
@@ -2366,6 +2377,25 @@ public class LinearRelaxation extends Constraint
     return all;
   }
 
+  private static void trace(String tag, List<LinearForm> forms) {
+    if (RucopTrace.LP) {
+      forms.forEach(f -> RucopTrace.form(tag, f));
+    }
+  }
+
+  // prints the rows over the numbers of their columns
+  private static void traceRows(List<int[]> columns, List<long[]> weights, List<long[]> sides) {
+    for (int i = 0; i < columns.size(); i++) {
+      StringBuilder sb =
+          new StringBuilder(
+              "%% ROW " + i + " rel=" + sides.get(i)[0] + " c=" + sides.get(i)[1] + " :");
+      for (int k = 0; k < columns.get(i).length; k++) {
+        sb.append(' ').append(weights.get(i)[k]).append('*').append(columns.get(i)[k]);
+      }
+      RucopTrace.line(sb.toString());
+    }
+  }
+
   // the constraints of the variables in the store and of the named ones, such as Boolean
   // variables, which have no store index
   static Set<Constraint> constraintsOf(Store store) {
@@ -2374,7 +2404,7 @@ public class LinearRelaxation extends Constraint
       constraints.addAll(store.vars[i].dom().constraints());
       constraints.addAll(store.valueWatchers(store.vars[i]));
     }
-    for (Var v : store.variablesHashMap.values()) {
+    for (Var v : store.namedVariables()) {
       constraints.addAll(v.dom().constraints());
       // constraints that watch values, such as long pseudo-Boolean sums, are not in the domains
       constraints.addAll(store.valueWatchers(v));
@@ -4152,6 +4182,21 @@ public class LinearRelaxation extends Constraint
             ? rootSolve(lp, limit, rootWork())
             : solvePool(limit);
     status = extendRootSolve(lp, status, calls == 1);
+    if (RucopTrace.LP) {
+      RucopTrace.line(
+          "%% LP call="
+              + calls
+              + " level="
+              + store.level
+              + " status="
+              + status
+              + " pivots="
+              + lp.pivots()
+              + " rows="
+              + lp.rows()
+              + " obj="
+              + (status == LpSolver.OPTIMAL ? Double.toString(lp.value(0)) : "-"));
+    }
     // the first solve happens in the root propagation, before search makes a decision (also in
     // the free search, which propagates its root a level up, and under lazy clause generation)
     if (calls == 1 && extraColumns.length > 0) {

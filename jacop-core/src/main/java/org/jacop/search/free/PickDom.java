@@ -66,6 +66,13 @@ public class PickDom extends ScoredSelect implements DomainChangeRecorder {
   private int[] byIndex = new int[0];
 
   private Store store;
+
+  /**
+   * The heuristic of the same search that was installed before, told of every change too: a search
+   * with one heuristic for the variables that define the model and one for the others has two.
+   */
+  private PickDom next;
+
   private FreeSearch search;
 
   /** The positions changed since the last decision, with their numbers of changes. */
@@ -126,8 +133,31 @@ public class PickDom extends ScoredSelect implements DomainChangeRecorder {
         }
       }
     }
-    st.domainTracker = this;
+    if (!tracks(st)) {
+      next = st.domainTracker instanceof PickDom p && p.search == s ? p : null;
+      st.domainTracker = this;
+    }
     clear();
+  }
+
+  /** Whether the heuristic already hears of the domain changes, directly or through another one. */
+  private boolean tracks(Store st) {
+    PickDom p = st.domainTracker instanceof PickDom head ? head : null;
+    while (p != null && p != this) {
+      p = p.next;
+    }
+    return p != null;
+  }
+
+  /**
+   * Returns how often a variable changed since the last decision.
+   *
+   * @param x a variable of this heuristic.
+   * @return the number of its domain changes.
+   */
+  public int changes(IntVar x) {
+    int i = position(x);
+    return i < 0 ? 0 : changes[i];
   }
 
   private void clear() {
@@ -157,6 +187,9 @@ public class PickDom extends ScoredSelect implements DomainChangeRecorder {
     int i = position(x);
     if (i >= 0) {
       count(i);
+    }
+    if (next != null) {
+      next.domainChanged(x, event);
     }
   }
 
@@ -203,7 +236,7 @@ public class PickDom extends ScoredSelect implements DomainChangeRecorder {
 
   @Override
   public void onRestart(FreeSearch s) {
-    if (store == null || store.domainTracker != this) {
+    if (store == null || !tracks(store)) {
       install(s);
     } else {
       search = s;

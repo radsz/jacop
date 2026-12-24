@@ -34,7 +34,7 @@ import static org.jacop.core.Store.ASSERTS_ENABLED;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 
@@ -95,7 +95,7 @@ public class InArea implements ExternalConstraint {
   /** {@inheritDoc} */
   public Collection<InternalConstraint> genInternalConstraints(Geost geost) {
 
-    constraints = new HashSet<>(holes.size() + 1);
+    constraints = new LinkedHashSet<>(holes.size() + 1);
 
     constraints.add(new AllowedArea(geost, allowedArea.origin, allowedArea.length));
 

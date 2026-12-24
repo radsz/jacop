@@ -115,7 +115,7 @@ public final class Impacts extends ImpactsBase {
 
   static {
     for (int i = 1; i < LOG.length; i++) {
-      LOG[i] = Math.log(i);
+      LOG[i] = StrictMath.log(i);
     }
   }
 
@@ -225,7 +225,7 @@ public final class Impacts extends ImpactsBase {
     double s = 0.0d;
     for (IntVar x : vars) {
       int d = x.getSize();
-      s += d < LOG.length ? LOG[d] : Math.log(d);
+      s += d < LOG.length ? LOG[d] : StrictMath.log(d);
     }
     return s;
   }

@@ -33,7 +33,6 @@ package org.jacop.presolve;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -122,7 +121,7 @@ final class TableGroups {
     this.tried = tried;
     this.nodes = spent;
     this.variables = new ArrayList<>();
-    this.position = new IdentityHashMap<>();
+    this.position = new LinkedHashMap<>();
     for (Constraint c : constraints) {
       for (Var v : c.arguments()) {
         if (position.putIfAbsent(v, variables.size()) == null) {
@@ -356,7 +355,7 @@ final class TableGroups {
    */
   private Group tabulate(List<Integer> members, int[] positions) {
     Store scratch = new Store();
-    Map<Var, Var> copies = new IdentityHashMap<>();
+    Map<Var, Var> copies = new LinkedHashMap<>();
     VarMap map =
         new VarMap() {
           @Override

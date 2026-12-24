@@ -30,8 +30,8 @@
 package org.jacop.presolve;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -57,10 +57,10 @@ final class Aliases {
   static final boolean ENABLED =
       Boolean.parseBoolean(System.getProperty("jacop.presolve.alias", "true"));
 
-  private final Map<Var, Var> parent = new IdentityHashMap<>();
-  private final Map<Var, List<Var>> members = new IdentityHashMap<>();
-  private final Map<Var, List<Constraint>> occurrences = new IdentityHashMap<>();
-  private final Set<Constraint> dropped = Collections.newSetFromMap(new IdentityHashMap<>());
+  private final Map<Var, Var> parent = new LinkedHashMap<>();
+  private final Map<Var, List<Var>> members = new LinkedHashMap<>();
+  private final Map<Var, List<Constraint>> occurrences = new LinkedHashMap<>();
+  private final Set<Constraint> dropped = new LinkedHashSet<>();
 
   private Aliases(List<Constraint> constraints) {
     for (Constraint c : constraints) {
@@ -93,7 +93,7 @@ final class Aliases {
       }
     }
     constraints.removeIf(a.dropped::contains);
-    Map<Var, Var> result = new IdentityHashMap<>();
+    Map<Var, Var> result = new LinkedHashMap<>();
     for (Var v : a.parent.keySet()) {
       Var root = a.find(v);
       if (root != v) {

@@ -30,7 +30,7 @@
 
 package org.jacop.lcg;
 
-import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.jacop.api.Copyable;
 import org.jacop.api.VarMap;
@@ -55,7 +55,8 @@ final class ScratchCopy {
   final Store store = new Store();
 
   /** The copy of each variable of the constraint (and of the variables mirroring them). */
-  final Map<Var, Var> copies = new IdentityHashMap<>();
+  // in order of insertion, so that a search over the copies takes the same course in every run
+  final Map<Var, Var> copies = new LinkedHashMap<>();
 
   private final AtomicTrail trail;
 

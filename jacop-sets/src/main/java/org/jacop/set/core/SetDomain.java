@@ -33,6 +33,7 @@ package org.jacop.set.core;
 import static org.jacop.core.Store.ASSERTS_ENABLED;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import org.jacop.constraints.Constraint;
 import org.jacop.core.Domain;
@@ -666,9 +667,8 @@ public abstract class SetDomain extends Domain {
       }
     }
 
-    return domain.modelConstraintsToEvaluate[0]
-        + domain.modelConstraintsToEvaluate[1]
-        + domain.modelConstraintsToEvaluate[2];
+    // the constraints of every event, also those on BOUND, ANY and CARDINALITY_EVENT
+    return Arrays.stream(domain.modelConstraintsToEvaluate).sum();
   }
 
   /**

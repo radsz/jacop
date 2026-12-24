@@ -32,6 +32,7 @@ package org.jacop.core;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
@@ -800,6 +801,9 @@ public class Store {
   private void queueModelConstraintsForVariable(Domain vdomain, Var v, int pruningEvent) {
     for (int j : vdomain.getEventsInclusion(pruningEvent)) {
       Constraint[] addedConstraints = vdomain.modelConstraints[j];
+      if (RucopTrace.TRACE && addedConstraints != null) {
+        RucopTrace.queued(this, v, vdomain, j);
+      }
       for (int i = vdomain.modelConstraintsToEvaluate[j] - 1; i >= 0; i--) {
         queueModelConstraint(vdomain, v, addedConstraints[i]);
       }
@@ -1127,6 +1131,9 @@ public class Store {
       // above the root a search keeps track of the level itself and removes only the levels it
       // set, so a level raised here would keep its changes after the search backtracks
       if (level == 0) {
+        if (domainChangeRecorder != null) {
+          domainChangeRecorder.leavingRoot();
+        }
         setLevel(level + 1);
       }
     }
@@ -1154,6 +1161,9 @@ public class Store {
           }
           numberConsistencyCalls++;
           currentConstraint.countConsistencyCall();
+          if (RucopTrace.CALLS || RucopTrace.TRACE) {
+            RucopTrace.call(this, currentConstraint);
+          }
           long changesBefore = domainChanges;
           currentConstraint.consistency(this);
           if (variableActivityManagement) {
@@ -1396,6 +1406,9 @@ public class Store {
    * @param c constraint to be imposed.
    */
   public <T extends Constraint> void imposeDecomposition(DecomposedConstraint<T> c) {
+    if (RucopTrace.CENSUS) {
+      RucopTrace.decomposed(c);
+    }
 
     c.imposeDecomposition(this);
   }
@@ -1894,7 +1907,13 @@ public class Store {
     return model == null ? List.of() : Collections.unmodifiableList(model);
   }
 
+  /** The position of each constraint among those imposed, for the lines of {@link RucopTrace}. */
+  final Map<Constraint, Integer> postIndex = RucopTrace.TRACE ? new IdentityHashMap<>() : Map.of();
+
   private void rec(Constraint c) {
+    if (RucopTrace.POST || RucopTrace.TRACE || RucopTrace.CENSUS) {
+      RucopTrace.post(this, c);
+    }
     c.setImposedAt(level);
     // imposed again after the level of its first call was removed with the first imposition: the
     // call it gets now is the first of this imposition, owed again if a failure drops it
@@ -2186,6 +2205,17 @@ public class Store {
   }
 
   /**
+   * Returns the variables of this store, the Boolean ones included, which have no index: in the
+   * order of their creation, or by index and then by name when {@link RucopTrace#STORE_ORDER} is
+   * on.
+   *
+   * @return the variables.
+   */
+  public Collection<Var> namedVariables() {
+    return RucopTrace.STORE_ORDER ? RucopTrace.inStoreOrder(this) : variablesHashMap.values();
+  }
+
+  /**
    * Returns the set of all constraints associated with variables in this store.
    *
    * @return set of all constraints.
@@ -2194,7 +2224,7 @@ public class Store {
 
     Set<Constraint> constraints = new LinkedHashSet<>();
 
-    for (Var v : variablesHashMap.values()) {
+    for (Var v : namedVariables()) {
       Domain d = v.dom();
       List<Constraint> c = d.constraints();
       constraints.addAll(c);

@@ -33,6 +33,7 @@ package org.jacop.fz.constraints;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -71,7 +72,7 @@ public class MinOfSumsDetector implements ParserTreeConstants {
 
   private final List<ASTConstElem> minimums = new ArrayList<>();
 
-  private final Set<Var> removed = new HashSet<>();
+  private final Set<Var> removed = new LinkedHashSet<>();
 
   private int merged;
 

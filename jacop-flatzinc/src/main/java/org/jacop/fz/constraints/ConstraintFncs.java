@@ -1941,4 +1941,101 @@ public final class ConstraintFncs {
   public void poseLinearImplied(int operation, int[] a, IntVar[] x, int c, IntVar b) {
     lc.linearImplied(operation, a, x, c, b);
   }
+
+  /** Handles the rucop_disjoint FlatZinc constraint. */
+  public void rucop_disjoint(SimpleNode n) {
+    new RucopConstraints(support).disjoint(n);
+  }
+
+  /** Handles the rucop_diff2 FlatZinc constraint. */
+  public void rucop_diff2(SimpleNode n) {
+    new RucopConstraints(support).diff2(n);
+  }
+
+  /** Handles the rucop_diff2_exclusive FlatZinc constraint. */
+  public void rucop_diff2_exclusive(SimpleNode n) {
+    new RucopConstraints(support).diff2Exclusive(n);
+  }
+
+  /** Handles the rucop_disjoint_conditional FlatZinc constraint. */
+  public void rucop_disjoint_conditional(SimpleNode n) {
+    new RucopConstraints(support).disjointConditional(n);
+  }
+
+  /** Handles the rucop_nogood FlatZinc constraint. */
+  public void rucop_nogood(SimpleNode n) {
+    new RucopConstraints(support).nogood(n);
+  }
+
+  /** Handles the rucop_simple_table FlatZinc constraint. */
+  public void rucop_simple_table(SimpleNode n) {
+    new RucopConstraints(support).simpleTable(n);
+  }
+
+  /** Handles the rucop_extensional_support_str FlatZinc constraint. */
+  public void rucop_extensional_support_str(SimpleNode n) {
+    new RucopConstraints(support).extensionalSupportStr(n);
+  }
+
+  /** Handles the rucop_extensional_conflict_va FlatZinc constraint. */
+  public void rucop_extensional_conflict_va(SimpleNode n) {
+    new RucopConstraints(support).extensionalConflictVa(n);
+  }
+
+  /** Handles the rucop_diffn_decomposed FlatZinc constraint. */
+  public void rucop_diffn_decomposed(SimpleNode n) {
+    new RucopConstraints(support).diffnDecomposed(n);
+  }
+
+  /**
+   * Handles the rucop_geost_bb_holes FlatZinc constraint: jacop_geost_bb with holes in its area.
+   */
+  public void rucop_geost_bb_holes(SimpleNode n) {
+    gc.gen_jacop_geost_bb(n);
+  }
+
+  /** Handles the rucop_affine_view FlatZinc constraint. */
+  public void rucop_affine_view(SimpleNode n) {
+    new RucopConstraints(support).affineView(n);
+  }
+
+  /** Handles the rucop_ain_s FlatZinc constraint. */
+  public void rucop_ain_s(SimpleNode n) {
+    new RucopConstraints(support).ainS(n);
+  }
+
+  /** Handles the rucop_sin_a FlatZinc constraint. */
+  public void rucop_sin_a(SimpleNode n) {
+    new RucopConstraints(support).sinA(n);
+  }
+
+  /** Handles the rucop_xeq_a FlatZinc constraint. */
+  public void rucop_xeq_a(SimpleNode n) {
+    new RucopConstraints(support).xeqA(n);
+  }
+
+  /** Handles the rucop_card_a FlatZinc constraint. */
+  public void rucop_card_a(SimpleNode n) {
+    new RucopConstraints(support).cardA(n);
+  }
+
+  /** Handles the rucop_match FlatZinc constraint. */
+  public void rucop_match(SimpleNode n) {
+    new RucopConstraints(support).match(n);
+  }
+
+  /** Handles the rucop_mdd_table FlatZinc constraint. */
+  public void rucop_mdd_table(SimpleNode n) {
+    new RucopConstraints(support).mddTable(n);
+  }
+
+  /** Handles the rucop_mdd_reuse FlatZinc constraint. */
+  public void rucop_mdd_reuse(SimpleNode n) {
+    new RucopConstraints(support).mddReuse(n);
+  }
+
+  /** Handles the rucop_mdd_regular FlatZinc constraint. */
+  public void rucop_mdd_regular(SimpleNode n) {
+    new RucopConstraints(support).mddRegular(n);
+  }
 }

@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Map;
 import org.jacop.constraints.Constraint;
+import org.jacop.constraints.diffn.DiffnK;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.FailException;
 import org.jacop.core.IntVar;
@@ -119,8 +120,15 @@ public final class ExplanationChecker {
     return check(failed, -1, reason);
   }
 
+  // whether the constraint prunes by facts of the whole model (the presence handles of DiffnK,
+  // found
+  // by probing the model), which its copy alone does not have
+  private static boolean usesModelFacts(Constraint c) {
+    return c instanceof DiffnK d && d.hasPresenceHandles();
+  }
+
   private String check(Constraint c, int entry, EntryList reason) {
-    ScratchCopy copy = ScratchCopy.of(trail, c);
+    ScratchCopy copy = usesModelFacts(c) ? null : ScratchCopy.of(trail, c);
     if (copy == null) {
       skipped++;
       return null;
@@ -184,7 +192,10 @@ public final class ExplanationChecker {
       int[] values,
       int n,
       String what) {
-    ScratchCopy copy = ScratchCopy.ofAll(trail, new ArrayList<>(constraints));
+    ScratchCopy copy =
+        constraints.stream().anyMatch(ExplanationChecker::usesModelFacts)
+            ? null
+            : ScratchCopy.ofAll(trail, new ArrayList<>(constraints));
     if (copy == null) {
       clausesSkipped++;
       return null;

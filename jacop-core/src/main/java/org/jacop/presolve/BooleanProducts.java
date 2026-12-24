@@ -30,7 +30,7 @@
 
 package org.jacop.presolve;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.Implies;
@@ -106,7 +106,7 @@ public final class BooleanProducts implements Rule {
 
   // the variables x that an equality x = u + c defines, with the first such equality
   private static Map<IntVar, Offset> offsets(Context context) {
-    Map<IntVar, Offset> offsets = new HashMap<>();
+    Map<IntVar, Offset> offsets = new LinkedHashMap<>();
     for (Constraint c : context.constraints()) {
       if (c instanceof LinearExplainable e && !context.removed(c)) {
         LinearForm f = e.linearForm();

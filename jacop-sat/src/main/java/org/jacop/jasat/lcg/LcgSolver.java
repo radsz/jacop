@@ -44,6 +44,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -82,6 +83,7 @@ import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
@@ -703,7 +705,7 @@ public final class LcgSolver implements ExternalPropagator {
         all.add(x);
       }
     }
-    for (Var v : store.variablesHashMap.values()) {
+    for (Var v : store.namedVariables()) {
       if (v instanceof BooleanVar b) {
         all.add(b);
       }
@@ -2995,6 +2997,9 @@ public final class LcgSolver implements ExternalPropagator {
     if (tieRank != null) {
       sat.setTieKey(d, literalTieKey(d));
     }
+    if (RucopTrace.LITERALS) {
+      RucopTrace.line("%% LIT " + d + " " + vars[i].id() + " " + kind + " " + value);
+    }
     return d;
   }
 
@@ -3949,6 +3954,23 @@ public final class LcgSolver implements ExternalPropagator {
     // the solver leaves its last assignment without notifying; the store goes back to the root
     notifyBacktrack(0);
     exchangeShared();
+    if (RucopTrace.SOLVES) {
+      RucopTrace.line(
+          "%% SOLVE n="
+              + assumed.length
+              + " first="
+              + (assumed.length > 0 ? assumed[0] : 0)
+              + " r="
+              + result
+              + " conflicts="
+              + sat.conflicts
+              + " work="
+              + sat.work()
+              + " best="
+              + (best == null || objective < 0 ? "none" : best[objective])
+              + " core_lb="
+              + (coreSearch == null ? "none" : coreSearch.lowerBound));
+    }
     return result;
   }
 
@@ -5967,6 +5989,44 @@ public final class LcgSolver implements ExternalPropagator {
     }
   }
 
+  // the kinds of encodings, the first counts of encodingCounts()
+  private static final String[] ENCODINGS = {"graph", "table", "shaped", "counter", "clauses"};
+
+  private long[] encodingCounts() {
+    return new long[] {
+      graphConstraintsEncoded,
+      tablesAsClauses,
+      clauseShapedConstraints,
+      defaultCounters,
+      constraintsAsClauses,
+      constraintClauses,
+      sat.numVars()
+    };
+  }
+
+  // prints how a constraint was encoded as clauses, or that one left a propagator made variables
+  private void traceEncoding(Constraint c, long[] before) {
+    long[] after = encodingCounts();
+    String name = c.getClass().getSimpleName();
+    for (int k = 0; k < ENCODINGS.length; k++) {
+      if (after[k] > before[k]) {
+        RucopTrace.line(
+            "%% ENC "
+                + name
+                + " "
+                + ENCODINGS[k]
+                + " "
+                + (after[5] - before[5])
+                + " "
+                + sat.numVars());
+        return;
+      }
+    }
+    if (after[6] != before[6]) {
+      RucopTrace.line("%% ENCX " + name + " " + sat.numVars());
+    }
+  }
+
   /**
    * Gives the solver every layered-graph constraint of the store as clauses ({@link
    * LayeredGraphConstraint#encodeClauses}) and removes the constraint from the store. Unit
@@ -6025,7 +6085,11 @@ public final class LcgSolver implements ExternalPropagator {
       graphsEncoded = false;
       return;
     }
+    if (RucopTrace.ENCODINGS) {
+      RucopTrace.line("%% ENC level " + store.level);
+    }
     for (Constraint c : store.getConstraints()) {
+      long[] before = RucopTrace.ENCODINGS ? encodingCounts() : null;
       if (graphClauses
           && c instanceof LayeredGraphConstraint g
           && !graphFits(g, graphBudget - graphBytes, graphMisfit)) {
@@ -6077,6 +6141,9 @@ public final class LcgSolver implements ExternalPropagator {
         if (c instanceof ImpliedClauses i && !rootFailed) {
           impliedClauses += i.impliedClauses(model);
         }
+      }
+      if (RucopTrace.ENCODINGS) {
+        traceEncoding(c, before);
       }
     }
     if (PURE_CLAUSE_LITERALS
@@ -6215,6 +6282,17 @@ public final class LcgSolver implements ExternalPropagator {
       if (rank[i] == Long.MAX_VALUE) {
         rank[i] = next++;
       }
+    }
+    if (RucopTrace.IMPACT_TIES) {
+      for (int r = 0; r < m; r++) {
+        int k = byTie[r];
+        IntVar x = open.get(k);
+        RucopTrace.line(
+            String.format(
+                "%%%% TIE %d %s %d %d %d..%d %d",
+                r, x.id(), quantised[k], degree[k], x.min(), x.max(), x.getSize()));
+      }
+      RucopTrace.line("%% TIE probes=" + impacts.probes + " failed=" + impacts.failedProbes);
     }
     tieRank = rank;
     heap.setTieKeys(rank);
@@ -6462,7 +6540,7 @@ public final class LcgSolver implements ExternalPropagator {
 
   // the lazy counters still propagators, with the number of their explanations, in the order of
   // the store (constraints use identity hash codes, so the order does not depend on them)
-  private final Map<Constraint, int[]> lazyCounters = new java.util.LinkedHashMap<>();
+  private final Map<Constraint, int[]> lazyCounters = new LinkedHashMap<>();
 
   /** Statistics: lazy counters that became clauses. */
   public long lazyCountersEncoded;
@@ -9238,6 +9316,9 @@ public final class LcgSolver implements ExternalPropagator {
           proofLinearBounds(store.recentlyFailedConstraint, atoms, 0, -1);
         }
         count(store.recentlyFailedConstraint, own, atoms.size(), 3);
+        if (RucopTrace.EXPLANATIONS) {
+          traceExplanation(store.recentlyFailedConstraint, own, -1, atoms, 0);
+        }
         useCounter(store.recentlyFailedConstraint);
         measure(store.recentlyFailedConstraint, own, -1, atoms, 0);
         if (checker != null) {
@@ -9342,6 +9423,9 @@ public final class LcgSolver implements ExternalPropagator {
       genericDeferred.add(trail.reason(e));
     }
     count(trail.reason(e), own, out.size() - mark, 0);
+    if (RucopTrace.EXPLANATIONS) {
+      traceExplanation(trail.reason(e), own, e, out, mark);
+    }
     useCounter(trail.reason(e));
     measure(trail.reason(e), own, e, out, mark);
     if (checker != null) {
@@ -9356,7 +9440,8 @@ public final class LcgSolver implements ExternalPropagator {
   }
 
   // with the checker on: the constraints whose explanations the clause being built combines
-  private final Set<Constraint> clauseSources = Collections.newSetFromMap(new IdentityHashMap<>());
+  // in order of insertion
+  private final Set<Constraint> clauseSources = new LinkedHashSet<>();
 
   /**
    * With the checker on, checks the clause handed to the solver, after every conversion of the
@@ -9386,6 +9471,23 @@ public final class LcgSolver implements ExternalPropagator {
       }
     }
     verify(checker.checkClause(clauseSources, xs, kinds, values, n, what));
+  }
+
+  // prints the entries of an explanation, with an excluded value or slack where one has it
+  private static void traceExplanation(Constraint c, boolean own, int e, EntryList out, int mark) {
+    StringBuilder b = new StringBuilder("%% EXPL ");
+    b.append(c == null ? "none" : c.getClass().getSimpleName()).append(own ? " own " : " gen ");
+    b.append(e).append(" :");
+    for (int k = mark; k < out.size(); k++) {
+      b.append(' ').append(out.get(k));
+      if (out.hasExcludedValue(k)) {
+        b.append('x').append(out.excludedValue(k));
+      }
+      if (out.slack(k) != 0) {
+        b.append('s').append(out.slack(k));
+      }
+    }
+    RucopTrace.line(b.toString());
   }
 
   // per constraint class: reasons, generic reasons and atoms in them, then the same for failures
@@ -10228,6 +10330,18 @@ public final class LcgSolver implements ExternalPropagator {
     }
     conflictVar = -1;
     decisionVar = i;
+    if (RucopTrace.DECISIONS) {
+      String from = h == wide ? "wide" : "late";
+      RucopTrace.line(
+          "%% ACT "
+              + i
+              + " "
+              + vars[i].id()
+              + " "
+              + activity[i]
+              + " heap="
+              + (h == heap ? "heap" : from));
+    }
     if (late[i]) {
       lateDecisions++;
     }

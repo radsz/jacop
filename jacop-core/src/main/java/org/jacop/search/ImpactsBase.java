@@ -234,7 +234,7 @@ public abstract class ImpactsBase {
     if (Double.isNaN(logAfter)) {
       return 1.0d;
     }
-    double impact = 1.0d - Math.exp(logAfter - logBefore);
+    double impact = 1.0d - StrictMath.exp(logAfter - logBefore);
     return impact < 0.0d ? 0.0d : Math.min(1.0d, impact);
   }
 

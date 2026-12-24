@@ -1,0 +1,305 @@
+/*
+ * DefinedLastFlatzincTest.java
+ * This file is part of JaCoP.
+ * <p>
+ * JaCoP is a Java Constraint Programming solver.
+ * <p>
+ * Copyright (C) 2000-2026 Krzysztof Kuchcinski and Radoslaw Szymanek
+ * <p>
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ * <p>
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ * <p>
+ * Notwithstanding any other provision of this License, the copyright
+ * owners of this work supplement the terms of this License with terms
+ * prohibiting misrepresentation of the origin of this work and requiring
+ * that modified versions of this work be marked in reasonable ways as
+ * different from the original version. This supplement of the license
+ * terms is in accordance with Section 7 of GNU Affero General Public
+ * License version 3.
+ * <p>
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see http://www.gnu.org/licenses/.
+ */
+
+package org.jacop.fz;
+
+import static org.jacop.fz.FlatzincJvm.PLAIN;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Regression tests of the search that found while rucop, the Rust port of JaCoP, was compared with
+ * JaCoP node by node. Each model runs in a JVM of its own, since the switches it needs are read
+ * when their classes load.
+ *
+ * @author Radoslaw Szymanek
+ * @version 5.0
+ */
+class SearchFixesFlatzincTest {
+
+  @TempDir Path tmp;
+
+  /**
+   * #1029: the second heuristic of {@code tiebreak} was ignored by priority_search. Both priority
+   * variables have six values, so the tie goes to y, whose minimum is smaller, and b is labelled
+   * before a.
+   */
+  @Test
+  void prioritySearchBreaksTiesWithTheSecondHeuristic() throws Exception {
+    String out =
+        run(
+            """
+            var 1..6: x :: output_var;
+            var 0..5: y :: output_var;
+            var 0..3: a :: output_var;
+            var 0..3: b :: output_var;
+            array [1..2] of var int: k = [x,y];
+            constraint int_ne(a,b);
+            solve :: priority_search(k,[
+              int_search([a],input_order,indomain_min,complete),
+              int_search([b],input_order,indomain_min,complete)],
+              tiebreak([anti_first_fail,smallest]),complete) satisfy;
+            """,
+            List.of(),
+            PLAIN);
+    assertTrue(out.contains("a = 1;") && out.contains("b = 0;"), out);
+  }
+
+  /**
+   * #1030: the statistics counted a seq_search below a priority_search twice. A seq_search around a
+   * single int_search explores the same tree as the int_search, so both forms report the same.
+   */
+  @Test
+  void sequenceSearchBelowPrioritySearchIsCountedOnce() throws Exception {
+    String model =
+        """
+        array [1..6] of var 1..5: x :: output_array([1..6]);
+        array [1..2] of var int: k = [x[1],x[4]];
+        constraint int_ne(x[1],x[2]);
+        constraint int_ne(x[2],x[3]);
+        constraint int_ne(x[1],x[3]);
+        constraint int_ne(x[4],x[5]);
+        constraint int_lin_eq([1,1,1,1,1,1],[x[1],x[2],x[3],x[4],x[5],x[6]],23);
+        solve :: seq_search([priority_search(k,[%s,%s],input_order,complete)]) satisfy;
+        """;
+    String first = "int_search([x[1],x[2],x[3]],input_order,indomain_min,complete)";
+    String second = "int_search([x[4],x[5],x[6]],input_order,indomain_min,complete)";
+    String single = run(model.formatted(first, second), List.of(), PLAIN);
+    String nested =
+        run(
+            model.formatted("seq_search([" + first + "])", "seq_search([" + second + "])"),
+            List.of(),
+            PLAIN);
+    for (String s : List.of("nodes", "failures", "peakDepth")) {
+      assertEquals(statistic(single, s), statistic(nested, s), s + "\n" + single + nested);
+    }
+    assertTrue(statistic(single, "nodes") > 0, single);
+  }
+
+  /**
+   * #1031: the static degree of a set variable left out its constraints on the events BOUND, ANY
+   * and CARDINALITY. s2 has three constraints and s1 one, so occurrence branches on s2 first.
+   */
+  @Test
+  void occurrenceCountsEveryConstraintOfSetVariable() throws Exception {
+    String out =
+        run(
+            """
+            var set of 1..3: s1 :: output_var;
+            var set of 1..3: s2 :: output_var;
+            var 0..3: c1;
+            var 1..2: c2;
+            array [1..2] of var set of int: ss = [s1,s2];
+            constraint jacop_disjoint(s1,s2);
+            constraint set_card(s2,c1);
+            constraint set_card(s2,c2);
+            solve :: set_search(ss,occurrence,indomain_min,complete) satisfy;
+            """,
+            List.of(),
+            PLAIN);
+    assertTrue(out.contains("s1 = 3..3;") && out.contains("s2 = 1..2;"), out);
+  }
+
+  /**
+   * #1034: under the virtual clock, free search before LCG on objectives with many squares took the
+   * whole time-out instead of its share, and LCG never started.
+   */
+  @Test
+  void freeSearchBeforeLcgKeepsToItsShareOfTheVirtualTimeOut() throws Exception {
+    int n = 12;
+    StringBuilder s = new StringBuilder();
+    StringBuilder squares = new StringBuilder();
+    StringBuilder ones = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      s.append("var -20..20: x").append(i).append(" :: output_var;\n");
+      s.append("var 0..400: s").append(i).append(";\n");
+      String comma = i == 0 ? "" : ",";
+      squares.append(comma).append('s').append(i);
+      xs.append(comma).append('x').append(i);
+      ones.append(comma).append('1');
+    }
+    s.append("var 0..5000: cost :: output_var;\n");
+    for (int i = 0; i < n; i++) {
+      s.append("constraint int_times(x").append(i).append(",x").append(i);
+      s.append(",s").append(i).append(");\n");
+      for (int j = i + 1; j < n; j++) {
+        s.append("constraint int_ne(x").append(i).append(",x").append(j).append(");\n");
+      }
+    }
+    s.append("constraint int_lin_eq([").append(ones).append(",-1],[").append(squares);
+    s.append(",cost],0);\n");
+    s.append("constraint int_lin_eq([").append(ones).append("],[").append(xs).append("],97);\n");
+    s.append("constraint int_lin_eq([-2,9,8,-5,2,6,9,-7,-9,6,-1,8],[").append(xs);
+    s.append("],211);\n");
+    s.append("constraint int_lin_eq([-2,-3,6,8,8,6,3,-5,-2,-5,7,3],[").append(xs);
+    s.append("],-187);\n");
+    s.append("solve minimize cost;\n");
+    String out =
+        run(
+            s.toString(),
+            List.of("-Djacop.virtualClock=true", "-Dorg.jacop.fz.squaredObjectiveTerms=5"),
+            List.of(
+                "-f", "-debug", "-t", "1000", "--free-config", "ls-auto=0,tabu=0", "--lp", "off"));
+    assertTrue(out.contains("% free search first:"), out);
+    assertTrue(statistic(out, "lcgSatConflicts") > 0, out);
+  }
+
+  /**
+   * #1039: the checker of the explanations replayed the reasons of a DiffnK alone, without the
+   * presence handles that the front end found by probing the whole model, and called them wrong.
+   */
+  @Test
+  void explanationCheckerLeavesOutDiffnKWithPresenceHandles() throws Exception {
+    String out =
+        run(
+            """
+            var bool: p0 :: output_var;
+            var 0..7: o0_0 :: output_var;
+            var 0..1: l0_0 :: output_var;
+            var {2,5,6}: o0_1 :: output_var;
+            var 0..4: l0_1 :: output_var;
+            var bool: p1 :: output_var;
+            var {6,7}: o1_0 :: output_var;
+            var {0,1,2,7}: o1_1 :: output_var;
+            var 0..3: l1_1 :: output_var;
+            var bool: p2 :: output_var;
+            var 0..7: o2_0 :: output_var;
+            var 0..1: l2_0 :: output_var;
+            var 0..7: o2_1 :: output_var;
+            var bool: p3 :: output_var;
+            var 0..7: o3_0 :: output_var;
+            var 0..7: o3_1 :: output_var;
+            var {0,2,4}: l3_1 :: output_var;
+            var bool: p4 :: output_var;
+            var {4,7}: o4_0 :: output_var;
+            var 0..2: l4_0 :: output_var;
+            var {2,3,4,5}: o4_1 :: output_var;
+            var {0,1,3,4}: l4_1 :: output_var;
+            var bool: p5 :: output_var;
+            var {0,1}: o5_0 :: output_var;
+            var 0..1: l5_0 :: output_var;
+            var 0..7: o5_1 :: output_var;
+            var 0..3: l5_1 :: output_var;
+            var 0..7: o6_0 :: output_var;
+            var {0,1,2,4}: l6_0 :: output_var;
+            var {3,5}: o6_1 :: output_var;
+            var 1..4: l6_1 :: output_var;
+            var bool: p7 :: output_var;
+            var 0..7: o7_0 :: output_var;
+            var 0..7: o7_1 :: output_var;
+            var {0,2,3}: l7_1 :: output_var;
+            var -100000000..100000000: obj :: output_var;
+            array [1..28] of var int: s = [l7_1,o4_1,o6_1,l3_1,o6_0,l6_1,l5_0,o2_0,o4_0,o5_1,
+              l1_1,o0_0,l4_0,o3_0,o5_0,l5_1,o1_1,l4_1,l0_1,o3_1,o1_0,l0_0,o0_1,o7_0,o7_1,o2_1,
+              l2_0,l6_0];
+            constraint int_le_reif(1,l0_0,p0);
+            constraint int_le_reif(1,l0_1,p0);
+            constraint int_le_reif(1,l1_1,p1);
+            constraint int_le_reif(1,l2_0,p2);
+            constraint int_le_reif(1,l3_1,p3);
+            constraint int_le_reif(1,l4_0,p4);
+            constraint int_le_reif(1,l4_1,p4);
+            constraint int_le_reif(1,l5_0,p5);
+            constraint int_le_reif(1,l5_1,p5);
+            constraint int_le_reif(1,l7_1,p7);
+            constraint jacop_diffn_k([o0_0,o0_1,o1_0,o1_1,o2_0,o2_1,o3_0,o3_1,o4_0,o4_1,o5_0,
+              o5_1,o6_0,o6_1,o7_0,o7_1],[l0_0,l0_1,2,l1_1,l2_0,1,2,l3_1,l4_0,l4_1,l5_0,l5_1,
+              l6_0,l6_1,0,l7_1],2,false);
+            constraint bool_clause([p0,p1,p2,p3,p4,p5,p7],[]);
+            constraint int_lin_eq([1,-1,1,3,3,3,3,1,-1,1,2,3,2,1,2,3,1,1,2,1,3,2,-1,3,1,3,1,2,-1],
+              [l0_0,l0_1,l1_1,l2_0,l3_1,l4_0,l4_1,l5_0,l5_1,l6_0,l6_1,l7_1,o0_0,o0_1,o1_0,o1_1,
+              o2_0,o2_1,o3_0,o3_1,o4_0,o4_1,o5_0,o5_1,o6_0,o6_1,o7_0,o7_1,obj],0);
+            solve :: int_search(s,input_order,indomain_max,complete) maximize obj;
+            """,
+            List.of("-Djacop.lcg.check=true"),
+            List.of());
+    assertFalse(out.contains("wrong explanation"), out);
+    assertTrue(out.contains("=========="), out);
+  }
+
+  /**
+   * Two runs of a model take the same course: the maps and sets of presolve, the detectors and the
+   * bounds are read in the order they were filled. Those keyed by identity hashes, which change
+   * from run to run, made this model take 315 or 316 propagations.
+   */
+  @Test
+  void searchDoesNotDependOnIdentityHashes() throws Exception {
+    String model;
+    try (InputStream in = getClass().getResourceAsStream("movie_scheduling.fzn")) {
+      assertNotNull(in);
+      model = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    }
+    List<String> first = List.of();
+    for (int hash = 1; hash <= 3; hash++) {
+      String out =
+          run(
+              model,
+              List.of(
+                  "-XX:+UnlockExperimentalVMOptions",
+                  "-XX:hashCode=" + hash,
+                  "-Djacop.virtualClock=true"),
+              List.of("--presolve", "on"));
+      List<String> counts = new ArrayList<>();
+      for (String s : List.of("nodes", "propagations", "failures", "peakDepth")) {
+        counts.add(s + "=" + statistic(out, s));
+      }
+      if (hash == 1) {
+        first = counts;
+      }
+      assertEquals(first, counts, out);
+    }
+  }
+
+  private static long statistic(String out, String name) {
+    Matcher m = Pattern.compile("%%%mzn-stat: " + name + "=(\\d+)").matcher(out);
+    assertTrue(m.find(), out);
+    return Long.parseLong(m.group(1));
+  }
+
+  // solves the model in a JVM of its own and returns what it printed
+  private String run(String model, List<String> properties, List<String> options)
+      throws IOException, InterruptedException {
+    return FlatzincJvm.run(tmp, model, properties, options);
+  }
+}

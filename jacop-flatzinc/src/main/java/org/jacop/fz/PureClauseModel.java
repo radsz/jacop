@@ -245,7 +245,7 @@ final class PureClauseModel {
     }
     // all variables, Boolean ones included (they are not in store.vars), stopping at the first
     // propagator of a model that is not of clauses alone
-    for (Var v : store.variablesHashMap.values()) {
+    for (Var v : store.namedVariables()) {
       if (!(v instanceof IntVar) && !v.singleton()) {
         return false;
       }

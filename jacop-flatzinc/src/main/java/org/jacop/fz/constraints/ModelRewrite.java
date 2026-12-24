@@ -31,6 +31,7 @@
 package org.jacop.fz.constraints;
 
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import org.jacop.core.IntVar;
 import org.jacop.core.Var;
@@ -56,7 +57,7 @@ abstract class ModelRewrite implements ParserTreeConstants {
   final Set<SimpleNode> replaced = new HashSet<>();
 
   /** The variables that left the model. */
-  final Set<Var> removed = new HashSet<>();
+  final Set<Var> removed = new LinkedHashSet<>();
 
   ModelRewrite(Support support, Set<IntVar> kept) {
     this.support = support;

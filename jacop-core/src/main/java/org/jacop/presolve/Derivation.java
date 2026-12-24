@@ -32,8 +32,8 @@ package org.jacop.presolve;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -188,8 +188,8 @@ public final class Derivation implements VarMap {
   private Outcome outcome;
   private int level;
   private Store child;
-  private final Map<Var, Entry> entries = new IdentityHashMap<>();
-  private final Map<Var, Var> copies = new IdentityHashMap<>();
+  private final Map<Var, Entry> entries = new LinkedHashMap<>();
+  private final Map<Var, Var> copies = new LinkedHashMap<>();
   private List<Var> variables = List.of();
   private List<Constraint> collected = List.of();
   private Statistics statistics;
@@ -205,7 +205,7 @@ public final class Derivation implements VarMap {
   private SatPresolve.Reconstruction reconstruction;
   private ClauseStatistics clauseStatistics;
   private int rounds;
-  private final Set<Constraint> removed = Collections.newSetFromMap(new IdentityHashMap<>());
+  private final Set<Constraint> removed = new LinkedHashSet<>();
 
   private Derivation(Builder builder) {
     this.parent = builder.parent;
@@ -298,7 +298,7 @@ public final class Derivation implements VarMap {
      */
     public Builder keep(Var... vars) {
       if (frozen == null) {
-        frozen = Collections.newSetFromMap(new IdentityHashMap<>());
+        frozen = new LinkedHashSet<>();
       }
       Collections.addAll(frozen, vars);
       return this;
@@ -415,7 +415,7 @@ public final class Derivation implements VarMap {
      */
     public Builder exempt(Var... vars) {
       if (exempt == null) {
-        exempt = Collections.newSetFromMap(new IdentityHashMap<>());
+        exempt = new LinkedHashSet<>();
       }
       Collections.addAll(exempt, vars);
       return this;
@@ -618,7 +618,7 @@ public final class Derivation implements VarMap {
         sat != null ? sat.clauses() : clauses != null ? clauses : List.of();
     // the variables of the clauses, and those postsolve reads for the removed ones: the rules on
     // the carried constraints do not see them, and the child keeps them
-    Set<Var> clauseVariables = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<Var> clauseVariables = new LinkedHashSet<>();
     for (IntVar[][] c : childClauses) {
       Collections.addAll(clauseVariables, c[0]);
       Collections.addAll(clauseVariables, c[1]);
@@ -684,7 +684,7 @@ public final class Derivation implements VarMap {
     if (rules && this.affine) {
       // variables the child needs as themselves: those of the clauses, which go to the SAT solver,
       // and those of the constraints the reification cleanup rewrites or relaxes
-      Set<Var> pinned = Collections.newSetFromMap(new IdentityHashMap<>());
+      Set<Var> pinned = new LinkedHashSet<>();
       pinned.addAll(clauseVariables);
       pinned.addAll(reifications.relaxed().keySet());
       List<Constraint> plain = new ArrayList<>(carried.size());
@@ -707,12 +707,12 @@ public final class Derivation implements VarMap {
     }
 
     t = time("affineSubstitution", t);
-    Set<Var> used = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<Var> used = new LinkedHashSet<>();
     for (Constraint c : carried) {
       used.addAll(reifications.arguments(c));
     }
     used.addAll(clauseVariables);
-    Set<Var> eliminatedVars = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<Var> eliminatedVars = new LinkedHashSet<>();
     if (sat != null) {
       eliminatedVars.addAll(sat.eliminated());
       reconstruction = sat.reconstruction();
@@ -779,7 +779,7 @@ public final class Derivation implements VarMap {
         return;
       }
     }
-    Set<Var> distinctCopies = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<Var> distinctCopies = new LinkedHashSet<>();
     distinctCopies.addAll(copies.values());
     int childVariables = distinctCopies.size();
     for (Map.Entry<Var, Var> e : aliases.entrySet()) {
@@ -816,7 +816,7 @@ public final class Derivation implements VarMap {
     // degree-based variable selections choose in the child as in the parent, whose static degrees
     // also count the constraints entailed or dropped since; a merged variable has the degrees of
     // its class added up
-    Map<Var, Integer> degrees = new IdentityHashMap<>();
+    Map<Var, Integer> degrees = new LinkedHashMap<>();
     for (Map.Entry<Var, Var> e : copies.entrySet()) {
       degrees.merge(e.getValue(), e.getKey().sizeConstraintsOriginal(), Integer::sum);
     }
@@ -870,7 +870,7 @@ public final class Derivation implements VarMap {
       Map<Var, Var> aliases,
       ReificationCleanup reifications,
       Set<Var> clauseVariables) {
-    Set<Var> kept = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<Var> kept = new LinkedHashSet<>();
     kept.addAll(frozen);
     kept.addAll(aliases.keySet());
     kept.addAll(aliases.values());
@@ -897,7 +897,7 @@ public final class Derivation implements VarMap {
     if (frozen == null || vars.isEmpty()) {
       return frozen;
     }
-    Set<Var> result = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<Var> result = new LinkedHashSet<>();
     result.addAll(frozen);
     result.addAll(vars);
     return result;
@@ -1105,7 +1105,7 @@ public final class Derivation implements VarMap {
     for (int i = 0; i < store.size(); i++) {
       result.add(store.vars[i]);
     }
-    for (Var v : store.variablesHashMap.values()) {
+    for (Var v : store.namedVariables()) {
       if (v.index() < 0) {
         result.add(v);
       }
@@ -1121,7 +1121,7 @@ public final class Derivation implements VarMap {
    * Store#registerWatchedLiteralConstraint}).
    */
   static List<Constraint> constraints(Store store, List<Var> variables) {
-    Map<Constraint, Boolean> seen = new IdentityHashMap<>();
+    Map<Constraint, Boolean> seen = new LinkedHashMap<>();
     List<Constraint> result = new ArrayList<>();
     for (Var v : variables) {
       List<Constraint> attached = new ArrayList<>(v.dom().constraints());
@@ -1174,8 +1174,8 @@ public final class Derivation implements VarMap {
         }
       }
     }
-    Set<Var> shared = Collections.newSetFromMap(new IdentityHashMap<>());
-    Map<Var, Var> seen = new IdentityHashMap<>();
+    Set<Var> shared = new LinkedHashSet<>();
+    Map<Var, Var> seen = new LinkedHashMap<>();
     int tied = 0;
     for (Constraint c : carried) {
       seen.clear();

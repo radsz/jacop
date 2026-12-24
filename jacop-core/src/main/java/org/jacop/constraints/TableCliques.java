@@ -549,7 +549,8 @@ public final class TableCliques {
   private static final class Columns {
     final Map<IntVar, Map<Integer, IntVar>> known;
     // the value Boolean of the model behind each Boolean [x = v]
-    final Map<IntVar, Literal> literal = new IdentityHashMap<>();
+    // (in insertion order, which the conjunction rows follow)
+    final Map<IntVar, Literal> literal = new LinkedHashMap<>();
     final Map<IntVar, Map<Integer, IntVar>> made = new IdentityHashMap<>();
     // where the encodings of new columns go
     List<LinearForm> rows = new ArrayList<>();

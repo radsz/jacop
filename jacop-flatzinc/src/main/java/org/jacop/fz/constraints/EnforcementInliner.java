@@ -362,7 +362,7 @@ public class EnforcementInliner implements ParserTreeConstants {
         && (e.getType() == 2 || e.getType() == 3)) {
       IntVar b = support.getVariable(e);
       if (!b.singleton()) {
-        Set<IntVar> body = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<IntVar> body = new LinkedHashSet<>();
         for (int k = 0; k < n - 1; k++) {
           variables((SimpleNode) node.jjtGetChild(k), body);
         }
@@ -379,7 +379,7 @@ public class EnforcementInliner implements ParserTreeConstants {
   }
 
   private void others(SimpleNode node, int from, int to) {
-    Set<IntVar> vars = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<IntVar> vars = new LinkedHashSet<>();
     for (int k = from; k < to; k++) {
       variables((SimpleNode) node.jjtGetChild(k), vars);
     }

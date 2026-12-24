@@ -38,6 +38,8 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -626,13 +628,13 @@ public final class LocalSearch {
    */
   private List<Var> storeVariables() {
     if (allVars == null) {
-      Set<Var> all = java.util.Collections.newSetFromMap(new java.util.LinkedHashMap<>());
+      Set<Var> all = new LinkedHashSet<>();
       for (int i = 0; i < store.size(); i++) {
         if (store.vars[i] != null) {
           all.add(store.vars[i]);
         }
       }
-      all.addAll(store.variablesHashMap.values());
+      all.addAll(store.namedVariables());
       allVars = new ArrayList<>(all);
     }
     return allVars;
@@ -644,7 +646,7 @@ public final class LocalSearch {
   private final List<LinearRelaxation> relaxations = new ArrayList<>();
 
   private void build() {
-    Set<Constraint> constraints = new java.util.LinkedHashSet<>();
+    Set<Constraint> constraints = new LinkedHashSet<>();
     for (Var v : storeVariables()) {
       constraints.addAll(v.dom().constraints());
       // constraints that watch values, such as long pseudo-Boolean sums, are not in the domains
@@ -2187,7 +2189,7 @@ public final class LocalSearch {
     if (substituted.isEmpty()) {
       return out;
     }
-    Map<Constraint, LinearForm> forms = new IdentityHashMap<>();
+    Map<Constraint, LinearForm> forms = new LinkedHashMap<>();
     for (Constraint c : constraints) {
       if (c instanceof LinearRelaxation
           || skipImplied && store.isImplied(c)
@@ -2233,7 +2235,7 @@ public final class LocalSearch {
       for (Map.Entry<Constraint, LinearForm> e : forms.entrySet()) {
         LinearForm f = e.getValue();
         if (!definitions.contains(e.getKey()) && mentions(f, definition)) {
-          Map<IntVar, Long> terms = new IdentityHashMap<>();
+          Map<IntVar, Long> terms = new LinkedHashMap<>();
           long rhs = expand(f, null, 1, terms, definition, 0) + f.c();
           List<IntVar> vs = new ArrayList<>();
           List<Long> ws = new ArrayList<>();
@@ -2377,7 +2379,7 @@ public final class LocalSearch {
     return false;
   }
 
-  private boolean addRow(LinearForm f, int[] enf, List<Object[]> rows, List<IntVar> varList) {
+  boolean addRow(LinearForm f, int[] enf, List<Object[]> rows, List<IntVar> varList) {
     // a variable may occur more than once in a form
     Map<IntVar, Long> merged = new IdentityHashMap<>();
     List<IntVar> distinct = new ArrayList<>();
@@ -2388,8 +2390,10 @@ public final class LocalSearch {
         long w = f.weights()[k];
         if (x.singleton()) {
           constant = Math.addExact(constant, Math.multiplyExact(w, x.value()));
-        } else if (merged.merge(x, w, Long::sum) == w) {
+        } else if (merged.putIfAbsent(x, w) == null) {
           distinct.add(x);
+        } else {
+          merged.merge(x, w, Long::sum);
         }
       }
     } catch (ArithmeticException _) {

@@ -47,6 +47,7 @@ import org.jacop.api.Violation;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.SmallDenseDomain;
 import org.jacop.core.Store;
 import org.jacop.core.TimeStampInt;
@@ -345,6 +346,9 @@ public class Alldistinct extends Constraint
 
     if (store.currentQueue == queueIndex) {
 
+      if (RucopTrace.CALLS) {
+        RucopTrace.cheapCall(this);
+      }
       propagateGroundedPending(store);
 
       if (queueIndex + 2 < store.queueNo) {

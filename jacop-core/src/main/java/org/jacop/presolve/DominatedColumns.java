@@ -31,10 +31,10 @@
 package org.jacop.presolve;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -107,8 +107,8 @@ final class DominatedColumns {
 
   // the candidates in the order given, and how each constraint reads them
   private final List<IntVar> vars = new ArrayList<>();
-  private final Map<IntVar, Map<Integer, Term>> terms = new IdentityHashMap<>();
-  private final Set<Var> blocked = Collections.newSetFromMap(new IdentityHashMap<>());
+  private final Map<IntVar, Map<Integer, Term>> terms = new LinkedHashMap<>();
+  private final Set<Var> blocked = new LinkedHashSet<>();
   private final List<Constraint> live;
   private long work;
 
@@ -192,7 +192,7 @@ final class DominatedColumns {
    */
   void apply(Rule.Context context, int limit) {
     List<IntVar[]> found = new ArrayList<>();
-    Map<IntVar, Integer> dominating = new IdentityHashMap<>();
+    Map<IntVar, Integer> dominating = new LinkedHashMap<>();
     search:
     for (IntVar x : vars) {
       // x dominates only variables of every constraint that forbids x to increase
@@ -225,7 +225,7 @@ final class DominatedColumns {
     // a variable that dominates more comes later, so more of its pairs are kept
     List<IntVar> sorted = new ArrayList<>(vars);
     sorted.sort(Comparator.comparingInt(v -> dominating.getOrDefault(v, 0)));
-    Map<IntVar, Integer> pos = new IdentityHashMap<>();
+    Map<IntVar, Integer> pos = new LinkedHashMap<>();
     for (IntVar v : sorted) {
       pos.put(v, pos.size());
     }

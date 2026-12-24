@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -220,8 +221,9 @@ final class ObjectiveBlockBound {
     int half = terms.size() / 2;
 
     // the fragments, joined by the constraints in the order of their scope size
-    Map<Var, Var> parent = new IdentityHashMap<>();
-    Map<Var, Integer> termCount = new IdentityHashMap<>();
+    // in order of insertion, which decides the blocks
+    Map<Var, Var> parent = new LinkedHashMap<>();
+    Map<Var, Integer> termCount = new LinkedHashMap<>();
     for (IntVar x : terms.keySet()) {
       parent.put(x, x);
       termCount.put(x, 1);
@@ -265,7 +267,7 @@ final class ObjectiveBlockBound {
     ordered.sort((a, b) -> Integer.compare(a.size(), b.size()));
     int linking = 0;
     for (List<Var> scope : ordered) {
-      Set<Var> roots = Collections.newSetFromMap(new IdentityHashMap<>());
+      Set<Var> roots = new LinkedHashSet<>();
       int count = 0;
       for (Var v : scope) {
         Var r = find(parent, v);

@@ -30,7 +30,7 @@
 
 package org.jacop.presolve;
 
-import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import org.jacop.api.Monotone;
@@ -101,13 +101,13 @@ final class Locks {
    * @return the definition, or null if the constraint does not define a variable now.
    */
   static Definition definition(Constraint c) {
-    Map<Var, Integer> inputs = new IdentityHashMap<>();
+    Map<Var, Integer> inputs = new LinkedHashMap<>();
     if (c instanceof Reified r) {
       if (r.b.singleton() || r.c.arguments().contains(r.b)) {
         return null;
       }
       // b = [c], and [c] does not decrease when a variable moves in a direction c allows
-      Map<Var, Integer> free = new IdentityHashMap<>();
+      Map<Var, Integer> free = new LinkedHashMap<>();
       collect(r.c, (v, f, above, below) -> free.merge(v, f, (x, y) -> x & y));
       for (Map.Entry<Var, Integer> e : free.entrySet()) {
         int f = e.getValue();
@@ -228,7 +228,8 @@ final class Locks {
 
   /** The weights of a linear relation with repeated variables merged. */
   static Map<IntVar, Long> merged(LinearForm form) {
-    Map<IntVar, Long> weights = new IdentityHashMap<>();
+    // in order of insertion, which decides the variable numbers of DominanceNogoods
+    Map<IntVar, Long> weights = new LinkedHashMap<>();
     IntVar[] vars = form.vars();
     for (int i = 0; i < vars.length; i++) {
       weights.merge(vars[i], form.weights()[i], Long::sum);

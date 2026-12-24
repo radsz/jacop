@@ -795,14 +795,14 @@ public class Geost extends Constraint
     if (!allLinked) {
       for (GeostObject o : objects) {
         domainHolesConstraints[o.no] = new DomainHoles(o);
-        Set<InternalConstraint> relatedConstraints = new HashSet<>();
+        Set<InternalConstraint> relatedConstraints = new LinkedHashSet<>();
         for (ExternalConstraint ec : externalConstraints) {
           relatedConstraints.addAll(ec.getObjectConstraints(o));
         }
         objectConstraints[o.no] = relatedConstraints;
       }
     } else {
-      Set<InternalConstraint> commonConstraints = new HashSet<>(internalConstraints);
+      Set<InternalConstraint> commonConstraints = new LinkedHashSet<>(internalConstraints);
       for (GeostObject o : objects) {
         domainHolesConstraints[o.no] = new DomainHoles(o);
         objectConstraints[o.no] = commonConstraints;

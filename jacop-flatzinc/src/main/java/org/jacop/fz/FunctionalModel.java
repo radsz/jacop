@@ -174,7 +174,7 @@ final class FunctionalModel {
         every.add(store.vars[i]);
       }
     }
-    every.addAll(store.variablesHashMap.values());
+    every.addAll(store.namedVariables());
     for (Var v : every) {
       constraints.addAll(v.dom().constraints());
       constraints.addAll(store.valueWatchers(v));

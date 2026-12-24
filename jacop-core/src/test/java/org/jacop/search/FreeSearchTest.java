@@ -696,6 +696,35 @@ class FreeSearchTest {
     assertTrue(store.domainTracker == pick);
   }
 
+  /**
+   * #1027: of two pick/dom heuristics in one search, as for the variables that define a model and
+   * the defined ones, only the one installed last heard of the domain changes.
+   */
+  @Test
+  void bothPickDomHeuristicsHearOfTheChanges() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[4];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 0, 9);
+    }
+    PickDom first = new PickDom(new IntVar[] {x[0], x[1]}, new IndomainMin<>());
+    PickDom second = new PickDom(new IntVar[] {x[2], x[3]}, new IndomainMin<>());
+    for (int restart = 0; restart < 3; restart++) {
+      if (restart == 0) {
+        first.onStart(null);
+        second.onStart(null);
+      } else {
+        first.onRestart(null);
+        second.onRestart(null);
+      }
+      for (IntVar v : x) {
+        v.domain.inMin(store.level, v, restart + 1);
+      }
+      assertEquals(List.of(1, 1), List.of(first.changes(x[0]), first.changes(x[1])));
+      assertEquals(List.of(1, 1), List.of(second.changes(x[2]), second.changes(x[3])));
+    }
+  }
+
   @Test
   void limitsStopTheSearchWithoutAProof() {
     Random rnd = new Random(4);

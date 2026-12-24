@@ -36,6 +36,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -927,7 +928,7 @@ public final class DominanceNogoods {
       return;
     }
     LinearForm[] forms = exact(con);
-    Map<Var, Integer> free = new IdentityHashMap<>();
+    Map<Var, Integer> free = new LinkedHashMap<>();
     if (forms != null) {
       Set<Var> in = Collections.newSetFromMap(new IdentityHashMap<>());
       for (LinearForm form : forms) {
@@ -1057,7 +1058,7 @@ public final class DominanceNogoods {
    * A clause holds again when its positive variables do not fall and its negative ones not rise.
    */
   private void clause(IntVar[][] clause) {
-    Map<Var, Integer> free = new IdentityHashMap<>();
+    Map<Var, Integer> free = new LinkedHashMap<>();
     for (IntVar v : clause[0]) {
       free.merge(v, Monotone.INCREASE, (a, b) -> a & b);
     }

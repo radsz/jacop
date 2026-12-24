@@ -42,6 +42,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import lombok.Builder;
@@ -57,6 +58,7 @@ import org.jacop.core.InitOnce;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
@@ -928,6 +930,9 @@ public class Binpacking extends Constraint
       if (i >= 0 && i < load.length) {
         todo.set(i);
       }
+    }
+    if (RucopTrace.BINPACKING) {
+      traceBins(store);
     }
     // Apply the rules until no bin changes (the changes made here are not queued by the store).
     do {
@@ -2022,5 +2027,22 @@ public class Binpacking extends Constraint
   @Override
   public boolean canCopy() {
     return card != null || zeroWeightBins.length == 0 || !packAll.due();
+  }
+
+  // prints the bins to process and the domains of the bins and loads
+  private void traceBins(Store store) {
+    StringJoiner bins = new StringJoiner(", ", "[", "]");
+    todo.stream().forEach(b -> bins.add(Integer.toString(b)));
+    StringJoiner items = new StringJoiner(", ", "[", "]");
+    for (BinItem it : item) {
+      IntVar b = it.bin();
+      items.add("\"" + b.min() + ".." + b.max() + "/" + b.getSize() + "\"");
+    }
+    StringJoiner loads = new StringJoiner(", ", "[", "]");
+    for (IntVar l : load) {
+      loads.add("\"" + l.min() + ".." + l.max() + "\"");
+    }
+    RucopTrace.line(
+        "%% BP level=" + store.level + " todo=" + bins + " items=" + items + " loads=" + loads);
   }
 }

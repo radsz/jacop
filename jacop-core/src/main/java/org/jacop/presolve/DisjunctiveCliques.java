@@ -33,6 +33,7 @@ package org.jacop.presolve;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.jacop.core.IntVar;
@@ -87,7 +88,7 @@ public final class DisjunctiveCliques {
   private final List<IntVar> starts = new ArrayList<>();
   private final List<IntVar> durationVars = new ArrayList<>();
   private final List<int[]> durationBounds = new ArrayList<>();
-  private final Map<IntVar, List<Integer>> tasksOfStart = new IdentityHashMap<>();
+  private final Map<IntVar, List<Integer>> tasksOfStart = new LinkedHashMap<>();
 
   // pairs of tasks, two entries each
   private int[] conflicts = new int[64];

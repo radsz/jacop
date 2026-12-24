@@ -34,6 +34,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -288,7 +289,7 @@ public final class ClausalCompiler {
   private static final int F = -1;
 
   // the encoding of each variable
-  private final Map<IntVar, Enc> enc = new IdentityHashMap<>();
+  private final Map<IntVar, Enc> enc = new LinkedHashMap<>();
   // the declared-equal variables outside the CNF, with the member of their class in it whose
   // literals they share
   private final Map<IntVar, IntVar> sharing = new IdentityHashMap<>();

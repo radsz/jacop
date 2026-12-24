@@ -33,7 +33,7 @@ package org.jacop.constraints.geost;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
@@ -128,7 +128,7 @@ public class NonOverlapping implements ExternalConstraint {
     objectConstraintMap = new ObstacleObjectFrame[largestId + 1];
     Arrays.fill(objectConstraintMap, null);
 
-    constraints = new HashSet<>();
+    constraints = new LinkedHashSet<>();
 
     for (GeostObject o : objects) {
 

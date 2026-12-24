@@ -117,7 +117,7 @@ final class Components {
         components.computeIfAbsent(find(parent, v), k -> new ArrayList<>()).add(v);
       }
     }
-    for (Var v : store.variablesHashMap.values()) {
+    for (Var v : store.namedVariables()) {
       if (v.index() < 0 && parent.containsKey(v)) {
         components.computeIfAbsent(find(parent, v), k -> new ArrayList<>()).add(v);
       }
@@ -197,7 +197,7 @@ final class Components {
    */
   static Set<Constraint> constraints(Store store) {
     Set<Constraint> all = new LinkedHashSet<>(store.getConstraints());
-    List<Var> vars = new ArrayList<>(store.variablesHashMap.values());
+    List<Var> vars = new ArrayList<>(store.namedVariables());
     vars.addAll(Arrays.asList(store.vars).subList(0, store.size()));
     for (Var v : vars) {
       all.addAll(store.watchedLiteralConstraints(v));

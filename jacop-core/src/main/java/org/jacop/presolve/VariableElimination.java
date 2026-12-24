@@ -32,11 +32,10 @@ package org.jacop.presolve;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -104,14 +103,14 @@ final class VariableElimination {
   private final boolean defined;
   private final Map<Var, Var> aliases;
   private final boolean doubletons;
-  private final Map<Var, List<Constraint>> occurrences = new IdentityHashMap<>();
-  private final Map<Constraint, List<Var>> scope = new IdentityHashMap<>();
-  private final Map<Constraint, Boolean> live = new IdentityHashMap<>();
+  private final Map<Var, List<Constraint>> occurrences = new LinkedHashMap<>();
+  private final Map<Constraint, List<Var>> scope = new LinkedHashMap<>();
+  private final Map<Constraint, Boolean> live = new LinkedHashMap<>();
   private final List<Constraint> order = new ArrayList<>();
-  private final Map<Constraint, Constraint> replacedBy = new IdentityHashMap<>();
+  private final Map<Constraint, Constraint> replacedBy = new LinkedHashMap<>();
   private final List<IntVar> eliminated = new ArrayList<>();
   private final List<Constraint> definitions = new ArrayList<>();
-  private final Set<Var> done = Collections.newSetFromMap(new IdentityHashMap<>());
+  private final Set<Var> done = new LinkedHashSet<>();
   private int substitutions;
   private int probes;
 
@@ -417,7 +416,7 @@ final class VariableElimination {
   /** A copy of one constraint in a store of its own, searched value by value. */
   private static final class Probe implements VarMap {
     private final Store store = new Store();
-    private final Map<Var, Var> copies = new IdentityHashMap<>();
+    private final Map<Var, Var> copies = new LinkedHashMap<>();
     private final boolean consistent;
 
     Probe(List<Var> args, Constraint c) {

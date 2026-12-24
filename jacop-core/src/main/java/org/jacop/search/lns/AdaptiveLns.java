@@ -59,6 +59,7 @@ import org.jacop.constraints.diffn.Nooverlap;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.FailException;
 import org.jacop.core.IntVar;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.lcg.LinearForm;
@@ -935,6 +936,9 @@ public final class AdaptiveLns {
 
   /** The next neighbourhood of the given kind, which the tests choose. */
   int[] neighbourhood(Kind kind) {
+    if (RucopTrace.FREE_SEARCH) {
+      RucopTrace.line("%% FS K " + kind);
+    }
     last = kind;
     bounded = new int[0];
     proposal = null;
@@ -1109,6 +1113,15 @@ public final class AdaptiveLns {
       }
     }
     double r = random.nextDouble() * total;
+    if (RucopTrace.FREE_SEARCH) {
+      StringBuilder sb = new StringBuilder("%% FS T " + total + " " + r + " ");
+      for (Kind k : kinds) {
+        if (enabled(k)) {
+          sb.append(k).append(' ');
+        }
+      }
+      RucopTrace.line(sb.toString());
+    }
     Kind chosen = Kind.RANDOM;
     for (Kind k : kinds) {
       if (enabled(k)) {

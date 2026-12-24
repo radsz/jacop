@@ -213,9 +213,11 @@ final class CombCuts {
     for (int u = h.nextSetBit(0); u >= 0; u = h.nextSetBit(u + 1)) {
       for (int v = 1; v < count; v++) {
         if (!h.get(v) && y[u][v] > EPSILON) {
-          edges.add(new int[] {u, v});
+          // the same array in both lists: the parity step below removes a tooth by identity
+          int[] edge = {u, v};
+          edges.add(edge);
           if (y[u][v] > 0.5) {
-            teeth.add(new int[] {u, v});
+            teeth.add(edge);
           }
         }
       }
@@ -252,6 +254,7 @@ final class CombCuts {
       lhs += y[e[0]][e[1]];
     }
     int t = teeth.size();
+    assert t % 2 == 1 : "a comb with an even number of teeth";
     // t is odd, so the halves are exact
     long handBound = (long) h.cardinality() + (t - 1) / 2;
     if (lhs - handBound <= MIN_VIOLATION) {

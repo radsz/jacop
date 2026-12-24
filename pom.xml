@@ -498,6 +498,8 @@ setup to run configuration. -->
                                 <include>**/ImplicitGlobalsFlatzincTest.java</include>
                                 <include>**/MznlibGlobalsTest.java</include>
                                 <include>**/FlatzincFrontEndTest.java</include>
+                                <include>**/SearchFixesFlatzincTest.java</include>
+                                <include>**/RucopTest.java</include>
                                 <include>**/ObjectiveGapFlatzincTest.java</include>
                                 <include>**/GlobalConstraintsTest.java</include>
                                 <include>**/RestartSearchTest.java</include>
@@ -867,6 +869,8 @@ setup to run configuration. -->
                                 <include>**/MznlibGlobalsTest.java</include>
                                 <include>**/PresolveFlatzincTest.java</include>
                                 <include>**/FlatzincFrontEndTest.java</include>
+                                <include>**/SearchFixesFlatzincTest.java</include>
+                                <include>**/RucopTest.java</include>
                                 <include>**/ObjectiveGapFlatzincTest.java</include>
                                 <include>**/GlobalConstraintsTest.java</include>
                                 <include>**/RestartSearchTest.java</include>
@@ -1205,6 +1209,8 @@ setup to run configuration. -->
                                 <include>**/MznlibGlobalsTest.java</include>
                                 <include>**/PresolveFlatzincTest.java</include>
                                 <include>**/FlatzincFrontEndTest.java</include>
+                                <include>**/SearchFixesFlatzincTest.java</include>
+                                <include>**/RucopTest.java</include>
                                 <include>**/ObjectiveGapFlatzincTest.java</include>
                                 <include>**/GlobalConstraintsTest.java</include>
                                 <include>**/RestartSearchTest.java</include>

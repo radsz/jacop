@@ -215,9 +215,9 @@ public final class Probing {
             : Long.MAX_VALUE;
     long budgetMillis = budgetNanos / 1_000_000L + 1;
     if (FreeSearch.VIRTUAL_CLOCK) {
-      // the wall deadline of a probe only guards against a probe that propagates for minutes: on
-      // the wall clock of the budget it would cut probes at a point that depends on the load
-      budgetMillis = budgetMillis < Long.MAX_VALUE / 10 ? 10 * budgetMillis : Long.MAX_VALUE;
+      // the wall deadline of a probe only guards against a probe that propagates for minutes: near
+      // the time of the budget it would cut probes at a point that depends on the load
+      budgetMillis = budgetMillis < Long.MAX_VALUE / 1000 ? 1000 * budgetMillis : Long.MAX_VALUE;
     }
     long now = System.currentTimeMillis();
     wallDeadline = budgetMillis < Long.MAX_VALUE - now ? now + budgetMillis : 0;
@@ -259,7 +259,7 @@ public final class Probing {
         result.add(v);
       }
     }
-    for (Var v : store.variablesHashMap.values()) {
+    for (Var v : store.namedVariables()) {
       if (v.index() < 0 && v instanceof IntVar x && !x.singleton()) {
         result.add(x);
       }

@@ -3049,4 +3049,25 @@ class AtomicTrailTest {
       default -> x.domain.inValue(s.level, x, x.dom().getRandomValue());
     }
   }
+
+  /**
+   * #1038: a constraint that raises the level before the first propagation, such as Alldistinct,
+   * hid the root domain of a variable created after the trail whose domain is changed in place: the
+   * domain it was first pruned to became its root domain.
+   */
+  @Test
+  void lateVariableChangedInPlaceKeepsItsRootDomain() {
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 1, 3);
+    IntVar b = new IntVar(store, "b", 1, 3);
+    AtomicTrail trail = new AtomicTrail(store);
+    IntVar x = new IntVar(store, "x", new LazyBitSetDomain(0, 134));
+    store.impose(new Alldistinct(new IntVar[] {a, b}));
+    store.impose(new LinearInt(new IntVar[] {x, a}, new int[] {1, 1}, ">=", 91));
+    assertThat(store.consistency()).isTrue();
+    assertThat(store.level).isEqualTo(1);
+    assertThat(x.min()).isEqualTo(88);
+    assertThat(trail.rootDomain(x).min()).isZero();
+    assertThat(trail.rootDomain(x).max()).isEqualTo(134);
+  }
 }

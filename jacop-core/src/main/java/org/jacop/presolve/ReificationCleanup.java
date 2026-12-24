@@ -31,7 +31,7 @@
 package org.jacop.presolve;
 
 import java.util.ArrayList;
-import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -107,9 +107,9 @@ final class ReificationCleanup {
   private final List<Constraint> constraints;
   private final Set<Var> frozen;
   private final boolean relax;
-  private final Map<Constraint, Form> forms = new IdentityHashMap<>();
-  private final Map<Var, List<Constraint>> occurrences = new IdentityHashMap<>();
-  private final Map<Var, Integer> relaxed = new IdentityHashMap<>();
+  private final Map<Constraint, Form> forms = new LinkedHashMap<>();
+  private final Map<Var, List<Constraint>> occurrences = new LinkedHashMap<>();
+  private final Map<Var, Integer> relaxed = new LinkedHashMap<>();
   private int simplified;
   private int halfReified;
   private int dropped;

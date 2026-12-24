@@ -34,7 +34,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -159,7 +158,7 @@ final class RedundantConstraints {
         }
       };
 
-  private final Map<Var, Integer> ordinals = new IdentityHashMap<>();
+  private final Map<Var, Integer> ordinals = new LinkedHashMap<>();
 
   private final List<Var> byOrdinal = new ArrayList<>();
 
@@ -328,7 +327,7 @@ final class RedundantConstraints {
   private Canonical canonicalExact(LinearForm f) {
     int relation = f.relation();
     long c = f.c();
-    Map<IntVar, Long> merged = new IdentityHashMap<>();
+    Map<IntVar, Long> merged = new LinkedHashMap<>();
     List<IntVar> order = new ArrayList<>();
     for (int i = 0; i < f.vars().length; i++) {
       IntVar v = f.vars()[i];

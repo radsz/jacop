@@ -1279,4 +1279,23 @@ class LocalSearchTest {
     }
     return violation;
   }
+
+  /**
+   * #1036: a variable whose coefficients cancel on the way was added to the row again at its next
+   * occurrence, with the whole coefficient at both positions: -x + x - x became -2x.
+   */
+  @Test
+  void rowHoldsVariableOnceWhenItsCoefficientsCancel() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 1);
+    IntVar y = new IntVar(store, "y", 0, 1);
+    LocalSearch ls = LocalSearch.builder(store).order(x, y).build();
+    List<Object[]> rows = new ArrayList<>();
+    LinearForm form =
+        new LinearForm(new IntVar[] {x, y, x, x}, new long[] {-1, 1, 1, -1}, -1, LinearForm.GE);
+    assertTrue(ls.addRow(form, null, rows, new ArrayList<>()));
+    assertEquals(1, rows.size());
+    assertEquals(2, ((int[]) rows.get(0)[0]).length);
+    assertEquals("[-1, 1]", Arrays.toString((long[]) rows.get(0)[1]));
+  }
 }

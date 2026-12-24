@@ -37,6 +37,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -133,7 +134,7 @@ public class IntensionTableDetector implements ParserTreeConstants {
 
   private final Set<SimpleNode> replaced = new HashSet<>();
 
-  private final Set<Var> internal = new HashSet<>();
+  private final Set<Var> internal = new LinkedHashSet<>();
 
   private final Set<IntVar> tabled = Collections.newSetFromMap(new IdentityHashMap<>());
 
