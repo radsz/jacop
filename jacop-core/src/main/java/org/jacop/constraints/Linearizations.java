@@ -982,8 +982,9 @@ public final class Linearizations {
     // [x = c]. The first upper bound replaces b where a row needs it large, the first lower bound
     // replaces z where a row needs it small, and an upper and a lower bound of the same variable
     // give the conflict of their columns, [x = c] + [y = d] <= 1
-    Map<IntVar, List<IntVar>> upper = new IdentityHashMap<>();
-    Map<IntVar, List<IntVar>> lower = new IdentityHashMap<>();
+    // in insertion order, which the conflict rows follow
+    Map<IntVar, List<IntVar>> upper = new LinkedHashMap<>();
+    Map<IntVar, List<IntVar>> lower = new LinkedHashMap<>();
     for (Constraint c : constraints) {
       IntVar b = null;
       IntVar x = null;

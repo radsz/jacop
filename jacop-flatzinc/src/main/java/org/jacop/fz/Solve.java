@@ -51,6 +51,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -1533,7 +1534,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   // the implications z -> a of the binary clauses (not z or a) given to the SAT solver
   private static Map<IntVar, List<IntVar>> implications(List<IntVar[][]> clauses) {
-    Map<IntVar, List<IntVar>> implied = new IdentityHashMap<>();
+    // in insertion order, which the lists of TableCliques follow
+    Map<IntVar, List<IntVar>> implied = new LinkedHashMap<>();
     for (IntVar[][] clause : clauses) {
       if (clause[0].length == 1 && clause[1].length == 1) {
         implied.computeIfAbsent(clause[1][0], k -> new ArrayList<>()).add(clause[0][0]);

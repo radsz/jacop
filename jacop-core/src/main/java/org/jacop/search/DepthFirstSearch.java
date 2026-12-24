@@ -52,6 +52,7 @@ import org.jacop.core.IntVar;
 import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
+import org.jacop.lcg.AtomicTrail;
 
 /**
  * Implements Depth First Search with number of possible plugins (listeners) to be attached to
@@ -543,6 +544,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     if (RucopTrace.NODES_OUT > 0) {
       setNodesOut(RucopTrace.NODES_OUT);
     }
+    traceAtoms(store);
     long previousDeadline = enterConsistencyDeadline(store);
     try {
       boolean result = setupLabeling(store, select);
@@ -1200,6 +1202,13 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     optimize = true;
   }
 
+  // with rucop.atoms an atomic trail records, and so prints, the changes also without learning
+  private static void traceAtoms(Store store) {
+    if (RucopTrace.ATOMS && store.domainChangeRecorder == null) {
+      new AtomicTrail(store);
+    }
+  }
+
   /**
    * It is a labeling function called if the search is a sub-search being called from the parent
    * search. It never assigns a solution as it will be immediately retracted by search calling this
@@ -1210,6 +1219,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
     if (RucopTrace.NODES_OUT > 0) {
       setNodesOut(RucopTrace.NODES_OUT);
     }
+    traceAtoms(store);
     boolean raisedLevel = false;
     // a child search that timed out under an earlier labeling of its master, which got a new
     // time-out since, would otherwise return at once at every node

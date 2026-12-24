@@ -275,6 +275,12 @@ class RucopTest {
   }
 
   @Test
+  void atomsWithoutLearning() throws Exception {
+    String out = trace(LINEAR, "atoms=true", List.of("--lcg", "off"));
+    assertTrue(out.contains("%% ATOM "), out);
+  }
+
+  @Test
   void countersOfLearning() throws Exception {
     assertEquals(
         """
