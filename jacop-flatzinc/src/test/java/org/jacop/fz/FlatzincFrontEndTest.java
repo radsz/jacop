@@ -21739,4 +21739,43 @@ class FlatzincFrontEndTest {
       assertFalse(out.contains("d0 = -1;"), out);
     }
   }
+
+  @Test
+  void cumulativePrunesNegativeDurationsAndUses() throws Exception {
+    // durations and resource uses are at least 0, as the limit is: a task of use 0, or an absent
+    // task, was dropped with its duration -1 and its solutions printed, while a task that uses the
+    // resource, or the propagators without learning, aborted on the negative value
+    String[][] models = {
+      // d0 = 0 anywhere (16), d0 = 1 apart from task 1 (12)
+      {"28", "jacop_cumulative([s0,s1],[d0,1],[1,1],1)"},
+      // r0 = 0 anywhere (16), r0 = 1 apart from task 1 (12)
+      {"28", "jacop_cumulative([s0,s1],[1,1],[r0,1],1)"},
+      // the task of use 0 is anywhere with d0 of 0 or 1
+      {"32", "jacop_cumulative([s0,s1],[d0,1],[0,1],1)"},
+      // the absent task is anywhere with d0 of 0 or 1
+      {"32", "jacop_cumulative_optional([s0,s1],[d0,1],[1,1],1,[false,true])"},
+      {"60", "jacop_cumulative_optional([s0,s1],[d0,1],[1,1],1,[o0,true])"},
+      {"60", "jacop_cumulative_optional([s0,s1],[1,1],[r0,1],1,[o0,true])"},
+    };
+    for (String[] m : models) {
+      String var = m[1].contains("r0") ? "r0" : "d0";
+      String model =
+          "var 0..3: s0 :: output_var;\nvar 0..3: s1 :: output_var;\n"
+              + "var {-1,0,1}: "
+              + var
+              + " :: output_var;\n"
+              + (m[1].contains("o0") ? "var bool: o0 :: output_var;\n" : "")
+              + "constraint "
+              + m[1]
+              + ";\nsolve satisfy;\n";
+      for (String[] options : new String[][] {{"-a"}, {"-a", "--lcg", "on"}}) {
+        String out = run(model, options)[0];
+        assertEquals(
+            Integer.parseInt(m[0]),
+            out.split("\n----------\n", -1).length - 1,
+            model + Arrays.toString(options) + out);
+        assertFalse(out.contains(var + " = -1;"), out);
+      }
+    }
+  }
 }

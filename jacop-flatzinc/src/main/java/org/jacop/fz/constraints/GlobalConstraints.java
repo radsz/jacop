@@ -349,6 +349,8 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
     nonNegativeLimitOfTasks(str, b);
+    nonNegative(dur);
+    nonNegative(res);
     cumulativeTasks.add(taskKey(str, dur, res));
     poseCumulative(str, dur, res, b);
   }
@@ -5284,6 +5286,8 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] opt = support.getVarArray((SimpleNode) node.jjtGetChild(4));
 
     nonNegativeLimitOfTasks(str, b);
+    nonNegative(dur);
+    nonNegative(res);
     if (optionalAsUse()) {
       // a task uses its resource when present: the cumulative over these uses explains its
       // pruning under lazy clause generation
@@ -5323,7 +5327,7 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] dur = support.getVarArray((SimpleNode) node.jjtGetChild(1));
     IntVar[] opt = support.getVarArray((SimpleNode) node.jjtGetChild(2));
 
-    nonNegativeDurations(dur);
+    nonNegative(dur);
     IntVar one = support.dictionary.getConstant(1);
     if (optionalAsUse()) {
       // a task's presence is its use of the unary resource: CumulativeUnary explains its pruning
@@ -5341,15 +5345,17 @@ class GlobalConstraints implements ParserTreeConstants {
   }
 
   /**
-   * Prunes every duration to d &ge; 0, also of a task that is absent, as JaCoP's
-   * fzn_disjunctive_opt and the disjunctive of the MiniZinc standard library over optional tasks
-   * do. Under lazy clause generation an absent task with a negative duration was dropped and its
-   * solutions printed, while CumulativeUnaryOptional rejected the negative duration and aborted.
+   * Prunes every duration or resource use of a cumulative or disjunctive to v &ge; 0, also of a
+   * task that is absent or uses no resource, as JaCoP's fzn_disjunctive_opt and the disjunctive of
+   * the MiniZinc standard library over optional tasks do, and as the limit of a cumulative is
+   * pruned (the standard library asserts it for cumulative). Under lazy clause generation an absent
+   * task, or a task of use 0, with a negative duration was dropped and its solutions printed, while
+   * the propagators without learning rejected the negative value and aborted.
    */
-  private void nonNegativeDurations(IntVar[] dur) {
-    for (IntVar d : dur) {
-      if (d.min() < 0) {
-        d.domain.inMin(store.level, d, 0);
+  private void nonNegative(IntVar[] vs) {
+    for (IntVar v : vs) {
+      if (v.min() < 0) {
+        v.domain.inMin(store.level, v, 0);
       }
     }
   }
