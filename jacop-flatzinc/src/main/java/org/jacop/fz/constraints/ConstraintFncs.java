@@ -310,37 +310,65 @@ public final class ConstraintFncs {
 
   /** Handles the bool_lin_eq_reif FlatZinc constraint. */
   public void bool_lin_eq_reif(SimpleNode n) {
-    lc.gen_int_lin_eq_reif(n);
+    if (lc.boolLinVariableRhs(n)) {
+      lc.gen_bool_lin_variable_rhs("==", n, true);
+    } else {
+      lc.gen_int_lin_eq_reif(n);
+    }
   }
 
   /** Handles the bool_lin_ne FlatZinc constraint. */
   public void bool_lin_ne(SimpleNode n) {
-    lc.gen_int_lin_ne(n);
+    if (lc.boolLinVariableRhs(n)) {
+      lc.gen_bool_lin_variable_rhs("!=", n, false);
+    } else {
+      lc.gen_int_lin_ne(n);
+    }
   }
 
   /** Handles the bool_lin_ne_reif FlatZinc constraint. */
   public void bool_lin_ne_reif(SimpleNode n) {
-    lc.gen_int_lin_ne_reif(n);
+    if (lc.boolLinVariableRhs(n)) {
+      lc.gen_bool_lin_variable_rhs("!=", n, true);
+    } else {
+      lc.gen_int_lin_ne_reif(n);
+    }
   }
 
   /** Handles the bool_lin_lt FlatZinc constraint. */
   public void bool_lin_lt(SimpleNode n) {
-    lc.gen_int_lin_lt(n);
+    if (lc.boolLinVariableRhs(n)) {
+      lc.gen_bool_lin_variable_rhs("<", n, false);
+    } else {
+      lc.gen_int_lin_lt(n);
+    }
   }
 
   /** Handles the bool_lin_lt_reif FlatZinc constraint. */
   public void bool_lin_lt_reif(SimpleNode n) {
-    lc.gen_int_lin_lt_reif(n);
+    if (lc.boolLinVariableRhs(n)) {
+      lc.gen_bool_lin_variable_rhs("<", n, true);
+    } else {
+      lc.gen_int_lin_lt_reif(n);
+    }
   }
 
   /** Handles the bool_lin_le FlatZinc constraint. */
   public void bool_lin_le(SimpleNode n) {
-    lc.gen_int_lin_le(n);
+    if (lc.boolLinVariableRhs(n)) {
+      lc.gen_bool_lin_variable_rhs("<=", n, false);
+    } else {
+      lc.gen_int_lin_le(n);
+    }
   }
 
   /** Handles the bool_lin_le_reif FlatZinc constraint. */
   public void bool_lin_le_reif(SimpleNode n) {
-    lc.gen_int_lin_le_reif(n);
+    if (lc.boolLinVariableRhs(n)) {
+      lc.gen_bool_lin_variable_rhs("<=", n, true);
+    } else {
+      lc.gen_int_lin_le_reif(n);
+    }
   }
 
   /** Handles the int_lin_eq FlatZinc constraint. */

@@ -21634,4 +21634,83 @@ class FlatzincFrontEndTest {
     assertTrue(
         out.endsWith("g = 0;\nh = 3;\nk = 1;\nm = -1;\nr = -3;\n----------\n==========\n"), out);
   }
+
+  @Test
+  void boolLinTakesAVariableRightHandSide() throws Exception {
+    // the library declares the right-hand side of every bool_lin relation var int; all but
+    // bool_lin_eq read it as a parameter and aborted ("Symbol c does not have assigned value"), as
+    // did the pair cover and maximum clique detectors on bool_lin_le
+    String[] relations = {"eq", "ne", "lt", "le"};
+    Random random = new Random(7);
+    for (int k = 0; k < 40; k++) {
+      String relation = relations[random.nextInt(relations.length)];
+      boolean reified = random.nextBoolean() || relation.equals("eq");
+      int bools = 1 + random.nextInt(3);
+      int terms = 1 + random.nextInt(4);
+      int[] a = new int[terms];
+      int[] index = new int[terms];
+      for (int j = 0; j < terms; j++) {
+        a[j] = random.nextInt(9) - 4;
+        index[j] = random.nextInt(bools);
+      }
+      TreeSet<Integer> domain = new TreeSet<>();
+      int low = random.nextInt(9) - 5;
+      for (int j = random.nextInt(3); j >= 0; j--) {
+        domain.add(low + random.nextInt(7));
+      }
+      StringBuilder model = new StringBuilder();
+      for (int i = 0; i < bools; i++) {
+        model.append("var bool: b").append(i).append(" :: output_var;\n");
+      }
+      StringJoiner values = new StringJoiner(",");
+      domain.forEach(v -> values.add(String.valueOf(v)));
+      model.append("var {").append(values).append("}: c :: output_var;\n");
+      if (reified) {
+        model.append("var bool: r :: output_var;\n");
+      }
+      StringJoiner coefficients = new StringJoiner(",");
+      StringJoiner vars = new StringJoiner(",");
+      for (int j = 0; j < terms; j++) {
+        coefficients.add(String.valueOf(a[j]));
+        vars.add("b" + index[j]);
+      }
+      model.append("constraint bool_lin_").append(relation).append(reified ? "_reif" : "");
+      model.append("([").append(coefficients).append("],[").append(vars).append("],c");
+      model.append(reified ? ",r);\n" : ");\n").append("solve satisfy;\n");
+      int expected = 0;
+      for (int bits = 0; bits < 1 << bools; bits++) {
+        int sum = 0;
+        for (int j = 0; j < terms; j++) {
+          sum += a[j] * (bits >> index[j] & 1);
+        }
+        for (int c : domain) {
+          boolean holds =
+              switch (relation) {
+                case "eq" -> sum == c;
+                case "ne" -> sum != c;
+                case "lt" -> sum < c;
+                default -> sum <= c;
+              };
+          expected += reified || holds ? 1 : 0;
+        }
+      }
+      String out = run(model.toString(), "-a")[0];
+      assertEquals(expected, out.split("\n----------\n", -1).length - 1, model + out);
+      assertTrue(
+          out.contains(expected == 0 ? "=====UNSATISFIABLE=====" : "=========="), model + out);
+    }
+    // two unit coefficients, the rows that the pair cover and maximum clique detectors read
+    String pair =
+        """
+        var bool: b0 :: output_var;
+        var bool: b1 :: output_var;
+        var bool: b2 :: output_var;
+        var {0,1,2}: c :: output_var;
+        constraint bool_lin_le([1,1],[b0,b1],c);
+        constraint bool_lin_le([1,1],[b1,b2],1);
+        solve satisfy;
+        """;
+    String out = run(pair, "-a")[0];
+    assertEquals(13, out.split("\n----------\n", -1).length - 1, out);
+  }
 }
