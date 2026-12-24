@@ -77,4 +77,11 @@ public interface DomainChangeRecorder {
    * @param max the last value of the interval
    */
   default void removingInterval(IntVar x, int min, int max) {}
+
+  /**
+   * The store's level is about to rise from the root with nothing propagated yet. A recorder that
+   * needs the root domains of variables created since the last change keeps them now; the default
+   * ignores it.
+   */
+  default void leavingRoot() {}
 }

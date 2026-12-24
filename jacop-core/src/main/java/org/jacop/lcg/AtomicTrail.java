@@ -42,6 +42,7 @@ import org.jacop.core.DomainChangeRecorder;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
+import org.jacop.core.LazyBitSetDomain;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 
@@ -393,6 +394,29 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
     return booleans.size() - 1;
   }
 
+  // the root domains kept by leavingRoot, of variables not seen yet
+  private final Map<IntVar, IntDomain> rootDomains = new IdentityHashMap<>();
+
+  /**
+   * Keeps the domains of the variables created since the trail that are changed in place, before
+   * the store's level rises above the trail's root level: a {@link LazyBitSetDomain} has no
+   * previous domain that would tell its values at the root level later.
+   */
+  @Override
+  public void leavingRoot() {
+    if (store.level != rootLevel) {
+      return;
+    }
+    for (int k = 0; k < store.size(); k++) {
+      if (store.vars[k] instanceof IntVar x && x.dom() instanceof LazyBitSetDomain d) {
+        int i = id(x);
+        if (i >= root.length || root[i] == null) {
+          rootDomains.put(x, d.cloneLight());
+        }
+      }
+    }
+  }
+
   private int slot(IntVar x) {
     int i = id(x);
     if (i >= numRuns.length) {
@@ -417,8 +441,9 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
       lateVariables++;
       // first seen when it changed above the level the trail started at: the root is its domain
       // at that level, before the changes made above it, which backtracking undoes
-      IntDomain d = x.dom();
-      while (d.stamp() > rootLevel && d.previousDomain != null) {
+      IntDomain kept = rootDomains.isEmpty() ? null : rootDomains.remove(x);
+      IntDomain d = kept != null && store.level > rootLevel ? kept : x.dom();
+      while (d != kept && d.stamp() > rootLevel && d.previousDomain != null) {
         d = d.previousDomain;
       }
       root[i] = d.cloneLight();

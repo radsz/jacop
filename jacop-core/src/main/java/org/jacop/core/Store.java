@@ -1127,6 +1127,9 @@ public class Store {
       // above the root a search keeps track of the level itself and removes only the levels it
       // set, so a level raised here would keep its changes after the search backtracks
       if (level == 0) {
+        if (domainChangeRecorder != null) {
+          domainChangeRecorder.leavingRoot();
+        }
         setLevel(level + 1);
       }
     }
