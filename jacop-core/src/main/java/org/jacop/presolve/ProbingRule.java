@@ -31,6 +31,7 @@
 package org.jacop.presolve;
 
 import org.jacop.core.Store;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * Root probing ({@link Probing}) as a presolve rule. The budget is shared by the rounds of one
@@ -43,6 +44,7 @@ public final class ProbingRule implements Rule {
 
   private final Probing.Mode mode;
   private final long budgetMillis;
+  private long spentCalls;
   private long spentNanos;
   private Probing.Result result = new Probing.Result(true, 0, 0, 0, 0, 0, false, 0);
 
@@ -72,8 +74,15 @@ public final class ProbingRule implements Rule {
       throw new IllegalStateException(
           "Probing runs at the store's level " + store.level + ", not " + context.level());
     }
-    long left = budgetMillis - spentNanos / 1_000_000L;
+    // under the virtual clock the earlier runs spent their calls of consistency, not their time
+    long spent =
+        FreeSearch.VIRTUAL_CLOCK
+            ? spentCalls / FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS
+            : spentNanos / 1_000_000L;
+    long left = budgetMillis - spent;
+    long callsBefore = store.numberConsistencyCalls;
     Probing.Result r = Probing.of(store).mode(mode).budget(Math.max(left, 0)).probe();
+    spentCalls += store.numberConsistencyCalls - callsBefore;
     spentNanos += r.timeNanos();
     result = result.plus(r);
     if (!r.feasible()) {

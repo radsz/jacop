@@ -335,6 +335,29 @@ final class DecompositionBound {
   private final long constant;
   private final List<Var> order;
 
+  // under the virtual clock the time of the bound is the work of its parts: the virtual clocks of
+  // the solvers of the copies, the nodes of the pricing searches in the store and the work of the
+  // master's simplex
+  private static final boolean VIRTUAL = CdclSolver.VIRTUAL_CLOCK;
+
+  /**
+   * The nodes of a pricing search that count as one millisecond under the virtual clock (system
+   * property {@code jacop.virtualClock.dbNodesPerMs}).
+   */
+  static final long NODES_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.dbNodesPerMs", 1000));
+
+  private static final long LP_WORK_PER_MS =
+      Math.max(1, Long.getLong("jacop.virtualClock.lpWorkPerMs", 1_000_000L));
+
+  // the work done so far, in nanoseconds of the virtual clock
+  private long spentNanos;
+
+  // the time in milliseconds: the wall clock, or the work done under the virtual clock
+  private long now() {
+    return VIRTUAL ? spentNanos / 1_000_000L : System.currentTimeMillis();
+  }
+
   private DecompositionBound(
       Store store, List<Row> rows, List<Block> blocks, long constant, List<Var> order) {
     this.store = store;
@@ -363,7 +386,7 @@ final class DecompositionBound {
       boolean maximize,
       List<Var> order,
       long timeLimitMillis) {
-    long start = System.currentTimeMillis();
+    long start = VIRTUAL ? 0 : System.currentTimeMillis();
     long budget = timeLimitMillis > 0 ? (long) (SHARE * timeLimitMillis) : MILLIS;
     DecompositionBound d = detect(store, clauses, objective, maximize, order);
     if (TRACE) {
@@ -371,7 +394,7 @@ final class DecompositionBound {
           "% decomposition: "
               + (d == null ? "no blocks" : d.blocks.size() + " blocks, " + d.rows.size() + " rows")
               + " in "
-              + (System.currentTimeMillis() - start)
+              + ((VIRTUAL ? 0 : System.currentTimeMillis()) - start)
               + " ms");
     }
     if (d == null) {
@@ -926,8 +949,8 @@ final class DecompositionBound {
     long root = maximize ? -objectiveHi : objectiveLo;
     long budget = deadline - start;
     long improved = start;
-    while (System.currentTimeMillis() < deadline) {
-      long now = System.currentTimeMillis();
+    while (now() < deadline) {
+      long now = now();
       // a bound that has not risen for a quarter of the time, or that is no better than the
       // root's after half of it, is not worth the rest of the time
       long quarter = Math.max(PATIENCE_MS, budget / 4);
@@ -986,7 +1009,7 @@ final class DecompositionBound {
       }
       int added = 0;
       int priced = 0;
-      for (int b = 0; b < nb && System.currentTimeMillis() < deadline; b++) {
+      for (int b = 0; b < nb && now() < deadline; b++) {
         priced++;
         Pricing p = price(b, k, yk, deadline);
         if (p == null) {
@@ -1042,7 +1065,7 @@ final class DecompositionBound {
           best = bound;
           certified = true;
           centre = price;
-          improved = System.currentTimeMillis();
+          improved = now();
           if (maximize ? -best <= objectiveLo : best >= objectiveHi) {
             break;
           }
@@ -1060,7 +1083,7 @@ final class DecompositionBound {
                 + " best "
                 + best
                 + " time "
-                + (System.currentTimeMillis() - start));
+                + (now() - start));
       }
       if (added == 0 && iterations > 1) {
         if (price == y) {
@@ -1076,7 +1099,7 @@ final class DecompositionBound {
     if (certified) {
       bound = maximize ? -best : best;
     }
-    long millis = System.currentTimeMillis() - start;
+    long millis = now() - start;
     Primal primal = PRIMAL ? primal(maximize) : null;
     return new Outcome(
         nb, m, iterations, columns.size(), certified, bound, millis, timeOuts, primal);
@@ -1100,7 +1123,7 @@ final class DecompositionBound {
    * Notes in Discrete Mathematics 36 (2010) 695-702.
    */
   private Primal primal(boolean maximize) {
-    long start = System.currentTimeMillis();
+    long start = now();
     int nb = blocks.size();
     int m = rows.size();
     if (pool.isEmpty()) {
@@ -1254,6 +1277,7 @@ final class DecompositionBound {
             }
           });
       solver.minimize(total);
+      spentNanos += solver.sat().now();
       if (any[0]) {
         System.arraycopy(found, 0, chosen, 0, nb);
         feasible = true;
@@ -1288,7 +1312,7 @@ final class DecompositionBound {
               + " over "
               + vars.size()
               + " variables in "
-              + (System.currentTimeMillis() - start)
+              + (now() - start)
               + " ms");
     }
     return new Primal(
@@ -1296,7 +1320,7 @@ final class DecompositionBound {
         values.stream().mapToInt(Integer::intValue).toArray(),
         feasible,
         maximize ? -cost : cost,
-        System.currentTimeMillis() - start,
+        now() - start,
         blockVars,
         fractionality);
   }
@@ -1418,9 +1442,11 @@ final class DecompositionBound {
     // any case, since the Lagrangian bound holds for any multipliers
     RevisedDualSimplex lp = new RevisedDualSimplex(cols, wts, rowLo, rowHi, c, false);
     int status = lp.solve(PIVOTS);
+    spentNanos += lp.work() * 1_000_000L / LP_WORK_PER_MS;
     if (status != RevisedDualSimplex.OPTIMAL && status != RevisedDualSimplex.INFEASIBLE) {
       RevisedDualSimplex primal = new RevisedDualSimplex(cols, wts, rowLo, rowHi, c, false);
       int s2 = primal.solvePrimal(PIVOTS);
+      spentNanos += primal.work() * 1_000_000L / LP_WORK_PER_MS;
       if (s2 == RevisedDualSimplex.OPTIMAL) {
         lp = primal;
         status = s2;
@@ -1519,10 +1545,7 @@ final class DecompositionBound {
       }
     }
     Pricing result = priceInStore(b, block, cvars, w, vc, deadline);
-    if (result != null
-        && !result.complete
-        && block.copyable
-        && System.currentTimeMillis() < deadline) {
+    if (result != null && !result.complete && block.copyable && now() < deadline) {
       // the search in the store ran out of time: the block's pricing problems go to a copy with
       // lazy clause generation from now on
       block.copy = true;
@@ -1560,8 +1583,7 @@ final class DecompositionBound {
     DepthFirstSearch<IntVar> label = new DepthFirstSearch<>();
     label.setPrintInfo(false);
     label.setAssignSolution(false);
-    long left =
-        Math.min(block.copyable ? storeMillis() : PRICE_MS, deadline - System.currentTimeMillis());
+    long left = Math.min(block.copyable ? storeMillis() : PRICE_MS, deadline - now());
     if (left <= 0) {
       for (Constraint c : posted) {
         c.removeConstraint();
@@ -1569,7 +1591,11 @@ final class DecompositionBound {
       result.complete = false;
       return result;
     }
-    label.setTimeOutMilliseconds(left);
+    if (VIRTUAL) {
+      label.setNodesOut(left * NODES_PER_MS);
+    } else {
+      label.setTimeOutMilliseconds(left);
+    }
     Map<String, Column> found = new LinkedHashMap<>();
     SimpleSolutionListener<IntVar> listener =
         new SimpleSolutionListener<>() {
@@ -1603,6 +1629,7 @@ final class DecompositionBound {
               : new SimpleSelect<>(array, new SmallestDomain<>(), new IndomainMin<>());
       label.labeling(store, select);
     } finally {
+      spentNanos += label.getNodes() * 1_000_000L / NODES_PER_MS;
       store.removeLevel(level + 1);
       store.setLevel(level);
       for (Constraint c : posted) {
@@ -1690,7 +1717,7 @@ final class DecompositionBound {
       for (IntVar[][] clause : block.clauses) {
         solver.addClause(c.map().get(clause[0]), c.map().get(clause[1]));
       }
-      long left = Math.min(PRICE_MS, deadline - System.currentTimeMillis());
+      long left = Math.min(PRICE_MS, deadline - now());
       if (left <= 0) {
         block.copyable = false;
         return;
@@ -1698,6 +1725,7 @@ final class DecompositionBound {
       solver.sat().setDeadline(solver.sat().now() + left * 1_000_000L);
       solver.setTimeLimit(left);
       int status = solver.minimize(target);
+      spentNanos += solver.sat().now();
       if (status == CdclSolver.UNSAT) {
         // the block has no solution: neither has the model, which the search finds
         return;
@@ -1788,7 +1816,7 @@ final class DecompositionBound {
       solver.addClause(map.get(clause[0]), map.get(clause[1]));
     }
     Pricing result = new Pricing();
-    long left = Math.min(PRICE_MS, deadline - System.currentTimeMillis());
+    long left = Math.min(PRICE_MS, deadline - now());
     if (left <= 0) {
       return result;
     }
@@ -1800,6 +1828,7 @@ final class DecompositionBound {
     long[] lower = {cost.min()};
     solver.onBound(v -> lower[0] = Math.max(lower[0], v));
     int status = solver.minimize(cost);
+    spentNanos += solver.sat().now();
     if (status == CdclSolver.UNSAT) {
       // no solution at all, or, when the cost is clipped, none of a cost up to the clip
       if (!clipped) {
