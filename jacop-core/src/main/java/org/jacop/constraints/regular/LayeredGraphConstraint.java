@@ -48,6 +48,7 @@ import org.jacop.core.InitOnce;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.lcg.AtomicTrail;
@@ -2355,6 +2356,17 @@ public abstract class LayeredGraphConstraint extends Constraint
                 || probeSearchTime < SWITCH_EARLY_SHARE * probeCountersTime)) {
       probing = false;
       supportSearch = preferSupportSearch(probeCountersTime, probeSearchTime);
+      if (RucopTrace.ENGINES) {
+        RucopTrace.line(
+            "%% rucop_engine calls="
+                + probeCalls
+                + " counters="
+                + probeCountersTime
+                + " search="
+                + probeSearchTime
+                + " switch="
+                + supportSearch);
+      }
       if (!supportSearch) {
         releaseSearchArrays();
       }

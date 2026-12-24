@@ -117,7 +117,7 @@ final class Components {
         components.computeIfAbsent(find(parent, v), k -> new ArrayList<>()).add(v);
       }
     }
-    for (Var v : store.variablesHashMap.values()) {
+    for (Var v : store.namedVariables()) {
       if (v.index() < 0 && parent.containsKey(v)) {
         components.computeIfAbsent(find(parent, v), k -> new ArrayList<>()).add(v);
       }

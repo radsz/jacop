@@ -274,6 +274,23 @@ class RucopTest {
     assertTrue(out.contains("nodes=6\n"), out);
   }
 
+  /** No two consecutive values 1 among ten variables: the calls suffice for the probe to end. */
+  @Test
+  void engineOfLayeredGraph() throws Exception {
+    String model =
+        """
+        array [1..10] of var 1..3: x :: output_array([1..10]);
+        constraint jacop_regular(x,2,3,[2,1,1,0,1,1],1,1..2,1);
+        solve :: int_search(x,input_order,indomain_min,complete) satisfy;
+        """;
+    List<String> options = new ArrayList<>(PLAIN);
+    options.add("-a");
+    String out =
+        FlatzincJvm.run(
+            tmp, model, List.of("-Drucop.engine=true", "-Djacop.virtualClock=true"), options);
+    assertEquals(1, out.split("%% rucop_engine calls=", -1).length - 1);
+  }
+
   @Test
   void atomsWithoutLearning() throws Exception {
     String out = trace(LINEAR, "atoms=true", List.of("--lcg", "off"));

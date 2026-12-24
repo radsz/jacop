@@ -64,11 +64,12 @@ import org.jacop.lcg.LinearForm;
  *   <li>{@code rucop.atoms=true}: a line per atom of the atomic trail, also without learning;
  *   <li>{@code rucop.fs}, {@code rucop.dec}, {@code rucop.lits}, {@code rucop.solves}, {@code
  *       rucop.expl}, {@code rucop.enc}, {@code rucop.dive}, {@code rucop.bptrace}, {@code
- *       rucop.lpTrace}, {@code rucop.hints}, {@code rucop.slowTrace}: the steps of free search, the
- *       decisions and conflicts of the SAT solver, its literals, its solves, the explanations, the
- *       encodings as clauses, the dives over float variables, the bins of a bin packing, the rows
- *       and solves of the linear relaxation, the hints of local search, and the checks for slow
- *       learning;
+ *       rucop.lpTrace}, {@code rucop.hints}, {@code rucop.slowTrace}, {@code rucop.engine}: the
+ *       steps of free search, the decisions and conflicts of the SAT solver, its literals, its
+ *       solves, the explanations, the encodings as clauses, the dives over float variables, the
+ *       bins of a bin packing, the rows and solves of the linear relaxation, the hints of local
+ *       search, the checks for slow learning, and the engine that each layered graph chooses after
+ *       its probe;
  *   <li>{@code rucop.lcgStats=true}: the counters of the LCG solver after each of its searches;
  *       {@code rucop.lcgPlain=true}: that solver alone, without the layers of the FlatZinc front
  *       end around it; {@code rucop.lcgConflicts=N}: with either, a stop after N conflicts;
@@ -135,6 +136,9 @@ public final class RucopTrace {
 
   /** Whether the checks for slow learning are printed ({@code rucop.slowTrace}). */
   public static final boolean SLOW_LCG = Boolean.getBoolean("rucop.slowTrace");
+
+  /** Whether the engine that a layered graph chooses is printed ({@code rucop.engine}). */
+  public static final boolean ENGINES = Boolean.getBoolean("rucop.engine");
 
   /** Whether the counters of the LCG solver are printed ({@code rucop.lcgStats}). */
   public static final boolean LCG_STATISTICS = Boolean.getBoolean("rucop.lcgStats");
