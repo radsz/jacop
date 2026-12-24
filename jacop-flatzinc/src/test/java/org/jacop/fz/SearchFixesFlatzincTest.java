@@ -30,6 +30,7 @@
 
 package org.jacop.fz;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -94,6 +95,37 @@ class SearchFixesFlatzincTest {
             List.of(),
             PLAIN);
     assertTrue(out.contains("a = 1;") && out.contains("b = 0;"), out);
+  }
+
+  /**
+   * #1030: the statistics counted a seq_search below a priority_search twice. A seq_search around a
+   * single int_search explores the same tree as the int_search, so both forms report the same.
+   */
+  @Test
+  void sequenceSearchBelowPrioritySearchIsCountedOnce() throws Exception {
+    String model =
+        """
+        array [1..6] of var 1..5: x :: output_array([1..6]);
+        array [1..2] of var int: k = [x[1],x[4]];
+        constraint int_ne(x[1],x[2]);
+        constraint int_ne(x[2],x[3]);
+        constraint int_ne(x[1],x[3]);
+        constraint int_ne(x[4],x[5]);
+        constraint int_lin_eq([1,1,1,1,1,1],[x[1],x[2],x[3],x[4],x[5],x[6]],23);
+        solve :: seq_search([priority_search(k,[%s,%s],input_order,complete)]) satisfy;
+        """;
+    String first = "int_search([x[1],x[2],x[3]],input_order,indomain_min,complete)";
+    String second = "int_search([x[4],x[5],x[6]],input_order,indomain_min,complete)";
+    String single = run(model.formatted(first, second), List.of(), PLAIN);
+    String nested =
+        run(
+            model.formatted("seq_search([" + first + "])", "seq_search([" + second + "])"),
+            List.of(),
+            PLAIN);
+    for (String s : List.of("nodes", "failures", "peakDepth")) {
+      assertEquals(statistic(single, s), statistic(nested, s), s + "\n" + single + nested);
+    }
+    assertTrue(statistic(single, "nodes") > 0, single);
   }
 
   private static long statistic(String out, String name) {

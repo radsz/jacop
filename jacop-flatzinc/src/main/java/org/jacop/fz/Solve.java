@@ -13271,12 +13271,28 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
   }
 
+  private static boolean belowPrioritySearch(Search<?> search) {
+    DepthFirstSearch<?> s = (DepthFirstSearch<?>) search;
+    while (s.masterSearch instanceof DepthFirstSearch<?> master) {
+      if (master instanceof PrioritySearch
+          && (master.childSearches == null || !Arrays.asList(master.childSearches).contains(s))) {
+        return true;
+      }
+      s = master;
+    }
+    return false;
+  }
+
   private int[] gatherSequenceSearchStats() {
     int nodes = 0;
     int wrong = 0;
     int depth = 0;
     int solutions = 0;
     for (Search<T> searchLabel : listSeqSearches) {
+      if (belowPrioritySearch(searchLabel)) {
+        // the statistics of a priority search are those of its sub-searches already
+        continue;
+      }
       nodes += searchLabel.getNodes();
       wrong += searchLabel.getWrongDecisions();
       depth += searchLabel.getMaximumDepth();
