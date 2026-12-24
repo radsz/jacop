@@ -97,6 +97,7 @@ import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.Interval;
 import org.jacop.core.IntervalEnumeration;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
@@ -979,6 +980,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     output = table;
     // the steps at the root before the search stop at the time-out
     untilTimeOut(() -> rootSteps(node, opt));
+    if (RucopTrace.CENSUS) {
+      RucopTrace.endCensus();
+    }
 
     if (opt.debug()) {
       failStatistics = new FailConstraintsStatistics(store);
@@ -3149,6 +3153,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         return executeCliqueSearch(label, select, costVar, solveType);
       }
       if (useLcg(costVar)) {
+        if (RucopTrace.LCG_PLAIN) {
+          return executePlainLcg(costVar);
+        }
         fixedLabel = label;
         fixedSelect = select;
         fixedSolveType = solveType;
@@ -3818,10 +3825,34 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   /**
+   * The LCG solver alone ({@link RucopTrace#LCG_PLAIN}), without what {@link #executeLcgSearch}
+   * adds to it (hints, probes, searches before it, LNS, cores): the clauses of the model and its
+   * search annotation, solved or minimised, and the counters of the solver.
+   */
+  private boolean executePlainLcg(Var costVar) {
+    lcg = new LcgSolver(store);
+    lcg.setSeed(options.getRandomSeed());
+    for (IntVar[][] clause : sat.collectedClauses()) {
+      lcg.addClause(clause[0], clause[1]);
+    }
+    lcg.setAnnotation(annotationSelect(annotatedSearch), false);
+    lcg.onSolution(this::printSolution);
+    if (RucopTrace.LCG_CONFLICTS != Long.MAX_VALUE) {
+      lcg.sat().setConflictLimit(RucopTrace.LCG_CONFLICTS);
+    }
+    lcgStatus = costVar == null ? lcg.solve() : lcg.minimize((IntVar) costVar);
+    LcgReport.plain(lcg, lcgStatus);
+    return numberSolutions > 0;
+  }
+
+  /**
    * Solves with lazy clause generation: JaSAT searches, the store's constraints propagate and
    * explain their prunings. Solutions are printed when found, with the domains fixed to them.
    */
   private boolean executeLcgSearch(Var costVar) {
+    if (RucopTrace.LCG_PLAIN) {
+      return executePlainLcg(costVar);
+    }
     Portfolio.Worker worker = options.portfolioWorker();
     ClausalModel clausal = dictionary.clausalModel;
     dictionary.clausalModel = null;
@@ -4162,6 +4193,13 @@ public class Solve<T extends Var> implements ParserTreeConstants {
           rest.add(v);
         }
       }
+      if (RucopTrace.LCG_STATISTICS) {
+        StringBuilder b = new StringBuilder("%% rucop_rest " + rest.size());
+        for (IntVar v : rest) {
+          b.append(' ').append(v.id());
+        }
+        RucopTrace.line(b.toString());
+      }
       if (!rest.isEmpty()) {
         annotated =
             new SequenceSelect(
@@ -4349,6 +4387,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         lcg.setCoresWithoutSolutionOnly(true);
       }
     }
+    if (RucopTrace.LCG_STATISTICS && RucopTrace.LCG_CONFLICTS != Long.MAX_VALUE) {
+      lcg.sat().setConflictLimit(RucopTrace.LCG_CONFLICTS);
+    }
     if (options.getTimeOut() > 0 && CdclSolver.VIRTUAL_CLOCK) {
       // the virtual clock counts the search's work only: the whole time-out goes to the search
       lcg.sat().setDeadline(lcg.sat().now() + options.getTimeOut() * 1_000_000L);
@@ -4431,6 +4472,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       if (firstCheck != null) {
         firstCheck.interrupt();
       }
+    }
+    if (RucopTrace.LCG_STATISTICS) {
+      LcgReport.phase("main", lcg, lcgStatus, lcgSlow, fixedTasteDue);
     }
     if (lpProbing) {
       // the probe finished the search: the relaxation was never solved
@@ -4580,7 +4624,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   private void reportUnsolvedSlice(long conflicts, long cpMillis) {
-    if (options.searchStatistics()) {
+    if (options.searchStatistics() || RucopTrace.LCG_STATISTICS) {
       IO.println(
           "%%%mzn-stat: lcgUnsolvedSlice=" + lcgUnsolvedSlices + "," + conflicts + "," + cpMillis);
     }
@@ -5424,6 +5468,27 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       giveBack.run();
     }
     fixedTasteOutcome = keep[0] || !decided[0] ? 2 : 1;
+    if (RucopTrace.LCG_STATISTICS) {
+      RucopTrace.line(
+          "%% rucop_taste millis="
+              + tasteMillis
+              + " lcg="
+              + Long.toHexString(Double.doubleToLongBits(lcgPosition))
+              + " cp="
+              + Long.toHexString(Double.doubleToLongBits(fixedTasteCpProgress))
+              + " decided="
+              + decided[0]
+              + " outcome="
+              + fixedTasteOutcome
+              + " found="
+              + found
+              + " timeout="
+              + label.timeOutOccured
+              + " nodes="
+              + label.getNodes()
+              + " failures="
+              + label.getWrongDecisions());
+    }
     if (options.debug()) {
       IO.println(
           "%% search without learning at position "
@@ -5458,6 +5523,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       int status = lcg.minimize((IntVar) costVar);
       // after solutions of the search without learning, no better one proves the best optimal
       lcgStatus = numberSolutions > 0 && status != CdclSolver.UNKNOWN ? CdclSolver.SAT : status;
+    }
+    if (RucopTrace.LCG_STATISTICS) {
+      LcgReport.phase("resumed", lcg, lcgStatus, lcgSlow, fixedTasteDue);
     }
     return numberSolutions > 0;
   }
@@ -5955,6 +6023,21 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * @return true when LCG was stopped
    */
   private boolean hopelessLcg(LcgSolver solver, long now, boolean unsolvedOnly) {
+    if (RucopTrace.SLOW_LCG) {
+      RucopTrace.line(
+          "%% SLOWCHK now="
+              + now
+              + " start="
+              + lcgStart
+              + " conflicts="
+              + solver.sat().conflicts
+              + " decisions="
+              + solver.sat().decisions
+              + " work="
+              + solver.sat().work()
+              + " calls="
+              + store.numberConsistencyCalls);
+    }
     if (solver.sat().conflicts >= lcgHopelessRate * (now - lcgStart) / 1e9
         || (solutionFound && unsolvedOnly)
         || tooLateForFreeSearch(solver)
@@ -9443,12 +9526,19 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (options.debug()) {
       IO.println("% constraint hints: " + vars.size() + " variables");
     }
+    if (RucopTrace.HINTS) {
+      StringBuilder b = new StringBuilder("%% HINTS");
+      for (int i = 0; i < vars.size(); i++) {
+        b.append(' ').append(vars.get(i).id()).append('=').append(values.get(i));
+      }
+      RucopTrace.line(b.toString());
+    }
     return new Hint(
         vars.toArray(new IntVar[0]), values.stream().mapToInt(Integer::intValue).toArray());
   }
 
   private IntVar[] hintedVariables() {
-    Set<IntVar> all = Collections.newSetFromMap(new IdentityHashMap<>());
+    Set<IntVar> all = new LinkedHashSet<>();
     for (int i = 0; i < store.size(); i++) {
       if (store.vars[i] instanceof IntVar x && !x.singleton()) {
         all.add(x);

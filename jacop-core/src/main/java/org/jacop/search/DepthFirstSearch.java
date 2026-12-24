@@ -49,6 +49,7 @@ import org.jacop.core.Domain;
 import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 
@@ -539,6 +540,9 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   /** Sets up the labeling and runs it, with the store stopping propagation at the time-out. */
   private boolean labelWithinTimeOut(
       Store store, SelectChoicePoint<T> select, int solutionNoBeforeSearch) {
+    if (RucopTrace.NODES_OUT > 0) {
+      setNodesOut(RucopTrace.NODES_OUT);
+    }
     long previousDeadline = enterConsistencyDeadline(store);
     try {
       boolean result = setupLabeling(store, select);
@@ -1203,6 +1207,9 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
    */
   public boolean labeling() {
 
+    if (RucopTrace.NODES_OUT > 0) {
+      setNodesOut(RucopTrace.NODES_OUT);
+    }
     boolean raisedLevel = false;
     // a child search that timed out under an earlier labeling of its master, which got a new
     // time-out since, would otherwise return at once at every node

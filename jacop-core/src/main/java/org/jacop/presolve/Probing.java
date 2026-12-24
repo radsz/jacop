@@ -259,7 +259,7 @@ public final class Probing {
         result.add(v);
       }
     }
-    for (Var v : store.variablesHashMap.values()) {
+    for (Var v : store.namedVariables()) {
       if (v.index() < 0 && v instanceof IntVar x && !x.singleton()) {
         result.add(x);
       }

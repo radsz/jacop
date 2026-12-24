@@ -1105,7 +1105,7 @@ public final class Derivation implements VarMap {
     for (int i = 0; i < store.size(); i++) {
       result.add(store.vars[i]);
     }
-    for (Var v : store.variablesHashMap.values()) {
+    for (Var v : store.namedVariables()) {
       if (v.index() < 0) {
         result.add(v);
       }

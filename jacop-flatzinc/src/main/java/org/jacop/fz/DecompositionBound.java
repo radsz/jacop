@@ -616,7 +616,7 @@ final class DecompositionBound {
     for (int i = 0; i < store.size(); i++) {
       addToBlock(store.vars[i], parent, blockOf, blocks);
     }
-    for (Var v : store.variablesHashMap.values()) {
+    for (Var v : store.namedVariables()) {
       if (v.index() < 0) {
         addToBlock(v, parent, blockOf, blocks);
       }

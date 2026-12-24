@@ -117,7 +117,7 @@ public class LinearBool extends Constraint
    * The smallest number of variables for which a constraint with a constant right hand side uses
    * watched propagation.
    */
-  public static final int WATCH_MIN_LENGTH = 32;
+  public static final int WATCH_MIN_LENGTH = Integer.getInteger("rucop.watchMinLength", 32);
 
   private int watchMinLength = WATCH_MIN_LENGTH;
 

@@ -197,7 +197,7 @@ final class Components {
    */
   static Set<Constraint> constraints(Store store) {
     Set<Constraint> all = new LinkedHashSet<>(store.getConstraints());
-    List<Var> vars = new ArrayList<>(store.variablesHashMap.values());
+    List<Var> vars = new ArrayList<>(store.namedVariables());
     vars.addAll(Arrays.asList(store.vars).subList(0, store.size()));
     for (Var v : vars) {
       all.addAll(store.watchedLiteralConstraints(v));

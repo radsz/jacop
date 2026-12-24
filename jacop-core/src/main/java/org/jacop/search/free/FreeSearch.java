@@ -37,13 +37,16 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
+import org.jacop.constraints.Constraint;
 import org.jacop.constraints.Not;
 import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.core.FailException;
 import org.jacop.core.IntVar;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.search.DomainOperationHandler;
@@ -506,6 +509,9 @@ public final class FreeSearch {
         return false;
       }
       restartCount++;
+      if (RucopTrace.FREE_SEARCH) {
+        RucopTrace.line("%% FS S " + restartCount + " " + end + " failures=" + failures);
+      }
       int depth = stackSize;
       unwind();
       if (importRun) {
@@ -588,6 +594,9 @@ public final class FreeSearch {
     }
     probeTarget = (int) target;
     probeRuns++;
+    if (RucopTrace.FREE_SEARCH) {
+      RucopTrace.line("%% FS P " + probeRuns + " target=" + target + " limit=" + probeLimit);
+    }
     // the bound of the probe is imposed at a level of its own, removed when the probe ends
     store.setLevel(rootLevel + 1);
     return true;
@@ -613,6 +622,9 @@ public final class FreeSearch {
    */
   private boolean endProbe(RunEnd end) {
     int limit = probeLimit();
+    if (RucopTrace.FREE_SEARCH) {
+      RucopTrace.line("%% FS PE " + end + " limit=" + limit);
+    }
     probing = false;
     unwind();
     store.removeLevel(rootLevel + 1);
@@ -669,7 +681,17 @@ public final class FreeSearch {
       } else if (lnsRun) {
         lnsRuns++;
         IntVar[] xs = lns.variables();
-        for (int k : lns.neighbourhood()) {
+        int[] kept = lns.neighbourhood();
+        if (RucopTrace.FREE_SEARCH) {
+          RucopTrace.line(
+              "%% FS N "
+                  + kept.length
+                  + " "
+                  + Arrays.hashCode(kept)
+                  + " calls="
+                  + store.numberConsistencyCalls);
+        }
+        for (int k : kept) {
           if (xs[k].domain.contains(lns.value(k))) {
             xs[k].domain.inValue(store.level, xs[k], lns.value(k));
           }
@@ -806,6 +828,9 @@ public final class FreeSearch {
       }
       failures++;
       runFailures++;
+      if (RucopTrace.FREE_SEARCH) {
+        traceFailure();
+      }
       if (probing) {
         probeFailures++;
       }
@@ -933,8 +958,47 @@ public final class FreeSearch {
     return f;
   }
 
+  // prints the constraint that failed, with the indices of its variables and the number of its
+  // Boolean ones
+  private void traceFailure() {
+    Constraint c = store.recentlyFailedConstraint;
+    String calls = " calls=" + store.numberConsistencyCalls;
+    if (c == null) {
+      RucopTrace.line("%% FS F -" + calls);
+      return;
+    }
+    Set<Integer> indices = new TreeSet<>();
+    int booleans = 0;
+    for (Var v : c.arguments()) {
+      if (v.index() < 0) {
+        booleans++;
+      } else {
+        indices.add(v.index());
+      }
+    }
+    StringBuilder sb = new StringBuilder("%% FS F ");
+    sb.append(c.getClass().getSimpleName()).append('#').append(c.id()).append(calls).append(" s=");
+    for (int i : indices) {
+      sb.append(i).append(',');
+    }
+    RucopTrace.line(sb.append("/b").append(booleans).toString());
+  }
+
+  // prints a decision (L) or its refutation (R), over the index of its variable, B for a Boolean
+  // one or c for a constraint
+  private void traceBranch(String side, Frame f) {
+    String name = "c";
+    if (f.aVar != null) {
+      name = f.aVar.index() < 0 ? "B" : Integer.toString(f.aVar.index());
+    }
+    RucopTrace.line("%% FS " + side + " " + name + " " + f.value + " d" + stackSize);
+  }
+
   private boolean leftBranch(Frame f) {
     decisions++;
+    if (RucopTrace.FREE_SEARCH) {
+      traceBranch("L", f);
+    }
     try {
       if (f.aVar != null) {
         if (f.aVar instanceof IntVar v) {
@@ -961,6 +1025,9 @@ public final class FreeSearch {
   private boolean rightBranch() {
     Frame f = top();
     f.right = true;
+    if (RucopTrace.FREE_SEARCH) {
+      traceBranch("R", f);
+    }
     store.setLevel(f.level);
     try {
       if (f.aVar != null) {
@@ -1036,6 +1103,9 @@ public final class FreeSearch {
    */
   private RunEnd solution() {
     solutions++;
+    if (RucopTrace.FREE_SEARCH) {
+      RucopTrace.line("%% FS SOL " + solutions + " calls=" + store.numberConsistencyCalls);
+    }
     if (lastSolution == null) {
       lastSolution = new int[recorded.length];
     }

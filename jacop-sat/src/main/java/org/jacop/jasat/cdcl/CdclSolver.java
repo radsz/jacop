@@ -34,6 +34,7 @@ package org.jacop.jasat.cdcl;
 import java.util.Arrays;
 import java.util.SplittableRandom;
 import java.util.function.LongSupplier;
+import org.jacop.core.RucopTrace;
 
 /**
  * A CDCL SAT solver built on flat arrays.
@@ -2270,6 +2271,31 @@ public final class CdclSolver {
     return r >= STACK_REF ? r - STACK_REF : r;
   }
 
+  // prints the clause being learnt after a step of its analysis
+  private void traceLearnt(String step) {
+    StringBuilder sb = new StringBuilder("%% " + step + " " + conflicts + " :");
+    for (int i = 0; i < learntSize; i++) {
+      sb.append(' ').append(toDimacs(learnt[i])).append('@').append(litLevel(learnt[i]));
+    }
+    RucopTrace.line(sb.toString());
+  }
+
+  private void traceConflict(int backjumpLevel) {
+    StringBuilder sb =
+        new StringBuilder(
+            "%% CONF " + conflicts + " " + decisionLevel + " " + backjumpLevel + " :");
+    for (int i = 0; i < learntSize; i++) {
+      sb.append(' ').append(toDimacs(learnt[i]));
+    }
+    RucopTrace.line(sb.toString());
+  }
+
+  // prints a decision and its source: 1 an assumption, 2 the external propagator, 3 the solver
+  private void traceDecision(int literal, int source) {
+    RucopTrace.line(
+        "%% DEC " + conflicts + " " + decisionLevel + " " + toDimacs(literal) + " src" + source);
+  }
+
   /** First-UIP analysis of the current conflict into {@code learnt}; returns the backjump level. */
   private int analyze() {
     learntSize = 0;
@@ -2322,6 +2348,9 @@ public final class CdclSolver {
       }
     } while (pathCount > 0);
     learnt[0] = p ^ 1;
+    if (RucopTrace.DECISIONS) {
+      traceLearnt("S0");
+    }
     if (notifying && EXPAND_UNKEPT) {
       expandLearnt();
     }
@@ -2345,8 +2374,14 @@ public final class CdclSolver {
       }
     }
     learntSize = j;
+    if (RucopTrace.DECISIONS) {
+      traceLearnt("S1");
+    }
     if (shrink && learntSize > 2) {
       shrinkLearnt();
+    }
+    if (RucopTrace.DECISIONS) {
+      traceLearnt("S2");
     }
     if (notifying && learntSize > 1) {
       minimizeExternally();
@@ -3411,6 +3446,9 @@ public final class CdclSolver {
         trailQueuePush(trailSize);
         updateTargetAndBest();
         int btLevel = analyze();
+        if (RucopTrace.DECISIONS) {
+          traceConflict(btLevel);
+        }
         conflictLevels += decisionLevel;
         backjumpLevels += decisionLevel - btLevel;
         if (chrono && learntSize > 1 && decisionLevel - btLevel > chronoLimit) {
@@ -3500,6 +3538,7 @@ public final class CdclSolver {
           break;
         }
       }
+      int source = next == -1 ? 2 : 1;
       if (next == -1 && external != null) {
         int d = external.decide();
         if (d != 0 && Math.abs(d) <= numVars) {
@@ -3511,6 +3550,7 @@ public final class CdclSolver {
       boolean complete =
           next == -1 && external != null && external.modelComplete() && clausesSatisfied();
       if (next == -1) {
+        source = 3;
         next = complete ? -1 : pickBranch();
         if (next == -1 && external != null && !complete) {
           int d = external.decideLast();
@@ -3525,6 +3565,9 @@ public final class CdclSolver {
           }
           return SAT;
         }
+      }
+      if (RucopTrace.DECISIONS) {
+        traceDecision(next, source);
       }
       // under an external propagator one decision can take milliseconds: read the clock on each
       if (((++decisions & 1023) == 0 || external != null) && pastDeadline()) {

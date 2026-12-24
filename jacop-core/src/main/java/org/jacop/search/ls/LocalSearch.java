@@ -634,7 +634,7 @@ public final class LocalSearch {
           all.add(store.vars[i]);
         }
       }
-      all.addAll(store.variablesHashMap.values());
+      all.addAll(store.namedVariables());
       allVars = new ArrayList<>(all);
     }
     return allVars;

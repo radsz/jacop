@@ -52,6 +52,7 @@ import org.jacop.core.AffineView;
 import org.jacop.core.Domain;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
@@ -766,6 +767,9 @@ public abstract class Constraint extends DecomposedConstraint<Constraint> {
       return;
     }
     Store store = localScope[0].getStore();
+    if (RucopTrace.TRACE) {
+      RucopTrace.entailed(store, this);
+    }
     // During search the constraint is only marked, and the store skips it until it backtracks
     // below this level. Detaching it from every variable would copy their domains at this level.
     if (store.level > 0) {

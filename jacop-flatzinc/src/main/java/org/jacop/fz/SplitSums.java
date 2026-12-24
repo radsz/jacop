@@ -81,7 +81,7 @@ final class SplitSums {
    */
   static SplitSums of(Store store) {
     List<IntVar> sums = new ArrayList<>();
-    for (Var x : store.variablesHashMap.values()) {
+    for (Var x : store.namedVariables()) {
       if (x instanceof IntVar v && !v.singleton() && (v.min() < 0 || v.max() > 1)) {
         sums.add(v);
       }

@@ -251,7 +251,8 @@ public abstract class LayeredGraphConstraint extends Constraint
    * Graphs with at most this many nodes fit in the processor caches, so their nodes are removed in
    * any order from the deadNodes stack, which costs less than keeping the lists per level.
    */
-  private static final int LAYERED_REMOVAL_NODES = 4096;
+  private static final int LAYERED_REMOVAL_NODES =
+      Integer.getInteger("rucop.layeredRemovalNodes", 4096);
 
   private boolean layeredRemoval;
 

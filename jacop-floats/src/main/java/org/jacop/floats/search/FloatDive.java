@@ -32,6 +32,7 @@ package org.jacop.floats.search;
 
 import java.util.Random;
 import org.jacop.core.FailException;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.floats.core.FloatDomain;
@@ -168,6 +169,9 @@ public final class FloatDive {
       boolean ok = false;
       try {
         double c = sample(v, i);
+        if (RucopTrace.DIVES) {
+          traceStep(v, i, c, level);
+        }
         v.domain.in(level, v, Math.max(v.min(), c - h), Math.min(v.max(), c + h));
         ok = store.consistencyUntil(deadline);
       } catch (FailException _) {
@@ -236,5 +240,28 @@ public final class FloatDive {
    */
   public long improvements() {
     return improvements;
+  }
+
+  // prints a sampled value, the bounds of its variable and those of the cost
+  private void traceStep(FloatVar v, int i, double c, int level) {
+    RucopTrace.line(
+        "%% DIVE "
+            + i
+            + " "
+            + c
+            + " "
+            + v.min()
+            + " "
+            + v.max()
+            + " "
+            + level
+            + " "
+            + local
+            + " "
+            + cost.min()
+            + " "
+            + cost.max()
+            + " "
+            + store.numberConsistencyCalls);
   }
 }

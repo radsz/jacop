@@ -43,6 +43,7 @@ import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.LazyBitSetDomain;
+import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 
@@ -1040,6 +1041,9 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
     reason[size] = propagating == null ? null : propagating.reasonOwner();
     previous[size] = last[i];
     sizeBefore[size] = shadowSize[i];
+    if (RucopTrace.ATOMS) {
+      traceAtom(x, k, v);
+    }
     last[i] = size;
     if (k == NE) {
       removals.put(i, v, size);
@@ -1910,7 +1914,9 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
   public boolean explain(int entry, EntryList out) {
     int mark = out.size();
     replayed = false;
-    if (reason[entry] instanceof Explainable c && c.explain(this, entry, out)) {
+    if (!RucopTrace.REPLAY_ONLY
+        && reason[entry] instanceof Explainable c
+        && c.explain(this, entry, out)) {
       return true;
     }
     out.truncate(mark);
@@ -1958,7 +1964,7 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
   public boolean explainFailure(Constraint failed, EntryList out) {
     int mark = out.size();
     replayed = false;
-    if (failed instanceof Explainable c && c.explainFailure(this, out)) {
+    if (!RucopTrace.REPLAY_ONLY && failed instanceof Explainable c && c.explainFailure(this, out)) {
       return true;
     }
     out.truncate(mark);
@@ -2020,5 +2026,12 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
           default -> "!=";
         };
     return "[" + entryVar[entry].id() + " " + op + " " + value[entry] + "]";
+  }
+
+  // prints the atom about to be added, with the class of its reason
+  private void traceAtom(IntVar x, int k, int v) {
+    String relation = k == GE ? ">=" : k == LE ? "<=" : "!=";
+    String by = reason[size] == null ? "-" : reason[size].getClass().getSimpleName();
+    RucopTrace.line("%% ATOM " + x.id() + " " + relation + " " + v + " " + store.level + " " + by);
   }
 }
