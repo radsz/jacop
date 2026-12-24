@@ -21758,11 +21758,11 @@ class FlatzincFrontEndTest {
       {"60", "jacop_cumulative_optional([s0,s1],[1,1],[r0,1],1,[o0,true])"},
     };
     for (String[] m : models) {
-      String var = m[1].contains("r0") ? "r0" : "d0";
+      String negative = m[1].contains("r0") ? "r0" : "d0";
       String model =
           "var 0..3: s0 :: output_var;\nvar 0..3: s1 :: output_var;\n"
               + "var {-1,0,1}: "
-              + var
+              + negative
               + " :: output_var;\n"
               + (m[1].contains("o0") ? "var bool: o0 :: output_var;\n" : "")
               + "constraint "
@@ -21774,7 +21774,7 @@ class FlatzincFrontEndTest {
             Integer.parseInt(m[0]),
             out.split("\n----------\n", -1).length - 1,
             model + Arrays.toString(options) + out);
-        assertFalse(out.contains(var + " = -1;"), out);
+        assertFalse(out.contains(negative + " = -1;"), out);
       }
     }
   }
