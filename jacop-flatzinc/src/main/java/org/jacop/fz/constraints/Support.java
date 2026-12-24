@@ -87,6 +87,7 @@ import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
 import org.jacop.floats.constraints.ExpPeqR;
+import org.jacop.floats.constraints.LinearFloat;
 import org.jacop.floats.constraints.PmulQeqR;
 import org.jacop.floats.core.FloatVar;
 import org.jacop.fz.ASTAnnExpr;
@@ -547,7 +548,62 @@ public class Support implements ParserTreeConstants {
    * @return a float variable from the double below the value to the double above it
    */
   FloatVar decimalConstant(double value) {
-    return new FloatVar(store, Math.nextDown(value), Math.nextUp(value));
+    FloatVar c = new FloatVar(store, Math.nextDown(value), Math.nextUp(value));
+    if (nextToZero(value)) {
+      // the doubles next to +-4.9e-324 reach zero, which is not the decimal: the row c == value
+      // keeps the decimal inside and fails where c is zero
+      pose(decimalEquality(c, value));
+    }
+    return c;
+  }
+
+  /**
+   * Whether a double next to a nonzero constant is zero (only for the smallest doubles +-4.9e-324):
+   * the doubles next to it hold its decimal but also zero, which is not the decimal.
+   *
+   * @param value the double of the decimal constant
+   * @return whether the double below or above a nonzero value is zero
+   */
+  public static boolean nextToZero(double value) {
+    return value != 0 && (Math.nextDown(value) == 0 || Math.nextUp(value) == 0);
+  }
+
+  /**
+   * The row v == value of a decimal constant: its bounds enclose the decimal, and a weighted sum of
+   * the other sign than a nonzero decimal fails it (see {@link LinearFloat}).
+   *
+   * @param v the variable
+   * @param value the double of the decimal constant
+   * @return the decimal row
+   */
+  public static LinearFloat decimalEquality(FloatVar v, double value) {
+    return new LinearFloat(new FloatVar[] {v}, new double[] {1}, "==", value, true);
+  }
+
+  /**
+   * The double below a constant that is not its decimal, as a bound of the doubles next to it: the
+   * constant itself when that double is zero. The smallest positive double stands for the decimal
+   * 4.9e-324 (and 5.0e-324), which is above zero: x &gt;= 5.0e-324 is x &gt;= 4.9E-324 over the
+   * doubles and does not hold for x = 0.0.
+   *
+   * @param value the double of the decimal constant
+   * @return the double below value, or value when that double is zero
+   */
+  public static double nextDownSameSign(double value) {
+    double below = Math.nextDown(value);
+    return value > 0 && below == 0 ? value : below;
+  }
+
+  /**
+   * The double above a constant that is not its decimal, as a bound of the doubles next to it: the
+   * constant itself when that double is zero (see {@link #nextDownSameSign(double)}).
+   *
+   * @param value the double of the decimal constant
+   * @return the double above value, or value when that double is zero
+   */
+  public static double nextUpSameSign(double value) {
+    double above = Math.nextUp(value);
+    return value < 0 && above == 0 ? value : above;
   }
 
   /**

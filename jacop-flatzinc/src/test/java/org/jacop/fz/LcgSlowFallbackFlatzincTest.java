@@ -875,7 +875,13 @@ class LcgSlowFallbackFlatzincTest {
     return run(cover(), config);
   }
 
+  // Without the annotation's search before LCG (fixed-first), unless the config sets it: its
+  // slice is a share of the time limit (50 ms of 10 s), and on a warm JVM it proved the optimum of
+  // noTwoZeros in 49 ms (13,154 nodes), so LCG never ran and regularKeptAfterGivingWayAtOnce found
+  // no lcgSlowConflicts (CI); cover() is decided by it on every run, which left the tests that
+  // check LCG kept on it checking nothing.
   private String run(String model, String config) throws IOException {
+    String freeConfig = config.contains("fixed-first") ? config : config + ",fixed-first=0";
     Path fzn = tmp.resolve("run.fzn");
     Files.writeString(fzn, model, StandardCharsets.UTF_8);
     String[] args = {
@@ -890,7 +896,7 @@ class LcgSlowFallbackFlatzincTest {
       "-t",
       "10000",
       "--free-config",
-      config,
+      freeConfig,
       fzn.toString()
     };
     ByteArrayOutputStream out = new ByteArrayOutputStream();

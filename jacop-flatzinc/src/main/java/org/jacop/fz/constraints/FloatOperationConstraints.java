@@ -647,24 +647,33 @@ class FloatOperationConstraints implements ParserTreeConstants {
     return support.getFloatVariable(p);
   }
 
+  // a constant argument of float_round, float_floor and float_ceil is the point of its double. The
+  // doubles next to it, which hold its decimal for the other constraints, reach the next integer
+  // or half: float_round(0.49999999999999994, g) gave g = 0 and g = 1. A literal whose double is
+  // itself an integer or a half takes the result of that double (8388608.4999999991 parses to
+  // 8388608.5 and rounds to 8388609), as before
+  private FloatVar roundingArgument(ASTScalarFlatExpr p) {
+    return support.getFloatVariableOfDouble(p);
+  }
+
   void gen_float_round(SimpleNode node) {
     ASTScalarFlatExpr p1 = (ASTScalarFlatExpr) node.jjtGetChild(0);
     ASTScalarFlatExpr p2 = (ASTScalarFlatExpr) node.jjtGetChild(1);
 
-    support.pose(new RoundPeqX(support.getFloatVariable(p1), support.getVariable(p2)));
+    support.pose(new RoundPeqX(roundingArgument(p1), support.getVariable(p2)));
   }
 
   void gen_float_floor(SimpleNode node) {
     ASTScalarFlatExpr p1 = (ASTScalarFlatExpr) node.jjtGetChild(0);
     ASTScalarFlatExpr p2 = (ASTScalarFlatExpr) node.jjtGetChild(1);
 
-    support.pose(new FloorPeqX(support.getFloatVariable(p1), support.getVariable(p2)));
+    support.pose(new FloorPeqX(roundingArgument(p1), support.getVariable(p2)));
   }
 
   void gen_float_ceil(SimpleNode node) {
     ASTScalarFlatExpr p1 = (ASTScalarFlatExpr) node.jjtGetChild(0);
     ASTScalarFlatExpr p2 = (ASTScalarFlatExpr) node.jjtGetChild(1);
 
-    support.pose(new CeilPeqX(support.getFloatVariable(p1), support.getVariable(p2)));
+    support.pose(new CeilPeqX(roundingArgument(p1), support.getVariable(p2)));
   }
 }

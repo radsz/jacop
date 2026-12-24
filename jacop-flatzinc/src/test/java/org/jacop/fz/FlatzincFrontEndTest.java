@@ -89,6 +89,7 @@ import org.jacop.fz.constraints.LinearOverlapDetector;
 import org.jacop.fz.constraints.PartialCopyDetector;
 import org.jacop.fz.constraints.Support;
 import org.jacop.search.DepthFirstSearch;
+import org.jacop.search.restart.RestartHook;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -21345,5 +21346,436 @@ class FlatzincFrontEndTest {
           String out = run(fine, "-a")[0];
           assertTrue(out.endsWith("==========\n"), out);
         });
+  }
+
+  /**
+   * A float cost fixed to zero through int2float and float_abs has the domain [0.0, -0.0]; the cost
+   * of such a solution must not fail as an empty range.
+   */
+  @Test
+  void aFloatCostFixedToZeroOfEitherSignIsACost() throws Exception {
+    String model =
+        """
+        var 0..1: i :: output_var;
+        var -3.0..3.0: x :: output_var;
+        var -3.0..3.0: y :: output_var;
+        constraint int2float(i, x);
+        constraint float_abs(x, y);
+        solve maximize x;
+        """;
+    for (String[] options :
+        List.of(
+            new String[0], new String[] {"-a"}, new String[] {"-f"}, new String[] {"-a", "-f"})) {
+      String out = run(model, options)[0];
+      assertFalse(out.contains("Error"), out);
+      assertTrue(out.contains("x = 1.0;"), out);
+      assertTrue(out.endsWith("==========\n"), out);
+    }
+  }
+
+  /**
+   * A constant that is not its decimal is widened to the doubles next to it, but the smallest
+   * double 4.9e-324 (5.0e-324 in the model) is next to zero: the widening must neither reach zero
+   * nor change the sign of the constant, so x = 0.0 satisfies none of these relations.
+   */
+  @Test
+  void theSmallestFloatConstantIsNotWidenedToZero() throws Exception {
+    String[][] unsat = {
+      {"0.0..2.0", "float_le(x, -5.0e-324)"},
+      {"0.0..2.0", "float_le(x, -4.9e-324)"},
+      {"0.0..2.0", "float_le_reif(x, -5.0e-324, b)", "bool_eq(b, true)"},
+      {"-2.0..0.0", "float_le(5.0e-324, x)"},
+      {"-2.0..0.0", "float_le_reif(5.0e-324, x, b)", "bool_eq(b, true)"},
+      {"0.0..2.0", "float_lin_le([1.0], [x], -5.0e-324)"},
+      {"0.0..2.0", "float_lin_le_reif([1.0], [x], -5.0e-324, b)", "bool_eq(b, true)"},
+      {"-1.0..1.0", "float_lin_eq([1.0], [x], 5.0e-324)", "float_le(x, 0.0)"},
+      {"-1.0..1.0", "float_eq(x, 5.0e-324)", "float_le(x, 0.0)"},
+      {"-1.0..1.0", "float_eq(x, -5.0e-324)", "float_le(0.0, x)"},
+      // x = 9.9E-324 is not the decimal 4.9e-324, which lies between 0.0 and 4.9E-324
+      {
+        "0.0..1.0",
+        "float_lin_eq([1.0], [x], 4.9e-324)",
+        "float_le(9.9e-324, x)",
+        "float_le(x, 9.8e-324)"
+      },
+      {"0.0..1.0", "float_lin_eq([1.0], [x], 5.0e-324)", "float_lin_eq([1.0], [x], 1.0e-323)"},
+      {
+        "-1.0..0.0",
+        "float_lin_eq([1.0], [x], -4.9e-324)",
+        "float_le(x, -9.9e-324)",
+        "float_le(-9.8e-324, x)"
+      },
+      {
+        "0.0..1.0",
+        "float_lin_ne_reif([1.0], [x], 4.9e-324, b)",
+        "bool_eq(b, false)",
+        "float_le(9.9e-324, x)",
+        "float_le(x, 9.8e-324)"
+      },
+      {
+        "0.0..1.0",
+        "float_ne_reif(x, 4.9e-324, b)",
+        "bool_eq(b, false)",
+        "float_le(9.9e-324, x)",
+        "float_le(x, 9.8e-324)"
+      },
+      {
+        "0.0..1.0",
+        "float_lin_eq_reif([1.0], [x], 4.9e-324, b)",
+        "bool_eq(b, true)",
+        "float_le(9.9e-324, x)",
+        "float_le(x, 9.8e-324)"
+      },
+      {
+        "0.0..1.0",
+        "float_eq_reif(x, 4.9e-324, b)",
+        "bool_eq(b, true)",
+        "float_le(9.9e-324, x)",
+        "float_le(x, 9.8e-324)"
+      },
+      {
+        "-1.0..0.0",
+        "float_lin_ne_reif([1.0], [x], -4.9e-324, b)",
+        "bool_eq(b, false)",
+        "float_le(x, -9.9e-324)",
+        "float_le(-9.8e-324, x)"
+      },
+      {
+        "-1.0..0.0",
+        "float_lin_eq_reif([1.0], [x], -4.9e-324, b)",
+        "bool_eq(b, true)",
+        "float_le(x, -9.9e-324)",
+        "float_le(-9.8e-324, x)"
+      },
+      {"-1.0..1.0", "float_eq_reif(x, 5.0e-324, b)", "bool_eq(b, true)", "float_le(x, 0.0)"},
+      {"-1.0..1.0", "float_times(x, 5.0e-324, 0.0)", "float_eq(x, 1.0)"},
+      {"5.0e-324..5.0e-324", "float_le(x, 0.0)"},
+      {"-1.0..1.0 = 5.0e-324", "float_le(x, 0.0)"},
+    };
+    for (String[] c : unsat) {
+      StringBuilder model = new StringBuilder();
+      String[] domain = c[0].split(" = ");
+      model.append("var ").append(domain[0]).append(": x :: output_var");
+      model.append(domain.length > 1 ? " = " + domain[1] : "").append(";\n");
+      model.append("var bool: b :: output_var;\n");
+      for (int i = 1; i < c.length; i++) {
+        model.append("constraint ").append(c[i]).append(";\n");
+      }
+      model.append("solve satisfy;\n");
+      String out = run(model.toString())[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), model + out);
+    }
+    String ne =
+        """
+        var 0.0..0.0: x :: output_var;
+        var bool: b :: output_var;
+        constraint float_ne_reif(x, 5.0e-324, b);
+        solve satisfy;
+        """;
+    String out = run(ne)[0];
+    assertTrue(out.contains("b = true;"), out);
+  }
+
+  /**
+   * The doubles around a decimal next to zero still hold the decimal: the smallest double is above
+   * 4.9e-324, so it satisfies float_lt(4.9e-324, x) and its reification, a product of decimals
+   * equal to 4.9e-324 keeps its solution, and a reification of a row with 5.0e-324 is true at x =
+   * 0.0 and x = -4.9e-324.
+   */
+  @Test
+  void theSmallestFloatConstantKeepsItsDecimalInside() throws Exception {
+    String[][] sat = {
+      {
+        "var 0.0..1.0: x :: output_var;",
+        "float_lt(4.9e-324, x)",
+        "float_lt_reif(4.9e-324, x, b)",
+        "float_le(x, 4.9e-324)",
+        "x = 4.9E-324;",
+        "b = true;"
+      },
+      {
+        "var -1.0..0.0: x :: output_var;",
+        "float_lt(x, -4.9e-324)",
+        "float_lt_reif(x, -4.9e-324, b)",
+        "float_le(-4.9e-324, x)",
+        "x = -4.9E-324;",
+        "b = true;"
+      },
+      {
+        "var 0.0..1.0: x :: output_var;",
+        "float_lin_lt([-1.0], [x], -4.9e-324)",
+        "float_lin_lt_reif([-1.0], [x], -4.9e-324, b)",
+        "float_le(x, 4.9e-324)",
+        "x = 4.9E-324;",
+        "b = true;"
+      },
+      {
+        "var 0.0..1.0: x :: output_var; var 0.0..1.0: y :: output_var;",
+        "float_lin_lt([-1.0, -0.1], [x, y], -4.9e-324)",
+        "float_le(x, 4.9e-324)",
+        "float_le(y, 0.0)",
+        "x = 4.9E-324;",
+        "y = 0.0;"
+      },
+      {
+        "var -1.0..1.0: x :: output_var; var 0.0..1.0: a; var 0.0..1.0: c;",
+        "float_eq(a, 1.0e-162)",
+        "float_eq(c, 4.9e-162)",
+        "float_times(a, c, x)",
+        "float_eq(x, 4.9e-324)",
+        "----------",
+        "b = false;"
+      },
+      {
+        "var 0.0..1.0: x :: output_var; var 0.0..1.0: y :: output_var;",
+        "float_lin_eq([1.0, 1.0], [x, y], 5.0e-324)",
+        "float_le(0.0, x)",
+        "float_le(0.0, y)",
+        "----------",
+        "b = false;"
+      },
+    };
+    for (String[] c : sat) {
+      StringBuilder model = new StringBuilder(c[0]).append("\nvar bool: b :: output_var;\n");
+      for (int i = 1; i < c.length - 2; i++) {
+        model.append("constraint ").append(c[i]).append(";\n");
+      }
+      model.append("solve satisfy;\n");
+      String out = run(model.toString())[0];
+      assertTrue(out.contains(c[c.length - 2]) && out.contains(c[c.length - 1]), model + out);
+    }
+    // the reification of x + y != 5.0e-324 dropped as satisfied on a box holding 0.0 and
+    // 4.9E-324, and was not checked once the element made x = 0.0
+    String element =
+        """
+        var 1..5: i :: output_var;
+        var -2.0..2.0: x :: output_var;
+        var -2.0..2.0: y;
+        var bool: b0 :: output_var;
+        var bool: b1 :: output_var;
+        var bool: b2 :: output_var;
+        constraint array_float_element(i, [-1.0, -4.9e-324, 0.0, 4.9e-324, 1.0], x);
+        constraint float_eq(y, 0.0);
+        constraint float_lin_le_reif([1.0, 1.0], [x, y], -0.5, b0);
+        constraint float_lin_ne_reif([1.0, 1.0], [x, y], 5.0e-324, b2);
+        constraint float_lin_ne_reif([1.0], [x], 1.0, b1);
+        solve satisfy;
+        """;
+    String out = run(element, "-a")[0];
+    assertTrue(out.contains("i = 3;\nx = 0.0;\nb0 = false;\nb1 = true;\nb2 = true;"), out);
+    assertTrue(out.contains("i = 2;\nx = -0.0;\nb0 = false;\nb1 = true;\nb2 = true;"), out);
+    assertTrue(out.contains("i = 4;\nx = 0.0;\nb0 = false;\nb1 = true;\nb2 = false;"), out);
+    assertFalse(out.contains("i = 3;\nx = 0.0;\nb0 = false;\nb1 = true;\nb2 = false;"), out);
+  }
+
+  @Test
+  void solBeforeTheFirstSolutionIgnoresTheBoundOfOtherThreads() throws Exception {
+    // before the first solution sol(x) takes the smallest value x had when the search started; a
+    // thread of a portfolio that took the bound of another thread's solution, which raised the
+    // smallest value of x, took sol(x) = 1, a value x had in no solution
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 5);
+    IntVar sx = new IntVar(store, "sx", 0, 5);
+    OnRestart onRestart = new OnRestart();
+    onRestart.addSol(x, sx);
+    onRestart.impose(store);
+    assertTrue(store.consistency());
+    store.setLevel(store.level + 1);
+    x.domain.inMin(store.level, x, 1);
+    store.setLevel(store.level + 1);
+    onRestart.restart(store, RestartHook.START);
+    assertEquals(0, sx.value());
+    // x = sol(x) maximizing 2 * x + y: every run fixes x to 0, and the best solution is obj = 5
+    String model =
+        """
+        predicate jacop_on_restart_sol_int(var int: input, var int: out);
+        var 0..5: x :: output_var;
+        var 0..5: y :: output_var;
+        var 0..15: obj :: output_var;
+        var 0..5: sx;
+        constraint jacop_on_restart_sol_int(x, sx);
+        constraint int_eq(x,sx);
+        constraint int_lin_eq([2,1,-1],[x,y,obj],0);
+        solve :: int_search([x,y],input_order,indomain_min,complete) :: restart_luby(3) maximize obj;
+        """;
+    for (String[] options :
+        new String[][] {
+          {"-p", "2", "-t", "1000"}, {"-f", "-p", "4", "-t", "1000"}, {"-p", "4", "-t", "1000"}
+        }) {
+      String out = run(model, options)[0];
+      assertTrue(
+          out.contains("x = 0;\ny = 5;\nobj = 5;\n----------"), Arrays.toString(options) + out);
+      assertFalse(out.contains("=========="), out);
+      assertFalse(
+          Pattern.compile("x = [1-5];").matcher(out).find(), Arrays.toString(options) + out);
+    }
+  }
+
+  @Test
+  void roundingOfAFloatConstantIsThatOfItsDouble() throws Exception {
+    // a constant next to an integer or a half is not widened to the doubles next to it, which
+    // reach that integer or half: 0.49999999999999994 also rounded to 1, 2.0000000000000004 had
+    // the ceiling 2 and 1.9999999999999998 the floor 2
+    String model =
+        """
+        var -10..10: g :: output_var;
+        var -10..10: h :: output_var;
+        var -10..10: k :: output_var;
+        var -10..10: m :: output_var;
+        var -10..10: r :: output_var;
+        constraint float_round(0.49999999999999994, g);
+        constraint float_ceil(2.0000000000000004, h);
+        constraint float_floor(1.9999999999999998, k);
+        constraint float_floor(-1.0e-16, m);
+        constraint float_round(-2.5000000000000004, r);
+        solve satisfy;
+        """;
+    String out = run(model, "-a")[0];
+    assertTrue(
+        out.endsWith("g = 0;\nh = 3;\nk = 1;\nm = -1;\nr = -3;\n----------\n==========\n"), out);
+  }
+
+  @Test
+  void boolLinTakesAVariableRightHandSide() throws Exception {
+    // the library declares the right-hand side of every bool_lin relation var int; all but
+    // bool_lin_eq read it as a parameter and aborted ("Symbol c does not have assigned value"), as
+    // did the pair cover and maximum clique detectors on bool_lin_le
+    String[] relations = {"eq", "ne", "lt", "le"};
+    Random random = new Random(7);
+    for (int k = 0; k < 40; k++) {
+      String relation = relations[random.nextInt(relations.length)];
+      boolean reified = random.nextBoolean() || relation.equals("eq");
+      int bools = 1 + random.nextInt(3);
+      int terms = 1 + random.nextInt(4);
+      int[] a = new int[terms];
+      int[] index = new int[terms];
+      for (int j = 0; j < terms; j++) {
+        a[j] = random.nextInt(9) - 4;
+        index[j] = random.nextInt(bools);
+      }
+      TreeSet<Integer> domain = new TreeSet<>();
+      int low = random.nextInt(9) - 5;
+      for (int j = random.nextInt(3); j >= 0; j--) {
+        domain.add(low + random.nextInt(7));
+      }
+      StringBuilder model = new StringBuilder();
+      for (int i = 0; i < bools; i++) {
+        model.append("var bool: b").append(i).append(" :: output_var;\n");
+      }
+      StringJoiner values = new StringJoiner(",");
+      domain.forEach(v -> values.add(String.valueOf(v)));
+      model.append("var {").append(values).append("}: c :: output_var;\n");
+      if (reified) {
+        model.append("var bool: r :: output_var;\n");
+      }
+      StringJoiner coefficients = new StringJoiner(",");
+      StringJoiner vars = new StringJoiner(",");
+      for (int j = 0; j < terms; j++) {
+        coefficients.add(String.valueOf(a[j]));
+        vars.add("b" + index[j]);
+      }
+      model.append("constraint bool_lin_").append(relation).append(reified ? "_reif" : "");
+      model.append("([").append(coefficients).append("],[").append(vars).append("],c");
+      model.append(reified ? ",r);\n" : ");\n").append("solve satisfy;\n");
+      int expected = 0;
+      for (int bits = 0; bits < 1 << bools; bits++) {
+        int sum = 0;
+        for (int j = 0; j < terms; j++) {
+          sum += a[j] * (bits >> index[j] & 1);
+        }
+        for (int c : domain) {
+          boolean holds =
+              switch (relation) {
+                case "eq" -> sum == c;
+                case "ne" -> sum != c;
+                case "lt" -> sum < c;
+                default -> sum <= c;
+              };
+          expected += reified || holds ? 1 : 0;
+        }
+      }
+      String out = run(model.toString(), "-a")[0];
+      assertEquals(expected, out.split("\n----------\n", -1).length - 1, model + out);
+      assertTrue(
+          out.contains(expected == 0 ? "=====UNSATISFIABLE=====" : "=========="), model + out);
+    }
+    // two unit coefficients, the rows that the pair cover and maximum clique detectors read
+    String pair =
+        """
+        var bool: b0 :: output_var;
+        var bool: b1 :: output_var;
+        var bool: b2 :: output_var;
+        var {0,1,2}: c :: output_var;
+        constraint bool_lin_le([1,1],[b0,b1],c);
+        constraint bool_lin_le([1,1],[b1,b2],1);
+        solve satisfy;
+        """;
+    String out = run(pair, "-a")[0];
+    assertEquals(13, out.split("\n----------\n", -1).length - 1, out);
+  }
+
+  @Test
+  void disjunctiveOptionalPrunesNegativeDurations() throws Exception {
+    // durations are at least 0, also of absent tasks, as in fzn_disjunctive_opt; lazy clause
+    // generation dropped the absent task and printed its duration -1, the search without it aborted
+    // in CumulativeUnaryOptional
+    String model =
+        """
+        var 0..3: s0 :: output_var;
+        var 0..3: s1 :: output_var;
+        var {-1,0,1}: d0 :: output_var;
+        var bool: o0 :: output_var;
+        constraint jacop_disjunctive_optional([s0,s1],[d0,1],[o0,true]);
+        solve satisfy;
+        """;
+    for (String[] options : new String[][] {{"-a"}, {"-a", "--lcg", "on"}}) {
+      String out = run(model, options)[0];
+      // absent: 16 starts times 2 durations; present: 16 with duration 0, 12 with duration 1
+      assertEquals(60, out.split("\n----------\n", -1).length - 1, Arrays.toString(options) + out);
+      assertFalse(out.contains("d0 = -1;"), out);
+      // an absent task, and o0 then free
+      out = run(model.replace("[o0,true]", "[false,true]"), options)[0];
+      assertEquals(64, out.split("\n----------\n", -1).length - 1, Arrays.toString(options) + out);
+      assertFalse(out.contains("d0 = -1;"), out);
+    }
+  }
+
+  @Test
+  void cumulativePrunesNegativeDurationsAndUses() throws Exception {
+    // durations and resource uses are at least 0, as the limit is: a task of use 0, or an absent
+    // task, was dropped with its duration -1 and its solutions printed, while a task that uses the
+    // resource, or the propagators without learning, aborted on the negative value
+    String[][] models = {
+      // d0 = 0 anywhere (16), d0 = 1 apart from task 1 (12)
+      {"28", "jacop_cumulative([s0,s1],[d0,1],[1,1],1)"},
+      // r0 = 0 anywhere (16), r0 = 1 apart from task 1 (12)
+      {"28", "jacop_cumulative([s0,s1],[1,1],[r0,1],1)"},
+      // the task of use 0 is anywhere with d0 of 0 or 1
+      {"32", "jacop_cumulative([s0,s1],[d0,1],[0,1],1)"},
+      // the absent task is anywhere with d0 of 0 or 1
+      {"32", "jacop_cumulative_optional([s0,s1],[d0,1],[1,1],1,[false,true])"},
+      {"60", "jacop_cumulative_optional([s0,s1],[d0,1],[1,1],1,[o0,true])"},
+      {"60", "jacop_cumulative_optional([s0,s1],[1,1],[r0,1],1,[o0,true])"},
+    };
+    for (String[] m : models) {
+      String negative = m[1].contains("r0") ? "r0" : "d0";
+      String model =
+          "var 0..3: s0 :: output_var;\nvar 0..3: s1 :: output_var;\n"
+              + "var {-1,0,1}: "
+              + negative
+              + " :: output_var;\n"
+              + (m[1].contains("o0") ? "var bool: o0 :: output_var;\n" : "")
+              + "constraint "
+              + m[1]
+              + ";\nsolve satisfy;\n";
+      for (String[] options : new String[][] {{"-a"}, {"-a", "--lcg", "on"}}) {
+        String out = run(model, options)[0];
+        assertEquals(
+            Integer.parseInt(m[0]),
+            out.split("\n----------\n", -1).length - 1,
+            model + Arrays.toString(options) + out);
+        assertFalse(out.contains(negative + " = -1;"), out);
+      }
+    }
   }
 }

@@ -52,6 +52,7 @@ import org.jacop.core.Var;
 import org.jacop.floats.constraints.PeqQ;
 import org.jacop.floats.core.FloatDomain;
 import org.jacop.floats.core.FloatVar;
+import org.jacop.fz.constraints.Support;
 import org.jacop.set.constraints.AeqB;
 import org.jacop.set.constraints.AeqS;
 import org.jacop.set.core.BoundSetDomain;
@@ -206,6 +207,14 @@ public class VariablesParameters implements ParserTreeConstants {
                 .compareTo(new BigDecimal(Double.toString(highFloatInterval)))
             < 0) {
       highFloatInterval = Math.min(MAX_FLOAT, Math.nextUp(highFloatInterval));
+    }
+  }
+
+  // a declared value +-4.9e-324 is widened to the doubles next to it, which also hold zero: the
+  // decimal row of the value excludes zero, which is not the decimal
+  private void poseNextToZeroValue(Store store, FloatVar v, double value) {
+    if (Support.nextToZero(value)) {
+      pose(store, Support.decimalEquality(v, value));
     }
   }
 
@@ -523,12 +532,14 @@ public class VariablesParameters implements ParserTreeConstants {
       case 9: // float interval
         ident = ((ASTVarDeclItem) node).getIdent();
         validateFloatInterval(ident, "float variable");
+        double declaredValue = lowFloatInterval == highFloatInterval ? lowFloatInterval : 0;
         if (annotations.contains("is_defined_var") || annotations.contains("var_is_introduced")) {
           widenComputedFloatBounds();
         } else {
           widenDecimalFloatBounds();
         }
         varFloat = new FloatVar(store, ident, lowFloatInterval, highFloatInterval);
+        poseNextToZeroValue(store, varFloat, declaredValue);
         initAndRegisterFloatVar(store, ident, varFloat, node, initChild, table, outputVar);
         break;
       default:
@@ -673,6 +684,10 @@ public class VariablesParameters implements ParserTreeConstants {
           // a value that is not its decimal (0.1) is the interval of the doubles next to it, which
           // holds the decimal (and prints as it)
           aVar.domain.in(store.level, aVar, Math.nextDown(initValFloat), Math.nextUp(initValFloat));
+          if (Support.nextToZero(initValFloat)) {
+            // the doubles next to +-4.9e-324 also hold zero, which is not the decimal
+            pose(store, Support.decimalEquality(aVar, initValFloat));
+          }
         }
       } else {
         FloatVar initVarFloat = getScalarFlatExpr_varFloat(store, node, initChild);
@@ -1176,6 +1191,7 @@ public class VariablesParameters implements ParserTreeConstants {
     // the declared bounds hold a constant element beyond JaCoP's float range that lies within them
     double declaredLow = lowFloatInterval;
     double declaredHigh = highFloatInterval;
+    double declaredValue = declaredLow == declaredHigh ? declaredLow : 0;
     int size = computeArraySize(node);
     // an array without elements constrains nothing, whatever its element domain
     if (size > 0) {
@@ -1189,12 +1205,14 @@ public class VariablesParameters implements ParserTreeConstants {
       double high = declaredHigh > MAX_FLOAT ? declaredHigh : highFloatInterval;
       for (FloatVar e : varArrayFloat) {
         e.domain.in(store.level, e, low, high);
+        poseNextToZeroValue(store, e, declaredValue);
       }
     } else {
       varArrayFloat = new FloatVar[size];
       for (int i = 0; i < size; i++) {
         varArrayFloat[i] =
             new FloatVar(store, ident + "[" + i + "]", lowFloatInterval, highFloatInterval);
+        poseNextToZeroValue(store, varArrayFloat[i], declaredValue);
       }
       table.addSearchFloatArray(varArrayFloat);
       numberFloatVariables += size;
