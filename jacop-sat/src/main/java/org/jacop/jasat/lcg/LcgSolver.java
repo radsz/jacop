@@ -100,6 +100,7 @@ import org.jacop.lcg.LinearForm;
 import org.jacop.lcg.Mirrored;
 import org.jacop.lcg.MirroredChoice;
 import org.jacop.lcg.PbModel;
+import org.jacop.search.Impacts;
 import org.jacop.search.SelectChoicePoint;
 import org.jacop.search.free.SharedSolution;
 import org.jacop.search.lns.AdaptiveLns;
@@ -2991,6 +2992,9 @@ public final class LcgSolver implements ExternalPropagator {
     litVar[d] = i;
     litKind[d] = (byte) kind;
     litValue[d] = value;
+    if (tieRank != null) {
+      sat.setTieKey(d, literalTieKey(d));
+    }
     return d;
   }
 
@@ -3005,6 +3009,9 @@ public final class LcgSolver implements ExternalPropagator {
       litValue = Arrays.copyOf(litValue, n);
     }
     litVar[d] = -1;
+    if (tieRank != null) {
+      sat.setTieKey(d, literalTieKey(d));
+    }
     return d;
   }
 
@@ -6090,6 +6097,154 @@ public final class LcgSolver implements ExternalPropagator {
       pureClauses = true;
       applyAnnotationChrono();
     }
+    impactTies();
+  }
+
+  /**
+   * Whether ties between variables of equal activity, in the activity heaps of the model's
+   * variables and of the solver's literals, go to the variable of greater impact ({@code
+   * jacop.lcg.impactTies}, off), see {@link #impactTies}. Off, the shapes of the heaps break them;
+   * they follow the order in which the variables and the literals were made, which no longer
+   * depends on the variables' names (the store's map of names keeps the order the variables were
+   * made in). On the MiniZinc Challenge wide-quick set at 240 s (2026-12-23), on top of that order:
+   * total time 0.993 with default options, 1.085 with -f (open-stacks, steelmillslab, mapping and
+   * evm slower; celar graph11 at 3,088 instead of 187,340), so it is opt-in.
+   */
+  static final boolean IMPACT_TIES =
+      Boolean.parseBoolean(System.getProperty("jacop.lcg.impactTies", FALSE));
+
+  /** The most root probes for {@link #IMPACT_TIES} ({@code jacop.lcg.impactProbes}, 4096). */
+  static final long IMPACT_PROBES = Long.getLong("jacop.lcg.impactProbes", 4096L);
+
+  // per variable (by trail id): its rank among the ties of equal activity, once the impacts are
+  // probed; null before, or when the ties are left to the heaps
+  private long[] tieRank;
+
+  /** Statistics: the root probes made to rank the variables for the activity ties. */
+  public long impactTieProbes;
+
+  /**
+   * Ranks the variables for the ties of equal activity, once the encodings are made. Without a rank
+   * a tie goes to the shape of the heap, which follows the order in which the variables and the
+   * literals were made, and that order follows walks over hash maps keyed by the variables' names:
+   * renaming the variables changed the search (issue #1020). The rank goes to the greater impact of
+   * Impact-Based Search (P. Refalo, "Impact-Based Search Strategies for Constraint Programming", CP
+   * 2004, LNCS 3258, pp. 557-571; {@link Impacts}), probed at the root, an estimate quantised to
+   * 2^-20 so that rounding does not decide; then to the variable in more constraints ({@code
+   * sizeConstraintsOriginal}); then to the store order, the Boolean variables after the store's in
+   * the order they were made. A literal's key is its variable's rank, then its kind, then its
+   * value; the auxiliary literals of the encodings come last, in the order they were made. Probing
+   * stops after {@link #IMPACT_PROBES} probes, not after a time, so that a run repeats, and the
+   * probes are not counted on the solver's clock (the store's consistency calls).
+   */
+  private void impactTies() {
+    if (!IMPACT_TIES || tieRank != null) {
+      return;
+    }
+    int n = vars.length;
+    // the store's variables in store order, then the Boolean variables, which are not in the
+    // store's array, in the order the store's map of names holds them, the order they were made in
+    // (a LinkedHashMap), then any other variable of the solver by trail id
+    List<IntVar> order = new ArrayList<>();
+    boolean[] listed = new boolean[n];
+    for (int k = 0; k < store.size(); k++) {
+      if (store.vars[k] instanceof IntVar x) {
+        list(x, order, listed);
+      }
+    }
+    for (Var v : store.variablesHashMap.values()) {
+      if (v instanceof BooleanVar b) {
+        list(b, order, listed);
+      }
+    }
+    for (int i = 0; i < n; i++) {
+      if (vars[i] != null && !listed[i]) {
+        listed[i] = true;
+        order.add(vars[i]);
+      }
+    }
+    List<IntVar> open = new ArrayList<>();
+    for (IntVar x : order) {
+      if (!x.singleton()) {
+        open.add(x);
+      }
+    }
+    Impacts impacts = new Impacts(open.toArray(new IntVar[0]));
+    impacts.setProbeBudget(Long.MAX_VALUE / 2_000_000L);
+    impacts.setProbeLimit(IMPACT_PROBES);
+    // the probes are no work of the search: on short time limits they alone would make the slow-LCG
+    // checks give way before the first conflict
+    long calls = store.numberConsistencyCalls;
+    impacts.probeRoot(store);
+    store.numberConsistencyCalls = calls;
+    impactTieProbes = impacts.probes;
+    int m = open.size();
+    long[] quantised = new long[m];
+    int[] degree = new int[m];
+    Integer[] byTie = new Integer[m];
+    for (int k = 0; k < m; k++) {
+      quantised[k] = Math.round(impacts.estimate(open.get(k)) * 1048576.0d);
+      degree[k] = open.get(k).sizeConstraintsOriginal();
+      byTie[k] = k;
+    }
+    Arrays.sort(
+        byTie,
+        (a, b) -> {
+          if (quantised[a] != quantised[b]) {
+            return Long.compare(quantised[a], quantised[b]);
+          }
+          if (degree[a] != degree[b]) {
+            return Integer.compare(degree[b], degree[a]);
+          }
+          return Integer.compare(a, b);
+        });
+    long[] rank = new long[n];
+    Arrays.fill(rank, Long.MAX_VALUE);
+    for (int r = 0; r < m; r++) {
+      rank[trail.id(open.get(byTie[r]))] = r;
+    }
+    // the fixed variables after the open ones, in store order
+    long next = m;
+    for (IntVar x : order) {
+      int i = trail.id(x);
+      if (rank[i] == Long.MAX_VALUE) {
+        rank[i] = next++;
+      }
+    }
+    for (int i = 0; i < n; i++) {
+      if (rank[i] == Long.MAX_VALUE) {
+        rank[i] = next++;
+      }
+    }
+    tieRank = rank;
+    heap.setTieKeys(rank);
+    wide.setTieKeys(rank);
+    lateHeap.setTieKeys(rank);
+    sat.useTieKeys();
+    for (int d = 1; d <= sat.numVars(); d++) {
+      sat.setTieKey(d, literalTieKey(d));
+    }
+  }
+
+  // adds a variable of the solver to the order, once
+  private void list(IntVar x, List<IntVar> order, boolean[] listed) {
+    int i = trail.id(x);
+    if (i < vars.length && vars[i] == x && !listed[i]) {
+      listed[i] = true;
+      order.add(x);
+    }
+  }
+
+  // the tie key of a literal: its variable's rank, its kind, its value; an auxiliary literal last,
+  // in the order the literals were made
+  private long literalTieKey(int d) {
+    int i = d < litVar.length ? litVar[d] : -1;
+    if (i < 0 || i >= tieRank.length) {
+      return (((long) tieRank.length + 1) << 36) | d;
+    }
+    return (tieRank[i] << 36)
+        | ((litKind[d] & 0xFL) << 32)
+        | ((litValue[d] + 0x80000000L) & 0xFFFFFFFFL);
   }
 
   /**

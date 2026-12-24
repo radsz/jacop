@@ -296,6 +296,7 @@ setup to run configuration. -->
                                 <include>**/BinpackingSameWeightTest.java</include>
                                 <include>**/DivModPowBoundsTest.java</include>
                                 <include>**/LcgSolverTest.java</include>
+                                <include>**/LcgNameOrderTest.java</include>
                                 <include>**/LcgFuzzTest.java</include>
                                 <include>**/SetLcgFuzzTest.java</include>
                                 <include>**/ConvexAllocationLcgTest.java</include>
@@ -655,6 +656,7 @@ setup to run configuration. -->
                                 <include>**/BinpackingSameWeightTest.java</include>
                                 <include>**/DivModPowBoundsTest.java</include>
                                 <include>**/LcgSolverTest.java</include>
+                                <include>**/LcgNameOrderTest.java</include>
                                 <include>**/LcgFuzzTest.java</include>
                                 <include>**/SetLcgFuzzTest.java</include>
                                 <include>**/ConvexAllocationLcgTest.java</include>
@@ -989,6 +991,7 @@ setup to run configuration. -->
                                 <include>**/BinpackingSameWeightTest.java</include>
                                 <include>**/DivModPowBoundsTest.java</include>
                                 <include>**/LcgSolverTest.java</include>
+                                <include>**/LcgNameOrderTest.java</include>
                                 <include>**/LcgFuzzTest.java</include>
                                 <include>**/SetLcgFuzzTest.java</include>
                                 <include>**/ConvexAllocationLcgTest.java</include>
@@ -1323,6 +1326,7 @@ setup to run configuration. -->
                                 <include>**/BinpackingSameWeightTest.java</include>
                                 <include>**/DivModPowBoundsTest.java</include>
                                 <include>**/LcgSolverTest.java</include>
+                                <include>**/LcgNameOrderTest.java</include>
                                 <include>**/LcgFuzzTest.java</include>
                                 <include>**/ConvexAllocationLcgTest.java</include>
                                 <include>**/ConvexAllocationFlatzincTest.java</include>

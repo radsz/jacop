@@ -47,6 +47,9 @@ public final class VarHeap {
   private int size;
   private int[] index = initialIndex();
   private double[] activity;
+  // the keys that break ties between equal activities, the smaller first; null leaves them to the
+  // shape of the heap. A variable beyond the keys has the largest key.
+  private long[] tie;
   // lazy order: the operations keep only the membership, and the order is rebuilt when the top is
   // read; for a heap whose top is rarely read, as the SAT solver's own under lazy clause generation
   private boolean lazy;
@@ -239,6 +242,48 @@ public final class VarHeap {
     }
   }
 
+  /**
+   * Sets the keys that break ties between variables of equal activity, the smaller key first, and
+   * reorders the heap by them. Without keys (null) a tie goes to the shape of the heap, which
+   * follows the order in which the variables were inserted. A variable beyond the end of the keys
+   * has the largest key.
+   *
+   * @param tie the key of each variable, or null; the heap keeps a reference to it
+   */
+  public void setTieKeys(long[] tie) {
+    this.tie = tie;
+    dirty = false;
+    heapify();
+  }
+
+  /**
+   * Restores the heap order after the tie key of v changed, see {@link #setTieKeys}.
+   *
+   * @param v the variable
+   */
+  public void tieChanged(int v) {
+    if (index[v] >= 0) {
+      if (lazy) {
+        dirty = true;
+        skipped++;
+        return;
+      }
+      up(index[v]);
+      down(index[v]);
+    }
+  }
+
+  // whether a comes before b: a larger activity, or an equal one and a smaller tie key
+  private boolean before(int a, int b) {
+    double x = activity[a];
+    double y = activity[b];
+    return x > y || (x == y && tie != null && tieKey(a) < tieKey(b));
+  }
+
+  private long tieKey(int v) {
+    return v < tie.length ? tie[v] : Long.MAX_VALUE;
+  }
+
   private void heapify() {
     for (int i = size / 2 - 1; i >= 0; i--) {
       down(i);
@@ -247,11 +292,10 @@ public final class VarHeap {
 
   private void up(int i) {
     int v = heap[i];
-    double a = activity[v];
     while (i > 0) {
       int parent = (i - 1) >> 1;
       int p = heap[parent];
-      if (activity[p] >= a) {
+      if (!before(v, p)) {
         break;
       }
       heap[i] = p;
@@ -264,17 +308,16 @@ public final class VarHeap {
 
   private void down(int i) {
     int v = heap[i];
-    double a = activity[v];
     while (true) {
       int child = 2 * i + 1;
       if (child >= size) {
         break;
       }
-      if (child + 1 < size && activity[heap[child + 1]] > activity[heap[child]]) {
+      if (child + 1 < size && before(heap[child + 1], heap[child])) {
         child++;
       }
       int c = heap[child];
-      if (activity[c] <= a) {
+      if (!before(c, v)) {
         break;
       }
       heap[i] = c;

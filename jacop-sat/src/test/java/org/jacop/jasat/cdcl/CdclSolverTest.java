@@ -49,6 +49,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -1462,6 +1463,63 @@ class CdclSolverTest {
       heap.max();
     }
     assertFalse(heap.isLazy());
+  }
+
+  /**
+   * With tie keys a heap pops the variables of equal activity by the smaller key, whatever the
+   * order they were inserted in, eager or lazy (issue #1020: the order followed hash maps of
+   * variable names); a variable beyond the end of the keys comes last among its equals.
+   */
+  @Test
+  void varHeapBreaksActivityTiesByKeys() {
+    Random rnd = new Random(11);
+    for (int run = 0; run < 300; run++) {
+      int n = 1 + rnd.nextInt(40);
+      double[] activity = new double[n];
+      long[] key = new long[Math.max(1, n - rnd.nextInt(2))];
+      for (int v = 0; v < key.length; v++) {
+        key[v] = rnd.nextInt(1000) * 64L + v;
+      }
+      for (int v = 0; v < n; v++) {
+        activity[v] = rnd.nextInt(4);
+      }
+      List<Integer> order = new ArrayList<>();
+      for (int v = 0; v < n; v++) {
+        order.add(v);
+      }
+      List<Integer> popped = null;
+      for (int shuffle = 0; shuffle < 3; shuffle++) {
+        Collections.shuffle(order, rnd);
+        VarHeap heap = new VarHeap();
+        heap.grow(n, activity);
+        heap.setLazy(shuffle == 1);
+        if (shuffle == 2) {
+          heap.setTieKeys(key);
+        }
+        for (int v : order) {
+          heap.insert(v);
+        }
+        if (shuffle != 2) {
+          heap.setTieKeys(key);
+        }
+        List<Integer> out = new ArrayList<>();
+        while (!heap.isEmpty()) {
+          out.add(heap.removeMax());
+        }
+        for (int k = 1; k < out.size(); k++) {
+          int a = out.get(k - 1);
+          int b = out.get(k);
+          long ka = a < key.length ? key[a] : Long.MAX_VALUE;
+          long kb = b < key.length ? key[b] : Long.MAX_VALUE;
+          assertTrue(
+              activity[a] > activity[b] || (activity[a] == activity[b] && ka < kb), "run " + run);
+        }
+        if (popped != null) {
+          assertEquals(popped, out, "run " + run);
+        }
+        popped = out;
+      }
+    }
   }
 
   /** Solves with sweeping and probing on or off, checks a model or the DRAT proof. */

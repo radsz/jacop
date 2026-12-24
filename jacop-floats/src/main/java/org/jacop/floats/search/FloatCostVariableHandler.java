@@ -65,7 +65,8 @@ public class FloatCostVariableHandler implements CostVariableHandler {
       // the halves of a subnormal round (-4.9E-324 / 2 is -0.0): a middle outside the domain would
       // bound the next solution by a value that the same solution meets again
       double middle = d.min() / 2 + d.max() / 2;
-      return Math.clamp(middle, d.min(), d.max());
+      // not Math.clamp: a singleton domain can be [0.0, -0.0], whose bounds it rejects as min > max
+      return Math.min(Math.max(middle, d.min()), d.max()); // NOSONAR
     }
     throw new IllegalArgumentException("FloatCostVariableHandler can only handle FloatVar");
   }

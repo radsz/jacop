@@ -34,7 +34,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -187,7 +186,7 @@ public class Store {
    * variable is not created to reduce memory consumption. If it exists then it will be used by
    * functions looking for a variable given the name.
    */
-  public final Map<String, Var> variablesHashMap = new HashMap<>();
+  public final Map<String, Var> variablesHashMap = new LinkedHashMap<>();
 
   /**
    * A mutable variable is a special variable which can change value during the search. In the event

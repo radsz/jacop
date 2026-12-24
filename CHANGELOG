@@ -10133,6 +10133,23 @@ Version 5.0 (unreleased)
    total time drops from 534 s to 60 s, free search is unchanged. Off by
    default.
 
+561. Impact ties under lazy clause generation (opt-in,
+   -Djacop.lcg.impactTies=true): ties between variables of equal
+   activity, in the activity heaps of the model's variables and of the
+   SAT literals, go to the variable of greater impact (P. Refalo,
+   Impact-Based Search Strategies for Constraint Programming, CP 2004),
+   probed at the root once the encodings are made for at most
+   -Djacop.lcg.impactProbes=4096 probes (a count, not a time, so a run
+   repeats), then to the variable in more constraints, then to the store
+   order. Without it the ties follow the order the variables and literals
+   were made in, which no longer depends on the variables' names (issue
+   #1020: Store.variablesHashMap and the FlatZinc name tables keep their
+   insertion order, so renaming the variables of a model leaves the
+   search the same; 62 of 62 MiniZinc Challenge wide-quick instances,
+   41 before). On the wide-quick set at 240 s, the insertion order alone
+   gives a total time of 0.980 with default options and 0.943 with -f;
+   impact ties on top 0.993 and 1.085. Off by default.
+
 Version 4.11
 =============
 

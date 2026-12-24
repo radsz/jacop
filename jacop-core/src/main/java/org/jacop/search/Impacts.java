@@ -330,7 +330,7 @@ public final class Impacts extends ImpactsBase {
   @Override
   void probeAll(Store store, long deadline) {
     double before = logSize();
-    for (int i = 0; i < vars.length && System.nanoTime() < deadline; i++) {
+    for (int i = 0; i < vars.length && System.nanoTime() < deadline && probes < probeLimit; i++) {
       IntVar x = vars[i];
       if (x.singleton() || positions.get(x) != i) {
         continue;
@@ -455,7 +455,7 @@ public final class Impacts extends ImpactsBase {
       double before,
       long deadline,
       boolean observe) {
-    if (System.nanoTime() >= deadline) {
+    if (System.nanoTime() >= deadline || probes >= probeLimit) {
       return false;
     }
     IntVar x = vars[i];
