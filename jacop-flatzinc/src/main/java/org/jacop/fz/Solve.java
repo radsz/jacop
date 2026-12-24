@@ -13778,7 +13778,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         new PrioritySearch<>(
             (T[]) si.vars(),
             (ComparatorVariable<T>) vs.v1,
-            (ComparatorVariable<T>) vs.v2,
+            (ComparatorVariable<T>) (si.tieBreakingInt == null ? vs.v2 : si.tieBreakingInt),
             searches);
     localLabel.setPrintInfo(false);
     localLabel.setAssignSolution(false);

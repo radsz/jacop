@@ -1,0 +1,130 @@
+/*
+ * DefinedLastFlatzincTest.java
+ * This file is part of JaCoP.
+ * <p>
+ * JaCoP is a Java Constraint Programming solver.
+ * <p>
+ * Copyright (C) 2000-2026 Krzysztof Kuchcinski and Radoslaw Szymanek
+ * <p>
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ * <p>
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ * <p>
+ * Notwithstanding any other provision of this License, the copyright
+ * owners of this work supplement the terms of this License with terms
+ * prohibiting misrepresentation of the origin of this work and requiring
+ * that modified versions of this work be marked in reasonable ways as
+ * different from the original version. This supplement of the license
+ * terms is in accordance with Section 7 of GNU Affero General Public
+ * License version 3.
+ * <p>
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see http://www.gnu.org/licenses/.
+ */
+
+package org.jacop.fz;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Regression tests of the search that found while rucop, the Rust port of JaCoP, was compared with
+ * JaCoP node by node. Each model runs in a JVM of its own, since the switches it needs are read
+ * when their classes load.
+ *
+ * @author Radoslaw Szymanek
+ * @version 5.0
+ */
+class SearchFixesFlatzincTest {
+
+  // the annotation's search alone: no learning, no rewriting of the model
+  private static final List<String> PLAIN =
+      List.of(
+          "--lcg",
+          "off",
+          "--presolve",
+          "off",
+          "--symmetry",
+          "off",
+          "--components",
+          "off",
+          "--lp",
+          "off");
+
+  @TempDir Path tmp;
+
+  /**
+   * #1029: the second heuristic of {@code tiebreak} was ignored by priority_search. Both priority
+   * variables have six values, so the tie goes to y, whose minimum is smaller, and b is labelled
+   * before a.
+   */
+  @Test
+  void prioritySearchBreaksTiesWithTheSecondHeuristic() throws Exception {
+    String out =
+        run(
+            """
+            var 1..6: x :: output_var;
+            var 0..5: y :: output_var;
+            var 0..3: a :: output_var;
+            var 0..3: b :: output_var;
+            array [1..2] of var int: k = [x,y];
+            constraint int_ne(a,b);
+            solve :: priority_search(k,[
+              int_search([a],input_order,indomain_min,complete),
+              int_search([b],input_order,indomain_min,complete)],
+              tiebreak([anti_first_fail,smallest]),complete) satisfy;
+            """,
+            List.of(),
+            PLAIN);
+    assertTrue(out.contains("a = 1;") && out.contains("b = 0;"), out);
+  }
+
+  private static long statistic(String out, String name) {
+    Matcher m = Pattern.compile("%%%mzn-stat: " + name + "=(\\d+)").matcher(out);
+    assertTrue(m.find(), out);
+    return Long.parseLong(m.group(1));
+  }
+
+  // solves the model in a JVM of its own and returns what it printed
+  private String run(String model, List<String> properties, List<String> options)
+      throws IOException, InterruptedException {
+    Path fzn = tmp.resolve("model.fzn");
+    Files.writeString(fzn, model, StandardCharsets.UTF_8);
+    List<String> line = new ArrayList<>();
+    line.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+    line.addAll(properties);
+    line.add("-cp");
+    line.add(System.getProperty("java.class.path"));
+    line.add("org.jacop.fz.Fz2jacop");
+    line.add("-s");
+    line.addAll(options);
+    line.add(fzn.toString());
+    ProcessBuilder pb = new ProcessBuilder(line);
+    pb.redirectErrorStream(true);
+    Process p = pb.start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(60, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
+    return out;
+  }
+}
