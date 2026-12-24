@@ -479,6 +479,7 @@ setup to run configuration. -->
                                 <include>**/SchedulingBoundsFlatzincTest.java</include>
                                 <include>**/KnapsackFlatzincTest.java</include>
                                 <include>**/ComponentsFlatzincTest.java</include>
+                                <include>**/GraphMatchFlatzincTest.java</include>
                                 <include>**/DecompositionBoundFlatzincTest.java</include>
                                 <include>**/LinearRelaxationCheckTest.java</include>
                                 <include>**/LpProbeFlatzincTest.java</include>
@@ -538,6 +539,8 @@ setup to run configuration. -->
                                 <include>**/SmallDenseDomainTest.java</include>
                                 <include>**/MinOfSumsTest.java</include>
                                 <include>**/DagTest.java</include>
+                                <include>**/GraphMatchTest.java</include>
+                                <include>**/CliqueTest.java</include>
                                 <include>**/DualAggregateCutsTest.java</include>
                                 <include>**/ReificationCleanupTest.java</include>
                                 <include>**/ClauseValuesFlatzincTest.java</include>
@@ -844,6 +847,7 @@ setup to run configuration. -->
                                 <include>**/SchedulingBoundsFlatzincTest.java</include>
                                 <include>**/KnapsackFlatzincTest.java</include>
                                 <include>**/ComponentsFlatzincTest.java</include>
+                                <include>**/GraphMatchFlatzincTest.java</include>
                                 <include>**/DecompositionBoundFlatzincTest.java</include>
                                 <include>**/LinearRelaxationCheckTest.java</include>
                                 <include>**/LpProbeFlatzincTest.java</include>
@@ -903,6 +907,8 @@ setup to run configuration. -->
                                 <include>**/SmallDenseDomainTest.java</include>
                                 <include>**/MinOfSumsTest.java</include>
                                 <include>**/DagTest.java</include>
+                                <include>**/GraphMatchTest.java</include>
+                                <include>**/CliqueTest.java</include>
                                 <include>**/DualAggregateCutsTest.java</include>
                                 <include>**/ReificationCleanupTest.java</include>
                                 <include>**/ClauseValuesFlatzincTest.java</include>
@@ -1179,6 +1185,7 @@ setup to run configuration. -->
                                 <include>**/SchedulingBoundsFlatzincTest.java</include>
                                 <include>**/KnapsackFlatzincTest.java</include>
                                 <include>**/ComponentsFlatzincTest.java</include>
+                                <include>**/GraphMatchFlatzincTest.java</include>
                                 <include>**/DecompositionBoundFlatzincTest.java</include>
                                 <include>**/LinearRelaxationCheckTest.java</include>
                                 <include>**/LpProbeFlatzincTest.java</include>
@@ -1240,6 +1247,8 @@ setup to run configuration. -->
                                 <include>**/SmallDenseDomainTest.java</include>
                                 <include>**/MinOfSumsTest.java</include>
                                 <include>**/DagTest.java</include>
+                                <include>**/GraphMatchTest.java</include>
+                                <include>**/CliqueTest.java</include>
                                 <include>**/DualAggregateCutsTest.java</include>
                                 <include>**/ReificationCleanupTest.java</include>
                                 <include>**/ClauseValuesFlatzincTest.java</include>
@@ -1511,6 +1520,7 @@ setup to run configuration. -->
                                 <include>**/SchedulingBoundsFlatzincTest.java</include>
                                 <include>**/KnapsackFlatzincTest.java</include>
                                 <include>**/ComponentsFlatzincTest.java</include>
+                                <include>**/GraphMatchFlatzincTest.java</include>
                                 <include>**/DecompositionBoundFlatzincTest.java</include>
                                 <include>**/LinearRelaxationCheckTest.java</include>
                                 <include>**/LpProbeFlatzincTest.java</include>

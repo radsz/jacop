@@ -105,7 +105,7 @@ public final class NativeMetadata {
           e.append(", \"allPublicMethods\": true");
         }
         if (c.startsWith("org.jacop.constraints.") || c.startsWith("org.jacop.core.")) {
-          // graph constraints (GraphConstraints) and domains (IntervalDomain) are made by name
+          // domains (IntervalDomain) are made by name
           e.append(", \"allPublicConstructors\": true");
         }
         w.println(e.append("},"));
