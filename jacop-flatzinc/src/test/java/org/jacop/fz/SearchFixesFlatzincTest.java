@@ -128,6 +128,30 @@ class SearchFixesFlatzincTest {
     assertTrue(statistic(single, "nodes") > 0, single);
   }
 
+  /**
+   * #1031: the static degree of a set variable left out its constraints on the events BOUND, ANY
+   * and CARDINALITY. s2 has three constraints and s1 one, so occurrence branches on s2 first.
+   */
+  @Test
+  void occurrenceCountsEveryConstraintOfSetVariable() throws Exception {
+    String out =
+        run(
+            """
+            var set of 1..3: s1 :: output_var;
+            var set of 1..3: s2 :: output_var;
+            var 0..3: c1;
+            var 1..2: c2;
+            array [1..2] of var set of int: ss = [s1,s2];
+            constraint jacop_disjoint(s1,s2);
+            constraint set_card(s2,c1);
+            constraint set_card(s2,c2);
+            solve :: set_search(ss,occurrence,indomain_min,complete) satisfy;
+            """,
+            List.of(),
+            PLAIN);
+    assertTrue(out.contains("s1 = 3..3;") && out.contains("s2 = 1..2;"), out);
+  }
+
   private static long statistic(String out, String name) {
     Matcher m = Pattern.compile("%%%mzn-stat: " + name + "=(\\d+)").matcher(out);
     assertTrue(m.find(), out);
