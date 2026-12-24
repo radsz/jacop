@@ -127,6 +127,8 @@ public final class ClampedBounds {
   private static final int ELEMENT_CONST = 6;
   private static final int HULL = 7;
   private static final int POW = 8;
+  // the intersection of the bounds of the arguments
+  private static final int MEET = 9;
 
   // the float variables int2float makes equal to an integer variable, by the integer's id
   private final Map<FloatVar, Integer> intImages = new IdentityHashMap<>();
@@ -243,6 +245,12 @@ public final class ClampedBounds {
       }
     }
     return null;
+  }
+
+  // the declared bounds of a variable, as the rows read them (within -INF..INF)
+  private long[] declaredOf(IntVar v) {
+    int id = id(v);
+    return new long[] {declaredLow[id], declaredHigh[id]};
   }
 
   private int id(IntVar v) {
@@ -681,6 +689,23 @@ public final class ClampedBounds {
           add((long[]) r[0], (IntVar[]) r[1], (Long) r[2], (Boolean) r[3]);
           return true;
         }
+        case "int_times" -> {
+          // a product with a factor the declarations fix to c != 0 is the row c * y - z = 0; with
+          // 0, or two variables, it is read as a function. Fixed by the declared bounds, not by
+          // the store: a factor narrowed to a singleton (var {2, 1000000000}) is not fixed
+          IntVar x = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
+          IntVar y = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+          IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+          long[] bx = declaredOf(x);
+          long[] by = declaredOf(y);
+          boolean xFixed = bx[0] == bx[1] && bx[0] != 0;
+          long[] b = xFixed ? bx : by;
+          if (b[0] != b[1] || b[0] == 0 || b[0] < Integer.MIN_VALUE || b[0] > Integer.MAX_VALUE) {
+            return false; // no constant factor, 0, or one beyond the coefficients of a row
+          }
+          add(new long[] {b[0], -1}, new IntVar[] {xFixed ? y : x, z}, 0, true);
+          return true;
+        }
         case "int_plus" -> {
           // x + y = z, the row x + y - z = 0
           IntVar x = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
@@ -893,6 +918,61 @@ public final class ClampedBounds {
           }
           if (a != null && terms != null && a.length == terms.length) {
             floatRowsRead.add(new Object[] {a, terms, b, "float_lin_eq".equals(name)});
+          }
+        }
+        case "jacop_circuit", "jacop_subcircuit", "jacop_circuit_offset" -> {
+          // successors: the indices offset..offset+n-1 of the nodes
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          long offset =
+              name.equals("jacop_circuit_offset")
+                  ? support.getInt((ASTScalarFlatExpr) node.jjtGetChild(1))
+                  : 1;
+          for (IntVar v : x) {
+            functions.add(new long[] {ELEMENT_CONST, id(v), offset, offset + x.length - 1});
+          }
+        }
+        case "jacop_member_int" -> {
+          // y is one of x
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          IntVar y = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+          if (x.length > 0) {
+            functions.add(withArgs(HULL, y, x));
+          }
+        }
+        case "jacop_all_equal_int" -> {
+          // every one of x lies within the bounds of all
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          for (IntVar v : x) {
+            functions.add(withArgs(MEET, v, x));
+          }
+        }
+        case "jacop_sort" -> {
+          // y is x sorted: each of one array is one of the other
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          IntVar[] y = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+          if (x.length == y.length && x.length > 0) {
+            for (int i = 0; i < x.length; i++) {
+              functions.add(withArgs(HULL, y[i], x));
+              functions.add(withArgs(HULL, x[i], y));
+            }
+          }
+        }
+        case "jacop_if_then_else_int" -> {
+          // y is the branch of the first true condition: when a condition is the constant true,
+          // one of the branches up to it that may be chosen
+          IntVar[] c = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+          IntVar y = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+          List<IntVar> chosen = new ArrayList<>();
+          for (int i = 0; i < c.length && i < x.length; i++) {
+            if (c[i].singleton(0)) {
+              continue;
+            }
+            chosen.add(x[i]);
+            if (c[i].singleton(1)) {
+              functions.add(withArgs(HULL, y, chosen.toArray(new IntVar[0])));
+              break;
+            }
           }
         }
         case "bool2int" -> {
@@ -1172,6 +1252,14 @@ public final class ClampedBounds {
           low = Arrays.stream(p).min().getAsLong();
           high = Arrays.stream(p).max().getAsLong();
         }
+        case MEET -> {
+          low = -INF;
+          high = INF;
+          for (int i = 2; i < f.length; i++) {
+            low = Math.max(low, lo[(int) f[i]]);
+            high = Math.min(high, hi[(int) f[i]]);
+          }
+        }
         case MAX, MIN, HULL -> {
           boolean max = f[0] == MAX;
           boolean min = f[0] == MIN;
@@ -1227,11 +1315,65 @@ public final class ClampedBounds {
       }
       changed[0] |= raise(lo, z, Math.max(-INF, low));
       changed[0] |= lower(hi, z, Math.min(INF, high));
-      if (lo[z] > hi[z]) {
+      if (lo[z] > hi[z] || !backwards(f, lo, hi, changed)) {
         return false;
       }
     }
     return true;
+  }
+
+  // narrows the arguments of a functional constraint by its result: each argument of a maximum
+  // is at most the result and the only one that can reach it is the maximum (dually for a
+  // minimum), |x| = z puts x within -z..z, and x div d = z with a constant d != 0 puts x within
+  // d * z -+ (|d| - 1); false when some bounds cross
+  private static boolean backwards(long[] f, long[] lo, long[] hi, boolean[] changed) {
+    int z = (int) f[1];
+    switch ((int) f[0]) {
+      case MAX, MIN -> {
+        boolean max = f[0] == MAX;
+        int reaching = 0;
+        int last = -1;
+        for (int i = 2; i < f.length; i++) {
+          int x = (int) f[i];
+          changed[0] |= max ? lower(hi, x, hi[z]) : raise(lo, x, lo[z]);
+          if (max ? hi[x] >= lo[z] : lo[x] <= hi[z]) {
+            reaching++;
+            last = x;
+          }
+          if (lo[x] > hi[x]) {
+            return false;
+          }
+        }
+        if (reaching == 1) {
+          changed[0] |= max ? raise(lo, last, lo[z]) : lower(hi, last, hi[z]);
+          return lo[last] <= hi[last];
+        }
+        return true;
+      }
+      case ABS -> {
+        int x = (int) f[2];
+        changed[0] |= lower(hi, x, hi[z]);
+        changed[0] |= raise(lo, x, -hi[z]);
+        return lo[x] <= hi[x];
+      }
+      case DIV -> {
+        int x = (int) f[2];
+        int y = (int) f[3];
+        long d = lo[y];
+        if (d != hi[y] || d == 0 || x == z || x == y || y == z) {
+          return true;
+        }
+        long r = Math.abs(d) - 1;
+        long a = multiply(d, lo[z]);
+        long b = multiply(d, hi[z]);
+        changed[0] |= raise(lo, x, Math.max(-INF, add(Math.min(a, b), -r)));
+        changed[0] |= lower(hi, x, Math.min(INF, add(Math.max(a, b), r)));
+        return lo[x] <= hi[x];
+      }
+      default -> {
+        return true;
+      }
+    }
   }
 
   // a row over ids, added after the constraints are read: its variables count as occurring in a

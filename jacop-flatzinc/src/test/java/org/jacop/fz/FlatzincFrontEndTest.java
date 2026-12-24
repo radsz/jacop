@@ -22143,4 +22143,104 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  @Test
+  void functionsReadBackwardsAndPermutationsBoundVarIntForCompleteSearch() throws IOException {
+    // a var int finite only as the argument of a function of a bounded result (abs, a product or
+    // a division by a constant, max with a constant), as a successor of a circuit, or through
+    // member, all_equal, sort, a minimum and maximum or an if-then-else was not bounded by
+    // ClampedBounds: -a printed no ==========, an unsatisfiable model answered UNKNOWN
+    String[][] cases = {
+      {"var -2..2: x;\nconstraint int_abs(z,x);\n", "5"},
+      {"var 1..3: x;\nconstraint int_times(z,2,x);\n", "1"},
+      {"var 1..3: x;\nconstraint int_times(-3,z,x);\n", "1"},
+      {"var 1..3: x;\nconstraint int_div(z,2,x);\n", "6"},
+      {"var 1..3: x;\nconstraint int_div(z,-2,x);\n", "6"},
+      {"var -3..-1: x;\nconstraint int_div(z,-2,x);\n", "6"},
+      {"var 1..3: x;\nconstraint int_max(z,0,x);\n", "3"},
+      {"var -3..-1: x;\nconstraint int_min(0,z,x);\n", "3"},
+      {"var int: w;\nconstraint jacop_circuit([z,w]);\n", "1"},
+      {"var int: w;\nconstraint jacop_subcircuit([z,w]);\n", "2"},
+      {"var int: w;\nvar int: v;\nconstraint jacop_circuit_offset([z,w,v],0);\n", "2"},
+      {"var 1..3: x;\nvar 1..3: y;\nconstraint jacop_member_int([x,y],z);\n", "3"},
+      {"var 1..3: x;\nconstraint jacop_all_equal_int([x,z]);\n", "3"},
+      {"var 1..3: x;\nvar 1..3: y;\nvar int: w;\nconstraint jacop_sort([x,y],[z,w]);\n", "3"},
+      {
+        "var int: w;\nconstraint jacop_alldiff([z,w]);\n"
+            + "constraint jacop_minimum(1,[z,w]);\nconstraint jacop_maximum(3,[z,w]);\n",
+        "2"
+      },
+      {"var bool: a;\nconstraint jacop_if_then_else_int([a,true],[4,7],z);\n", "2"}
+    };
+    for (String[] c : cases) {
+      String model = "var int: z :: output_var;\n" + c[0];
+      String out = run(model + "solve satisfy;\n", "-a")[0];
+      assertEquals(Integer.parseInt(c[1]), out.split("----------", -1).length - 1, c[0] + out);
+      assertTrue(out.contains("=========="), c[0] + out);
+      String unsat = run(model + "constraint int_le(10,z);\nsolve satisfy;\n")[0];
+      assertTrue(unsat.contains("=====UNSATISFIABLE====="), c[0] + unsat);
+    }
+  }
+
+  @Test
+  void functionsReadBackwardsKeepCutSolutionsIncomplete() throws IOException {
+    // an argument a result does not bound stays unbounded: a factor 0 or one that may be 0, a
+    // divisor, max(z, 0) = x with x = 0 possible, all-different alone, a member list or an
+    // all_equal with a free variable, an if-then-else without a constant true condition, the
+    // other side of a minimum
+    String[] cases = {
+      "var 0..3: x;\nconstraint int_times(0,z,x);\n",
+      "var 0..1: f;\nvar 0..3: x;\nconstraint int_times(f,z,x);\n",
+      "var 1..3: x;\nvar 0..0: y;\nconstraint int_div(x,z,y);\n",
+      "<var 0..3: x;\nconstraint int_max(z,0,x);\n",
+      "var int: w;\nconstraint jacop_alldiff([z,w]);\n",
+      "var 1..3: x;\nvar int: y;\nconstraint jacop_member_int([x,z],y);\n",
+      "var int: w;\nconstraint jacop_all_equal_int([w,z]);\n",
+      "var bool: a;\nvar bool: b;\nconstraint jacop_if_then_else_int([a,b],[4,7],z);\n",
+      // sort([x,z],[w,x]) makes z = w <= x, unbounded below
+      "<var 1..3: x;\nvar int: w;\nconstraint jacop_sort([x,z],[w,x]);\n",
+      ">var 1..3: x;\nvar int: m;\nconstraint jacop_minimum(m,[x,z]);\nconstraint int_le(1,m);\n"
+    };
+    for (String marked : cases) {
+      String c = marked.replaceFirst("^[<>]", "");
+      String model = "var int: z :: output_var;\n" + c;
+      if (!marked.startsWith("<")) {
+        String max =
+            run(model + "solve :: int_search([z],input_order,indomain_max,complete) maximize z;\n")[
+                0];
+        assertFalse(max.contains("=========="), c + max);
+        String beyond = run(model + "constraint int_le(536870910,z);\nsolve satisfy;\n")[0];
+        assertFalse(beyond.contains("UNSATISFIABLE"), c + beyond);
+      }
+      if (!marked.startsWith(">")) {
+        String min =
+            run(model + "solve :: int_search([z],input_order,indomain_min,complete) minimize z;\n")[
+                0];
+        assertFalse(min.contains("=========="), c + min);
+        String below = run(model + "constraint int_le(z,-536870911);\nsolve satisfy;\n")[0];
+        assertFalse(below.contains("UNSATISFIABLE"), c + below);
+      }
+    }
+    // a factor that the narrowing makes a singleton is not a constant of the model:
+    // c in {2, 1000000000} or 536870909..536870911 keeps its declared bounds
+    String[] narrowedFactors = {
+      "var int: z :: output_var;\nvar {2, 1000000000}: c :: output_var;\nvar -3..3: y :: output_var;\n"
+          + "constraint int_times(y,c,z);\nconstraint int_le(z,-5);\n"
+          + "solve :: int_search([y,c,z],input_order,indomain_max,complete) maximize y;\n",
+      "var int: z :: output_var;\nvar {2, 1000000000}: c :: output_var;\nvar -3..3: y :: output_var;\n"
+          + "constraint int_times(y,c,z);\nconstraint int_le(z,-7);\nsolve satisfy;\n",
+      "var int: z :: output_var;\nvar 536870909..536870911: c :: output_var;\n"
+          + "var 536870908..536870911: w :: output_var;\nvar 1..1: y :: output_var;\n"
+          + "constraint int_times(c,y,z);\nconstraint int_le(536870910,z);\nconstraint int_le(z,w);\n"
+          + "solve satisfy;\n",
+      "var int: z :: output_var;\nvar 536870909..536870911: w :: output_var;\nvar 0..2: x :: output_var;\n"
+          + "constraint int_times(x,w,z);\nconstraint int_times(z,1,w);\nsolve satisfy;\n"
+    };
+    for (String model : narrowedFactors) {
+      for (String[] options : new String[][] {{}, {"-a"}}) {
+        String out = run(model, options)[0];
+        assertFalse(out.contains("==========") || out.contains("UNSATISFIABLE"), model + out);
+      }
+    }
+  }
 }
