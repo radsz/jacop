@@ -216,6 +216,23 @@ public class DiffnK extends Constraint implements SatisfiedPresent, Copyable<Dif
   }
 
   /**
+   * Tells whether some box has a presence handle, whose prunings follow from other constraints of
+   * the model too, not from this constraint alone.
+   *
+   * @return true when a box has a presence handle
+   */
+  public boolean hasPresenceHandles() {
+    if (handle != null) {
+      for (IntVar h : handle) {
+        if (h != null) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
    * It sets the presence handle of each box (see the class description). It is used by the FlatZinc
    * front end after it has proven the handles by probing, before search starts.
    *

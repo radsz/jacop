@@ -31,6 +31,7 @@
 package org.jacop.fz;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -195,6 +196,79 @@ class SearchFixesFlatzincTest {
                 "-f", "-debug", "-t", "1000", "--free-config", "ls-auto=0,tabu=0", "--lp", "off"));
     assertTrue(out.contains("% free search first:"), out);
     assertTrue(statistic(out, "lcgSatConflicts") > 0, out);
+  }
+
+  /**
+   * #1039: the checker of the explanations replayed the reasons of a DiffnK alone, without the
+   * presence handles that the front end found by probing the whole model, and called them wrong.
+   */
+  @Test
+  void explanationCheckerLeavesOutDiffnKWithPresenceHandles() throws Exception {
+    String out =
+        run(
+            """
+            var bool: p0 :: output_var;
+            var 0..7: o0_0 :: output_var;
+            var 0..1: l0_0 :: output_var;
+            var {2,5,6}: o0_1 :: output_var;
+            var 0..4: l0_1 :: output_var;
+            var bool: p1 :: output_var;
+            var {6,7}: o1_0 :: output_var;
+            var {0,1,2,7}: o1_1 :: output_var;
+            var 0..3: l1_1 :: output_var;
+            var bool: p2 :: output_var;
+            var 0..7: o2_0 :: output_var;
+            var 0..1: l2_0 :: output_var;
+            var 0..7: o2_1 :: output_var;
+            var bool: p3 :: output_var;
+            var 0..7: o3_0 :: output_var;
+            var 0..7: o3_1 :: output_var;
+            var {0,2,4}: l3_1 :: output_var;
+            var bool: p4 :: output_var;
+            var {4,7}: o4_0 :: output_var;
+            var 0..2: l4_0 :: output_var;
+            var {2,3,4,5}: o4_1 :: output_var;
+            var {0,1,3,4}: l4_1 :: output_var;
+            var bool: p5 :: output_var;
+            var {0,1}: o5_0 :: output_var;
+            var 0..1: l5_0 :: output_var;
+            var 0..7: o5_1 :: output_var;
+            var 0..3: l5_1 :: output_var;
+            var 0..7: o6_0 :: output_var;
+            var {0,1,2,4}: l6_0 :: output_var;
+            var {3,5}: o6_1 :: output_var;
+            var 1..4: l6_1 :: output_var;
+            var bool: p7 :: output_var;
+            var 0..7: o7_0 :: output_var;
+            var 0..7: o7_1 :: output_var;
+            var {0,2,3}: l7_1 :: output_var;
+            var -100000000..100000000: obj :: output_var;
+            array [1..28] of var int: s = [l7_1,o4_1,o6_1,l3_1,o6_0,l6_1,l5_0,o2_0,o4_0,o5_1,
+              l1_1,o0_0,l4_0,o3_0,o5_0,l5_1,o1_1,l4_1,l0_1,o3_1,o1_0,l0_0,o0_1,o7_0,o7_1,o2_1,
+              l2_0,l6_0];
+            constraint int_le_reif(1,l0_0,p0);
+            constraint int_le_reif(1,l0_1,p0);
+            constraint int_le_reif(1,l1_1,p1);
+            constraint int_le_reif(1,l2_0,p2);
+            constraint int_le_reif(1,l3_1,p3);
+            constraint int_le_reif(1,l4_0,p4);
+            constraint int_le_reif(1,l4_1,p4);
+            constraint int_le_reif(1,l5_0,p5);
+            constraint int_le_reif(1,l5_1,p5);
+            constraint int_le_reif(1,l7_1,p7);
+            constraint jacop_diffn_k([o0_0,o0_1,o1_0,o1_1,o2_0,o2_1,o3_0,o3_1,o4_0,o4_1,o5_0,
+              o5_1,o6_0,o6_1,o7_0,o7_1],[l0_0,l0_1,2,l1_1,l2_0,1,2,l3_1,l4_0,l4_1,l5_0,l5_1,
+              l6_0,l6_1,0,l7_1],2,false);
+            constraint bool_clause([p0,p1,p2,p3,p4,p5,p7],[]);
+            constraint int_lin_eq([1,-1,1,3,3,3,3,1,-1,1,2,3,2,1,2,3,1,1,2,1,3,2,-1,3,1,3,1,2,-1],
+              [l0_0,l0_1,l1_1,l2_0,l3_1,l4_0,l4_1,l5_0,l5_1,l6_0,l6_1,l7_1,o0_0,o0_1,o1_0,o1_1,
+              o2_0,o2_1,o3_0,o3_1,o4_0,o4_1,o5_0,o5_1,o6_0,o6_1,o7_0,o7_1,obj],0);
+            solve :: int_search(s,input_order,indomain_max,complete) maximize obj;
+            """,
+            List.of("-Djacop.lcg.check=true"),
+            List.of());
+    assertFalse(out.contains("wrong explanation"), out);
+    assertTrue(out.contains("=========="), out);
   }
 
   private static long statistic(String out, String name) {
