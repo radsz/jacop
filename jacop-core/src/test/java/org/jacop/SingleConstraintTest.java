@@ -906,6 +906,49 @@ class SingleConstraintTest extends TestHelper {
     assertThat(binLoad[2].min()).isEqualTo(4);
   }
 
+  // A copy of a bin packing with card variables dropped linearRulesOnly: the copy ran the
+  // subset-sum rules the original leaves out, and failed where the original does not. Bin 1 must
+  // weigh exactly 16, which no subset of the items 1, 4, 9, 9, 8 does; the load sums and the card
+  // rules alone do not see it.
+  @Test
+  void testBinpackingCopyWithCardKeepsLinearRulesOnly() {
+    int[] w = {1, 4, 9, 9, 8};
+    Store store = new Store();
+    IntVar[] items = getIntVars(store, "item", 5, 2);
+    IntVar[] binLoad = {new IntVar(store, "l0", 15, 17), new IntVar(store, "l1", 16, 16)};
+    IntVar[] card = {new IntVar(store, "c0", 0, 5), new IntVar(store, "c1", 0, 5)};
+    Binpacking original = new Binpacking(items, binLoad, w, 0, card).linearRulesOnly();
+    store.impose(original);
+    assertThat(store.consistency()).isTrue();
+
+    Store target = new Store();
+    Map<Var, Var> copies = new HashMap<>();
+    VarMap map =
+        new VarMap() {
+          @Override
+          public Store target() {
+            return target;
+          }
+
+          @Override
+          @SuppressWarnings("unchecked")
+          public <V extends Var> V get(V v) {
+            return (V)
+                copies.computeIfAbsent(v, k -> new IntVar(target, ((IntVar) k).dom().cloneLight()));
+          }
+        };
+    target.impose(original.copy(map));
+    assertThat(target.consistency()).isTrue();
+
+    // with every rule the subset sums of bin 1 fail
+    Store full = new Store();
+    IntVar[] fullItems = getIntVars(full, "item", 5, 2);
+    IntVar[] fullLoad = {new IntVar(full, "l0", 15, 17), new IntVar(full, "l1", 16, 16)};
+    IntVar[] fullCard = {new IntVar(full, "c0", 0, 5), new IntVar(full, "c1", 0, 5)};
+    full.impose(new Binpacking(fullItems, fullLoad, w, 0, fullCard));
+    assertThat(full.consistency()).isFalse();
+  }
+
   // Bin 0 holds at least two items and at most 5, so the item of size 5 cannot go there: the
   // lightest other item makes 6 ("too big", Derval, Régin and Schaus 2018).
   @Test

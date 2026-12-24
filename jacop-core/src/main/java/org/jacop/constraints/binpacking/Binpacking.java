@@ -2004,7 +2004,11 @@ public class Binpacking extends Constraint
           bins[n++] = map.get(zeroWeightBins[z]);
         }
       }
-      return new Binpacking(bins, map.get(load), w, minBinNumber, lbPruning, map.get(card));
+      Binpacking copy =
+          new Binpacking(bins, map.get(load), w, minBinNumber, lbPruning, map.get(card));
+      copy.cardinalityReasoning = cardinalityReasoning;
+      copy.linearRulesOnly = linearRulesOnly;
+      return copy;
     }
     IntVar[] bins = new IntVar[item.length];
     int[] w = new int[item.length];
