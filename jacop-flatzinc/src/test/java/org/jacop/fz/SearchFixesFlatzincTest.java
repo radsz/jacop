@@ -152,6 +152,51 @@ class SearchFixesFlatzincTest {
     assertTrue(out.contains("s1 = 3..3;") && out.contains("s2 = 1..2;"), out);
   }
 
+  /**
+   * #1034: under the virtual clock, free search before LCG on objectives with many squares took the
+   * whole time-out instead of its share, and LCG never started.
+   */
+  @Test
+  void freeSearchBeforeLcgKeepsToItsShareOfTheVirtualTimeOut() throws Exception {
+    int n = 12;
+    StringBuilder s = new StringBuilder();
+    StringBuilder squares = new StringBuilder();
+    StringBuilder ones = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      s.append("var -20..20: x").append(i).append(" :: output_var;\n");
+      s.append("var 0..400: s").append(i).append(";\n");
+      String comma = i == 0 ? "" : ",";
+      squares.append(comma).append('s').append(i);
+      xs.append(comma).append('x').append(i);
+      ones.append(comma).append('1');
+    }
+    s.append("var 0..5000: cost :: output_var;\n");
+    for (int i = 0; i < n; i++) {
+      s.append("constraint int_times(x").append(i).append(",x").append(i);
+      s.append(",s").append(i).append(");\n");
+      for (int j = i + 1; j < n; j++) {
+        s.append("constraint int_ne(x").append(i).append(",x").append(j).append(");\n");
+      }
+    }
+    s.append("constraint int_lin_eq([").append(ones).append(",-1],[").append(squares);
+    s.append(",cost],0);\n");
+    s.append("constraint int_lin_eq([").append(ones).append("],[").append(xs).append("],97);\n");
+    s.append("constraint int_lin_eq([-2,9,8,-5,2,6,9,-7,-9,6,-1,8],[").append(xs);
+    s.append("],211);\n");
+    s.append("constraint int_lin_eq([-2,-3,6,8,8,6,3,-5,-2,-5,7,3],[").append(xs);
+    s.append("],-187);\n");
+    s.append("solve minimize cost;\n");
+    String out =
+        run(
+            s.toString(),
+            List.of("-Djacop.virtualClock=true", "-Dorg.jacop.fz.squaredObjectiveTerms=5"),
+            List.of(
+                "-f", "-debug", "-t", "1000", "--free-config", "ls-auto=0,tabu=0", "--lp", "off"));
+    assertTrue(out.contains("% free search first:"), out);
+    assertTrue(statistic(out, "lcgSatConflicts") > 0, out);
+  }
+
   private static long statistic(String out, String name) {
     Matcher m = Pattern.compile("%%%mzn-stat: " + name + "=(\\d+)").matcher(out);
     assertTrue(m.find(), out);

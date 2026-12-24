@@ -9771,7 +9771,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       long left =
           slowLcg != null
               ? Math.max(1, (slowLcg.sat().deadline() - slowLcg.sat().now()) / 1_000_000L)
-              : options.getTimeOut();
+              : freeFirstMillis > 0 ? freeFirstMillis : options.getTimeOut();
       builder.timeLimit(Duration.ofMillis(left));
     } else if (options.getTimeOut() > 0) {
       // the time left now, not when the search starts: building the neighbourhoods and the
@@ -9930,7 +9930,15 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (!rootFixpoint()) {
       return false;
     }
-    freeFirstMillis = Math.max(1, (long) (share * options.getRemainingTimeOut()));
+    // rucop parity: under the virtual clock a share of the whole time-out, as for local search
+    freeFirstMillis =
+        Math.max(
+            1,
+            (long)
+                (share
+                    * (CdclSolver.VIRTUAL_CLOCK
+                        ? options.getTimeOut()
+                        : options.getRemainingTimeOut())));
     // the clauses kept for the LCG solver are not in the store: they are posted in a level of
     // their own for the search without learning, and removed with it before LCG starts
     int root = store.level;
