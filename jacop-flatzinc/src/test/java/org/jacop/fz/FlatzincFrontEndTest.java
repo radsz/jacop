@@ -21610,4 +21610,28 @@ class FlatzincFrontEndTest {
           Pattern.compile("x = [1-5];").matcher(out).find(), Arrays.toString(options) + out);
     }
   }
+
+  @Test
+  void roundingOfAFloatConstantIsThatOfItsDouble() throws Exception {
+    // a constant next to an integer or a half is not widened to the doubles next to it, which
+    // reach that integer or half: 0.49999999999999994 also rounded to 1, 2.0000000000000004 had
+    // the ceiling 2 and 1.9999999999999998 the floor 2
+    String model =
+        """
+        var -10..10: g :: output_var;
+        var -10..10: h :: output_var;
+        var -10..10: k :: output_var;
+        var -10..10: m :: output_var;
+        var -10..10: r :: output_var;
+        constraint float_round(0.49999999999999994, g);
+        constraint float_ceil(2.0000000000000004, h);
+        constraint float_floor(1.9999999999999998, k);
+        constraint float_floor(-1.0e-16, m);
+        constraint float_round(-2.5000000000000004, r);
+        solve satisfy;
+        """;
+    String out = run(model, "-a")[0];
+    assertTrue(
+        out.endsWith("g = 0;\nh = 3;\nk = 1;\nm = -1;\nr = -3;\n----------\n==========\n"), out);
+  }
 }
