@@ -21806,12 +21806,18 @@ class FlatzincFrontEndTest {
     // of the reasons on the network's copy were left unconstrained and a correct reason was
     // reported wrong (IllegalStateException under -Djacop.lcg.check=true)
     String model =
-        "var -1..3: x0 :: output_var;\nvar -1..3: x1 :: output_var;\n"
-            + "var -1..3: x2 :: output_var;\nvar -1..3: x3 :: output_var;\n"
-            + "var 1..2: x4 :: output_var;\nvar 0..4: x5 :: output_var;\n"
-            + "var 1..3: x6 :: output_var;\nvar 0..2: x7 :: output_var;\n"
-            + "constraint jacop_softgcc_var([x0,x1,x2,x3],[-1,3],[x4,x5],[x6,x3],x7);\n"
-            + "solve satisfy;\n";
+        """
+        var -1..3: x0 :: output_var;
+        var -1..3: x1 :: output_var;
+        var -1..3: x2 :: output_var;
+        var -1..3: x3 :: output_var;
+        var 1..2: x4 :: output_var;
+        var 0..4: x5 :: output_var;
+        var 1..3: x6 :: output_var;
+        var 0..2: x7 :: output_var;
+        constraint jacop_softgcc_var([x0,x1,x2,x3],[-1,3],[x4,x5],[x6,x3],x7);
+        solve satisfy;
+        """;
     System.setProperty("jacop.lcg.check", "true");
     try {
       for (String[] options :

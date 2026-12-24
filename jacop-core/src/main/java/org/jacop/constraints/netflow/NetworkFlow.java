@@ -474,6 +474,15 @@ public class NetworkFlow extends Constraint
     return e != null && e.explainFailure(trail, out);
   }
 
+  // the variable a map gives v, or null when the map has none
+  private static IntVar mappedOrNull(VarMap map, IntVar v) {
+    try {
+      return map.get(v);
+    } catch (IllegalArgumentException _) {
+      return null;
+    }
+  }
+
   @Override
   public NetworkFlow copy(VarMap map) {
     if (definition == null) {
@@ -484,19 +493,12 @@ public class NetworkFlow extends Constraint
     // it unconstrained (the explanation checker then reported a correct reason as wrong)
     Map<IntVar, ArrayDeque<IntVar>> preset = new IdentityHashMap<>();
     for (IntVar[] pair : copies) {
-      IntVar original;
-      IntVar copy;
-      try {
-        original = map.get(pair[0]);
-        copy = map.get(pair[1]);
-      } catch (IllegalArgumentException _) {
-        continue;
+      IntVar original = mappedOrNull(map, pair[0]);
+      IntVar copy = mappedOrNull(map, pair[1]);
+      // an unmapped copy, or a map that merged the roles: a fresh copy keeps them apart
+      if (copy != null && original != null && copy != original) {
+        preset.computeIfAbsent(original, k -> new ArrayDeque<>()).add(copy);
       }
-      if (copy == null || original == null || copy == original) {
-        // an unmapped copy, or a map that merged the roles: a fresh copy keeps them apart
-        continue;
-      }
-      preset.computeIfAbsent(original, k -> new ArrayDeque<>()).add(copy);
     }
     NetworkBuilder builder = definition.build(map);
     return new NetworkFlow(
