@@ -23008,4 +23008,37 @@ class FlatzincFrontEndTest {
       }
     }
   }
+
+  /**
+   * The aggregated flow of a regular constraint listed the values of every position: over var int
+   * positions, 2^30 values each, set-up took a second per position. Such a regular gets no flow,
+   * and the model keeps the solutions of its positions in 1..2.
+   */
+  @Test
+  void regularFlowOverVarIntPositionsIsQuick() throws IOException {
+    StringBuilder model = new StringBuilder();
+    StringBuilder x = new StringBuilder();
+    StringBuilder even = new StringBuilder();
+    StringBuilder odd = new StringBuilder();
+    for (int i = 0; i < 12; i++) {
+      model.append("var int: x").append(i).append(" :: output_var;\n");
+      x.append(i > 0 ? "," : "").append("x").append(i);
+      StringBuilder half = i % 2 == 0 ? even : odd;
+      half.append(half.isEmpty() ? "" : ",").append("x").append(i);
+    }
+    model.append("constraint jacop_regular([").append(x).append("],2,2,[1,2,1,2],1,{1,2},1);\n");
+    model.append("constraint jacop_count_values_bounds([").append(even);
+    model.append("],[1,2],[1,1],[5,5]);\n");
+    model.append("constraint jacop_count_values_bounds([").append(odd);
+    model.append("],[1,2],[3,3],[3,3]);\n");
+    model.append("solve satisfy;\n");
+    String wide = model.toString();
+    String narrow = wide.replace("var int:", "var 1..2:");
+    String expected = run(narrow, "-a")[0];
+    // the even positions take 1 to 5 ones, the odd ones three: (64 - 2) * 20 solutions
+    assertEquals(1240, expected.split("----------", -1).length - 1, expected);
+    String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(wide, "-a"))[0];
+    assertEquals(1240, out.split("----------", -1).length - 1, out);
+  }
+
 }
