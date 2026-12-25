@@ -2589,6 +2589,30 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("c = 11;") && out.contains("=========="), out);
   }
 
+  // under LCG the loads of a bin packing are also posted as sums over a 0/1 variable per item and
+  // bin, found by enumerating the domain of each item: about 10^9 values for an item declared
+  // var int, a second or more for each item before anything was pruned
+  @Test
+  void binPackingLoadSumsOverVarIntItemsVisitOnlyTheBins() {
+    StringBuilder model = new StringBuilder();
+    StringBuilder bins = new StringBuilder();
+    for (int i = 1; i <= 6; i++) {
+      model.append("var int: b").append(i).append(" :: output_var;\n");
+      bins.append(i > 1 ? "," : "").append("b").append(i);
+    }
+    model.append(
+        "var int: l1 :: output_var;\nvar int: l2 :: output_var;\nvar int: l3 :: output_var;\n");
+    model
+        .append("constraint jacop_bin_packing([")
+        .append(bins)
+        .append("],[l1,l2,l3],[2,3,4,5,6,7],1);\n");
+    model.append("solve maximize l1;\n");
+    String out =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(4), () -> run(model.toString(), "--lcg", "on"))[0];
+    assertTrue(out.contains("l1 = 27;") && out.contains("=========="), out);
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();

@@ -1579,12 +1579,8 @@ public class Support implements ParserTreeConstants {
         continue;
       }
       Map<Integer, IntVar> reified = reif.cs.get(bin[k]);
-      for (ValueEnumeration e = d.valueEnumeration(); e.hasMoreElements(); ) {
-        int v = e.nextElement();
+      for (int v : binsIn(d, minBin, m)) {
         int i = v - minBin;
-        if (i < 0 || i >= m) {
-          continue;
-        }
         IntVar b = reified == null ? null : reified.get(v);
         if (b == null) {
           b = new BooleanVar(store);
@@ -1609,6 +1605,28 @@ public class Support implements ParserTreeConstants {
       }
       pose(new LinearInt(vs, ws, "==", (int) -fixed[i]));
     }
+  }
+
+  // the bins minBin..minBin+m-1 in the domain, in increasing order: asked bin by bin when the
+  // domain is wider than the bins (an item declared var int has 2^30 values)
+  private static int[] binsIn(IntDomain d, int minBin, int m) {
+    int[] bins = new int[Math.min(m, d.getSize())];
+    int count = 0;
+    if (d.getSize() > m) {
+      for (long v = minBin; v < (long) minBin + m && v <= Integer.MAX_VALUE; v++) {
+        if (d.contains((int) v)) {
+          bins[count++] = (int) v;
+        }
+      }
+    } else {
+      for (ValueEnumeration e = d.valueEnumeration(); e.hasMoreElements(); ) {
+        int v = e.nextElement();
+        if (v >= minBin && (long) v - minBin < m) {
+          bins[count++] = v;
+        }
+      }
+    }
+    return Arrays.copyOf(bins, count);
   }
 
   private void poseLoadSums() {
