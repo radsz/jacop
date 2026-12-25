@@ -275,6 +275,7 @@ public final class ClampedBounds {
     boolean linear = row(support, node);
     if (!linear) {
       function(support, node);
+      graphMatchFunction(support, node);
     }
     List<IntVar> occurring = new ArrayList<>();
     occurrences(support, node, occurring);
@@ -765,6 +766,32 @@ public final class ClampedBounds {
     }
   }
 
+  // the images of a graph match are nodes of the graph mapped to: those of the pattern for
+  // graph_match, numbered from the min index, and those of the target otherwise, numbered from
+  // the first target node, as the successors of a circuit are
+  private void graphMatchFunction(Support support, ASTConstElem node) {
+    String name = node.getName();
+    boolean match = name.equals("jacop_graph_match") || name.equals("jacop_digraph_match");
+    boolean isomorphism = name.equals("jacop_graph_isomorphism");
+    if (!match
+        && !isomorphism
+        && !name.equals("jacop_sub_graph_match")
+        && !name.equals("jacop_sub_digraph_match")) {
+      return;
+    }
+    try {
+      int[] types = support.getIntArray((SimpleNode) node.jjtGetChild(match ? 3 : 2));
+      IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(4));
+      int first = isomorphism || match ? 5 : 6;
+      long low = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(first));
+      for (IntVar v : x) {
+        functions.add(new long[] {ELEMENT_CONST, id(v), low, low + types.length - 1});
+      }
+    } catch (RuntimeException _) {
+      // a form this reading does not cover: no bound is taken from it
+    }
+  }
+
   // notes a constraint that bounds a result by its arguments (interval arithmetic, forwards only)
   private void function(Support support, ASTConstElem node) {
     String name = node.getName();
@@ -969,23 +996,6 @@ public final class ClampedBounds {
                   : 1;
           for (IntVar v : x) {
             functions.add(new long[] {ELEMENT_CONST, id(v), offset, offset + x.length - 1});
-          }
-        }
-        case "jacop_graph_match",
-            "jacop_digraph_match",
-            "jacop_sub_graph_match",
-            "jacop_sub_digraph_match",
-            "jacop_graph_isomorphism" -> {
-          // the images are nodes of the graph mapped to: those of the pattern for graph_match,
-          // numbered from the min index, and those of the target otherwise, numbered from the
-          // first target node
-          boolean match = name.endsWith("graph_match") && !name.startsWith("jacop_sub");
-          int[] types = support.getIntArray((SimpleNode) node.jjtGetChild(match ? 3 : 2));
-          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(4));
-          int first = name.equals("jacop_graph_isomorphism") || match ? 5 : 6;
-          long low = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(first));
-          for (IntVar v : x) {
-            functions.add(new long[] {ELEMENT_CONST, id(v), low, low + types.length - 1});
           }
         }
         case "jacop_member_int" -> {

@@ -2354,25 +2354,36 @@ class FlatzincFrontEndTest {
         """;
     // a triangle is no induced subgraph of a 4-cycle
     String triangle =
-        "constraint jacop_sub_graph_match([1,2,2,3,3,4,4,1],[1,2,2,3,3,1],[1,1,1,1],[1,1,1],"
-            + "[x1,x2,x3],1,1);\nsolve satisfy;\n";
+        """
+        constraint jacop_sub_graph_match([1,2,2,3,3,4,4,1],[1,2,2,3,3,1],[1,1,1,1],[1,1,1],[x1,x2,x3],1,1);
+        solve satisfy;
+        """;
     assertTrue(run(vars + triangle)[0].contains("=====UNSATISFIABLE====="));
     String path =
-        "var int: z :: output_var;\n"
-            + "constraint jacop_graph_match([1,2,2,3],[1,2,2,3],[1,1,1],[1,1,1],[x1,x2,x3],1);\n"
-            + "constraint int_lin_eq([1,10,100,-1],[x1,x2,x3,z],0);\nsolve maximize z;\n";
+        """
+        var int: z :: output_var;
+        constraint jacop_graph_match([1,2,2,3],[1,2,2,3],[1,1,1],[1,1,1],[x1,x2,x3],1);
+        constraint int_lin_eq([1,10,100,-1],[x1,x2,x3,z],0);
+        solve maximize z;
+        """;
     String out = run(vars + path)[0];
     assertTrue(out.contains("z = 321;") && out.contains("=========="), out);
     String cycle =
-        "constraint jacop_graph_isomorphism([{2},{3},{1}],[{2},{3},{1}],[1,1,1],[1,1,1],"
-            + "[x1,x2,x3],1,1);\nconstraint int_eq(x1,2);\nsolve satisfy;\n";
+        """
+        constraint jacop_graph_isomorphism([{2},{3},{1}],[{2},{3},{1}],[1,1,1],[1,1,1],[x1,x2,x3],1,1);
+        constraint int_eq(x1,2);
+        solve satisfy;
+        """;
     out = run(vars + cycle, "-a")[0];
     assertTrue(out.contains("x3 = 1;") && out.contains("=========="), out);
     // the arc 2 -> 1 is the image of 2 -> 3 and of 1 -> 2 of the path 1 -> 2 -> 3
     String digraph =
-        "var int: y1 :: output_var;\nvar int: y2 :: output_var;\n"
-            + "constraint jacop_sub_digraph_match([1,2,2,3],[2,1],[1,1,1],[1,1],[y1,y2],1,1);\n"
-            + "solve satisfy;\n";
+        """
+        var int: y1 :: output_var;
+        var int: y2 :: output_var;
+        constraint jacop_sub_digraph_match([1,2,2,3],[2,1],[1,1,1],[1,1],[y1,y2],1,1);
+        solve satisfy;
+        """;
     out = run(digraph, "-a")[0];
     assertTrue(out.split("----------", -1).length == 3 && out.contains("=========="), out);
   }
