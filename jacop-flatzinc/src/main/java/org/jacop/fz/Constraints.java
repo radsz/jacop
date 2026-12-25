@@ -89,6 +89,7 @@ import org.jacop.fz.constraints.IndexDisjunctionDetector;
 import org.jacop.fz.constraints.IndexFunctionDetector;
 import org.jacop.fz.constraints.IntensionTableDetector;
 import org.jacop.fz.constraints.KnapsackDetector;
+import org.jacop.fz.constraints.KnapsackRowsDetector;
 import org.jacop.fz.constraints.LinearIndexElementDetector;
 import org.jacop.fz.constraints.LinearOverlapDetector;
 import org.jacop.fz.constraints.LinearRelaxationCheck;
@@ -689,6 +690,7 @@ public class Constraints implements ParserTreeConstants {
       }
 
       support.forgetDroppedReifications(dictionary.unusedVariables);
+      detectKnapsackRows(astTree, replaced);
       int n = astTree.jjtGetNumChildren();
 
       for (int i = 0; i < n; i++) {
@@ -1032,6 +1034,16 @@ public class Constraints implements ParserTreeConstants {
       }
     }
     return vars;
+  }
+
+  /**
+   * Reads the rows over the capacity and the profit of the knapsacks, for the redundant bounds
+   * posted with each knapsack; --proof does not encode them.
+   */
+  private void detectKnapsackRows(SimpleNode astTree, Set<SimpleNode> replaced) {
+    if (KnapsackRowsDetector.enabled() && support.options.proof() == null) {
+      support.knapsackRows = new KnapsackRowsDetector(support, astTree, replaced);
+    }
   }
 
   /** The variables of the solve item and the output variables, with the Booleans of aliases. */

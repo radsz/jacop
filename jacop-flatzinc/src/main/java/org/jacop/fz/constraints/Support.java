@@ -159,6 +159,10 @@ public class Support implements ParserTreeConstants {
   final ArrayList<IntVar[]> alldifferentLists = new ArrayList<>();
   // the variables channelled by elements and tables (AlldiffChannels), null when the rule is off
   public Set<IntVar> alldiffChannels;
+
+  /** The rows over the capacity and the profit of the knapsacks, or null when not detected. */
+  public KnapsackRowsDetector knapsackRows;
+
   // all_different constraints over the size limits, and those of them given Alldistinct
   int alldiffsChecked;
   int alldiffsChannelled;
@@ -2254,6 +2258,11 @@ public class Support implements ParserTreeConstants {
   Map<IntVar, ControlSubstitution> substitutedControls = new IdentityHashMap<>();
 
   private ControlSubstitution activeControl;
+
+  // whether a constraint is being posted under a substituted control
+  boolean underControl() {
+    return activeControl != null;
+  }
 
   private boolean activeConverted;
 

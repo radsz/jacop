@@ -348,6 +348,96 @@ class FlatzincFrontEndTest {
     }
   }
 
+  /**
+   * A knapsack and rows over both its capacity and its profit narrowed each other's bounds in
+   * turns, a unit or two per turn, since the relaxation's profit of a capacity is the capacity plus
+   * about 7 and the rows want more: m120 (an objective profit - capacity) took 26 s by default and
+   * ran out of memory under -f, where each turn added atoms to the LCG trail, and m169 (profit -
+   * capacity within -6..3) did not finish posting its rows in 60 s. The decomposition into two sums
+   * solves both at once, and so does the knapsack with KnapsackRowBounds.
+   */
+  @Test
+  void aKnapsackAndRowsOverBothItsSumsDoNotCreepInTurns() throws IOException {
+    String m120 =
+        """
+        var -3..2: x0 :: output_var;
+        var -1..0: x1 :: output_var;
+        var -1..0: x2 :: output_var;
+        var {1,2,4,5,6}: x3 :: output_var;
+        var -322357812..-220443694: w :: output_var;
+        var -536870910..406080000: p :: output_var;
+        var -536870910..536870909: obj :: output_var;
+        constraint jacop_knapsack([134217823,134217820,134217822,134217821],\
+        [134217820,134217819,134217819,134217819],w,p,[x0,x1,x2,x3]);
+        constraint int_lin_le([-1,1],[w,p],18);
+        constraint int_lin_eq([-1,1,-1],[w,p,obj],0);
+        solve maximize obj;
+        """;
+    String m169 =
+        """
+        var -2..1: x0 :: output_var;
+        var {-2,0,1}: x1 :: output_var;
+        var -1..1: x2 :: output_var;
+        var -536870910..536870909: w :: output_var;
+        var -536870910..536870909: p :: output_var;
+        var -536870910..536870909: obj :: output_var;
+        constraint jacop_knapsack([67108882,67108880,67108881],[67108875,67108878,67108879],\
+        w,p,[x0,x1,x2]);
+        constraint int_lin_le([-1,1],[w,p],3);
+        constraint int_lin_le([1,-1],[w,p],6);
+        constraint int_lin_eq([0,1,-1],[w,p,obj],0);
+        solve maximize obj;
+        """;
+    for (String[] model : new String[][] {{m120, "obj = 8;"}, {m169, "obj = 134217757;"}}) {
+      for (String[] options : new String[][] {{}, {"--lcg", "on"}, {"-f"}}) {
+        List<String> found =
+            assertTimeoutPreemptively(
+                Duration.ofSeconds(15),
+                () -> solveAllInOrder(model[0], options),
+                Arrays.toString(options));
+        assertFalse(found.isEmpty(), Arrays.toString(options));
+        assertTrue(
+            found.get(found.size() - 1).contains(model[1]), found + Arrays.toString(options));
+      }
+    }
+  }
+
+  /**
+   * The bounds of a knapsack cut by its rows take a row with at most four other variables: an
+   * objective summing the profits and capacities of many knapsacks gave each of them bounds over
+   * all the other sums, woken by every change of them (800 knapsacks took 7 s to post and searched
+   * 200 times fewer nodes). The objective over three knapsacks has five others and is left out; the
+   * rows over one knapsack each are read for the first and for the last knapsack posted.
+   */
+  @Test
+  void knapsackRowBoundsLeaveOutRowsOverManyOtherVariables() throws IOException, ParseException {
+    StringBuilder model = new StringBuilder();
+    for (int k = 0; k < 3; k++) {
+      model.append("var 0..3: x%1$d_0;%nvar 0..3: x%1$d_1;%n".formatted(k));
+      model.append("var 0..20: w%1$d;%nvar 0..100: p%1$d;%n".formatted(k));
+    }
+    model.append("var 0..1000: obj :: output_var;\n");
+    for (int k = 0; k < 3; k++) {
+      model.append(
+          "constraint jacop_knapsack([3,4],[5,7],w%1$d,p%1$d,[x%1$d_0,x%1$d_1]);%n".formatted(k));
+    }
+    model.append(
+        """
+        constraint int_lin_eq([1,-1,1,-1,1,-1,-1],[p0,w0,p1,w1,p2,w2,obj],0);
+        constraint int_lin_le([-1,1],[w0,p0],8);
+        constraint int_lin_le([-1,1],[w2,p2],9);
+        solve maximize obj;
+        """);
+    Path fzn = tmp.resolve("knapsackRows.fzn");
+    Files.writeString(fzn, model.toString(), StandardCharsets.UTF_8);
+    String out = runInThisJvm(new Options(new String[] {"-debug", fzn.toString()}), fzn);
+    List<String> redundant =
+        out.lines().filter(line -> line.startsWith("% redundant KnapsackRowBounds")).toList();
+    assertEquals(2, redundant.size(), out);
+    assertTrue(redundant.stream().noneMatch(line -> line.contains("obj")), out);
+    assertTrue(out.contains("obj = 30;"), out);
+  }
+
   /** Five elements of weight 500,000,000: the sum of the possible elements wrapped in int. */
   @Test
   void aSetSumWhoseWeightsPassIntKeepsItsSolutions() throws IOException {

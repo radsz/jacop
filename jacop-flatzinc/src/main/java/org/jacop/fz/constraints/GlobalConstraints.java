@@ -4181,19 +4181,25 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar P = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
     IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(4));
 
-    if (x.length == 0
-        || Arrays.stream(x).anyMatch(v -> !v.singleton() && (v == W || v == P))
-        || mergedBeyondInt(x, weights)
-        || mergedBeyondInt(x, profits)
-        || Knapsack.magnitude(weights, profits, x) > Knapsack.MAGNITUDE_LIMIT) {
-      // Knapsack rejects a quantity that is also the capacity or the profit, and it merges the
-      // items of one variable into an item with an int weight and profit; it needs an item and
-      // weights and profits times quantities whose sums fit a long
+    // Knapsack rejects a quantity that is also the capacity or the profit, and it merges the
+    // items of one variable into an item with an int weight and profit; it needs an item and
+    // weights and profits times quantities whose sums fit a long
+    boolean rows =
+        x.length == 0
+            || Arrays.stream(x).anyMatch(v -> !v.singleton() && (v == W || v == P))
+            || mergedBeyondInt(x, weights)
+            || mergedBeyondInt(x, profits)
+            || Knapsack.magnitude(weights, profits, x) > Knapsack.MAGNITUDE_LIMIT;
+    if (support.knapsackRows != null) {
+      // every knapsack is counted, so that the rows are released after the last one; the bounds
+      // go before the knapsack, which would otherwise narrow the bounds with each row in turns
+      support.knapsackRows.post(weights, profits, x, W, P, !rows && !support.underControl());
+    }
+    if (rows) {
       support.pose(new LinearInt(x, weights, "==", W));
       support.pose(new LinearInt(x, profits, "==", P));
       return;
     }
-
     support.pose(
         Knapsack.builder()
             .profits(profits)

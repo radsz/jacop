@@ -241,6 +241,7 @@ import org.jacop.constraints.graph.Forest;
 import org.jacop.constraints.graph.Reachable;
 import org.jacop.constraints.knapsack.Knapsack;
 import org.jacop.constraints.knapsack.KnapsackDP;
+import org.jacop.constraints.knapsack.KnapsackRowBounds;
 import org.jacop.constraints.lp.TreeCuts;
 import org.jacop.constraints.netflow.Arithmetic;
 import org.jacop.constraints.netflow.NetworkBuilder;
@@ -5004,6 +5005,223 @@ class SingleConstraintTest extends TestHelper {
             assertThat(found).as(instance).isEqualTo(expected);
           }
         });
+  }
+
+  /**
+   * A knapsack and a row over both of its sums, here an objective profit - capacity with a bound,
+   * narrowed each other in turns: the relaxation's profit of the maximal capacity is about the
+   * capacity plus 7, the row wants the profit 9 above the capacity, so each turn lowered the
+   * maximal capacity by 2 (and raised its minimum by 1), about 3 * 10^7 turns, and the FlatZinc
+   * model ran out of memory under LCG. KnapsackRowBounds cuts the polygon of the relaxation by the
+   * rows and fails at once. Random instances with items of nearly equal efficiency compare the
+   * solution counts with a brute force, with and without the knapsack and the rows, and every
+   * solution must survive KnapsackRowBounds alone when some of its variables are fixed.
+   */
+  @Test
+  void knapsackRowBoundsCutTheRelaxationByTheRowsOverBothSums() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          int[] weights = {134217823, 134217820, 134217822, 134217821};
+          int[] profits = {134217820, 134217819, 134217819, 134217819};
+          Store store = new Store();
+          IntVar[] q = {
+            new IntVar(store, "x0", -3, 2),
+            new IntVar(store, "x1", -1, 0),
+            new IntVar(store, "x2", -1, 0),
+            new IntVar(store, "x3", 1, 2)
+          };
+          q[3].addDom(4, 6);
+          IntVar w = new IntVar(store, "w", -322357812, -220443694);
+          IntVar p = new IntVar(store, "p", -536870910, 406080000);
+          IntVar objective = new IntVar(store, "obj", 9, 536870909);
+          store.impose(new Knapsack(profits, weights, q, w, p));
+          store.impose(new LinearInt(new IntVar[] {w, p}, new int[] {-1, 1}, "<=", 18));
+          store.impose(
+              new LinearInt(new IntVar[] {w, p, objective}, new int[] {-1, 1, -1}, "==", 0));
+          store.impose(
+              new KnapsackRowBounds(
+                  profits,
+                  weights,
+                  q,
+                  w,
+                  p,
+                  new KnapsackRowBounds.Row[] {
+                    new KnapsackRowBounds.Row(-1, 1, new IntVar[0], new int[0], false, 18),
+                    new KnapsackRowBounds.Row(
+                        -1, 1, new IntVar[] {objective}, new int[] {-1}, true, 0)
+                  }));
+          assertThat(store.consistency()).isFalse();
+
+          Random random = new Random(20261225);
+          for (int run = 0; run < 400; run++) {
+            checkKnapsackRowBounds(random, run);
+          }
+        });
+  }
+
+  private static void checkKnapsackRowBounds(Random random, int run) {
+    int n = 1 + random.nextInt(3);
+    int base = (1 << (10 + random.nextInt(16))) + random.nextInt(100);
+    boolean near = random.nextBoolean();
+    int[] weights = new int[n];
+    int[] profits = new int[n];
+    int[] low = new int[n + 1];
+    int[] width = new int[n + 1];
+    for (int i = 0; i < n; i++) {
+      weights[i] = near ? base + random.nextInt(7) : 1 + random.nextInt(20);
+      profits[i] = near ? base + random.nextInt(7) : 1 + random.nextInt(20);
+    }
+    for (int i = 0; i <= n; i++) {
+      low[i] = random.nextInt(7) - 3;
+      width[i] = random.nextInt(4);
+    }
+    // rows capacityCoefficient * w + profitCoefficient * p + otherCoefficient * o (<= or =) rhs
+    int rowCount = 1 + random.nextInt(2);
+    int[][] rows = new int[rowCount][];
+    for (int k = 0; k < rowCount; k++) {
+      int a = random.nextBoolean() ? 1 : -1;
+      int b = random.nextBoolean() ? -a : random.nextInt(5) - 2;
+      rows[k] =
+          new int[] {
+            a, b == 0 ? 1 : b, random.nextInt(5) - 2, random.nextInt(3), random.nextInt(41) - 20
+          };
+    }
+    long[] sums = knapsackRowSums(weights, profits, low, width);
+    long wLow = sums[0] + (sums[1] - sums[0]) / 4 - random.nextInt(3);
+    long wHigh = sums[1] - (sums[1] - sums[0]) / 4 + random.nextInt(3);
+    long pLow = sums[2] + (sums[3] - sums[2]) / 4 - random.nextInt(3);
+    long pHigh = sums[3] - (sums[3] - sums[2]) / 4 + random.nextInt(3);
+    List<int[]> solutions = new ArrayList<>();
+    int[] value = low.clone();
+    while (true) {
+      long cw = 0;
+      long cp = 0;
+      for (int i = 0; i < n; i++) {
+        cw += (long) weights[i] * value[i];
+        cp += (long) profits[i] * value[i];
+      }
+      if (cw >= wLow
+          && cw <= wHigh
+          && cp >= pLow
+          && cp <= pHigh
+          && knapsackRowsHold(rows, cw, cp, value[n])) {
+        int[] solution = Arrays.copyOf(value, n + 3);
+        solution[n + 1] = (int) cw;
+        solution[n + 2] = (int) cp;
+        solutions.add(solution);
+      }
+      int i = 0;
+      while (i <= n && value[i] == low[i] + width[i]) {
+        value[i] = low[i];
+        i++;
+      }
+      if (i > n) {
+        break;
+      }
+      value[i]++;
+    }
+    String instance =
+        "run "
+            + run
+            + " weights "
+            + Arrays.toString(weights)
+            + " profits "
+            + Arrays.toString(profits)
+            + " low "
+            + Arrays.toString(low)
+            + " width "
+            + Arrays.toString(width)
+            + " rows "
+            + Arrays.deepToString(rows)
+            + " w "
+            + wLow
+            + ".."
+            + wHigh
+            + " p "
+            + pLow
+            + ".."
+            + pHigh;
+    for (int mode = 0; mode < 2; mode++) {
+      Store store = new Store();
+      IntVar[] vars = new IntVar[n + 3];
+      for (int i = 0; i <= n; i++) {
+        vars[i] = new IntVar(store, "v" + i, low[i], low[i] + width[i]);
+      }
+      IntVar w = new IntVar(store, "w", (int) wLow, (int) wHigh);
+      IntVar p = new IntVar(store, "p", (int) pLow, (int) pHigh);
+      vars[n + 1] = w;
+      vars[n + 2] = p;
+      IntVar[] q = Arrays.copyOf(vars, n);
+      KnapsackRowBounds.Row[] cut = new KnapsackRowBounds.Row[rowCount];
+      for (int k = 0; k < rowCount; k++) {
+        int[] r = rows[k];
+        cut[k] =
+            new KnapsackRowBounds.Row(
+                r[0], r[1], new IntVar[] {vars[n]}, new int[] {r[2]}, r[3] == 0, r[4]);
+        if (mode == 0) {
+          store.impose(
+              new LinearInt(
+                  new IntVar[] {w, p, vars[n]},
+                  new int[] {r[0], r[1], r[2]},
+                  r[3] == 0 ? "==" : "<=",
+                  r[4]));
+        }
+      }
+      if (mode == 0) {
+        store.impose(new Knapsack(profits, weights, q, w, p));
+      }
+      store.impose(new KnapsackRowBounds(profits, weights, q, w, p, cut));
+      if (mode == 0) {
+        long found = store.consistency() ? countSolutions(store, vars, random) : 0;
+        assertThat(found).as(instance).isEqualTo(solutions.size());
+      } else {
+        for (int[] solution : solutions) {
+          assertThat(survivesPartly(store, vars, solution, random)).as(instance).isTrue();
+        }
+      }
+    }
+  }
+
+  // the least and the largest capacity and profit of the quantities
+  private static long[] knapsackRowSums(int[] weights, int[] profits, int[] low, int[] width) {
+    long[] sums = new long[4];
+    for (int i = 0; i < weights.length; i++) {
+      sums[0] += (long) weights[i] * low[i];
+      sums[1] += (long) weights[i] * (low[i] + width[i]);
+      sums[2] += (long) profits[i] * low[i];
+      sums[3] += (long) profits[i] * (low[i] + width[i]);
+    }
+    return sums;
+  }
+
+  private static boolean knapsackRowsHold(int[][] rows, long w, long p, int other) {
+    for (int[] r : rows) {
+      long sum = r[0] * w + r[1] * p + (long) r[2] * other;
+      if (r[3] == 0 ? sum != r[4] : sum > r[4]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // fixes a random part of the solution (all of it once in four) and propagates
+  private static boolean survivesPartly(Store store, IntVar[] vars, int[] solution, Random random) {
+    boolean all = random.nextInt(4) == 0;
+    store.setLevel(store.level + 1);
+    try {
+      for (int v = 0; v < vars.length; v++) {
+        if (all || random.nextBoolean()) {
+          vars[v].domain.in(store.level, vars[v], solution[v], solution[v]);
+        }
+      }
+      return store.consistency();
+    } catch (FailException e) {
+      return false;
+    } finally {
+      store.removeLevel(store.level);
+      store.setLevel(store.level - 1);
+    }
   }
 
   // the capacity and the profit range over -536870910..536870909, so their minimums start far below
