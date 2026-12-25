@@ -9447,6 +9447,30 @@ class SingleConstraintTest extends TestHelper {
     assertThat(noOfAllSolutions(store, x, new IntVar[] {cost})).isZero();
   }
 
+  // CostRegular unfolded its automaton by enumerating every value of each domain to keep those of
+  // the alphabet: over MIN_INT..MAX_INT (var int in FlatZinc) that is about 4 * 10^9 values per
+  // variable, seconds for each variable before anything was pruned.
+  @Test
+  void costRegularOverUnboundedVariablesUnfoldsOnlyItsAlphabet() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, IntDomain.MIN_INT, IntDomain.MAX_INT);
+    }
+    IntVar cost = new IntVar(store, "cost", 0, 100);
+    // symbols 1 and 2; the words with an odd number of 2s; costs by state and symbol
+    int[][] transition = {{0, 1}, {1, 0}};
+    int[][] costs = {{1, 3}, {2, 5}};
+    long solutions =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(2),
+            () -> {
+              store.impose(new CostRegular(x, transition, 1, 0, new int[] {1}, costs, cost));
+              return noOfAllSolutions(store, x, new IntVar[] {cost});
+            });
+    assertThat(solutions).isEqualTo(4);
+  }
+
   // Knapsack found the ground instance inconsistent at impose but still registered for
   // removeLevelLate, which then threw NullPointerException on backtracking.
   @Test

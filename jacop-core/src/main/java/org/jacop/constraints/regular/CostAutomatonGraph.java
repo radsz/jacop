@@ -91,10 +91,19 @@ final class CostAutomatonGraph {
       IntDomain dom = list[level].dom();
       int[] buffer = new int[Math.max(0, Math.min(dom.getSize(), symbols))];
       int count = 0;
-      for (var e = dom.valueEnumeration(); e.hasMoreElements(); ) {
-        int v = e.nextElement();
-        if (v >= firstValue && (long) v - firstValue < symbols) {
-          buffer[count++] = v - firstValue;
+      if (dom.getSize() > symbols) {
+        // a domain wider than the alphabet (a var int has 2^30 values): ask it for each symbol
+        for (int j = 0; j < symbols && (long) firstValue + j <= Integer.MAX_VALUE; j++) {
+          if (dom.contains(firstValue + j)) {
+            buffer[count++] = j;
+          }
+        }
+      } else {
+        for (var e = dom.valueEnumeration(); e.hasMoreElements(); ) {
+          int v = e.nextElement();
+          if (v >= firstValue && (long) v - firstValue < symbols) {
+            buffer[count++] = v - firstValue;
+          }
         }
       }
       values[level] = Arrays.copyOf(buffer, count);
