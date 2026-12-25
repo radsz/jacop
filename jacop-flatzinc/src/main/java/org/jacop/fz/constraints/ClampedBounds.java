@@ -1044,6 +1044,106 @@ public final class ClampedBounds {
             }
           }
         }
+        case "jacop_same", "jacop_used_by", "jacop_sort_permutation" -> {
+          // y holds values of x (a permutation of them for same and sort_permutation, which also
+          // gives x values of y); z of sort_permutation is a permutation of the indices of x
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          IntVar[] y = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+          boolean permutation = !name.equals("jacop_used_by");
+          if (x.length > 0 && y.length > 0) {
+            for (IntVar v : y) {
+              functions.add(withArgs(HULL, v, x));
+            }
+            for (int i = 0; i < x.length && permutation; i++) {
+              functions.add(withArgs(HULL, x[i], y));
+            }
+          }
+          if (name.equals("jacop_sort_permutation")) {
+            IntVar[] z = support.getVarArray((SimpleNode) node.jjtGetChild(2));
+            long offset = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+            for (IntVar v : z) {
+              functions.add(new long[] {ELEMENT_CONST, id(v), offset, offset + x.length - 1});
+            }
+          }
+        }
+        case "jacop_member_bool" -> {
+          // y is one of the Booleans of x
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          IntVar y = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+          if (x.length > 0) {
+            functions.add(withArgs(HULL, y, x));
+          }
+        }
+        case "jacop_assignment" -> {
+          // f maps the indices of f to those of invf and invf back: f[i] = j <-> invf[j] = i
+          IntVar[] f = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          IntVar[] inverse = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+          long indexF = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
+          long indexInverse = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+          for (IntVar v : f) {
+            functions.add(
+                new long[] {ELEMENT_CONST, id(v), indexInverse, indexInverse + inverse.length - 1});
+          }
+          for (IntVar v : inverse) {
+            functions.add(new long[] {ELEMENT_CONST, id(v), indexF, indexF + f.length - 1});
+          }
+        }
+        case "jacop_int_set_channel" -> {
+          // x[i] = j <-> i in y[j]: x takes indices of y
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          int sets = support.getSetVarArray((SimpleNode) node.jjtGetChild(1)).length;
+          long offset = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+          for (IntVar v : x) {
+            functions.add(new long[] {ELEMENT_CONST, id(v), offset, offset + sets - 1});
+          }
+        }
+        case "jacop_cumulatives", "jacop_cumulatives_optional" -> {
+          // the machines are those of the bounds, numbered from the min machine
+          IntVar[] machine = support.getVarArray((SimpleNode) node.jjtGetChild(3));
+          int machines = support.getVarArray((SimpleNode) node.jjtGetChild(4)).length;
+          long first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(6));
+          for (IntVar v : machine) {
+            functions.add(new long[] {ELEMENT_CONST, id(v), first, first + machines - 1});
+          }
+        }
+        case "jacop_short_table_int" -> {
+          // a variable takes a value of its column of the tuples, unless the column has a star
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          int[] t = support.getIntArray((SimpleNode) node.jjtGetChild(1));
+          long star = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
+          if (t != null && x.length > 0 && t.length > 0 && t.length % x.length == 0) {
+            for (int i = 0; i < x.length; i++) {
+              long low = Long.MAX_VALUE;
+              long high = Long.MIN_VALUE;
+              boolean starred = false;
+              for (int j = i; j < t.length; j += x.length) {
+                starred |= t[j] == star;
+                low = Math.min(low, t[j]);
+                high = Math.max(high, t[j]);
+              }
+              if (!starred) {
+                functions.add(new long[] {ELEMENT_CONST, id(x[i]), low, high});
+              }
+            }
+          }
+        }
+        case "jacop_increasing",
+            "jacop_strictly_increasing",
+            "jacop_decreasing",
+            "jacop_strictly_decreasing" -> {
+          // the rows x[i] - x[i+1] <= 0 (or -1), reversed when decreasing; the constraint still
+          // counts as an occurrence of its variables
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          boolean increasing = name.endsWith("increasing");
+          long b = name.contains("strictly") ? -1 : 0;
+          for (int i = 0; i + 1 < x.length; i++) {
+            add(
+                new long[] {1, -1},
+                increasing ? new IntVar[] {x[i], x[i + 1]} : new IntVar[] {x[i + 1], x[i]},
+                b,
+                false);
+          }
+        }
         case "jacop_if_then_else_int" -> {
           // y is the branch of the first true condition: when a condition is the constant true,
           // one of the branches up to it that may be chosen

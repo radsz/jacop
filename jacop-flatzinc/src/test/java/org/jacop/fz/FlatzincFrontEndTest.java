@@ -2474,6 +2474,54 @@ class FlatzincFrontEndTest {
     assertTrue(out.split("----------", -1).length == 3 && out.contains("=========="), out);
   }
 
+  // built-ins whose variables take values of other arguments, indices or machines, or that order
+  // them: declared var int, ClampedBounds did not know these bounds and an enumeration of every
+  // solution did not end with ==========
+  @Test
+  void valueBuiltInsBoundTheirVarIntArguments() throws IOException {
+    String[][] cases = {
+      {"var int: y :: output_var;", "jacop_used_by([1,3],[y])", "2"},
+      {
+        "var bool: b1 :: output_var;\nvar bool: b2 :: output_var;\nvar int: y :: output_var;",
+        "jacop_member_bool([b1,b2],y)",
+        "6"
+      },
+      {
+        "var int: f1 :: output_var;\nvar int: f2 :: output_var;\nvar int: g1 :: output_var;\nvar int: g2 :: output_var;",
+        "jacop_assignment([f1,f2],[g1,g2],1,1)",
+        "2"
+      },
+      {
+        "var int: x1 :: output_var;\nvar int: x2 :: output_var;\nvar set of 1..2: s1 :: output_var;\nvar set of 1..2: s2 :: output_var;",
+        "jacop_int_set_channel([x1,x2],[s1,s2],1,1)",
+        "4"
+      },
+      {
+        "var int: m1 :: output_var;\nvar int: m2 :: output_var;",
+        "jacop_cumulatives([0,0],[2,2],[1,1],[m1,m2],[1,1],true,1)",
+        "2"
+      },
+      {
+        "var int: x1 :: output_var;\nvar int: x2 :: output_var;",
+        "jacop_short_table_int([x1,x2],[1,2,3,4,5,6],-99)",
+        "3"
+      },
+      {
+        "var int: y1 :: output_var;\nvar int: y2 :: output_var;\nvar int: z1 :: output_var;\nvar int: z2 :: output_var;",
+        "jacop_sort_permutation([3,1],[y1,y2],[z1,z2],1)",
+        "1"
+      },
+      {"var int: y1 :: output_var;\nvar int: y2 :: output_var;", "jacop_same([3,1],[y1,y2])", "2"},
+      {"var int: x :: output_var;", "jacop_increasing([1,x,3])", "3"}
+    };
+    for (String[] c : cases) {
+      String out = run(c[0] + "\nconstraint " + c[1] + ";\nsolve satisfy;\n", "-a")[0];
+      int solutions = out.split("----------", -1).length - 1;
+      assertTrue(
+          solutions == Integer.parseInt(c[2]) && out.contains("=========="), c[1] + "\n" + out);
+    }
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
