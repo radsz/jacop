@@ -2444,15 +2444,22 @@ class FlatzincFrontEndTest {
       "jacop_array_var_bool_element_nonshifted(i,[b,b,b],b,2)"
     };
     String vars =
-        "var int: i :: output_var;\nvar int: z :: output_var;\nvar 0..1: a :: output_var;\n"
-            + "var bool: b :: output_var;\n";
+        """
+        var int: i :: output_var;
+        var int: z :: output_var;
+        var 0..1: a :: output_var;
+        var bool: b :: output_var;
+        """;
     for (String element : elements) {
       String out = run(vars + "constraint " + element + ";\nsolve maximize i;\n")[0];
       assertTrue(out.contains("i = 4;") && out.contains("=========="), element + "\n" + out);
     }
     String unsat =
-        "constraint array_int_element(i,[1,2],z);\nconstraint int_lin_eq([1,1],[i,z],5);\n"
-            + "solve satisfy;\n";
+        """
+        constraint array_int_element(i,[1,2],z);
+        constraint int_lin_eq([1,1],[i,z],5);
+        solve satisfy;
+        """;
     String out = run(vars + unsat)[0];
     assertTrue(out.contains("=====UNSATISFIABLE====="), out);
   }
@@ -2462,21 +2469,33 @@ class FlatzincFrontEndTest {
   @Test
   void costedSubcircuitsBoundTheirVarIntSuccessors() throws IOException {
     String vars =
-        "var int: x1 :: output_var;\nvar int: x2 :: output_var;\nvar int: x3 :: output_var;\n"
-            + "var int: c :: output_var;\n";
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        var int: c :: output_var;
+        """;
     String d = "[0,2,3,4,0,5,6,7,0]";
     String out =
         run(
             vars
-                + "constraint jacop_subcircuit_cost([x1,x2,x3],"
-                + d
-                + ",c);\nsolve maximize c;\n")[0];
+                + """
+                constraint jacop_subcircuit_cost([x1,x2,x3],%s,c);
+                solve maximize c;
+                """
+                    .formatted(d))[0];
     assertTrue(out.contains("c = 14;") && out.contains("=========="), out);
     String tours =
-        "var int: t1;\nvar int: t2;\nvar int: t3;\nvar int: c1;\nvar int: c2;\n"
-            + "constraint jacop_weighted_subcircuits([x1,x2,x3],[t1,t2,t3],"
-            + d
-            + ",[c1,c2],c,1);\nsolve maximize c;\n";
+        """
+        var int: t1;
+        var int: t2;
+        var int: t3;
+        var int: c1;
+        var int: c2;
+        constraint jacop_weighted_subcircuits([x1,x2,x3],[t1,t2,t3],%s,[c1,c2],c,1);
+        solve maximize c;
+        """
+            .formatted(d);
     out = run(vars + tours)[0];
     assertTrue(out.contains("c = 14;") && out.contains("=========="), out);
   }
@@ -2487,8 +2506,12 @@ class FlatzincFrontEndTest {
   @Test
   void countingBuiltInsBoundTheirVarIntResults() throws IOException {
     String vars =
-        "var int: x1 :: output_var;\nvar int: x2 :: output_var;\nvar int: x3 :: output_var;\n"
-            + "var int: c :: output_var;\n";
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        var int: c :: output_var;
+        """;
     String[][] optima = {
       {"jacop_among_var([x1,x2,x3],[x1,x2],c)", "c = 3;"},
       {"jacop_softalldiff([x1,x2,x3],c,false)", "c = 2;"},
@@ -2506,13 +2529,22 @@ class FlatzincFrontEndTest {
     String out = run(vars + sumSet)[0];
     assertTrue(out.contains("c = 15;") && out.contains("=========="), out);
     String gcc =
-        "var int: g1 :: output_var;\nvar int: g2 :: output_var;\nvar int: g :: output_var;\n"
-            + "constraint jacop_gcc([g1,g2],[g,g],1);\nsolve satisfy;\n";
+        """
+        var int: g1 :: output_var;
+        var int: g2 :: output_var;
+        var int: g :: output_var;
+        constraint jacop_gcc([g1,g2],[g,g],1);
+        solve satisfy;
+        """;
     out = run(gcc, "-a")[0];
     assertTrue(out.split("----------", -1).length == 3 && out.contains("=========="), out);
     String bins =
-        "var int: b1 :: output_var;\nvar int: b2 :: output_var;\nvar int: b3 :: output_var;\n"
-            + "constraint jacop_bin_packing_capacity([b1,b2,b3],[5,5],[2,3,4],1);\n";
+        """
+        var int: b1 :: output_var;
+        var int: b2 :: output_var;
+        var int: b3 :: output_var;
+        constraint jacop_bin_packing_capacity([b1,b2,b3],[5,5],[2,3,4],1);
+        """;
     out = run(bins + "solve satisfy;\n", "-a")[0];
     assertTrue(out.split("----------", -1).length == 3 && out.contains("=========="), out);
   }
@@ -2571,9 +2603,13 @@ class FlatzincFrontEndTest {
   @Test
   void graphBuiltInsBoundTheirVarIntNodesAndWeights() throws IOException {
     String vars =
-        "var int: s :: output_var;\nvar int: t :: output_var;\nvar int: k :: output_var;\n"
-            + "array [1..3] of var bool: n :: output_array([1..3]);\n"
-            + "array [1..2] of var bool: e :: output_array([1..2]);\n";
+        """
+        var int: s :: output_var;
+        var int: t :: output_var;
+        var int: k :: output_var;
+        array [1..3] of var bool: n :: output_array([1..3]);
+        array [1..2] of var bool: e :: output_array([1..2]);
+        """;
     String[] weighted = {
       "jacop_bounded_dpath([1,2],[2,3],[4,5],s,t,n,e,k,1)",
       "jacop_bounded_path([1,2],[2,3],[4,5],s,t,n,e,k,1)",
@@ -2625,9 +2661,11 @@ class FlatzincFrontEndTest {
           solutions == Integer.parseInt(c[1]) && out.contains("=========="), c[0] + "\n" + out);
     }
     String costRegular =
-        "var int: c :: output_var;\n"
-            + "constraint jacop_cost_regular([x1,x2,x3],2,2,[1,2,2,1],1,{2},[1,3,2,5],c);\n"
-            + "solve maximize c;\n";
+        """
+        var int: c :: output_var;
+        constraint jacop_cost_regular([x1,x2,x3],2,2,[1,2,2,1],1,{2},[1,3,2,5],c);
+        solve maximize c;
+        """;
     String out = run(x + costRegular)[0];
     assertTrue(out.contains("c = 11;") && out.contains("=========="), out);
   }
@@ -2662,11 +2700,19 @@ class FlatzincFrontEndTest {
   @Test
   void knapsackBoundsItsVarIntProfit() throws IOException {
     String model =
-        "var int: w :: output_var;\nvar int: p :: output_var;\nvar int: x1 :: output_var;\n"
-            + "var int: x2 :: output_var;\nvar int: x3 :: output_var;\n"
-            + "constraint jacop_knapsack([2,3,4],[3,4,5],w,p,[x1,x2,x3]);\n"
-            + "constraint int_le(w,7);\nconstraint int_le(0,x1);\nconstraint int_le(0,x2);\n"
-            + "constraint int_le(0,x3);\nsolve maximize p;\n";
+        """
+        var int: w :: output_var;
+        var int: p :: output_var;
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        constraint jacop_knapsack([2,3,4],[3,4,5],w,p,[x1,x2,x3]);
+        constraint int_le(w,7);
+        constraint int_le(0,x1);
+        constraint int_le(0,x2);
+        constraint int_le(0,x3);
+        solve maximize p;
+        """;
     String out = run(model)[0];
     assertTrue(out.contains("p = 10;") && out.contains("=========="), out);
   }
@@ -2994,12 +3040,26 @@ class FlatzincFrontEndTest {
     // a side without a common value was narrowed to an empty domain before anything was posed, so
     // no proof was written; a posed constraint now fails and the proof concludes UNSAT
     String[] noCommonValue = {
-      "var 1..2: x1 :: output_var;\nvar 3..4: y1 :: output_var;\n"
-          + "constraint jacop_same([x1],[y1]);\nsolve satisfy;\n",
-      "var 1..2: x1 :: output_var;\nvar 3..4: y1 :: output_var;\n"
-          + "constraint jacop_used_by([x1],[y1]);\nsolve satisfy;\n",
-      "var 1..2: x1 :: output_var;\nvar 5..6: x2 :: output_var;\nvar 1..2: y1 :: output_var;\n"
-          + "var 1..2: y2 :: output_var;\nconstraint jacop_same([x1,x2],[y1,y2]);\nsolve satisfy;\n"
+      """
+      var 1..2: x1 :: output_var;
+      var 3..4: y1 :: output_var;
+      constraint jacop_same([x1],[y1]);
+      solve satisfy;
+      """,
+      """
+      var 1..2: x1 :: output_var;
+      var 3..4: y1 :: output_var;
+      constraint jacop_used_by([x1],[y1]);
+      solve satisfy;
+      """,
+      """
+      var 1..2: x1 :: output_var;
+      var 5..6: x2 :: output_var;
+      var 1..2: y1 :: output_var;
+      var 1..2: y2 :: output_var;
+      constraint jacop_same([x1,x2],[y1,y2]);
+      solve satisfy;
+      """
     };
     for (String model : noCommonValue) {
       String[] out = run(model, "--proof", prefix);

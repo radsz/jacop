@@ -88,76 +88,10 @@ final class CostAutomatonGraph {
     // Values of each level that are in the domain and in the alphabet.
     int[][] values = new int[levels][];
     for (int level = 0; level < levels; level++) {
-      IntDomain dom = list[level].dom();
-      int[] buffer = new int[Math.max(0, Math.min(dom.getSize(), symbols))];
-      int count = 0;
-      if (dom.getSize() > symbols) {
-        // a domain wider than the alphabet (a var int has 2^30 values): ask it for each symbol
-        for (int j = 0; j < symbols && (long) firstValue + j <= Integer.MAX_VALUE; j++) {
-          if (dom.contains(firstValue + j)) {
-            buffer[count++] = j;
-          }
-        }
-      } else {
-        for (var e = dom.valueEnumeration(); e.hasMoreElements(); ) {
-          int v = e.nextElement();
-          if (v >= firstValue && (long) v - firstValue < symbols) {
-            buffer[count++] = v - firstValue;
-          }
-        }
-      }
-      values[level] = Arrays.copyOf(buffer, count);
+      values[level] = symbolsIn(list[level].dom(), firstValue, symbols);
     }
 
-    // Forward pass: states reachable at each level.
-    int[][] reachable = new int[levels + 1][];
-    boolean[] marked = new boolean[states];
-    int[] buffer = new int[states];
-    reachable[0] = new int[] {initialState};
-    for (int level = 0; level < levels; level++) {
-      int count = 0;
-      for (int q : reachable[level]) {
-        for (int j : values[level]) {
-          int t = transition[q][j];
-          if (t >= 0 && !marked[t] && (level < levels - 1 || accepting[t])) {
-            marked[t] = true;
-            buffer[count++] = t;
-          }
-        }
-      }
-      reachable[level + 1] = Arrays.copyOf(buffer, count);
-      for (int i = 0; i < count; i++) {
-        marked[buffer[i]] = false;
-      }
-    }
-    if (levels == 0 && !accepting[initialState]) {
-      reachable[0] = new int[0];
-    }
-
-    // Backward pass: keep the states with a transition to a kept state of the next level.
-    int[][] kept = new int[levels + 1][];
-    kept[levels] = reachable[levels];
-    int[] position = new int[states];
-    Arrays.fill(position, -1);
-    for (int level = levels - 1; level >= 0; level--) {
-      for (int i = 0; i < kept[level + 1].length; i++) {
-        position[kept[level + 1][i]] = i;
-      }
-      int count = 0;
-      for (int q : reachable[level]) {
-        for (int j : values[level]) {
-          int t = transition[q][j];
-          if (t >= 0 && position[t] >= 0) {
-            buffer[count++] = q;
-            break;
-          }
-        }
-      }
-      kept[level] = Arrays.copyOf(buffer, count);
-      for (int t : kept[level + 1]) {
-        position[t] = -1;
-      }
-    }
+    int[][] kept = kept(values, transition, reachable(values, transition, initialState, accepting));
 
     levelNodeStart = new int[levels + 2];
     for (int level = 0; level <= levels; level++) {
@@ -167,29 +101,181 @@ final class CostAutomatonGraph {
     // Edges and slots, level by level.
     edgeStart = new int[levels + 1];
     levelSlotStart = new int[levels + 1];
-    int[][] edges = new int[5][16];
-    int edgeCount = 0;
-    int[] slots = new int[16];
-    int slotCount = 0;
-    int[] slotOf = new int[symbols];
+    EdgeList edges = new EdgeList(transition, states, symbols);
     for (int level = 0; level < levels; level++) {
-      edgeStart[level] = edgeCount;
-      levelSlotStart[level] = slotCount;
-      for (int i = 0; i < kept[level + 1].length; i++) {
-        position[kept[level + 1][i]] = i;
+      edgeStart[level] = edges.edgeCount;
+      levelSlotStart[level] = edges.slotCount;
+      edges.addLevel(
+          values[level], kept[level], kept[level + 1], levelNodeStart, level, firstValue);
+    }
+    edgeStart[levels] = edges.edgeCount;
+    levelSlotStart[levels] = edges.slotCount;
+
+    edgeSource = Arrays.copyOf(edges.edges[0], edges.edgeCount);
+    edgeTarget = Arrays.copyOf(edges.edges[1], edges.edgeCount);
+    edgeSlot = Arrays.copyOf(edges.edges[2], edges.edgeCount);
+    edgeState = Arrays.copyOf(edges.edges[3], edges.edgeCount);
+    edgeSymbol = Arrays.copyOf(edges.edges[4], edges.edgeCount);
+    slotValue = Arrays.copyOf(edges.slots, edges.slotCount);
+  }
+
+  /**
+   * It returns the symbols j of the alphabet whose value firstValue + j is in the domain, in
+   * increasing order. A domain wider than the alphabet (a var int has 2^30 values) is asked for
+   * each symbol, a smaller one is enumerated.
+   */
+  private static int[] symbolsIn(IntDomain dom, int firstValue, int symbols) {
+    return dom.getSize() > symbols
+        ? symbolsContained(dom, firstValue, symbols)
+        : symbolsEnumerated(dom, firstValue, symbols);
+  }
+
+  private static int[] symbolsContained(IntDomain dom, int firstValue, int symbols) {
+    int[] buffer = new int[Math.max(0, Math.min(dom.getSize(), symbols))];
+    int count = 0;
+    for (int j = 0; j < symbols && (long) firstValue + j <= Integer.MAX_VALUE; j++) {
+      if (dom.contains(firstValue + j)) {
+        buffer[count++] = j;
       }
+    }
+    return Arrays.copyOf(buffer, count);
+  }
+
+  private static int[] symbolsEnumerated(IntDomain dom, int firstValue, int symbols) {
+    int[] buffer = new int[Math.max(0, Math.min(dom.getSize(), symbols))];
+    int count = 0;
+    for (var e = dom.valueEnumeration(); e.hasMoreElements(); ) {
+      int v = e.nextElement();
+      if (v >= firstValue && (long) v - firstValue < symbols) {
+        buffer[count++] = v - firstValue;
+      }
+    }
+    return Arrays.copyOf(buffer, count);
+  }
+
+  /** Forward pass: the states reachable at each level (and accepting at the last). */
+  private static int[][] reachable(
+      int[][] values, int[][] transition, int initialState, boolean[] accepting) {
+    int levels = values.length;
+    int[][] reachable = new int[levels + 1][];
+    boolean[] marked = new boolean[transition.length];
+    int[] buffer = new int[transition.length];
+    reachable[0] = new int[] {initialState};
+    for (int level = 0; level < levels; level++) {
+      boolean last = level == levels - 1;
+      reachable[level + 1] =
+          successors(
+              reachable[level], values[level], transition, last ? accepting : null, marked, buffer);
+    }
+    if (levels == 0 && !accepting[initialState]) {
+      reachable[0] = new int[0];
+    }
+    return reachable;
+  }
+
+  // the successors of the states on the values, each once, accepting ones only when given
+  private static int[] successors(
+      int[] from,
+      int[] values,
+      int[][] transition,
+      boolean[] accepting,
+      boolean[] marked,
+      int[] buffer) {
+    int count = 0;
+    for (int q : from) {
+      for (int j : values) {
+        int t = transition[q][j];
+        if (t >= 0 && !marked[t] && (accepting == null || accepting[t])) {
+          marked[t] = true;
+          buffer[count++] = t;
+        }
+      }
+    }
+    for (int i = 0; i < count; i++) {
+      marked[buffer[i]] = false;
+    }
+    return Arrays.copyOf(buffer, count);
+  }
+
+  /** Backward pass: keep the states with a transition to a kept state of the next level. */
+  private static int[][] kept(int[][] values, int[][] transition, int[][] reachable) {
+    int levels = values.length;
+    int[][] kept = new int[levels + 1][];
+    kept[levels] = reachable[levels];
+    int[] position = new int[transition.length];
+    Arrays.fill(position, -1);
+    int[] buffer = new int[transition.length];
+    for (int level = levels - 1; level >= 0; level--) {
+      setPositions(position, kept[level + 1]);
+      int count = 0;
+      for (int q : reachable[level]) {
+        if (hasKeptSuccessor(transition[q], values[level], position)) {
+          buffer[count++] = q;
+        }
+      }
+      kept[level] = Arrays.copyOf(buffer, count);
+      clearPositions(position, kept[level + 1]);
+    }
+    return kept;
+  }
+
+  // the position of each state of the level, -1 for the other states
+  private static void setPositions(int[] position, int[] states) {
+    for (int i = 0; i < states.length; i++) {
+      position[states[i]] = i;
+    }
+  }
+
+  private static void clearPositions(int[] position, int[] states) {
+    for (int t : states) {
+      position[t] = -1;
+    }
+  }
+
+  // whether a transition of the row on one of the values reaches a state with a position
+  private static boolean hasKeptSuccessor(int[] row, int[] values, int[] position) {
+    for (int j : values) {
+      int t = row[j];
+      if (t >= 0 && position[t] >= 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The edges and the slots of the graph, added level by level. */
+  private static final class EdgeList {
+
+    final int[][] transition;
+
+    /** Source, target, slot, state and symbol of each edge. */
+    int[][] edges = new int[5][16];
+
+    int edgeCount;
+
+    int[] slots = new int[16];
+
+    int slotCount;
+
+    final int[] slotOf;
+
+    final int[] position;
+
+    EdgeList(int[][] transition, int states, int symbols) {
+      this.transition = transition;
+      slotOf = new int[symbols];
+      position = new int[states];
+      Arrays.fill(position, -1);
+    }
+
+    // adds the slots and the edges between the kept states of a level and of the next one
+    void addLevel(
+        int[] values, int[] kept, int[] keptNext, int[] levelNodeStart, int level, int firstValue) {
+      setPositions(position, keptNext);
       Arrays.fill(slotOf, -1);
       // Slots in increasing order of values.
-      for (int j : values[level]) {
-        boolean used = false;
-        for (int q : kept[level]) {
-          int t = transition[q][j];
-          if (t >= 0 && position[t] >= 0) {
-            used = true;
-            break;
-          }
-        }
-        if (used) {
+      for (int j : values) {
+        if (isUsed(j, kept)) {
           if (slotCount == slots.length) {
             slots = Arrays.copyOf(slots, 2 * slotCount);
           }
@@ -197,39 +283,43 @@ final class CostAutomatonGraph {
           slots[slotCount++] = firstValue + j;
         }
       }
-      for (int i = 0; i < kept[level].length; i++) {
-        int q = kept[level][i];
-        for (int j : values[level]) {
-          int t = transition[q][j];
-          if (t < 0 || position[t] < 0) {
-            continue;
-          }
-          if (edgeCount == edges[0].length) {
-            for (int k = 0; k < edges.length; k++) {
-              edges[k] = Arrays.copyOf(edges[k], 2 * edgeCount);
-            }
-          }
-          edges[0][edgeCount] = levelNodeStart[level] + i;
-          edges[1][edgeCount] = levelNodeStart[level + 1] + position[t];
-          edges[2][edgeCount] = slotOf[j];
-          edges[3][edgeCount] = q;
-          edges[4][edgeCount] = j;
-          edgeCount++;
+      for (int i = 0; i < kept.length; i++) {
+        addEdges(kept[i], values, levelNodeStart[level] + i, levelNodeStart[level + 1]);
+      }
+      clearPositions(position, keptNext);
+    }
+
+    // whether a kept state has a transition on symbol j to a kept state of the next level
+    private boolean isUsed(int j, int[] kept) {
+      for (int q : kept) {
+        int t = transition[q][j];
+        if (t >= 0 && position[t] >= 0) {
+          return true;
         }
       }
-      for (int t : kept[level + 1]) {
-        position[t] = -1;
+      return false;
+    }
+
+    // adds the edges of state q, node source, to the kept states of the next level
+    private void addEdges(int q, int[] values, int source, int nextStart) {
+      for (int j : values) {
+        int t = transition[q][j];
+        if (t < 0 || position[t] < 0) {
+          continue;
+        }
+        if (edgeCount == edges[0].length) {
+          for (int k = 0; k < edges.length; k++) {
+            edges[k] = Arrays.copyOf(edges[k], 2 * edgeCount);
+          }
+        }
+        edges[0][edgeCount] = source;
+        edges[1][edgeCount] = nextStart + position[t];
+        edges[2][edgeCount] = slotOf[j];
+        edges[3][edgeCount] = q;
+        edges[4][edgeCount] = j;
+        edgeCount++;
       }
     }
-    edgeStart[levels] = edgeCount;
-    levelSlotStart[levels] = slotCount;
-
-    edgeSource = Arrays.copyOf(edges[0], edgeCount);
-    edgeTarget = Arrays.copyOf(edges[1], edgeCount);
-    edgeSlot = Arrays.copyOf(edges[2], edgeCount);
-    edgeState = Arrays.copyOf(edges[3], edgeCount);
-    edgeSymbol = Arrays.copyOf(edges[4], edgeCount);
-    slotValue = Arrays.copyOf(slots, slotCount);
   }
 
   /** The number of nodes. */

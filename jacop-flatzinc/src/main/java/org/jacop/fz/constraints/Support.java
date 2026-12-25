@@ -1572,58 +1572,88 @@ public class Support implements ParserTreeConstants {
       }
       IntDomain d = bin[k].dom();
       if (bin[k].singleton()) {
-        int i = bin[k].value() - minBin;
-        if (i >= 0 && i < m) {
-          fixed[i] += w[k];
-        }
+        addFixedLoad(fixed, bin[k].value() - minBin, w[k]);
         continue;
       }
-      Map<Integer, IntVar> reified = reif.cs.get(bin[k]);
-      for (int v : binsIn(d, minBin, m)) {
-        int i = v - minBin;
-        IntVar b = reified == null ? null : reified.get(v);
-        if (b == null) {
-          b = new BooleanVar(store);
-          addReified(bin[k], v, b);
-        }
-        terms.get(i).add(b);
-        weights.get(i).add(w[k]);
-      }
+      addLoadTerms(bin[k], d, w[k], minBin, terms, weights);
     }
     for (int i = 0; i < m; i++) {
-      List<IntVar> t = terms.get(i);
-      IntVar[] vs = new IntVar[t.size() + 1];
-      int[] ws = new int[t.size() + 1];
-      for (int j = 0; j < t.size(); j++) {
-        vs[j] = t.get(j);
-        ws[j] = weights.get(i).get(j);
-      }
-      vs[t.size()] = load[i];
-      ws[t.size()] = -1;
-      if (fixed[i] > Integer.MAX_VALUE) {
+      if (!poseLoadSum(terms.get(i), weights.get(i), load[i], fixed[i])) {
         return;
       }
-      pose(new LinearInt(vs, ws, "==", (int) -fixed[i]));
+    }
+  }
+
+  // adds the weight of an item fixed to bin i to its load, unless i is no bin
+  private static void addFixedLoad(long[] fixed, int i, int weight) {
+    if (i >= 0 && i < fixed.length) {
+      fixed[i] += weight;
+    }
+  }
+
+  // poses load = sum of the terms + fixed; false when fixed is beyond an int, and nothing is posed
+  private boolean poseLoadSum(List<IntVar> t, List<Integer> weights, IntVar load, long fixed) {
+    IntVar[] vs = new IntVar[t.size() + 1];
+    int[] ws = new int[t.size() + 1];
+    for (int j = 0; j < t.size(); j++) {
+      vs[j] = t.get(j);
+      ws[j] = weights.get(j);
+    }
+    vs[t.size()] = load;
+    ws[t.size()] = -1;
+    if (fixed > Integer.MAX_VALUE) {
+      return false;
+    }
+    pose(new LinearInt(vs, ws, "==", (int) -fixed));
+    return true;
+  }
+
+  // adds the term weight * [item = v] of the item to the load of each bin v that the item may take,
+  // with the 0/1 variable channelled to the item
+  private void addLoadTerms(
+      IntVar item,
+      IntDomain d,
+      int weight,
+      int minBin,
+      List<List<IntVar>> terms,
+      List<List<Integer>> weights) {
+    Map<Integer, IntVar> reified = reif.cs.get(item);
+    for (int v : binsIn(d, minBin, terms.size())) {
+      int i = v - minBin;
+      IntVar b = reified == null ? null : reified.get(v);
+      if (b == null) {
+        b = new BooleanVar(store);
+        addReified(item, v, b);
+      }
+      terms.get(i).add(b);
+      weights.get(i).add(weight);
     }
   }
 
   // the bins minBin..minBin+m-1 in the domain, in increasing order: asked bin by bin when the
   // domain is wider than the bins (an item declared var int has 2^30 values)
   private static int[] binsIn(IntDomain d, int minBin, int m) {
+    return d.getSize() > m ? binsContained(d, minBin, m) : binsEnumerated(d, minBin, m);
+  }
+
+  private static int[] binsContained(IntDomain d, int minBin, int m) {
     int[] bins = new int[Math.min(m, d.getSize())];
     int count = 0;
-    if (d.getSize() > m) {
-      for (long v = minBin; v < (long) minBin + m && v <= Integer.MAX_VALUE; v++) {
-        if (d.contains((int) v)) {
-          bins[count++] = (int) v;
-        }
+    for (long v = minBin; v < (long) minBin + m && v <= Integer.MAX_VALUE; v++) {
+      if (d.contains((int) v)) {
+        bins[count++] = (int) v;
       }
-    } else {
-      for (ValueEnumeration e = d.valueEnumeration(); e.hasMoreElements(); ) {
-        int v = e.nextElement();
-        if (v >= minBin && (long) v - minBin < m) {
-          bins[count++] = v;
-        }
+    }
+    return Arrays.copyOf(bins, count);
+  }
+
+  private static int[] binsEnumerated(IntDomain d, int minBin, int m) {
+    int[] bins = new int[Math.min(m, d.getSize())];
+    int count = 0;
+    for (ValueEnumeration e = d.valueEnumeration(); e.hasMoreElements(); ) {
+      int v = e.nextElement();
+      if (v >= minBin && (long) v - minBin < m) {
+        bins[count++] = v;
       }
     }
     return Arrays.copyOf(bins, count);

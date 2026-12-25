@@ -1124,10 +1124,14 @@ class GlobalConstraints implements ParserTreeConstants {
     if (!usedBy && x.length != y.length) {
       throw Store.failException;
     }
-    // every y takes the value of some x (and under same every x that of some y), so the values
-    // counted are the common ones: y declared var int then counts only the values of x
-    // a y without a value of x is not narrowed to an empty domain here, which would fail before
-    // anything is posed and leave no proof: a posed In fails instead
+    poseCountsOfCommonValues(x, y, usedBy);
+  }
+
+  // every y takes the value of some x (and under same every x that of some y), so the values
+  // counted are the common ones: y declared var int then counts only the values of x
+  // a y without a value of x is not narrowed to an empty domain here, which would fail before
+  // anything is posed and leave no proof: a posed In fails instead
+  private void poseCountsOfCommonValues(IntVar[] x, IntVar[] y, boolean usedBy) {
     IntDomain xs = unionOf(x);
     for (IntVar v : y) {
       narrowOrPoseIn(v, xs);
