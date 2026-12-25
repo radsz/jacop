@@ -23041,4 +23041,38 @@ class FlatzincFrontEndTest {
     assertEquals(1240, out.split("----------", -1).length - 1, out);
   }
 
+  /**
+   * The successor forest detector (off by default) listed every value of the variables of each
+   * output array to find the arcs: over var int variables, 2^30 values each, set-up took two
+   * seconds per variable. An output array with domains that wide is no successor array.
+   */
+  @Test
+  void successorForestOverVarIntOutputsIsQuick() {
+    String model =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        var int: x4 :: output_var;
+        var int: x5 :: output_var;
+        var 0..5: p1;
+        var 0..5: p2;
+        var 0..5: p3;
+        var 0..5: p4;
+        var 0..5: p5;
+        var 1..5: k;
+        var 0..10: y :: output_var;
+        array [1..5] of var int: x :: output_array([1..5]) = [x1,x2,x3,x4,x5];
+        constraint array_var_int_element(k,[p1,p2,p3,p4,p5],y);
+        constraint int_lin_le([1,1,1,1,1],[x1,x2,x3,x4,x5],100);
+        solve minimize y;
+        """;
+    try {
+      System.setProperty("org.jacop.fz.successorForest", "true");
+      String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(model))[0];
+      assertTrue(out.contains("y = 0;") && out.contains("=========="), out);
+    } finally {
+      System.clearProperty("org.jacop.fz.successorForest");
+    }
+  }
 }
