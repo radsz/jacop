@@ -2671,6 +2671,37 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("p = 10;") && out.contains("=========="), out);
   }
 
+  // CountStepCostBound grouped the counted variables by the counted values in their domains by
+  // enumerating each domain: about 10^9 values for a variable declared var int, seconds each
+  @Test
+  void countStepCostBoundOverVarIntVariablesAsksOnlyTheCountedValues() {
+    String model =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        var 0..3: c1;
+        var 0..3: c2;
+        var bool: b1;
+        var bool: b2;
+        var 0..10: y1;
+        var 0..10: y2;
+        var 0..20: z :: output_var;
+        constraint jacop_count([x1,x2,x3],1,c1);
+        constraint jacop_count([x1,x2,x3],2,c2);
+        constraint int_le_reif(c1,1,b1);
+        constraint int_le_reif(c2,1,b2);
+        constraint jacop_if_then_else_int([b1,true],[0,10],y1);
+        constraint jacop_if_then_else_int([b2,true],[0,10],y2);
+        constraint int_lin_eq([1,1,-1],[y1,y2,z],0);
+        constraint int_le(x1,2);
+        constraint int_le(1,x1);
+        solve minimize z;
+        """;
+    String out = assertTimeoutPreemptively(Duration.ofSeconds(8), () -> run(model))[0];
+    assertTrue(out.contains("z = 0;") && out.contains("=========="), out);
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
