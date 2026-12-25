@@ -2522,6 +2522,42 @@ class FlatzincFrontEndTest {
     }
   }
 
+  // the source, target and root of the graph built-ins are nodes and their weights sums of edge
+  // weights: declared var int, ClampedBounds did not know it and claimed no optimum or end of an
+  // enumeration
+  @Test
+  void graphBuiltInsBoundTheirVarIntNodesAndWeights() throws IOException {
+    String vars =
+        "var int: s :: output_var;\nvar int: t :: output_var;\nvar int: k :: output_var;\n"
+            + "array [1..3] of var bool: n :: output_array([1..3]);\n"
+            + "array [1..2] of var bool: e :: output_array([1..2]);\n";
+    String[] weighted = {
+      "jacop_bounded_dpath([1,2],[2,3],[4,5],s,t,n,e,k,1)",
+      "jacop_bounded_path([1,2],[2,3],[4,5],s,t,n,e,k,1)",
+      "jacop_steiner([1,2],[2,3],[4,5],n,e,k,1)",
+      "jacop_dsteiner([1,2],[2,3],[4,5],s,n,e,k,1)",
+      "jacop_wst(3,[1,2],[2,3],[4,5],e,k)",
+      "jacop_dwst(3,[1,2],[2,3],[4,5],s,e,k)"
+    };
+    for (String c : weighted) {
+      String out = run(vars + "constraint " + c + ";\nsolve maximize k;\n")[0];
+      assertTrue(out.contains("k = 9;") && out.contains("=========="), c + "\n" + out);
+    }
+    String[][] enumerated = {
+      {"jacop_dpath([1,2],[2,3],s,t,n,e,1)", "6"},
+      {"jacop_reachable([1,2],[2,3],s,n,e,1);\nconstraint int_eq(t,0)", "10"},
+      {"jacop_dtree([1,2],[2,3],s,n,e,1);\nconstraint int_eq(t,0)", "6"}
+    };
+    for (String[] c : enumerated) {
+      String out =
+          run(vars + "constraint int_eq(k,0);\nconstraint " + c[0] + ";\nsolve satisfy;\n", "-a")[
+              0];
+      int solutions = out.split("----------", -1).length - 1;
+      assertTrue(
+          solutions == Integer.parseInt(c[1]) && out.contains("=========="), c[0] + "\n" + out);
+    }
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();

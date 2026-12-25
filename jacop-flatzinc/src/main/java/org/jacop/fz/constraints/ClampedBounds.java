@@ -1018,6 +1018,19 @@ public final class ClampedBounds {
             functions.add(new long[] {ELEMENT_CONST, id(v), offset, offset + x.length - 1});
           }
         }
+        case "jacop_path",
+            "jacop_dpath",
+            "jacop_bounded_path",
+            "jacop_bounded_dpath",
+            "jacop_reachable",
+            "jacop_dreachable",
+            "jacop_tree",
+            "jacop_dtree",
+            "jacop_steiner",
+            "jacop_dsteiner",
+            "jacop_wst",
+            "jacop_dwst" ->
+            graphBounds(support, node, name);
         case "jacop_member_int" -> {
           // y is one of x
           IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
@@ -1335,6 +1348,50 @@ public final class ClampedBounds {
       }
     } catch (RuntimeException _) {
       // a form this reading does not cover: no bound is taken from it
+    }
+  }
+
+  // the nodes (source, target, root) of the graph built-ins are nodes of the graph, numbered from
+  // the base (1..N for the spanning trees), and a weight is the sum of the weights of some edges
+  private void graphBounds(Support support, ASTConstElem node, String name) {
+    boolean spanning = name.endsWith("wst");
+    boolean weighted = spanning || name.contains("bounded") || name.contains("steiner");
+    int edgeStart = spanning ? 1 : 0;
+    // the arguments after from, to (and w)
+    int next = edgeStart + (weighted ? 3 : 2);
+    int nodeVars =
+        switch (name) {
+          case "jacop_path", "jacop_dpath", "jacop_bounded_path", "jacop_bounded_dpath" -> 2;
+          case "jacop_steiner", "jacop_wst" -> 0;
+          default -> 1;
+        };
+    long first;
+    long nodes;
+    if (spanning) {
+      first = 1;
+      nodes = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(0));
+    } else {
+      first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(node.jjtGetNumChildren() - 1));
+      nodes = support.getVarArray((SimpleNode) node.jjtGetChild(next + nodeVars)).length;
+    }
+    for (int i = 0; i < nodeVars; i++) {
+      IntVar v = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(next + i));
+      functions.add(new long[] {ELEMENT_CONST, id(v), first, first + nodes - 1});
+    }
+    if (weighted) {
+      int[] w = support.getIntArray((SimpleNode) node.jjtGetChild(edgeStart + 2));
+      // K follows the node and edge arrays (only the edge array for the spanning trees)
+      int k = next + nodeVars + (spanning ? 1 : 2);
+      IntVar weight = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(k));
+      if (w != null) {
+        long negative = 0;
+        long positive = 0;
+        for (int wi : w) {
+          negative += Math.min(0, wi);
+          positive += Math.max(0, wi);
+        }
+        functions.add(new long[] {ELEMENT_CONST, id(weight), negative, positive});
+      }
     }
   }
 
