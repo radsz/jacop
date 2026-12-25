@@ -2702,6 +2702,29 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("z = 0;") && out.contains("=========="), out);
   }
 
+  // value symmetry breaking checked that an objective max(x) takes every value of x up to its own
+  // largest value by enumerating the domains of x: for x declared var int, half a second each
+  @Test
+  void valueSymmetryOfAMaximumOverVarIntVariablesComparesIntervals() {
+    StringBuilder model = new StringBuilder();
+    StringBuilder x = new StringBuilder();
+    for (int i = 1; i <= 16; i++) {
+      model.append("var int: x").append(i).append(";\n");
+      x.append(i > 1 ? "," : "").append("x").append(i);
+    }
+    model.append("var int: m :: output_var;\n");
+    model.append("constraint jacop_alldiff([").append(x).append("]);\n");
+    model.append("constraint jacop_maximum(m,[").append(x).append("]);\n");
+    for (int i = 1; i <= 16; i++) {
+      model.append("constraint int_le(1,x").append(i).append(");\n");
+    }
+    model.append("solve minimize m;\n");
+    String out =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(4), () -> run(model.toString(), "--symmetry", "on"))[0];
+    assertTrue(out.contains("m = 16;") && out.contains("=========="), out);
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
