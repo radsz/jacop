@@ -5003,6 +5003,78 @@ class SingleConstraintTest extends TestHelper {
     }
   }
 
+  // The tree multiplied a weight of about 5 * 10^13 by a profit of about 7 * 10^5 in long before
+  // dividing in floating point; the product passed 2^63, wrapped around, and Knapsack failed at the
+  // root although x0 = -5, x1 = -10 (w = -3607435, p = -9209595) is a solution
+  @Test
+  void knapsackKeepsSolutionsWhoseWeightTimesProfitPassesALong() {
+    int[] weights = {334883, 193302};
+    int[] profits = {701511, 570204};
+    for (int k : new int[] {0, 100_000, 3_000_000}) {
+      for (boolean dynamicProgramming : new boolean[] {false, true}) {
+        Store store = new Store();
+        IntVar x0 = new IntVar(store, "x0", IntDomain.MIN_INT, -4);
+        IntVar x1 = new IntVar(store, "x1", IntDomain.MIN_INT, 367_700_014);
+        IntVar w = new IntVar(store, "w", -3_607_435 - k, -3_607_434);
+        IntVar p = new IntVar(store, "p", -9_209_596, -9_209_595 + k);
+        store.impose(
+            Knapsack.builder()
+                .profits(profits)
+                .weights(weights)
+                .quantity(new IntVar[] {x0, x1})
+                .knapsackCapacity(w)
+                .knapsackProfit(p)
+                .build()
+                .dynamicProgramming(dynamicProgramming));
+        // by Cramer's rule |x0| <= (|w| * 570204 + |p| * 193302) / 55350488070 < 200
+        int expected = knapsackSolutionsOfTwoItems(weights, profits, -200, -4, w, p);
+        String instance = "k = " + k + (dynamicProgramming ? " with" : " without") + " DP";
+        assertThat(expected).as(instance).isPositive();
+        assertThat(store.consistency()).as(instance).isTrue();
+        assertThat(countAllSolutions(store, new IntVar[] {x0, x1}))
+            .as(instance)
+            .isEqualTo(expected);
+      }
+    }
+  }
+
+  // the solutions of w = weights * x, p = profits * x with x0 in from..to and x1 free
+  private static int knapsackSolutionsOfTwoItems(
+      int[] weights, int[] profits, long from, long to, IntVar w, IntVar p) {
+    int solutions = 0;
+    for (long a = from; a <= to; a++) {
+      long low = Math.ceilDiv(w.min() - weights[0] * a, weights[1]);
+      long high = Math.floorDiv(w.max() - weights[0] * a, weights[1]);
+      for (long b = low; b <= high; b++) {
+        long profit = profits[0] * a + profits[1] * b;
+        if (profit >= p.min() && profit <= p.max()) {
+          solutions++;
+        }
+      }
+    }
+    return solutions;
+  }
+
+  // The sums of the tree are longs: weights or profits times quantities whose sum could pass 2^63
+  // are rejected (FlatZinc then posts the linear sums), one below the limit is accepted
+  @Test
+  void knapsackRejectsWeightsTimesQuantitiesBeyondALong() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[4];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, IntDomain.MIN_INT, IntDomain.MAX_INT);
+    }
+    IntVar w = new IntVar(store, "w", IntDomain.MIN_INT, IntDomain.MAX_INT);
+    IntVar p = new IntVar(store, "p", IntDomain.MIN_INT, IntDomain.MAX_INT);
+    int big = 1 << 30;
+    assertThatThrownBy(
+            () -> new Knapsack(new int[] {1, 1, 1, 1}, new int[] {big, big, big, big}, x, w, p))
+        .isInstanceOf(IllegalArgumentException.class);
+    Knapsack accepted = new Knapsack(new int[] {1, 1, 1, 1}, new int[] {big, 1, 1, 1}, x, w, p);
+    store.impose(accepted);
+    assertThat(store.consistency()).isTrue();
+  }
+
   @Test
   void knapsackUpdatesItemsChangedAfterBacktrack() {
     // The position up to which the changed items of a level were applied to the tree was shared

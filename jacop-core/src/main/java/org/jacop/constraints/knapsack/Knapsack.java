@@ -100,6 +100,13 @@ public class Knapsack extends Constraint
       !"false".equals(System.getProperty("org.jacop.lp.knapsackRows"));
 
   /**
+   * The largest magnitude of the items accepted, see {@link #magnitude}. The tree, the dynamic
+   * program and the pruning add weights and profits of the items in long arithmetic; below this
+   * limit no such sum overflows, even with a weight bounded only by {@link Tree#NO_PRUNING} added.
+   */
+  public static final double MAGNITUDE_LIMIT = 0x1p61;
+
+  /**
    * It specifies the current level of the constraint store at which the consistency function of
    * this constraint is being executed.
    */
@@ -232,6 +239,7 @@ public class Knapsack extends Constraint
         Arrays.stream(items).map(KnapsackItem::getQuantity).toArray(IntVar[]::new),
         knapsackCapacity,
         knapsackProfit);
+    checkMagnitude();
   }
 
   /**
@@ -244,7 +252,8 @@ public class Knapsack extends Constraint
    * @param knapsackProfit finite domain variable defining the profit
    * @throws IllegalArgumentException if a quantity variable that is not fixed is the capacity or
    *     the profit, or has the same base as one of them or as another quantity variable (a view of
-   *     it, or it a view of the other variable).
+   *     it, or it a view of the other variable), or if the {@link #magnitude} of the items is
+   *     beyond {@link #MAGNITUDE_LIMIT}.
    */
   @Builder
   public Knapsack(
@@ -273,6 +282,47 @@ public class Knapsack extends Constraint
     }
 
     commonInitialization(profits, weights, quantity, knapsackCapacity, knapsackProfit);
+    checkMagnitude();
+  }
+
+  /**
+   * It returns the sum over the items of the larger of the weight and the profit times the width of
+   * the domain of the quantity plus the largest absolute value in it. It bounds the sums of weights
+   * and profits that the constraint forms: those of the remaining quantities and those of the
+   * minimums already taken. An item listed several times counts several times, which only enlarges
+   * the sum.
+   *
+   * @param weights the weights of the items.
+   * @param profits the profits of the items.
+   * @param quantity the quantities of the items.
+   * @return the magnitude, in floating point.
+   */
+  public static double magnitude(int[] weights, int[] profits, IntVar[] quantity) {
+    double sum = 0;
+    for (int i = 0; i < quantity.length; i++) {
+      double min = quantity[i].min();
+      double max = quantity[i].max();
+      double coefficient = Math.max(Math.abs((double) weights[i]), Math.abs((double) profits[i]));
+      sum += coefficient * (max - min + Math.max(Math.abs(min), Math.abs(max)));
+    }
+    return sum;
+  }
+
+  // the long sums of the tree overflow beyond the magnitude limit, so the linear sums must be used
+  private void checkMagnitude() {
+    double magnitude =
+        magnitude(
+            Arrays.stream(items).mapToInt(KnapsackItem::getWeight).toArray(),
+            Arrays.stream(items).mapToInt(KnapsackItem::getProfit).toArray(),
+            Arrays.stream(items).map(KnapsackItem::getQuantity).toArray(IntVar[]::new));
+    if (magnitude > MAGNITUDE_LIMIT) {
+      throw new IllegalArgumentException(
+          "Constraint Knapsack does not accept weights or profits times quantities beyond "
+              + MAGNITUDE_LIMIT
+              + " ("
+              + magnitude
+              + "); post the linear sums instead");
+    }
   }
 
   private static IntVar base(IntVar v) {
@@ -784,7 +834,7 @@ public class Knapsack extends Constraint
       if (intrusionWeight < itemMaxWeight) {
 
         long forbiddenQuantity =
-            (long) Math.ceil((itemMaxWeight - intrusionWeight) / (double) leaf.weightOfOne);
+            Math.ceilDiv(itemMaxWeight - intrusionWeight, (long) leaf.weightOfOne);
 
         IntVar quantity = leaf.getQuantity();
         quantity.domain.inMax(currentLevel, quantity, toInt(quantity.max() - forbiddenQuantity));
@@ -916,7 +966,7 @@ public class Knapsack extends Constraint
       if (replacableWeight < itemMaxWeight) {
 
         long mandatoryWeight = itemMaxWeight - replacableWeight;
-        long mandatoryQuantity = (long) Math.ceil(mandatoryWeight / (double) leaf.weightOfOne);
+        long mandatoryQuantity = Math.ceilDiv(mandatoryWeight, (long) leaf.weightOfOne);
 
         IntVar quantity = leaf.getQuantity();
         quantity.domain.inMin(currentLevel, quantity, toInt(quantity.min() + mandatoryQuantity));
@@ -944,6 +994,8 @@ public class Knapsack extends Constraint
   @Override
   public void impose(Store store) {
 
+    // the domains may be wider than at the construction when the constraint is imposed again
+    checkMagnitude();
     store.registerRemoveLevelLateListener(this);
     imposedAt = store.level;
 

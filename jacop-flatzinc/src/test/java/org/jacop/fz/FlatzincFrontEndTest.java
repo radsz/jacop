@@ -284,6 +284,28 @@ class FlatzincFrontEndTest {
     }
   }
 
+  /**
+   * Knapsack multiplied a weight of about 5 * 10^13 by a profit of about 7 * 10^5 in long: the
+   * product wrapped around and the model, which has the solution x0 = -5, x1 = -10, came out
+   * unsatisfiable.
+   */
+  @Test
+  void aKnapsackWhoseWeightTimesProfitPassesALongKeepsItsSolutions() throws IOException {
+    String model =
+        """
+        var -536870910..-4: x0 :: output_var;
+        var -536870910..367700014: x1 :: output_var;
+        var -536870910..-3607434: w :: output_var;
+        var -9209596..490864287: p :: output_var;
+        constraint jacop_knapsack([334883,193302],[701511,570204],w,p,[x0,x1]);
+        solve satisfy;
+        """;
+    for (String[] options : new String[][] {{}, {"--lcg", "on"}, {"-f"}}) {
+      String out = run(model, options)[0];
+      assertTrue(out.contains("----------") && !out.contains("UNSATISFIABLE"), out);
+    }
+  }
+
   /** Five elements of weight 500,000,000: the sum of the possible elements wrapped in int. */
   @Test
   void aSetSumWhoseWeightsPassIntKeepsItsSolutions() throws IOException {

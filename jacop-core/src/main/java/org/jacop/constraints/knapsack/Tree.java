@@ -147,8 +147,21 @@ public class Tree {
     return (long) Math.ceil(value - 1e-9 * Math.max(1.0, Math.abs(value)));
   }
 
-  /** The replaceable or intrusion weight returned when it can not be bounded: no pruning. */
+  /**
+   * The replaceable or intrusion weight returned when it can not be bounded: no pruning. It is also
+   * the largest weight or profit computed in floating point that is added to the sums of the tree,
+   * which {@link Knapsack#MAGNITUDE_LIMIT} keeps below it as well, so that no long sum overflows.
+   */
   static final long NO_PRUNING = Long.MAX_VALUE / 4;
+
+  /**
+   * It rounds down a replaceable or intrusion weight computed in floating point, at most {@link
+   * #NO_PRUNING}: a larger weight prunes nothing either, and the sum with the current weight must
+   * not overflow.
+   */
+  static long boundedWeight(double value) {
+    return Math.min(floorSafe(value), NO_PRUNING);
+  }
 
   /**
    * Create a single node tree.
@@ -437,9 +450,9 @@ public class Tree {
     currentWeight = 0;
     currentProfit = 0;
     profitFromCriticalLeft =
-        criticalLeaf.profitOfOne
+        (double) criticalLeaf.profitOfOne
             * availableWeightOfCriticalItem
-            / (double) criticalLeaf.weightOfOne;
+            / criticalLeaf.weightOfOne;
     currentNode = criticalLeaf;
     exhaustedRightItems = false;
   }
@@ -535,7 +548,7 @@ public class Tree {
         profitSlack
             + currentProfit
             + profitFromCriticalLeft
-            - currentWeight * profitOfItemChecked / (double) weightOfItemChecked;
+            - (double) currentWeight * profitOfItemChecked / weightOfItemChecked;
 
     if (!exhaustedRightItems) {
 
@@ -564,7 +577,7 @@ public class Tree {
       // miss mandatory item.
       // currentWeight += (int) Math.floor( lastWeight );
     }
-    return currentWeight + floorSafe(lastWeight);
+    return currentWeight + boundedWeight(lastWeight);
   }
 
   /** Returns replacement weight if critical leaf case applies, else null. */
@@ -709,9 +722,9 @@ public class Tree {
     currentWeight = 0;
     currentProfit = 0;
     profitFromCriticalTaken =
-        (criticalLeaf.getWSum() - availableWeightOfCriticalItem)
+        (double) (criticalLeaf.getWSum() - availableWeightOfCriticalItem)
             * criticalLeaf.profitOfOne
-            / (double) criticalLeaf.weightOfOne;
+            / criticalLeaf.weightOfOne;
     currentNode = criticalLeaf;
     exhaustedLeftItems = false;
   }
@@ -805,7 +818,7 @@ public class Tree {
 
     double lastWeight =
         profitSlack
-            + currentWeight * profitOfItemChecked / (double) weightOfItemChecked
+            + (double) currentWeight * profitOfItemChecked / weightOfItemChecked
             - currentProfit
             - profitFromCriticalTaken;
 
@@ -830,7 +843,7 @@ public class Tree {
       // Playing safe, we can replace more, so we do not make an item mandatory when we should not.
     }
     lastWeight /= efficiencyLoss;
-    return currentWeight + floorSafe(lastWeight);
+    return currentWeight + boundedWeight(lastWeight);
   }
 
   /** Returns intrusion weight if critical leaf case applies, else null. */
@@ -1010,7 +1023,10 @@ public class Tree {
     TreeLeaf finalLeaf = (TreeLeaf) current;
 
     long minWeightForCurrentTree =
-        ceilSafe(remainingProfitToFind * (double) finalLeaf.weightOfOne / finalLeaf.profitOfOne);
+        Math.min(
+            ceilSafe(
+                remainingProfitToFind * (double) finalLeaf.weightOfOne / finalLeaf.profitOfOne),
+            NO_PRUNING);
 
     return alreadyUsedCapacity + usedCapacity + minWeightForCurrentTree;
   }
@@ -1055,7 +1071,10 @@ public class Tree {
     TreeLeaf finalLeaf = (TreeLeaf) current;
 
     long minProfitForCurrentTree =
-        ceilSafe(remainingWeightToFind * (double) finalLeaf.profitOfOne / finalLeaf.weightOfOne);
+        Math.min(
+            ceilSafe(
+                remainingWeightToFind * (double) finalLeaf.profitOfOne / finalLeaf.weightOfOne),
+            NO_PRUNING);
 
     return alreadyObtainedProfit + obtainedProfit + minProfitForCurrentTree;
   }
