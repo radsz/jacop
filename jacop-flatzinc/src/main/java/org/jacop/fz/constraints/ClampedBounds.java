@@ -1115,26 +1115,44 @@ public final class ClampedBounds {
           }
         }
         case "jacop_subcircuit_cost" -> {
-          // the sum over the nodes of the cost of the arc a node takes, or nothing for a node left
-          // out: each term lies within its row of costs or is 0
+          // the successors are nodes 1..n; the cost is the sum over the nodes of the cost of the
+          // arc a node takes, or nothing for a node left out: each term lies within its row of
+          // costs or is 0
           IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
           int[] d = support.getIntArray((SimpleNode) node.jjtGetChild(1));
           IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
-          int n = x.length;
-          if (d != null && (long) n * n == d.length) {
-            long low = 0;
-            long high = 0;
-            for (int i = 0; i < n; i++) {
-              long rowLow = 0;
-              long rowHigh = 0;
-              for (int j = 0; j < n; j++) {
-                rowLow = Math.min(rowLow, d[i * n + j]);
-                rowHigh = Math.max(rowHigh, d[i * n + j]);
-              }
-              low += rowLow;
-              high += rowHigh;
+          for (IntVar v : x) {
+            functions.add(new long[] {ELEMENT_CONST, id(v), 1, x.length});
+          }
+          long[] sum = rowSums(d, x.length, true);
+          if (sum != null) {
+            functions.add(new long[] {ELEMENT_CONST, id(z), sum[0], sum[1]});
+          }
+        }
+        case "jacop_weighted_subcircuits" -> {
+          // next: nodes offset..offset+n-1; tour: 0 for a node left out or one of the tours; cost:
+          // the cost of the arc of each node (its loop when left out), so within the sums of the
+          // least and the largest costs of the rows; a tour's cost: some of those terms
+          IntVar[] next = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          IntVar[] tour = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+          int[] d = support.getIntArray((SimpleNode) node.jjtGetChild(2));
+          IntVar[] tourCost = support.getVarArray((SimpleNode) node.jjtGetChild(3));
+          IntVar cost = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(4));
+          long offset = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(5));
+          int n = next.length;
+          for (IntVar v : next) {
+            functions.add(new long[] {ELEMENT_CONST, id(v), offset, offset + n - 1});
+          }
+          for (IntVar v : tour) {
+            functions.add(new long[] {ELEMENT_CONST, id(v), 0, tourCost.length});
+          }
+          long[] all = rowSums(d, n, false);
+          long[] some = rowSums(d, n, true);
+          if (all != null && n > 0) {
+            functions.add(new long[] {ELEMENT_CONST, id(cost), all[0], all[1]});
+            for (IntVar c : tourCost) {
+              functions.add(new long[] {ELEMENT_CONST, id(c), some[0], some[1]});
             }
-            functions.add(new long[] {ELEMENT_CONST, id(z), low, high});
           }
         }
         case "set_card" -> {
@@ -1152,6 +1170,27 @@ public final class ClampedBounds {
     } catch (RuntimeException _) {
       // a form this reading does not cover: no bound is taken from it
     }
+  }
+
+  // the sums over the rows of an n x n matrix of their least and of their largest entries, each
+  // taken with 0 when zero is set (a row that may add nothing); null when d is no such matrix
+  private static long[] rowSums(int[] d, int n, boolean zero) {
+    if (d == null || (long) n * n != d.length) {
+      return null;
+    }
+    long low = 0;
+    long high = 0;
+    for (int i = 0; i < n; i++) {
+      long rowLow = zero || n == 0 ? 0 : Long.MAX_VALUE;
+      long rowHigh = zero || n == 0 ? 0 : Long.MIN_VALUE;
+      for (int j = 0; j < n; j++) {
+        rowLow = Math.min(rowLow, d[i * n + j]);
+        rowHigh = Math.max(rowHigh, d[i * n + j]);
+      }
+      low += rowLow;
+      high += rowHigh;
+    }
+    return new long[] {low, high};
   }
 
   // an element's index (the first argument) is an index of its array of n entries, which starts at

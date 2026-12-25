@@ -2414,6 +2414,30 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("=====UNSATISFIABLE====="), out);
   }
 
+  // the successors of subcircuit_cost and weighted_subcircuits are nodes, and their tours are
+  // numbered; declared var int, ClampedBounds did not know it and no optimum was proved
+  @Test
+  void costedSubcircuitsBoundTheirVarIntSuccessors() throws IOException {
+    String vars =
+        "var int: x1 :: output_var;\nvar int: x2 :: output_var;\nvar int: x3 :: output_var;\n"
+            + "var int: c :: output_var;\n";
+    String d = "[0,2,3,4,0,5,6,7,0]";
+    String out =
+        run(
+            vars
+                + "constraint jacop_subcircuit_cost([x1,x2,x3],"
+                + d
+                + ",c);\nsolve maximize c;\n")[0];
+    assertTrue(out.contains("c = 14;") && out.contains("=========="), out);
+    String tours =
+        "var int: t1;\nvar int: t2;\nvar int: t3;\nvar int: c1;\nvar int: c2;\n"
+            + "constraint jacop_weighted_subcircuits([x1,x2,x3],[t1,t2,t3],"
+            + d
+            + ",[c1,c2],c,1);\nsolve maximize c;\n";
+    out = run(vars + tours)[0];
+    assertTrue(out.contains("c = 14;") && out.contains("=========="), out);
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
