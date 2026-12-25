@@ -105,6 +105,43 @@ public class KnapsackRowBounds extends Constraint implements Copyable<KnapsackRo
             "KnapsackRowBounds has a row with variables and coefficients of different length");
       }
     }
+
+    @Override
+    public boolean equals(Object other) {
+      return other instanceof Row row
+          && capacityCoefficient == row.capacityCoefficient
+          && profitCoefficient == row.profitCoefficient
+          && equality == row.equality
+          && rhs == row.rhs
+          && Arrays.equals(others, row.others)
+          && Arrays.equals(coefficients, row.coefficients);
+    }
+
+    @Override
+    public int hashCode() {
+      int result = 31 * capacityCoefficient + profitCoefficient;
+      result = 31 * result + Arrays.hashCode(others);
+      result = 31 * result + Arrays.hashCode(coefficients);
+      result = 31 * result + Boolean.hashCode(equality);
+      return 31 * result + Long.hashCode(rhs);
+    }
+
+    @Override
+    public String toString() {
+      return "Row[capacityCoefficient="
+          + capacityCoefficient
+          + ", profitCoefficient="
+          + profitCoefficient
+          + ", others="
+          + Arrays.toString(others)
+          + ", coefficients="
+          + Arrays.toString(coefficients)
+          + ", equality="
+          + equality
+          + ", rhs="
+          + rhs
+          + "]";
+    }
   }
 
   private static final AtomicInteger idNumber = new AtomicInteger(0);
