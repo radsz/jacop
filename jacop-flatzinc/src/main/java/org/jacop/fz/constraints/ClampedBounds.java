@@ -834,11 +834,31 @@ public final class ClampedBounds {
                   Arrays.stream(a).max().getAsInt()
                 });
           }
+          elementIndex(support, node, a == null ? -1 : a.length, 1);
         }
         case "array_var_int_element" -> {
           IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(1));
           IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
           functions.add(withArgs(HULL, z, x));
+          elementIndex(support, node, x.length, 1);
+        }
+        case "array_bool_element" -> {
+          int[] a = support.getIntArray((SimpleNode) node.jjtGetChild(1));
+          elementIndex(support, node, a == null ? -1 : a.length, 1);
+        }
+        case "array_var_bool_element" ->
+            elementIndex(
+                support, node, support.getVarArray((SimpleNode) node.jjtGetChild(1)).length, 1);
+        case "jacop_array_var_int_element_nonshifted",
+            "jacop_array_var_bool_element_nonshifted" -> {
+          // the array starts at the index given as the fourth argument
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+          long first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+          if (name.startsWith("jacop_array_var_int") && x.length > 0) {
+            IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+            functions.add(withArgs(HULL, z, x));
+          }
+          elementIndex(support, node, x.length, first);
         }
         case "int_eq_reif" -> {
           IntVar u = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
@@ -1132,6 +1152,19 @@ public final class ClampedBounds {
     } catch (RuntimeException _) {
       // a form this reading does not cover: no bound is taken from it
     }
+  }
+
+  // an element's index (the first argument) is an index of its array of n entries, which starts at
+  // first: an index beyond it makes the element false
+  private void elementIndex(Support support, ASTConstElem node, int n, long first) {
+    if (n < 0) {
+      return;
+    }
+    IntVar index = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
+    functions.add(
+        n == 0
+            ? new long[] {ELEMENT_CONST, id(index), 1, 0}
+            : new long[] {ELEMENT_CONST, id(index), first, first + n - 1});
   }
 
   // the elements a set argument may hold: a constant set, or the upper bound of a set variable as

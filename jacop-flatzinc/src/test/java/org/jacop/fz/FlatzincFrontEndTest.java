@@ -2388,6 +2388,32 @@ class FlatzincFrontEndTest {
     assertTrue(out.split("----------", -1).length == 3 && out.contains("=========="), out);
   }
 
+  // the index of an element lies within its array; with the index declared var int, ClampedBounds
+  // did not know it, so the optimum over the index and an unsatisfiable model were not proved
+  @Test
+  void anElementBoundsItsVarIntIndex() throws IOException {
+    String[] elements = {
+      "array_int_element(i,[3,5,7,5],z)",
+      "array_var_int_element(i,[a,a,a,a],z)",
+      "array_bool_element(i,[false,true,false,true],b)",
+      "array_var_bool_element(i,[b,true,b,false],b)",
+      "jacop_array_var_int_element_nonshifted(i,[a,a,a],z,2)",
+      "jacop_array_var_bool_element_nonshifted(i,[b,b,b],b,2)"
+    };
+    String vars =
+        "var int: i :: output_var;\nvar int: z :: output_var;\nvar 0..1: a :: output_var;\n"
+            + "var bool: b :: output_var;\n";
+    for (String element : elements) {
+      String out = run(vars + "constraint " + element + ";\nsolve maximize i;\n")[0];
+      assertTrue(out.contains("i = 4;") && out.contains("=========="), element + "\n" + out);
+    }
+    String unsat =
+        "constraint array_int_element(i,[1,2],z);\nconstraint int_lin_eq([1,1],[i,z],5);\n"
+            + "solve satisfy;\n";
+    String out = run(vars + unsat)[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
