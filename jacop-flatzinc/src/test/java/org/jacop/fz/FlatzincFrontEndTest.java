@@ -2910,6 +2910,50 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void sameUnderProofCountsOnlyTheValuesOfBothSides() throws IOException {
+    // Under --proof jacop_same counts every value of y one by one, and a y declared var int has
+    // about 10^9 of them: the model ran out of memory before the search. Every y takes the value
+    // of some x, so the values of x are the only ones counted.
+    String fzn =
+        """
+        var 1..3: x1:: output_var;
+        var 1..3: x2:: output_var;
+        var int: y1:: output_var;
+        var int: y2:: output_var;
+        constraint jacop_same([x1,x2],[y1,y2]);
+        solve satisfy;
+        """;
+    String prefix = tmp.resolve("samevarint").toString();
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          String all = run(fzn, "-s", "-a", "--proof", prefix)[0];
+          assertTrue(all.contains("%%%mzn-stat: solutions=15") && all.contains("=========="), all);
+          String unsat =
+              run(fzn.replace("solve", "constraint int_eq(y2,4);\nsolve"), "--proof", prefix)[0];
+          assertTrue(unsat.contains("=====UNSATISFIABLE====="), unsat);
+        });
+    // a side without a common value was narrowed to an empty domain before anything was posed, so
+    // no proof was written; a posed constraint now fails and the proof concludes UNSAT
+    String[] noCommonValue = {
+      "var 1..2: x1 :: output_var;\nvar 3..4: y1 :: output_var;\n"
+          + "constraint jacop_same([x1],[y1]);\nsolve satisfy;\n",
+      "var 1..2: x1 :: output_var;\nvar 3..4: y1 :: output_var;\n"
+          + "constraint jacop_used_by([x1],[y1]);\nsolve satisfy;\n",
+      "var 1..2: x1 :: output_var;\nvar 5..6: x2 :: output_var;\nvar 1..2: y1 :: output_var;\n"
+          + "var 1..2: y2 :: output_var;\nconstraint jacop_same([x1,x2],[y1,y2]);\nsolve satisfy;\n"
+    };
+    for (String model : noCommonValue) {
+      String[] out = run(model, "--proof", prefix);
+      assertTrue(
+          out[0].contains("=====UNSATISFIABLE=====") && !String.join("", out).contains("no proof"),
+          model + String.join("", out));
+      String proof = Files.readString(Path.of(prefix + ".pbp"), StandardCharsets.UTF_8);
+      assertTrue(proof.contains("conclusion UNSAT"), proof);
+    }
+  }
+
+  @Test
   void networkFlowUnderProofIsProved() throws IOException {
     // Two units from node 1 to node 3, directly at cost 5 or through node 2 at cost 1 + 1. Under
     // --proof NetworkFlow had no OPB encoding and the proof stopped; with fixed weights it is now
