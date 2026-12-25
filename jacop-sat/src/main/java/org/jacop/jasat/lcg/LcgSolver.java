@@ -842,12 +842,16 @@ public final class LcgSolver implements ExternalPropagator {
    * neighbourhood runs and a shared bound, which assume what the proof cannot state, are off. A
    * search stopped by a limit concludes the lower bound it proved. Set it right after the solver is
    * built; {@link #solve} and {@link #minimize} write the model when they start and the conclusion
-   * when they end, and close both outputs.
+   * when they end, and close both outputs. It also tells the store's constraints that a proof is
+   * logged ({@link Store#setProofLogging}); the constructor propagates the store before, so set
+   * that on the store before the solver is built too, or a root failure by a rule the proof cannot
+   * derive concludes nothing.
    *
    * @param model where the OPB model goes
    * @param out where the proof goes
    */
   public void setProof(OutputStream model, OutputStream out) {
+    store.setProofLogging(true);
     proofModel = model;
     proof = new VeriPbProof(out, this::proofName);
     sat.setProof(proof);

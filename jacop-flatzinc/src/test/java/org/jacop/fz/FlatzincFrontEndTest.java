@@ -3204,6 +3204,35 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void linearGcdFailureAtRootUnderProofIsDerived() throws IOException {
+    // 6a - 6b + z = 0 with z = 1 fails by the gcd of the free weights, a rule no rup step derives.
+    // The front end propagates each constraint as it is posted, and the proof derives that
+    // propagation; the rule was turned off only once the model was written, so the root failed
+    // after a dozen changes and the proof concluded by a step unit propagation does not derive
+    assertRootChangesDerived(
+        """
+        var 0..300: a :: output_var;
+        var 0..300: b :: output_var;
+        var 1..1: z :: output_var;
+        constraint int_lin_eq([6,-6,1],[a,b,z],0);
+        solve satisfy;
+        """);
+  }
+
+  // --proof logs the proof from the start, so the root propagation uses no rule the proof cannot
+  // derive: the bounds creep until they meet and the proof derives each change (VeriPbProofTest
+  // checks such proofs with RupChecker)
+  private void assertRootChangesDerived(String model) throws IOException {
+    String prefix = tmp.resolve("gcdroot").toString();
+    String out = run(model, "--lcg", "on", "--proof", prefix)[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+    String proof = Files.readString(Path.of(prefix + ".pbp"), StandardCharsets.UTF_8);
+    assertTrue(proof.contains("conclusion UNSAT"), proof);
+    Matcher derived = Pattern.compile("% (\\d+) root changes derived").matcher(proof);
+    assertTrue(derived.find() && Integer.parseInt(derived.group(1)) > 200, proof);
+  }
+
+  @Test
   void networkFlowUnderProofIsProved() throws IOException {
     // Two units from node 1 to node 3, directly at cost 5 or through node 2 at cost 1 + 1. Under
     // --proof NetworkFlow had no OPB encoding and the proof stopped; with fixed weights it is now

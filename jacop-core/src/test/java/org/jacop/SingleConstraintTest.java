@@ -5008,6 +5008,69 @@ class SingleConstraintTest extends TestHelper {
   }
 
   /**
+   * An equality whose free weights have a gcd that does not divide b minus its fixed terms has no
+   * solution, but bounds propagation rounded the bounds by a unit per round towards each other: 2 *
+   * x - 2 * y = 1 over -10^9..10^9 took about 2 * 10^9 rounds, and so did the profit row of a
+   * knapsack decomposition with the profit fixed to a value the gcd of the profits does not divide.
+   * After a few rounds the equality now checks the gcd. Random rows with common factors compare
+   * their solution counts with a brute force.
+   */
+  @Test
+  void linearIntEqualityFailsWhenTheGcdOfItsFreeWeightsDoesNotDivideTheRest() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", -1_000_000_000, 1_000_000_000);
+          IntVar y = new IntVar(store, "y", -1_000_000_000, 1_000_000_000);
+          store.impose(new LinearInt(new IntVar[] {x, y}, new int[] {2, -2}, "==", 1));
+          assertThat(store.consistency()).isFalse();
+
+          // the profit row of a knapsack decomposition, with the profits' gcd 3 and the profit 1
+          store = new Store();
+          IntVar[] q = {
+            new IntVar(store, "q0", 0, 300_000_000),
+            new IntVar(store, "q1", 0, 300_000_000),
+            new IntVar(store, "z", 1, 1)
+          };
+          store.impose(new LinearInt(q, new int[] {9, 12, 1}, "==", 2));
+          assertThat(store.consistency()).isFalse();
+
+          Random random = new Random(20261225);
+          for (int run = 0; run < 300; run++) {
+            int n = 2 + random.nextInt(3);
+            int g = 1 + random.nextInt(4);
+            IntVar[] v = new IntVar[n];
+            int[] a = new int[n];
+            store = new Store();
+            for (int i = 0; i < n; i++) {
+              int low = random.nextInt(9) - 4;
+              v[i] = new IntVar(store, "v" + i, low, low + random.nextInt(5));
+              a[i] = (random.nextInt(7) - 3) * (i == 0 && random.nextBoolean() ? 1 : g);
+              a[i] = a[i] == 0 ? g : a[i];
+            }
+            int b = random.nextInt(21) - 10;
+            long expected =
+                bruteForce(
+                        v,
+                        t -> {
+                          long sum = 0;
+                          for (int i = 0; i < t.length; i++) {
+                            sum += (long) a[i] * t[i];
+                          }
+                          return sum == b;
+                        })
+                    .size();
+            store.impose(new LinearInt(v, a, "==", b));
+            long found = store.consistency() ? countSolutions(store, v, random) : 0;
+            assertThat(found)
+                .as("run " + run + " " + Arrays.toString(a) + " = " + b)
+                .isEqualTo(expected);
+          }
+        });
+  }
+
+  /**
    * A knapsack and a row over both of its sums, here an objective profit - capacity with a bound,
    * narrowed each other in turns: the relaxation's profit of the maximal capacity is about the
    * capacity plus 7, the row wants the profit 9 above the capacity, so each turn lowered the

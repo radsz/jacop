@@ -710,6 +710,41 @@ class VeriPbProofTest {
     assertThat(new RupChecker().check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
   }
 
+  // an equality fails once the gcd of its free weights (3) does not divide the rest (here once v0
+  // = 8 and z = 1), which no rup step derives from its row: a LinearInt under a proof does not use
+  // the rule (RupChecker rejected the step of that failure)
+  @Test
+  void linearGcdFailureIsOffUnderProof() {
+    Store store = new Store();
+    IntVar v0 = new IntVar(store, "v0", 7, 110);
+    IntVar v1 = new IntVar(store, "v1", 4, 107);
+    IntVar v2 = new IntVar(store, "v2", -8, 95);
+    IntVar z = new IntVar(store, "z", 0, 2);
+    store.impose(new XneqY(v0, v1));
+    store.impose(new LinearInt(new IntVar[] {v0, v2, v1, z}, new int[] {9, 6, -6, -1}, "==", -2));
+    store.impose(new XneqC(z, 0));
+    assertThat(withProof(store).solve()).isEqualTo(CdclSolver.SAT);
+    assertThat(new RupChecker().check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
+  }
+
+  // in the order of FlatZinc's --proof: the store logs a proof before the constraints are imposed,
+  // and the proof derives their root propagation; 6a - 6b = 1 does not fail by the gcd of the free
+  // weights, which no rup step derives, but once the bounds have crept to meet
+  @Test
+  void linearGcdFailureAtRootIsDerived() {
+    Store store = new Store();
+    store.setProofLogging(true);
+    IntVar a = new IntVar(store, "a", 0, 100);
+    IntVar b = new IntVar(store, "b", 0, 100);
+    AtomicTrail rootTrail = new AtomicTrail(store);
+    store.impose(new LinearInt(new IntVar[] {a, b}, new int[] {6, -6}, "==", 1));
+    assertThat(store.consistency()).isFalse();
+    LcgSolver.proveRootFailure(store, rootTrail, model, proof);
+    RupChecker checker = new RupChecker();
+    assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
+    assertThat(checker.conclusion).isEqualTo("UNSAT");
+  }
+
   // random fixed tasks under Cumulative (edge finding and energy rules): every reason is a rup
   // step once its overloaded window is summed, and the optimum is the brute-force one
   @Test

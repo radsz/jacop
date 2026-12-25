@@ -104,6 +104,18 @@ public record LinearForm(IntVar[] vars, long[] weights, long c, int relation) {
   }
 
   /**
+   * Explains the failure of an equality whose free variables' weights have a gcd that does not
+   * divide c minus the fixed part, by the fixed variables, as for != entailed by the gcd.
+   *
+   * @param trail the trail
+   * @param out where the reason goes
+   * @return false when the relation is no equality or the gcd divides the rest
+   */
+  public boolean explainGcdFailure(AtomicTrail trail, EntryList out) {
+    return relation == EQ && notEqualByGcd(trail, trail.size(), out);
+  }
+
+  /**
    * Adds to {@code out} the reason why this constraint holds for every assignment of the domains
    * just before a trail position.
    *

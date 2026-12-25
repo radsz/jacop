@@ -185,6 +185,8 @@ public class Constraints implements ParserTreeConstants {
   void setOptions(Options options) {
     support.options = options;
     debug = options.debug();
+    // before any constraint is imposed: the proof derives the propagation while the model is read
+    store.setProofLogging(options.proof() != null);
   }
 
   /**

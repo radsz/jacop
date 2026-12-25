@@ -346,6 +346,9 @@ public class Store {
   /** This flag is set to true when consistency function of the store encounters failure. */
   public boolean isLastConsistencyFailure;
 
+  /** Whether a proof is logged of the propagation of this store, see {@link #setProofLogging}. */
+  private boolean proofLogging;
+
   /** The level at which the last propagation failed: only removing it clears the failure. */
   private int lastFailureLevel;
 
@@ -1941,6 +1944,27 @@ public class Store {
    */
   public void imposingImplied(boolean on) {
     imposingImplied = on;
+  }
+
+  /**
+   * Tells the constraints that a proof of the propagation is logged, whose steps follow from the
+   * rows of the constraints by unit propagation: a constraint then leaves out the rules those steps
+   * cannot derive. A front end sets it before the first constraint is imposed, since the
+   * propagation while the model is imposed is derived in the proof too.
+   *
+   * @param on true when a proof is logged.
+   */
+  public void setProofLogging(boolean on) {
+    proofLogging = on;
+  }
+
+  /**
+   * Tells whether a proof of the propagation is logged, see {@link #setProofLogging(boolean)}.
+   *
+   * @return true when a proof is logged.
+   */
+  public boolean isProofLogging() {
+    return proofLogging;
   }
 
   /**
