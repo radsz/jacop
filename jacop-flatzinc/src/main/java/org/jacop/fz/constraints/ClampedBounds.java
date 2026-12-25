@@ -1039,6 +1039,31 @@ public final class ClampedBounds {
             "jacop_cost_mdd",
             "jacop_stretch" ->
             symbolBounds(support, node, name);
+        case "jacop_knapsack" -> {
+          // W = sum(w * x) and P = sum(p * x): rows for the bounds, while the constraint still
+          // counts as an occurrence of its variables (Knapsack may demand more of x)
+          int[] w = support.getIntArray((SimpleNode) node.jjtGetChild(0));
+          int[] p = support.getIntArray((SimpleNode) node.jjtGetChild(1));
+          IntVar capacity = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+          IntVar profit = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(4));
+          if (w != null && p != null && w.length == x.length && p.length == x.length) {
+            IntVar[] terms = Arrays.copyOf(x, x.length + 1);
+            long[] a = new long[x.length + 1];
+            long[] b = new long[x.length + 1];
+            for (int i = 0; i < x.length; i++) {
+              a[i] = w[i];
+              b[i] = p[i];
+            }
+            a[x.length] = -1;
+            b[x.length] = -1;
+            terms[x.length] = capacity;
+            add(a, terms, 0, true);
+            terms = Arrays.copyOf(terms, terms.length);
+            terms[x.length] = profit;
+            add(b, terms, 0, true);
+          }
+        }
         case "jacop_member_int" -> {
           // y is one of x
           IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));

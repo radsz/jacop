@@ -2656,6 +2656,21 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("l1 = 27;") && out.contains("=========="), out);
   }
 
+  // knapsack.mzn posts x >= 0 beside jacop_knapsack, whose capacity and profit are sums over x;
+  // with x, the capacity and the profit declared var int, ClampedBounds did not read the sums and
+  // claimed no optimum
+  @Test
+  void knapsackBoundsItsVarIntProfit() throws IOException {
+    String model =
+        "var int: w :: output_var;\nvar int: p :: output_var;\nvar int: x1 :: output_var;\n"
+            + "var int: x2 :: output_var;\nvar int: x3 :: output_var;\n"
+            + "constraint jacop_knapsack([2,3,4],[3,4,5],w,p,[x1,x2,x3]);\n"
+            + "constraint int_le(w,7);\nconstraint int_le(0,x1);\nconstraint int_le(0,x2);\n"
+            + "constraint int_le(0,x3);\nsolve maximize p;\n";
+    String out = run(model)[0];
+    assertTrue(out.contains("p = 10;") && out.contains("=========="), out);
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
