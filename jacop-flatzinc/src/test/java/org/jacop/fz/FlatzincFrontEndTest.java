@@ -2558,6 +2558,37 @@ class FlatzincFrontEndTest {
     }
   }
 
+  // the letters of an automaton, a decision diagram or a stretch are its symbols, and the cost of
+  // a word is a sum of one cost per letter: declared var int, ClampedBounds did not know it and
+  // claimed no end of an enumeration or optimum
+  @Test
+  void automataBoundTheirVarIntLetters() throws IOException {
+    String x =
+        "var int: x1 :: output_var;\nvar int: x2 :: output_var;\nvar int: x3 :: output_var;\n";
+    String[][] enumerated = {
+      {"jacop_regular([x1,x2,x3],2,2,[1,2,2,1],1,{2},1)", "4"},
+      {"jacop_regular_set([x1,x2,x3],2,{1,3},[1,2,2,1],1,{2},1)", "4"},
+      {"jacop_regular_nfa([x1,x2,x3],2,1..2,[{1},{2},{2},{1,2}],1,{2},1,1,2)", "7"},
+      {"jacop_stretch([1,2],[1,2],[2,3],[x1,x2,x3,x1])", "1"},
+      {
+        "jacop_mdd([x1,x2,x3],[1,2,2,3,3],[1,1,2,3,4,5],[{1},{2},{3},{1,3},{2},{1,2}],[2,3,4,5,0,0])",
+        "5"
+      }
+    };
+    for (String[] c : enumerated) {
+      String out = run(x + "constraint " + c[0] + ";\nsolve satisfy;\n", "-a")[0];
+      int solutions = out.split("----------", -1).length - 1;
+      assertTrue(
+          solutions == Integer.parseInt(c[1]) && out.contains("=========="), c[0] + "\n" + out);
+    }
+    String costRegular =
+        "var int: c :: output_var;\n"
+            + "constraint jacop_cost_regular([x1,x2,x3],2,2,[1,2,2,1],1,{2},[1,3,2,5],c);\n"
+            + "solve maximize c;\n";
+    String out = run(x + costRegular)[0];
+    assertTrue(out.contains("c = 11;") && out.contains("=========="), out);
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();

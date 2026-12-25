@@ -1031,6 +1031,14 @@ public final class ClampedBounds {
             "jacop_wst",
             "jacop_dwst" ->
             graphBounds(support, node, name);
+        case "jacop_regular",
+            "jacop_regular_set",
+            "jacop_regular_nfa",
+            "jacop_cost_regular",
+            "jacop_mdd",
+            "jacop_cost_mdd",
+            "jacop_stretch" ->
+            symbolBounds(support, node, name);
         case "jacop_member_int" -> {
           // y is one of x
           IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
@@ -1391,6 +1399,81 @@ public final class ClampedBounds {
           positive += Math.max(0, wi);
         }
         functions.add(new long[] {ELEMENT_CONST, id(weight), negative, positive});
+      }
+    }
+  }
+
+  // the variables of an automaton, a decision diagram or a stretch take its symbols (the labels
+  // of the diagram, the values of the stretch); a cost of a word is the sum of one cost per letter
+  private void symbolBounds(Support support, ASTConstElem node, String name) {
+    IntVar[] x =
+        support.getVarArray((SimpleNode) node.jjtGetChild(name.equals("jacop_stretch") ? 3 : 0));
+    long low;
+    long high;
+    switch (name) {
+      case "jacop_regular" -> {
+        low = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(6));
+        high = low + support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2)) - 1;
+      }
+      case "jacop_cost_regular" -> {
+        low = 1;
+        high = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
+      }
+      case "jacop_regular_set" -> {
+        IntDomain symbols = support.getSetLiteral(node, 2);
+        low = symbols.isEmpty() ? 1 : symbols.min();
+        high = symbols.isEmpty() ? 0 : symbols.max();
+      }
+      case "jacop_regular_nfa" -> {
+        IntDomain symbols = support.getSetLiteral(node, 2);
+        long first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(7));
+        long columns = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(8));
+        low = symbols.isEmpty() ? first : Math.max(first, symbols.min());
+        high = symbols.isEmpty() ? first - 1 : Math.min(first + columns - 1, symbols.max());
+      }
+      case "jacop_stretch" -> {
+        int[] values = support.getIntArray((SimpleNode) node.jjtGetChild(0));
+        if (values == null || values.length == 0) {
+          return;
+        }
+        low = Arrays.stream(values).min().getAsInt();
+        high = Arrays.stream(values).max().getAsInt();
+      }
+      default -> {
+        // the diagrams: the hull of the labels of the edges
+        low = Long.MAX_VALUE;
+        high = Long.MIN_VALUE;
+        for (IntDomain label : support.getSetArray((SimpleNode) node.jjtGetChild(3))) {
+          if (!label.isEmpty()) {
+            low = Math.min(low, label.min());
+            high = Math.max(high, label.max());
+          }
+        }
+        if (low > high) {
+          low = 1;
+          high = 0;
+        }
+      }
+    }
+    if (x.length == 0) {
+      return; // the empty word: no letter, and the cost is 0 or none
+    }
+    for (IntVar v : x) {
+      functions.add(new long[] {ELEMENT_CONST, id(v), low, high});
+    }
+    if (name.startsWith("jacop_cost_")) {
+      boolean regular = name.equals("jacop_cost_regular");
+      int[] c = support.getIntArray((SimpleNode) node.jjtGetChild(regular ? 6 : 4));
+      IntVar cost = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(regular ? 7 : 6));
+      if (c != null && c.length > 0) {
+        long n = x.length;
+        functions.add(
+            new long[] {
+              ELEMENT_CONST,
+              id(cost),
+              n * Arrays.stream(c).min().getAsInt(),
+              n * Arrays.stream(c).max().getAsInt()
+            });
       }
     }
   }
