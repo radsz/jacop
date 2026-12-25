@@ -589,11 +589,23 @@ public class Knapsack extends Constraint
   /**
    * It computes the profit which can be given up from the optimal profit of the relaxation before
    * reaching the minimal profit. It is slightly enlarged so that rounding errors of the floating
-   * point computations can only weaken the pruning.
+   * point computations can only weaken the pruning. The error is relative to the profits the
+   * computations add and subtract, not to the slack: with quantities sliced at a far negative
+   * minimum, the relaxation's profit is about 2^31 while the slack is a few units, and a margin
+   * relative to the slack alone left a replaceable weight of 50 computed as 49.99999 and rounded
+   * down to 49, a mandatory quantity one too large.
    */
   private double profitSlack() {
     double optimal = tree.optimalProfit + tree.alreadyObtainedProfit;
-    return optimal - knapsackProfit.min() + 1e-9 * Math.max(1.0, Math.abs(optimal));
+    double magnitude =
+        (double) tree.root.getPSum()
+            + Math.abs(tree.optimalProfit)
+            + Math.abs((double) tree.alreadyObtainedProfit)
+            + Math.abs((double) knapsackProfit.min());
+    return optimal
+        - knapsackProfit.min()
+        + 1e-9 * Math.max(1.0, Math.abs(optimal))
+        + 1e-10 * magnitude;
   }
 
   /** Clamps a value computed in long arithmetic into the int range used by the domains. */
@@ -1264,11 +1276,10 @@ public class Knapsack extends Constraint
     long alreadyObtainedProfit = 0;
     long alreadyUsedCapacity = 0;
 
+    // a quantity with a negative minimum has a negative slice, which the tree counts too
     for (TreeLeaf leave : leaves) {
-      if (leave.slice > 0) {
-        alreadyObtainedProfit += (long) leave.slice * leave.getProfitOfOne();
-        alreadyUsedCapacity += (long) leave.slice * leave.getWeightOfOne();
-      }
+      alreadyObtainedProfit += (long) leave.slice * leave.getProfitOfOne();
+      alreadyUsedCapacity += (long) leave.slice * leave.getWeightOfOne();
     }
 
     if (ASSERTS_ENABLED && alreadyObtainedProfit != tree.alreadyObtainedProfit) {

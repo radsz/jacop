@@ -263,6 +263,27 @@ class FlatzincFrontEndTest {
     assertEquals(Set.of("P = 0; W = 0; x = 0;"), solveAll(model));
   }
 
+  /**
+   * x2 from JaCoP's MIN_INT: Knapsack slices it at its minimum, rounding in its relaxation made x2
+   * = -29 mandatory and the minimum -30 (x1 = 40, w = -10, p = 0) was lost.
+   */
+  @Test
+  void aKnapsackOverAQuantityFromMinIntKeepsItsMinimum() throws IOException {
+    String model =
+        """
+        var -40..40: w :: output_var;
+        var 0..9: p :: output_var;
+        var -40..40: x1 :: output_var;
+        var -536870910..100: x2 :: output_var;
+        constraint jacop_knapsack([2,3],[3,4],w,p,[x1,x2]);
+        solve minimize x2;
+        """;
+    for (String[] options : new String[][] {{}, {"--lcg", "on"}, {"-f"}}) {
+      String out = run(model, options)[0];
+      assertTrue(out.contains("x2 = -30;") && out.contains("=========="), out);
+    }
+  }
+
   /** Five elements of weight 500,000,000: the sum of the possible elements wrapped in int. */
   @Test
   void aSetSumWhoseWeightsPassIntKeepsItsSolutions() throws IOException {

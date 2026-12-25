@@ -4956,6 +4956,53 @@ class SingleConstraintTest extends TestHelper {
     assertThat(profit.value()).isEqualTo(300_000_000);
   }
 
+  // Knapsack slices each quantity at its minimum, so with x2 from about -5 * 10^8 the relaxation's
+  // profit was about 2^31 while the profit slack was 66.67; the safety margin was relative to the
+  // slack alone, the replaceable weight 50 came out as 49.99999 and was rounded down, and x2 = -30
+  // (x1 = 40, w = -10, p = 0) was lost: the FlatZinc minimum of x2 came out as -29
+  @Test
+  void knapsackKeepsSolutionsOfQuantitiesFromAFarNegativeMinimum() {
+    Random random = new Random(20261225);
+    for (int run = 0; run < 200; run++) {
+      int low =
+          switch (run) {
+            case 0 -> IntDomain.MIN_INT;
+            case 1 -> IntDomain.MIN_INT + 1;
+            default -> -1 - random.nextInt(-IntDomain.MIN_INT);
+          };
+      boolean dynamicProgramming = run % 2 == 1;
+      Store store = new Store();
+      IntVar w = new IntVar(store, "w", -40, 40);
+      IntVar p = new IntVar(store, "p", 0, 9);
+      IntVar x1 = new IntVar(store, "x1", -40, 40);
+      IntVar x2 = new IntVar(store, "x2", low, 100);
+      store.impose(
+          Knapsack.builder()
+              .profits(new int[] {3, 4})
+              .weights(new int[] {2, 3})
+              .quantity(new IntVar[] {x1, x2})
+              .knapsackCapacity(w)
+              .knapsackProfit(p)
+              .build()
+              .dynamicProgramming(dynamicProgramming));
+      // 3 * x2 = w - 2 * x1 puts x2 within -40..40, so the brute force needs no larger box
+      int expected = 0;
+      for (int a = -40; a <= 40; a++) {
+        for (int b = Math.max(low, -40); b <= 40; b++) {
+          int weight = 2 * a + 3 * b;
+          int profit = 3 * a + 4 * b;
+          if (weight >= -40 && weight <= 40 && profit >= 0 && profit <= 9) {
+            expected++;
+          }
+        }
+      }
+      String instance = "x2 from " + low + (dynamicProgramming ? " with" : " without") + " DP";
+      assertThat(store.consistency()).as(instance).isTrue();
+      assertThat(x2.min()).as(instance).isEqualTo(-30);
+      assertThat(countAllSolutions(store, new IntVar[] {x1, x2})).as(instance).isEqualTo(expected);
+    }
+  }
+
   @Test
   void knapsackUpdatesItemsChangedAfterBacktrack() {
     // The position up to which the changed items of a level were applied to the tree was shared
