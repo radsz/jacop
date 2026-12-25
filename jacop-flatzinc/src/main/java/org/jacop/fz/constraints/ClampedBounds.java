@@ -1072,6 +1072,51 @@ public final class ClampedBounds {
           IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
           functions.add(new long[] {ELEMENT_CONST, id(z), 0, x.length});
         }
+        case "jacop_among_var" -> {
+          // the number of positions of x that hold one of the values of v: 0..n
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          IntVar n = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+          functions.add(new long[] {ELEMENT_CONST, id(n), 0, x.length});
+        }
+        case "jacop_softalldiff" -> {
+          // the violation counts the equal pairs (decomposition based, 0..n(n-1)/2), or the
+          // variables to change (variable based, 0..n-1)
+          long n = support.getVarArray((SimpleNode) node.jjtGetChild(0)).length;
+          IntVar d = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+          boolean pairs = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2)) != 0;
+          functions.add(
+              new long[] {ELEMENT_CONST, id(d), 0, pairs ? n * (n - 1) / 2 : Math.max(0, n - 1)});
+        }
+        case "jacop_cardinality_matrix", "jacop_symmetric_gcc" -> {
+          // counts over the rows and the columns of the matrix x with the given columns: a row
+          // count is within 0..columns, a column count within 0..rows
+          IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          long columns = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(1));
+          int first = name.equals("jacop_cardinality_matrix") ? 3 : 2;
+          if (columns > 0 && x.length % columns == 0) {
+            for (IntVar c : support.getVarArray((SimpleNode) node.jjtGetChild(first))) {
+              functions.add(new long[] {ELEMENT_CONST, id(c), 0, columns});
+            }
+            for (IntVar c : support.getVarArray((SimpleNode) node.jjtGetChild(first + 1))) {
+              functions.add(new long[] {ELEMENT_CONST, id(c), 0, x.length / columns});
+            }
+          }
+        }
+        case "jacop_sum_set" -> {
+          // the sum of the weights of some of the values: within the sums of the negative and of
+          // the positive weights
+          int[] w = support.getIntArray((SimpleNode) node.jjtGetChild(1));
+          IntVar total = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
+          if (w != null) {
+            long negative = 0;
+            long positive = 0;
+            for (int wi : w) {
+              negative += Math.min(0, wi);
+              positive += Math.max(0, wi);
+            }
+            functions.add(new long[] {ELEMENT_CONST, id(total), negative, positive});
+          }
+        }
         case "jacop_nvalue" -> {
           // the number of distinct values of x: 0..n
           IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
@@ -1079,10 +1124,16 @@ public final class ClampedBounds {
           functions.add(new long[] {ELEMENT_CONST, id(z), 0, x.length});
         }
         case "jacop_gcc" -> {
-          // each counter counts the positions of x that hold its value: 0..n
+          // each counter counts the positions of x that hold its value: 0..n; the gcc is closed,
+          // so x takes the counted values index..index+m-1
           IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
-          for (IntVar c : support.getVarArray((SimpleNode) node.jjtGetChild(1))) {
+          IntVar[] counter = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+          long index = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
+          for (IntVar c : counter) {
             functions.add(new long[] {ELEMENT_CONST, id(c), 0, x.length});
+          }
+          for (IntVar v : x) {
+            functions.add(new long[] {ELEMENT_CONST, id(v), index, index + counter.length - 1});
           }
         }
         case "jacop_maximum_arg_int",
@@ -1097,11 +1148,26 @@ public final class ClampedBounds {
             functions.add(new long[] {ELEMENT_CONST, id(z), offset, offset + x.length - 1});
           }
         }
+        case "jacop_bin_packing_capacity" -> {
+          // the bins of the items are those of the capacities, from the min bin
+          IntVar[] bin = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+          int[] capacity = support.getIntArray((SimpleNode) node.jjtGetChild(1));
+          long first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+          if (capacity != null) {
+            for (IntVar b : bin) {
+              functions.add(new long[] {ELEMENT_CONST, id(b), first, first + capacity.length - 1});
+            }
+          }
+        }
         case "jacop_bin_packing" -> {
-          // a load is the sum of the weights of some items: within the sums of the negative and
-          // of the positive weights
+          // the bins of the items are those of the loads, from the min bin; a load is the sum of
+          // the weights of some items: within the sums of the negative and of the positive weights
           IntVar[] load = support.getVarArray((SimpleNode) node.jjtGetChild(1));
           int[] w = support.getIntArray((SimpleNode) node.jjtGetChild(2));
+          long first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+          for (IntVar b : support.getVarArray((SimpleNode) node.jjtGetChild(0))) {
+            functions.add(new long[] {ELEMENT_CONST, id(b), first, first + load.length - 1});
+          }
           if (w != null) {
             long negative = 0;
             long positive = 0;

@@ -2438,6 +2438,42 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("c = 14;") && out.contains("=========="), out);
   }
 
+  // counts, violations, sums of weights, the values of a closed gcc and the bins of a bin packing
+  // are bounded by the constants of their built-ins; declared var int, ClampedBounds did not know
+  // it and neither an optimum nor the end of an enumeration was claimed
+  @Test
+  void countingBuiltInsBoundTheirVarIntResults() throws IOException {
+    String vars =
+        "var int: x1 :: output_var;\nvar int: x2 :: output_var;\nvar int: x3 :: output_var;\n"
+            + "var int: c :: output_var;\n";
+    String[][] optima = {
+      {"jacop_among_var([x1,x2,x3],[x1,x2],c)", "c = 3;"},
+      {"jacop_softalldiff([x1,x2,x3],c,false)", "c = 2;"},
+      {"jacop_softalldiff([x1,x2,x3],c,true)", "c = 3;"},
+      {"jacop_cardinality_matrix([x1,x2,x3,y],2,[1],[c,r],[k1,k2])", "c = 2;"},
+      {"jacop_symmetric_gcc([x1,x2,x3,y],2,[c,r],[k1,k2])", "c = 2;"}
+    };
+    String counts = "var int: y;\nvar int: r;\nvar int: k1;\nvar int: k2;\n";
+    for (String[] optimum : optima) {
+      String out = run(vars + counts + "constraint " + optimum[0] + ";\nsolve maximize c;\n")[0];
+      assertTrue(out.contains(optimum[1]) && out.contains("=========="), optimum[0] + "\n" + out);
+    }
+    String sumSet =
+        "var set of 1..3: s;\nconstraint jacop_sum_set([1,2,3],[4,5,6],s,c);\nsolve maximize c;\n";
+    String out = run(vars + sumSet)[0];
+    assertTrue(out.contains("c = 15;") && out.contains("=========="), out);
+    String gcc =
+        "var int: g1 :: output_var;\nvar int: g2 :: output_var;\nvar int: g :: output_var;\n"
+            + "constraint jacop_gcc([g1,g2],[g,g],1);\nsolve satisfy;\n";
+    out = run(gcc, "-a")[0];
+    assertTrue(out.split("----------", -1).length == 3 && out.contains("=========="), out);
+    String bins =
+        "var int: b1 :: output_var;\nvar int: b2 :: output_var;\nvar int: b3 :: output_var;\n"
+            + "constraint jacop_bin_packing_capacity([b1,b2,b3],[5,5],[2,3,4],1);\n";
+    out = run(bins + "solve satisfy;\n", "-a")[0];
+    assertTrue(out.split("----------", -1).length == 3 && out.contains("=========="), out);
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
