@@ -23075,4 +23075,44 @@ class FlatzincFrontEndTest {
       System.clearProperty("org.jacop.fz.successorForest");
     }
   }
+
+  /**
+   * The token aggregation (off by default) checked that the counted values cover the values of each
+   * token over the interval of its domain: a token in {1, 500000000} took half a billion steps, a
+   * second or more per token.
+   */
+  @Test
+  void tokenAggregationOverTokensWithWideHolesIsQuick() {
+    String model =
+        """
+        var {1,500000000}: t1 :: output_var;
+        var {1,500000000}: t2 :: output_var;
+        var {1,500000000}: t3 :: output_var;
+        var {1,500000000}: t4 :: output_var;
+        var {1,500000000}: t5 :: output_var;
+        var 1..2: t6 :: output_var;
+        var 1..2: t7 :: output_var;
+        var 1..2: t8 :: output_var;
+        var 0..10: c6;
+        var 0..10: c7;
+        var 0..10: c8;
+        var 0..8: n1 :: output_var;
+        var 0..8: n2 :: output_var;
+        var 0..30: obj :: output_var;
+        constraint array_int_element(t6,[3,5],c6);
+        constraint array_int_element(t7,[3,5],c7);
+        constraint array_int_element(t8,[3,5],c8);
+        constraint jacop_count_values([t1,t2,t3,t4,t5,t6,t7,t8],[1,500000000],[n1,n2]);
+        constraint int_lin_eq([1,1,1,-1],[c6,c7,c8,obj],0);
+        solve minimize obj;
+        """;
+    try {
+      System.setProperty("org.jacop.fz.tokenAggregation", "true");
+      String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(model, "-debug"))[0];
+      assertTrue(out.contains("% token aggregation: 1 cardinality constraints"), out);
+      assertTrue(out.contains("obj = 9;") && out.contains("=========="), out);
+    } finally {
+      System.clearProperty("org.jacop.fz.tokenAggregation");
+    }
+  }
 }
