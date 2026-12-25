@@ -3233,6 +3233,21 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void knapsackGcdFailureAtRootUnderProofIsDerived() throws IOException {
+    // the gcd 2 of the profits does not divide 201: the knapsack rounded the profit to the gcd at
+    // the root, which no rup step derives from its rows, before the model was written
+    assertRootChangesDerived(
+        """
+        var 0..200: q0 :: output_var;
+        var 0..200: q1 :: output_var;
+        var 0..2000: w :: output_var;
+        var 201..201: p :: output_var;
+        constraint jacop_knapsack([3,5],[2,2],w,p,[q0,q1]);
+        solve satisfy;
+        """);
+  }
+
+  @Test
   void networkFlowUnderProofIsProved() throws IOException {
     // Two units from node 1 to node 3, directly at cost 5 or through node 2 at cost 1 + 1. Under
     // --proof NetworkFlow had no OPB encoding and the proof stopped; with fixed weights it is now

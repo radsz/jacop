@@ -102,6 +102,11 @@ public class Knapsack extends Constraint
    */
   private static final int CREEPING_ROUNDS = 64;
 
+  // the passes of one consistency call after which the capacity and the profit are rounded to the
+  // gcd of the weights and of the profits of the quantities not fixed; not under a proof, whose rup
+  // steps cannot derive the rounding from the two rows
+  private static final int GCD_PASSES = 8;
+
   // whether the LP relaxation gets the weight and profit rows, -Dorg.jacop.lp.knapsackRows=false
   private static final boolean LP_ROWS =
       !"false".equals(System.getProperty("org.jacop.lp.knapsackRows"));
@@ -736,16 +741,68 @@ public class Knapsack extends Constraint
     // pruning, and the store does not re-queue this constraint for its own changes. Repeat a full
     // pass until a pass changes nothing.
     do {
+      int passes = 0;
       do {
         store.propagationHasOccurred = false;
         singlePass(store);
         if (store.propagationHasOccurred) {
           setFlagsForCapacityOrProfit();
+          if (++passes == GCD_PASSES && !encoded && !store.isProofLogging()) {
+            roundToGcd();
+          }
         }
       } while (store.propagationHasOccurred);
       // The dynamic program reports its own pruning; the changes reach this constraint through
       // queueVariable, so another pass of the relaxation runs only when it pruned.
     } while (dynamicProgram != null && dynamicProgram.propagateIfWorthIt(store));
+  }
+
+  /**
+   * It rounds the capacity and the profit to the values the items reach: a quantity that is not
+   * fixed changes the capacity by multiples of its weight and the profit by multiples of its
+   * profit, so the capacity minus the weight of the minimal quantities is a multiple of the gcd of
+   * the weights of those quantities, and the same for the profit. Without it a profit fixed to a
+   * value that the gcd of the profits does not divide was found infeasible only once the bounds of
+   * the quantities had crept by one per pass across their domains, hundreds of millions of passes.
+   */
+  private void roundToGcd() {
+    long weightGcd = 0;
+    long profitGcd = 0;
+    long usedCapacity = 0;
+    long obtainedProfit = 0;
+    for (KnapsackItem item : items) {
+      IntVar quantity = item.quantity;
+      usedCapacity += (long) item.weight * quantity.min();
+      obtainedProfit += (long) item.profit * quantity.min();
+      if (!quantity.singleton()) {
+        weightGcd = gcd(weightGcd, item.weight);
+        profitGcd = gcd(profitGcd, item.profit);
+      }
+    }
+    roundToResidue(knapsackCapacity, weightGcd, usedCapacity);
+    roundToResidue(knapsackProfit, profitGcd, obtainedProfit);
+  }
+
+  // narrows the variable to the values congruent to the residue modulo g, for g > 1
+  private void roundToResidue(IntVar v, long g, long residue) {
+    if (g <= 1) {
+      return;
+    }
+    long min = v.min() + Math.floorMod(residue - v.min(), g);
+    long max = v.max() - Math.floorMod(v.max() - residue, g);
+    if (min > max) {
+      throw Store.failException;
+    }
+    v.domain.in(currentLevel, v, toInt(min), toInt(max));
+  }
+
+  private static long gcd(long p, long q) {
+    while (q != 0) {
+      long t = p % q;
+      p = q;
+      q = t;
+    }
+    return p;
   }
 
   private void singlePass(Store store) {

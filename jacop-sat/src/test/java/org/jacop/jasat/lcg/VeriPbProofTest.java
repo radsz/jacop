@@ -745,6 +745,47 @@ class VeriPbProofTest {
     assertThat(checker.conclusion).isEqualTo("UNSAT");
   }
 
+  // the capacity 241..243 is no multiple of the gcd 4 of the weights: Knapsack rounds the capacity
+  // to the gcd after eight passes, which no rup step derives from its rows, so a Knapsack under a
+  // proof does not round and fails by its bounds
+  @Test
+  void knapsackGcdRoundingIsOffUnderProof() {
+    Store store = new Store();
+    IntVar[] q = new IntVar[3];
+    for (int i = 0; i < q.length; i++) {
+      q[i] = new IntVar(store, "q" + i, 0, 30);
+    }
+    IntVar capacity = new IntVar(store, "W", 241, 243);
+    IntVar profit = new IntVar(store, "P", 0, 100);
+    store.impose(
+        new Knapsack(new int[] {4, 1, 4}, new int[] {8, 4, 4}, q, capacity, profit)
+            .dynamicProgramming(false));
+    assertThat(withProof(store).solve()).isEqualTo(CdclSolver.UNSAT);
+    RupChecker checker = new RupChecker();
+    assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
+    assertThat(checker.conclusion).isEqualTo("UNSAT");
+  }
+
+  // as linearGcdFailureAtRootIsDerived for a Knapsack whose profit 41 the gcd 2 of the profits does
+  // not divide: it does not round the profit at the root, which no rup step derives from its rows
+  @Test
+  void knapsackGcdFailureAtRootIsDerived() {
+    Store store = new Store();
+    store.setProofLogging(true);
+    IntVar[] q = {new IntVar(store, "q0", 0, 20), new IntVar(store, "q1", 0, 20)};
+    IntVar capacity = new IntVar(store, "w", 0, 60);
+    IntVar profit = new IntVar(store, "p", 41, 41);
+    AtomicTrail rootTrail = new AtomicTrail(store);
+    store.impose(
+        new Knapsack(new int[] {2, 2}, new int[] {1, 2}, q, capacity, profit)
+            .dynamicProgramming(false));
+    assertThat(store.consistency()).isFalse();
+    LcgSolver.proveRootFailure(store, rootTrail, model, proof);
+    RupChecker checker = new RupChecker();
+    assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
+    assertThat(checker.conclusion).isEqualTo("UNSAT");
+  }
+
   // random fixed tasks under Cumulative (edge finding and energy rules): every reason is a rup
   // step once its overloaded window is summed, and the optimum is the brute-force one
   @Test
