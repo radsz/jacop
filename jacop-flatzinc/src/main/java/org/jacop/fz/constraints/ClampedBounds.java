@@ -1721,6 +1721,9 @@ public final class ClampedBounds {
           };
           low = Arrays.stream(p).min().getAsLong();
           high = Arrays.stream(p).max().getAsLong();
+          if (x == y && lo[x] <= 0 && hi[x] >= 0) {
+            low = 0; // a square
+          }
         }
         case MEET -> {
           low = -INF;
@@ -1794,8 +1797,8 @@ public final class ClampedBounds {
 
   // narrows the arguments of a functional constraint by its result: each argument of a maximum
   // is at most the result and the only one that can reach it is the maximum (dually for a
-  // minimum), |x| = z puts x within -z..z, and x div d = z with a constant d != 0 puts x within
-  // d * z -+ (|d| - 1); false when some bounds cross
+  // minimum), |x| = z puts x within -z..z, a product bounds its factors (TIMES), and x div d = z
+  // with a constant d != 0 puts x within d * z -+ (|d| - 1); false when some bounds cross
   private static boolean backwards(long[] f, long[] lo, long[] hi, boolean[] changed) {
     int z = (int) f[1];
     switch ((int) f[0]) {
@@ -1825,6 +1828,40 @@ public final class ClampedBounds {
         changed[0] |= lower(hi, x, hi[z]);
         changed[0] |= raise(lo, x, -hi[z]);
         return lo[x] <= hi[x];
+      }
+      case TIMES -> {
+        // x * x = z puts x within -r..r for r = floor(sqrt(max z)) when max z is finite (below
+        // INF);
+        // x * y = z with z != 0 makes both factors nonzero, so each is at most |z| in magnitude
+        // (INF
+        // when z is unbounded, which bounds nothing)
+        int x = (int) f[2];
+        int y = (int) f[3];
+        if (x == y) {
+          if (hi[z] < 0) {
+            return false;
+          }
+          if (hi[z] >= INF) {
+            return true; // an unbounded square bounds no factor
+          }
+          long r = (long) Math.sqrt((double) hi[z]);
+          while (r * r > hi[z]) {
+            r--;
+          }
+          while ((r + 1) * (r + 1) <= hi[z]) {
+            r++;
+          }
+          changed[0] |= lower(hi, x, r);
+          changed[0] |= raise(lo, x, -r);
+          return lo[x] <= hi[x];
+        }
+        if (lo[z] > 0 || hi[z] < 0) {
+          long m = Math.max(Math.abs(lo[z]), Math.abs(hi[z]));
+          changed[0] |= lower(hi, x, m) | lower(hi, y, m);
+          changed[0] |= raise(lo, x, -m) | raise(lo, y, -m);
+          return lo[x] <= hi[x] && lo[y] <= hi[y];
+        }
+        return true;
       }
       case DIV -> {
         int x = (int) f[2];

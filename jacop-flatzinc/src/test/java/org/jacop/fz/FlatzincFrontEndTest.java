@@ -2671,6 +2671,64 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("p = 10;") && out.contains("=========="), out);
   }
 
+  // ClampedBounds bounded a product by its factors but not the factors by the product: x * x = 2,
+  // a sum of two squares at most 100 and a product within 6..12 bound factors declared var int,
+  // yet no search over them claimed unsatisfiability or every solution
+  @Test
+  void productsBoundTheirVarIntFactors() throws IOException {
+    String square = "var int: x :: output_var;\nvar int: y;\nconstraint int_times(x,x,y);\n";
+    assertTrue(
+        run(square + "constraint int_eq(y,2);\nsolve satisfy;\n")[0].contains(
+            "=====UNSATISFIABLE====="));
+    String squares =
+        """
+        var int: a :: output_var;
+        var int: b :: output_var;
+        var int: a2;
+        var int: b2;
+        var 0..100: c;
+        constraint int_times(a,a,a2);
+        constraint int_times(b,b,b2);
+        constraint int_lin_eq([1,1,-1],[a2,b2,c],0);
+        constraint int_lin_le([1,1],[a,b],-14);
+        solve satisfy;
+        """;
+    String out = run(squares, "-s", "-a")[0];
+    assertTrue(out.contains("%%%mzn-stat: solutions=3") && out.contains("=========="), out);
+    String product =
+        """
+        var int: x :: output_var;
+        var int: y :: output_var;
+        var 6..12: z;
+        constraint int_times(x,y,z);
+        constraint int_lin_le([1,1],[x,y],-8);
+        solve satisfy;
+        """;
+    out = run(product, "-s", "-a")[0];
+    assertTrue(out.contains("%%%mzn-stat: solutions=14") && out.contains("=========="), out);
+    // an unbounded square bounds no factor: x = 1600000009 with x * x beyond JaCoP's range is the
+    // true maximum, so x = 9 is no optimum and -a is not complete; a square declared at most
+    // 2 * 10^18 does put x within -1414213562..1414213562, so x = 9 is optimal there
+    String unboundedSquare =
+        """
+        var int: x :: output_var;
+        var %s: z;
+        var 0..1: q :: output_var;
+        var 0..9: r :: output_var;
+        constraint int_times(x,x,z);
+        constraint int_lin_eq([1,-1600000000,-1],[x,q,r],0);
+        solve %s;
+        """;
+    for (String z : new String[] {"int", "0..4000000000000000000"}) {
+      out = run(unboundedSquare.formatted(z, "maximize x"))[0];
+      assertTrue(out.contains("x = 9;") && !out.contains("=========="), out);
+      out = run(unboundedSquare.formatted(z, "satisfy"), "-a")[0];
+      assertTrue(out.contains("----------") && !out.contains("=========="), out);
+    }
+    out = run(unboundedSquare.formatted("0..2000000000000000000", "maximize x"))[0];
+    assertTrue(out.contains("x = 9;") && out.contains("=========="), out);
+  }
+
   // CountStepCostBound grouped the counted variables by the counted values in their domains by
   // enumerating each domain: about 10^9 values for a variable declared var int, seconds each
   @Test
