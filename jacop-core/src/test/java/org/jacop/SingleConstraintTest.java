@@ -4956,6 +4956,111 @@ class SingleConstraintTest extends TestHelper {
     assertThat(profit.value()).isEqualTo(300_000_000);
   }
 
+  @Test
+  void knapsackMinimalCapacityAndProfitJumpToTheirFixpoint() {
+    // The minimal capacity is raised to the least weight of the minimal profit (the most efficient
+    // item first) and the minimal profit to the least profit of the minimal capacity (the least
+    // efficient item first). With efficiencies (2^29 - 1) / 2^29 and (2^29 - 3) / 2^29 each
+    // rounding up gained one unit, so the two rules raised both minimums by one per pass, about
+    // 1.8 * 10^8 passes, and the FlatZinc model ran out of memory. Both minimums now jump to the
+    // least fixpoint of the two rules, which has to be exact: the rules stop at the first profit
+    // whose rounding
+    // reaches an integer weight, and a bound past it may remove a solution. The random instances
+    // compare solution counts with a brute force.
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          int big = 1 << 29;
+          int[] weights0 = {big, big};
+          int[] profits0 = {big - 1, big - 3};
+          int[] low0 = {1, -2};
+          assertThat(countKnapsackSolutions(weights0, profits0, low0, 1, 0))
+              .isEqualTo(knapsackBruteForce(weights0, profits0, low0, 1))
+              .isEqualTo(2);
+          Random random = new Random(20261225);
+          for (int run = 0; run < 300; run++) {
+            int n = 2 + random.nextInt(2);
+            int base = (1 << (26 + random.nextInt(4))) + random.nextInt(1000);
+            int[] weights = new int[n];
+            int[] profits = new int[n];
+            int[] low = new int[n];
+            for (int i = 0; i < n; i++) {
+              weights[i] = base + random.nextInt(4);
+              profits[i] = base - random.nextInt(4);
+              low[i] = random.nextInt(7) - 3;
+            }
+            String instance =
+                "run "
+                    + run
+                    + " weights "
+                    + Arrays.toString(weights)
+                    + " profits "
+                    + Arrays.toString(profits)
+                    + " low "
+                    + Arrays.toString(low);
+            int width = random.nextInt(4);
+            long expected = knapsackBruteForce(weights, profits, low, width);
+            long found = countKnapsackSolutions(weights, profits, low, width, run);
+            assertThat(found).as(instance).isEqualTo(expected);
+          }
+        });
+  }
+
+  // the capacity and the profit range over -536870910..536870909, so their minimums start far below
+  // the weight and the profit that the quantities reach
+  private static final int CREEP_LOW = -536870910;
+  private static final int CREEP_HIGH = 536870909;
+
+  /**
+   * Counts the solutions of Knapsack with quantities in low[i]..low[i] + width and the capacity and
+   * the profit in CREEP_LOW..CREEP_HIGH, labelled in a random order of values from the seed.
+   */
+  private static long countKnapsackSolutions(
+      int[] weights, int[] profits, int[] low, int width, int seed) {
+    int n = weights.length;
+    Store store = new Store();
+    IntVar[] vars = new IntVar[n + 2];
+    for (int i = 0; i < n; i++) {
+      vars[i] = new IntVar(store, "q" + i, low[i], low[i] + width);
+    }
+    vars[n] = new IntVar(store, "capacity", CREEP_LOW, CREEP_HIGH);
+    vars[n + 1] = new IntVar(store, "profit", CREEP_LOW, CREEP_HIGH);
+    store.impose(new Knapsack(profits, weights, Arrays.copyOf(vars, n), vars[n], vars[n + 1]));
+    if (!store.consistency()) {
+      return 0;
+    }
+    return countSolutions(store, vars, new Random(seed));
+  }
+
+  private static long knapsackBruteForce(int[] weights, int[] profits, int[] low, int width) {
+    int n = weights.length;
+    long count = 0;
+    int[] q = low.clone();
+    while (true) {
+      long weight = 0;
+      long profit = 0;
+      for (int i = 0; i < n; i++) {
+        weight += (long) weights[i] * q[i];
+        profit += (long) profits[i] * q[i];
+      }
+      if (weight >= CREEP_LOW
+          && weight <= CREEP_HIGH
+          && profit >= CREEP_LOW
+          && profit <= CREEP_HIGH) {
+        count++;
+      }
+      int i = 0;
+      while (i < n && q[i] == low[i] + width) {
+        q[i] = low[i];
+        i++;
+      }
+      if (i == n) {
+        return count;
+      }
+      q[i]++;
+    }
+  }
+
   // Knapsack slices each quantity at its minimum, so with x2 from about -5 * 10^8 the relaxation's
   // profit was about 2^31 while the profit slack was 66.67; the safety margin was relative to the
   // slack alone, the replaceable weight 50 came out as 49.99999 and was rounded down, and x2 = -30

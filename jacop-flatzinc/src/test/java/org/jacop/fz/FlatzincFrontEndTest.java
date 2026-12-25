@@ -306,6 +306,48 @@ class FlatzincFrontEndTest {
     }
   }
 
+  /**
+   * After the solution x0 = 0, x1 = 0 the search tried x0 in 1..2 with x1 in -2..-1. Knapsack
+   * raised the minimal capacity from the minimal profit with the more efficient item and the
+   * minimal profit from the minimal capacity with the less efficient one; the efficiencies differ
+   * by about 4 * 10^-9, so each rounding up gained one unit and the two rules raised both minimums
+   * by one per pass, about 1.8 * 10^8 passes, until the run ran out of memory. The linear
+   * decomposition finds the three solutions at once.
+   */
+  @Test
+  void aKnapsackWithNearlyEquallyEfficientItemsDoesNotCreepToItsBounds() throws IOException {
+    String vars =
+        """
+        var 0..536870909: x0 :: output_var;
+        var -2..536870909: x1 :: output_var;
+        var -536870910..536870909: w :: output_var;
+        var -536870910..536870909: p :: output_var;
+        """;
+    String reference =
+        vars
+            + """
+            constraint int_lin_eq([536870912, 536870912, -1],[x0,x1,w],0);
+            constraint int_lin_eq([536870911, 536870909, -1],[x0,x1,p],0);
+            solve satisfy;
+            """;
+    String model =
+        vars
+            + """
+            constraint jacop_knapsack([536870912, 536870912],[536870911, 536870909],w,p,[x0,x1]);
+            solve satisfy;
+            """;
+    Set<String> expected = solveAll(reference);
+    assertEquals(3, expected.size(), expected.toString());
+    for (String[] options : new String[][] {{}, {"--lcg", "on"}, {"-f"}}) {
+      Set<String> found =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(30),
+              () -> new TreeSet<>(solveAllInOrder(model, options)),
+              Arrays.toString(options));
+      assertEquals(expected, found, Arrays.toString(options));
+    }
+  }
+
   /** Five elements of weight 500,000,000: the sum of the possible elements wrapped in int. */
   @Test
   void aSetSumWhoseWeightsPassIntKeepsItsSolutions() throws IOException {

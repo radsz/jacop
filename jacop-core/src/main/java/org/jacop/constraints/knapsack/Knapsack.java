@@ -95,6 +95,13 @@ public class Knapsack extends Constraint
 
   private static final AtomicInteger idNumber = new AtomicInteger(0);
 
+  /**
+   * The number of consecutive calls of blockUpdate in which the minimal capacity and the minimal
+   * profit raise each other before they jump to their least fixpoint. Other rules usually end such
+   * a chain earlier, so the chain is left to them for a while.
+   */
+  private static final int CREEPING_ROUNDS = 64;
+
   // whether the LP relaxation gets the weight and profit rows, -Dorg.jacop.lp.knapsackRows=false
   private static final boolean LP_ROWS =
       !"false".equals(System.getProperty("org.jacop.lp.knapsackRows"));
@@ -198,6 +205,24 @@ public class Knapsack extends Constraint
 
   /** It specifies if the constraint is executing the consistency function. */
   private boolean inConsistency;
+
+  /**
+   * The number of the last consecutive calls of blockUpdate in which the minimal capacity was
+   * raised by the minimal profit that the previous call raised by the minimal capacity, see {@link
+   * #CREEPING_ROUNDS}. It and {@link #profitRaisedByWeight} only decide when to compute the least
+   * fixpoint, so they are not restored on backtracking.
+   */
+  private int creepingRounds;
+
+  /** It specifies if the last call of blockUpdate raised the minimal profit by the capacity. */
+  private boolean profitRaisedByWeight;
+
+  /**
+   * Whether the constraint was written to a proof. A proof step must follow by unit propagation
+   * from the rows of earlier reasons, which a jump to the least fixpoint need not, so a written
+   * constraint does not jump.
+   */
+  private boolean encoded;
 
   /** It counts the number of time the consistency function has been executed. */
   private int countConsistency;
@@ -598,13 +623,7 @@ public class Knapsack extends Constraint
 
     // It computes based on the minimum required capacity the minimum possible profit obtained if
     // that capacity is being used.
-    if (knapsackCapacity.min() > tree.alreadyUsedCapacity) {
-      long minProfit = tree.computeMinProfit(knapsackCapacity.min() - tree.alreadyUsedCapacity);
-
-      if (knapsackProfit.min() < minProfit) {
-        knapsackProfit.domain.inMin(currentLevel, knapsackProfit, toInt(minProfit));
-      }
-    }
+    applyMinProfitFromWeight();
 
     if (needCriticalUpdate) {
       // If there was an update which can shift critical item then critical item is recomputed.
@@ -626,14 +645,61 @@ public class Knapsack extends Constraint
     }
   }
 
+  /**
+   * It raises the minimal profit to the least profit of the minimal capacity. The rule and {@link
+   * #applyMinWeightFromProfit} may raise each other by about one unit per call, hundreds of
+   * millions of times, so a chain longer than {@link #CREEPING_ROUNDS} calls jumps to the least
+   * fixpoint of the two rules at once.
+   */
+  private void applyMinProfitFromWeight() {
+    profitRaisedByWeight = raiseMinProfitFromWeight();
+    if (profitRaisedByWeight && !encoded && creepingRounds >= CREEPING_ROUNDS) {
+      creepingRounds = 0;
+      jumpToMinBoundsFixpoint();
+    }
+  }
+
+  private boolean raiseMinProfitFromWeight() {
+    if (knapsackCapacity.min() <= tree.alreadyUsedCapacity) {
+      return false;
+    }
+    long minProfit = tree.computeMinProfit(knapsackCapacity.min() - tree.alreadyUsedCapacity);
+    if (knapsackProfit.min() >= minProfit) {
+      return false;
+    }
+    knapsackProfit.domain.inMin(currentLevel, knapsackProfit, toInt(minProfit));
+    return true;
+  }
+
+  private void jumpToMinBoundsFixpoint() {
+    long[] fixpoint =
+        MinBoundsFixpoint.compute(
+            leaves,
+            knapsackCapacity.min() - tree.alreadyUsedCapacity,
+            knapsackProfit.min() - tree.alreadyObtainedProfit,
+            knapsackCapacity.max() - tree.alreadyUsedCapacity,
+            knapsackProfit.max() - tree.alreadyObtainedProfit);
+    if (fixpoint == null) {
+      // the least fixpoint is above the maximal capacity or the maximal profit
+      throw Store.failException;
+    }
+    knapsackCapacity.domain.inMin(
+        currentLevel, knapsackCapacity, toInt(tree.alreadyUsedCapacity + fixpoint[0]));
+    knapsackProfit.domain.inMin(
+        currentLevel, knapsackProfit, toInt(tree.alreadyObtainedProfit + fixpoint[1]));
+  }
+
   private void applyMinWeightFromProfit() {
+    boolean raised = false;
     if (knapsackProfit.min() > tree.alreadyObtainedProfit) {
       long minWeight = tree.computeMinWeight(knapsackProfit.min() - tree.alreadyObtainedProfit);
 
       if (knapsackCapacity.min() < minWeight) {
         knapsackCapacity.domain.inMin(currentLevel, knapsackCapacity, toInt(minWeight));
+        raised = true;
       }
     }
+    creepingRounds = raised && profitRaisedByWeight ? creepingRounds + 1 : 0;
   }
 
   /**
@@ -1295,6 +1361,7 @@ public class Knapsack extends Constraint
     for (LinearForm row : rows()) {
       model.linear(row);
     }
+    encoded = true;
     return true;
   }
 
