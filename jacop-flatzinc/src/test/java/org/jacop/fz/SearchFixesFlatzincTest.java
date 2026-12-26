@@ -677,6 +677,43 @@ class SearchFixesFlatzincTest {
     assertEquals(3, statistic(out, "pumpIterations"), out);
   }
 
+  /**
+   * Under the virtual clock the watchdog of the command line fired after wallFactor (10) times the
+   * time left, so a start of the run that took longer than the time-out left it 10 ms: an
+   * interpreted JVM at -t 300 ended after a second with "Model not yet posed" instead of solving.
+   * It now fires at the end of the time the set-up may take, wallFactor times the time-out from the
+   * start: here a run that started 400 ms ago at -t 300 waits some 2,600 ms, not 10.
+   */
+  @Test
+  void watchdogWaitsTheSetUpTimeUnderTheVirtualClock() throws Exception {
+    List<String> line =
+        List.of(
+            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-Djacop.virtualClock=true",
+            "-cp",
+            System.getProperty("java.class.path"),
+            WatchdogDelay.class.getName());
+    Process p = new ProcessBuilder(line).redirectErrorStream(true).start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertTrue(p.waitFor(60, TimeUnit.SECONDS), out);
+    Matcher m = Pattern.compile("delay=(\\d+)").matcher(out);
+    assertTrue(m.find(), out);
+    long delay = Long.parseLong(m.group(1));
+    assertTrue(delay > 2000 && delay <= 2600, out);
+  }
+
+  /** Prints the delay of the watchdog of a run at -t 300 that started 400 ms ago. */
+  static final class WatchdogDelay {
+
+    private WatchdogDelay() {}
+
+    public static void main(String[] args) {
+      Options opt = new Options(new String[] {"-t", "300", "model.fzn"});
+      opt.startedEarlier(400);
+      IO.println("delay=" + Fz2jacop.watchdogDelay(opt));
+    }
+  }
+
   // the output without the lines of times and memory, which differ from run to run
   private static String withoutTimes(String out) {
     return out.lines()
