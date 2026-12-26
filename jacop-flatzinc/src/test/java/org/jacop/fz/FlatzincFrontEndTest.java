@@ -91,6 +91,7 @@ import org.jacop.fz.constraints.Support;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.restart.RestartHook;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -2514,6 +2515,37 @@ class FlatzincFrontEndTest {
         """;
     assertEquals(3, allSolutions(cycle.formatted("{1}")));
     assertEquals(0, allSolutions(cycle.formatted("{}")));
+  }
+
+  // a value of an out-neighbour set of graph_isomorphism that is no node is no edge, as in the
+  // MiniZinc decomposition, which only asks whether an image is in a set: the native constraint
+  // stopped with "node 5 of the target is outside 1..2"
+  @Test
+  void aGraphIsomorphismIgnoresSetValuesThatAreNoNodes() throws IOException, ParseException {
+    String model =
+        """
+        array [1..2] of var int: m :: output_array([1..2]);
+        constraint jacop_graph_isomorphism([{2,5},{1}],[{2,0},{1,-7}],[1,1],[1,1],m,1,1);
+        solve satisfy;
+        """;
+    assertEquals(2, allSolutions(model));
+  }
+
+  // only the values of a set of graph_isomorphism that are nodes are read: the target sets
+  // 1..2000000000 of six nodes, all adjacent, were enumerated value by value (37 s)
+  @Test
+  @Timeout(10)
+  void aGraphIsomorphismReadsOnlyTheNodesOfLargeSets() throws IOException, ParseException {
+    String all = "1..2000000000";
+    String model =
+        """
+        array [1..6] of var int: m :: output_array([1..6]);
+        constraint jacop_graph_isomorphism([%s],[{2,3,4,5,6},{1,3,4,5,6},{1,2,4,5,6},{1,2,3,5,6},\
+        {1,2,3,4,6},{1,2,3,4,5}],[1,1,1,1,1,1],[1,1,1,1,1,1],m,1,1);
+        solve satisfy;
+        """
+            .formatted(String.join(",", Collections.nCopies(6, all)));
+    assertEquals(720, allSolutions(model));
   }
 
   // the images of a graph match lie among the nodes of the graph mapped to: a match declared var
