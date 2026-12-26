@@ -34,6 +34,10 @@ import static org.jacop.core.Store.ASSERTS_ENABLED;
 
 import java.lang.reflect.Array;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.DoubleUnaryOperator;
@@ -53,6 +57,7 @@ import org.jacop.core.RucopTrace;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.lcg.AtomicTrail;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * Implements Depth First Search with number of possible plugins (listeners) to be attached to
@@ -243,8 +248,24 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
   /** It is executed upon search exit. It allows to add learnt constraints. */
   @Getter @Setter ExitListener exitListener;
 
-  /** It specifies the exact time point after which the timeout will occur (in miliseconds). */
+  /**
+   * It specifies the exact time point after which the timeout will occur (in miliseconds), or under
+   * the virtual clock ({@link #VIRTUAL_CLOCK}) the calls of consistency of the store after which it
+   * occurs.
+   */
   long timeOut;
+
+  /**
+   * Whether the time-out counts the work of the search instead of the wall clock (system property
+   * {@code jacop.virtualClock}, as for {@link FreeSearch#VIRTUAL_CLOCK}): {@link
+   * FreeSearch#VIRTUAL_PROPAGATIONS_PER_MS} calls of consistency of the store count as one
+   * millisecond, so that a search stops at the same node whatever the load of the machine.
+   */
+  static final boolean VIRTUAL_CLOCK = FreeSearch.VIRTUAL_CLOCK;
+
+  // under the virtual clock: the time-out was set before the search knew its store, so it counts
+  // from the first check
+  private boolean timeOutPending;
 
   /** It specifies if the timeout is on. */
   boolean timeOutCheck;
@@ -509,7 +530,110 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
    * @return true if timeout occurred
    */
   private boolean checkTimeOut() {
-    return timeOutCheck && (timeOutOccured || System.currentTimeMillis() > timeOut);
+    return timeOutCheck && (timeOutOccured || timeOutPassed());
+  }
+
+  /**
+   * Checks whether the time point of the time-out has passed: on the wall clock, or under the
+   * virtual clock in calls of consistency of the store.
+   *
+   * @return true if the time-out has passed
+   */
+  private boolean timeOutPassed() {
+    if (!VIRTUAL_CLOCK) {
+      return System.currentTimeMillis() > timeOut;
+    }
+    if (timeOutPending) {
+      timeOutPending = false;
+      timeOut = virtualTimeOut(tOutMillis);
+    }
+    return store.numberConsistencyCalls > timeOut;
+  }
+
+  // the milliseconds of the last time-out set, for a time-out counted from the first check
+  private long tOutMillis;
+
+  /**
+   * Sets the time point of the time-out the given milliseconds from now: on the wall clock, or
+   * under the virtual clock in calls of consistency of the store, from the first check when the
+   * search does not know its store yet.
+   *
+   * @param millis the milliseconds before the search exits
+   */
+  private void armTimeOut(long millis) {
+    check = true;
+    timeOutCheck = true;
+    if (!VIRTUAL_CLOCK) {
+      timeOut = System.currentTimeMillis() + millis;
+      return;
+    }
+    tOutMillis = millis;
+    timeOutPending = store == null;
+    if (!timeOutPending) {
+      timeOut = virtualTimeOut(millis);
+    }
+  }
+
+  // the calls of consistency of the store at which a virtual time-out of millis from now passes
+  private long virtualTimeOut(long millis) {
+    return virtualTimeOut(store.numberConsistencyCalls, millis);
+  }
+
+  // the calls of consistency at which a virtual time-out of millis from now calls passes
+  private static long virtualTimeOut(long now, long millis) {
+    long rate = FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
+    long calls = millis < Long.MAX_VALUE / rate ? millis * rate : Long.MAX_VALUE;
+    return calls > Long.MAX_VALUE - now ? Long.MAX_VALUE : now + calls;
+  }
+
+  /**
+   * Under the virtual clock, starts the time-outs of this search and of the searches below it that
+   * were set before they knew their store at the start of this labeling: a child search counted its
+   * time-out from its first entry, so that one entered late ran for a whole time-out more, and a
+   * chain of k searches k time-outs.
+   *
+   * @param store the store of the labeling
+   */
+  void startPendingTimeOuts(Store store) {
+    if (!VIRTUAL_CLOCK) {
+      return;
+    }
+    long now = store.numberConsistencyCalls;
+    Set<DepthFirstSearch<?>> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    ArrayDeque<DepthFirstSearch<?>> open = new ArrayDeque<>();
+    open.push(this);
+    while (!open.isEmpty()) {
+      DepthFirstSearch<?> s = open.pop();
+      if (seen.add(s)) {
+        s.startPendingTimeOut(now);
+        s.subSearches().forEach(open::push);
+      }
+    }
+  }
+
+  // a time-out that waits for the store starts at now
+  private void startPendingTimeOut(long now) {
+    if (timeOutPending) {
+      timeOutPending = false;
+      timeOut = virtualTimeOut(now, tOutMillis);
+    }
+  }
+
+  /**
+   * The depth-first searches run below this one, whose time-outs start with its labeling.
+   *
+   * @return the child searches that are depth-first searches
+   */
+  List<DepthFirstSearch<?>> subSearches() {
+    List<DepthFirstSearch<?>> sub = new ArrayList<>();
+    if (childSearches != null) {
+      for (Search<? extends Var> child : childSearches) {
+        if (child instanceof DepthFirstSearch<?> d) {
+          sub.add(d);
+        }
+      }
+    }
+    return sub;
   }
 
   /**
@@ -520,7 +644,8 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
    */
   private long enterConsistencyDeadline(Store store) {
     long previous = store.getConsistencyDeadline();
-    if (timeOutCheck && (previous == 0 || timeOut < previous)) {
+    // the deadline of the store is a time of the wall clock
+    if (timeOutCheck && !VIRTUAL_CLOCK && (previous == 0 || timeOut < previous)) {
       store.setConsistencyDeadline(timeOut);
     }
     return previous;
@@ -545,6 +670,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
       setNodesOut(RucopTrace.NODES_OUT);
     }
     traceAtoms(store);
+    startPendingTimeOuts(store);
     long previousDeadline = enterConsistencyDeadline(store);
     try {
       boolean result = setupLabeling(store, select);
@@ -591,7 +717,7 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
 
     boolean shouldExit = false;
 
-    if (timeOutCheck && System.currentTimeMillis() > timeOut) {
+    if (timeOutCheck && timeOutPassed()) {
       shouldExit = true;
     } else if (nodesOutCheck && nodes > nodesOut) {
       shouldExit = true;
@@ -1556,21 +1682,18 @@ public class DepthFirstSearch<T extends Var> implements Search<T> {
    */
   public void setTimeOut(long out) {
     tOut = out;
-    check = true;
-    timeOutCheck = true;
-    timeOut = System.currentTimeMillis() + tOut * 1000;
+    armTimeOut(tOut * 1000);
   }
 
   /**
-   * Sets the timeout in milliseconds after which the search will exit.
+   * Sets the timeout in milliseconds after which the search will exit. Under the virtual clock
+   * ({@link #VIRTUAL_CLOCK}) the milliseconds count calls of consistency of the store.
    *
    * @param out the number of milliseconds before the search exits.
    */
   public void setTimeOutMilliseconds(long out) {
     tOut = out;
-    check = true;
-    timeOutCheck = true;
-    timeOut = System.currentTimeMillis() + tOut;
+    armTimeOut(tOut);
   }
 
   /**

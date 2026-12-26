@@ -39,11 +39,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import org.jacop.constraints.LinearInt;
+import org.jacop.core.IntVar;
+import org.jacop.core.Store;
+import org.jacop.search.DepthFirstSearch;
+import org.jacop.search.IndomainMin;
+import org.jacop.search.InputOrderSelect;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -289,6 +298,116 @@ class SearchFixesFlatzincTest {
       }
       assertEquals(first, counts, out);
     }
+  }
+
+  /**
+   * Under the virtual clock the time-out of a depth-first search was a time of the wall clock: the
+   * front end gave each search the time left on the wall clock, so box (float_search) ended at
+   * 823,521 or 840,433 nodes at -t 5000 from run to run. It now counts the calls of consistency,
+   * here one to a millisecond: the search stops after about 2,000 of them, and runs with other
+   * settings of the JVM stop at the same node. Before, it ran for the 2 s of the wall clock, some
+   * 160,000 calls or more.
+   */
+  @Test
+  void depthFirstSearchTimeOutCountsWorkUnderTheVirtualClock() throws Exception {
+    String model =
+        Files.readString(Path.of("../jacop-benchmarks/src/test/fz/upTo5sec/box/box.fzn"));
+    List<String> clock =
+        List.of("-Djacop.virtualClock=true", "-Djacop.virtualClock.propagationsPerMs=1");
+    List<String> options = List.of("-t", "2000");
+    String first = run(model, clock, options);
+    List<String> other = new ArrayList<>(List.of("-XX:+UnlockExperimentalVMOptions"));
+    other.addAll(List.of("-XX:hashCode=4", "-Xmx600m"));
+    other.addAll(clock);
+    String second = run(model, other, options);
+    assertTrue(first.contains("=====TIME-OUT====="), first);
+    assertTrue(statistic(first, "propagations") < 50_000, first);
+    assertEquals(withoutTimes(first), withoutTimes(second));
+  }
+
+  /**
+   * Under the virtual clock a child search counted its time-out from its first entry: a child
+   * entered late ran for up to another time-out, so that a master with a child, both given 300 ms,
+   * made 562,182 calls of consistency for a budget of 300,000. The time-outs of the child searches
+   * now start with the labeling of the master.
+   */
+  @Test
+  void childSearchTimeOutStartsWithTheMasterUnderTheVirtualClock() throws Exception {
+    List<String> line = new ArrayList<>();
+    line.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+    line.add("-Djacop.virtualClock=true");
+    line.add("-cp");
+    line.add(System.getProperty("java.class.path"));
+    line.add(ChildChain.class.getName());
+    line.add("300");
+    Process p = new ProcessBuilder(line).redirectErrorStream(true).start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertTrue(p.waitFor(60, TimeUnit.SECONDS), out);
+    Matcher m = Pattern.compile("calls=(\\d+) masterTimeOut=true").matcher(out);
+    assertTrue(m.find(), out);
+    // the budget, and the calls of the node at which the search notices it
+    assertTrue(Long.parseLong(m.group(1)) <= 300_000 + 100, out);
+  }
+
+  /**
+   * A master search whose first solution needs some 2^17 leaves and a child search without a
+   * solution, both given the time-out of the argument before the labeling, as the front end sets
+   * them. Prints the calls of consistency at the end.
+   */
+  static final class ChildChain {
+
+    private ChildChain() {}
+
+    // sum(a) = 2k and sum(a) + a0 = 2j + 1, which only a0 = 1 satisfies; without a0, nothing does
+    private static IntVar[] parity(Store store, String name, int n, boolean feasible) {
+      IntVar[] a = new IntVar[n];
+      IntVar[] even = new IntVar[n + 1];
+      IntVar[] odd = new IntVar[n + 2];
+      int[] ones = new int[n + 1];
+      int[] oddWeights = new int[n + 2];
+      for (int i = 0; i < n; i++) {
+        a[i] = new IntVar(store, name + i, 0, 1);
+        even[i] = a[i];
+        odd[i] = a[i];
+        ones[i] = 1;
+        oddWeights[i] = 1;
+      }
+      even[n] = new IntVar(store, name + "k", 0, n);
+      ones[n] = -2;
+      odd[n] = new IntVar(store, name + "j", 0, n);
+      oddWeights[n] = -2;
+      odd[n + 1] = feasible ? a[0] : new IntVar(store, name + "zero", 0, 0);
+      oddWeights[n + 1] = 1;
+      store.impose(new LinearInt(even, ones, "==", 0));
+      store.impose(new LinearInt(odd, oddWeights, "==", 1));
+      return a;
+    }
+
+    public static void main(String[] args) {
+      long millis = Long.parseLong(args[0]);
+      Store store = new Store();
+      IntVar[] a = parity(store, "a", 18, true);
+      IntVar[] c = parity(store, "c", 40, false);
+      DepthFirstSearch<IntVar> master = new DepthFirstSearch<>();
+      DepthFirstSearch<IntVar> child = new DepthFirstSearch<>();
+      master.setPrintInfo(false);
+      child.setPrintInfo(false);
+      child.setSelectChoicePoint(new InputOrderSelect<>(store, c, new IndomainMin<>()));
+      master.addChildSearch(child);
+      master.setTimeOutMilliseconds(millis);
+      child.setTimeOutMilliseconds(millis);
+      master.labeling(store, new InputOrderSelect<>(store, a, new IndomainMin<>()));
+      IO.println(
+          "calls=" + store.numberConsistencyCalls + " masterTimeOut=" + master.timeOutOccured);
+    }
+  }
+
+  // the output without the lines of times and memory, which differ from run to run
+  private static String withoutTimes(String out) {
+    return out.lines()
+        .filter(l -> !l.matches("%%%mzn-stat: (\\w*[Tt]ime|peakMem)=.*"))
+        .filter(l -> !l.startsWith("Picked up"))
+        .collect(Collectors.joining("\n"));
   }
 
   private static long statistic(String out, String name) {

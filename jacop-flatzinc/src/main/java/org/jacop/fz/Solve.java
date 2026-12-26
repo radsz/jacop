@@ -1007,6 +1007,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       opt.portfolioWorker().searchStarts();
     }
 
+    // under the virtual clock the time-outs of the searches count their work from here
+    opt.startVirtualSearchClock(store);
+
     int count = node.jjtGetNumChildren();
     if (count == 1) {
       searchCountOne(node);

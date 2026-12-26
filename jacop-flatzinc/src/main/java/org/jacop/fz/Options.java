@@ -44,6 +44,7 @@ import org.jacop.jasat.cdcl.CdclSolver;
 import org.jacop.presolve.Derivation;
 import org.jacop.presolve.Probing;
 import org.jacop.presolve.Rule;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * It parses the options provided to flatzinc parser/executable. It contains information about all
@@ -1117,7 +1118,39 @@ public class Options {
     if (timeOut <= 0) {
       return 0;
     }
+    if (searchStore != null) {
+      return (int) Math.max(1, timeOut - virtualSearchMillis());
+    }
     return (int) Math.max(1, timeOut - (System.currentTimeMillis() - startTime));
+  }
+
+  // under the virtual clock, once the search started: its store, and the calls of consistency of
+  // the store at its start
+  private Store searchStore;
+  private long searchStartCalls;
+
+  /**
+   * Under the virtual clock ({@link CdclSolver#VIRTUAL_CLOCK}), starts the clock of the search:
+   * from now on the time left ({@link #getRemainingTimeOut()}, {@link #timeLeft()}) is the time-out
+   * less the calls of consistency of the store since now, {@link
+   * FreeSearch#VIRTUAL_PROPAGATIONS_PER_MS} to a millisecond, as the depth-first search counts its
+   * time-out. On the wall clock, the time left when a search was set up gave it a time-out that
+   * depended on how long reading the model took, and a search stopped by a node budget went on or
+   * not by the wall clock. Without the virtual clock, or once the clock runs, nothing changes.
+   *
+   * @param store the store of the search
+   */
+  void startVirtualSearchClock(Store store) {
+    if (CdclSolver.VIRTUAL_CLOCK && searchStore == null) {
+      searchStore = store;
+      searchStartCalls = store.numberConsistencyCalls;
+    }
+  }
+
+  // the milliseconds of the virtual clock of the search since it started
+  private long virtualSearchMillis() {
+    return (searchStore.numberConsistencyCalls - searchStartCalls)
+        / FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
   }
 
   /**
