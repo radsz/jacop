@@ -206,38 +206,12 @@ public final class Xcsp2jacop {
     Path fzn;
     XcspReader reader = null;
     try {
-      Path dir =
-          keep != null && keep.toAbsolutePath().getParent() != null
-              ? keep.toAbsolutePath().getParent()
-              : Path.of(System.getProperty("java.io.tmpdir"));
+      Path dir = workDirectory(keep);
       reader = new XcspReader(dir);
-      try (InputStream in = open(file)) {
-        try {
-          reader.read(in);
-        } catch (XcspException e) {
-          // the end of an input that xz could not read, rather than an unsupported instance
-          xzStatus(in, false);
-          throw e;
-        } catch (ArithmeticException
-            | IllegalArgumentException
-            | IllegalStateException
-            | IndexOutOfBoundsException
-            | NullPointerException e) {
-          // an overflow or a malformed construct the reader does not check: no status line
-          // otherwise
-          xzStatus(in, false);
-          throw new XcspException("cannot read the instance: " + e);
-        }
-        xzStatus(in, true);
-      }
+      read(reader, file);
       fzn = keep != null ? keep : Files.createTempFile(dir, "xcsp", ".fzn");
       Outputs outputs = outputs(reader);
-      String solve = "solve satisfy;";
-      if (reader.objective != null) {
-        reader.m.outputVars.add(reader.objective);
-        solve =
-            "solve " + (reader.minimize ? "minimize " : "maximize ") + reader.objective.name + ";";
-      }
+      String solve = solveItem(reader);
       reader.m.write(fzn, outputs.decls, solve);
       stdout.println(
           "c XCSP3 read in "
@@ -269,19 +243,7 @@ public final class Xcsp2jacop {
       Runtime.getRuntime().addShutdownHook(hook);
       System.setOut(filtered);
       current = filter;
-      // -a in any of its forms: read twice, it reports a number of solutions (-n) never given
-      if (reader.objective != null
-          && !fzArgs.contains("-a")
-          && !fzArgs.contains("--all")
-          && !fzArgs.contains("--all-solutions")) {
-        fzArgs.add(0, "-a");
-      }
-      if (limit > 0) {
-        // the time limit runs from the start, reading included
-        long left = limit - (System.nanoTime() - t0) / 1_000_000;
-        fzArgs.add("-t");
-        fzArgs.add(Long.toString(Math.max(1, left)));
-      }
+      solverArguments(fzArgs, reader.objective != null, t0, limit);
       fzArgs.add(fzn.toAbsolutePath().toString());
       int status;
       try {
@@ -314,6 +276,63 @@ public final class Xcsp2jacop {
         // the temporary files of a model never written, as when reading stopped
         reader.m.discard();
       }
+    }
+  }
+
+  // the directory of the FlatZinc model: that of the file to keep, else the temporary directory
+  private static Path workDirectory(Path keep) {
+    return keep != null && keep.toAbsolutePath().getParent() != null
+        ? keep.toAbsolutePath().getParent()
+        : Path.of(System.getProperty("java.io.tmpdir"));
+  }
+
+  // reads the instance into the reader; an input that xz could not read reports its status
+  private static void read(XcspReader reader, String file) throws IOException {
+    try (InputStream in = open(file)) {
+      try {
+        reader.read(in);
+      } catch (XcspException e) {
+        // the end of an input that xz could not read, rather than an unsupported instance
+        xzStatus(in, false);
+        throw e;
+      } catch (ArithmeticException
+          | IllegalArgumentException
+          | IllegalStateException
+          | IndexOutOfBoundsException
+          | NullPointerException e) {
+        // an overflow or a malformed construct the reader does not check: no status line
+        // otherwise
+        xzStatus(in, false);
+        throw new XcspException("cannot read the instance: " + e);
+      }
+      xzStatus(in, true);
+    }
+  }
+
+  // the solve item of the FlatZinc model; the objective becomes an output variable
+  private static String solveItem(XcspReader reader) {
+    if (reader.objective == null) {
+      return "solve satisfy;";
+    }
+    reader.m.outputVars.add(reader.objective);
+    return "solve " + (reader.minimize ? "minimize " : "maximize ") + reader.objective.name + ";";
+  }
+
+  // adds -a for an optimisation and the time limit to the arguments of the FlatZinc solver
+  private static void solverArguments(
+      List<String> fzArgs, boolean optimisation, long t0, long limit) {
+    // -a in any of its forms: read twice, it reports a number of solutions (-n) never given
+    if (optimisation
+        && !fzArgs.contains("-a")
+        && !fzArgs.contains("--all")
+        && !fzArgs.contains("--all-solutions")) {
+      fzArgs.add(0, "-a");
+    }
+    if (limit > 0) {
+      // the time limit runs from the start, reading included
+      long left = limit - (System.nanoTime() - t0) / 1_000_000;
+      fzArgs.add("-t");
+      fzArgs.add(Long.toString(Math.max(1, left)));
     }
   }
 
