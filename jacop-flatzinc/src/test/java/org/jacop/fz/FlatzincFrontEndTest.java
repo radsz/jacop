@@ -404,6 +404,137 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * Two rows whose terms over two wide variables cancel, w - p &lt;= 3 and obj = p - w, moved the
+   * bounds of w and p by a unit per round once the search for a better objective imposed obj &lt;=
+   * -4, which asks for more than their sum allows: over 10^9 values it ran out of memory under lazy
+   * clause generation and did not finish in 20 s under -f. The rows of the other models crept the
+   * same way while they were posted (v2 - v0 &lt;= 1 against v0 - v2 + v1 &lt;= -5 with v1 in
+   * -3..6, by a unit per round) or after a decision (v2 + v3 &lt;= 6 once v3 = 6 and v2 = 5 *
+   * 10^8). The sum of the two rows fails or prunes at once. The sum of the rows of the last two
+   * models, with a fixed term of 10^13 and a multiplier of 999983, overflowed a long: it gave the
+   * optimum z = 8447058 for -10^7 and claimed the second model unsatisfiable.
+   */
+  @Test
+  void rowsWhoseWideVariablesCancelDoNotCreep() throws IOException {
+    String objective =
+        """
+        var 1..4: x0 :: output_var;
+        var -2..-1: x1 :: output_var;
+        var 2..7: x2 :: output_var;
+        var -2..-2: x3 :: output_var;
+        var -536870910..536870909: w :: output_var;
+        var -497721936..536870909: p :: output_var;
+        var -536870910..536870909: obj :: output_var;
+        constraint jacop_knapsack([67108956,67108957,67108953,67108956],\
+        [67108954,67108951,67108950,67108953],w,p,[x0,x1,x2,x3]);
+        constraint int_lin_le([1,-1],[w,p],3);
+        constraint int_lin_eq([-1,1,-1],[w,p,obj],0);
+        solve minimize obj;
+        """;
+    String posting =
+        """
+        var -536870910..536870909: v0 :: output_var;
+        var -3..6: v1 :: output_var;
+        var -536870910..536870909: v2 :: output_var;
+        constraint int_lin_le([-1,1],[v0,v2],1);
+        constraint int_lin_le([1,-1,1],[v0,v2,v1],-5);
+        solve maximize v2;
+        """;
+    String search =
+        """
+        var -536870909..536870909: v0 :: output_var;
+        var -536870909..536870909: v2 :: output_var;
+        var -4..6: v3 :: output_var;
+        var -536870909..536870909: v4 :: output_var;
+        constraint int_lin_le([-1,1,1,1],[v0,v4,v2,v3],5);
+        constraint int_lin_eq([-1,1],[v0,v4],-1);
+        constraint int_le(-1,v2);
+        solve :: int_search([v3,v2,v0],input_order,indomain_max,complete) satisfy;
+        """;
+    String overflow =
+        """
+        var 0..2000: x :: output_var;
+        var 0..2000: y :: output_var;
+        var -10000000..-10000000: f :: output_var;
+        var -20000000..20000000: z :: output_var;
+        constraint int_lin_le([1,1,1000000,-1000000],[x,y,f,z],0);
+        constraint int_lin_le([-999983,-999983],[x,y],0);
+        solve minimize z;
+        """;
+    String overflowSat =
+        """
+        var 0..2000: x :: output_var;
+        var 0..2000: y :: output_var;
+        var -10000000..-10000000: f :: output_var;
+        var -20000000..0: z :: output_var;
+        constraint int_lin_le([1,1,1000000,-1000000],[x,y,f,z],0);
+        constraint int_lin_le([-999983,-999983],[x,y],0);
+        constraint int_lin_eq([1,1],[x,y],2);
+        solve satisfy;
+        """;
+    String[][] runs = {
+      {objective, "obj = -3;", "=========="},
+      {objective, "obj = -3;", "==========", "-f"},
+      {objective, "obj = -3;", "==========", "--lcg", "on"},
+      {posting, "=====UNSATISFIABLE=====", "=====UNSATISFIABLE====="},
+      {posting, "=====UNSATISFIABLE=====", "=====UNSATISFIABLE=====", "-f"},
+      {search, "v3 = 6;", "v2 = 0;"},
+      {overflow, "z = -10000000;", "=========="},
+      {overflowSat, "z = -9999999;", "----------"},
+      {overflowSat, "----------", "----------", "-f"},
+      {overflowSat, "----------", "----------", "--lcg", "on"}
+    };
+    for (String[] r : runs) {
+      String[] options = Arrays.copyOfRange(r, 3, r.length);
+      String out =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(5), () -> run(r[0], options), Arrays.toString(options))[0];
+      assertTrue(out.contains(r[1]) && out.contains(r[2]), Arrays.toString(options) + out);
+    }
+  }
+
+  /**
+   * The work budget of the cancelling rows counts both rows of a pair whose sum is built: one long
+   * row sum(e_i - s_i) &lt;= 10^5 * n followed by n short rows s_i - e_i &lt;= -5, each cancelling
+   * two of its variables, built n sums of 2n terms (each left out as longer than the short row)
+   * while only the short rows were counted: 21 s in the detector at n = 10^4 against 4.6 s for the
+   * whole run without it. Now the budget stops the building after 5 * 10^6 terms; the debug line
+   * tells how many sums were built.
+   */
+  @Test
+  void cancellingRowsBudgetCountsTheLongRowOfEachSumBuilt() throws IOException {
+    int n = 3000;
+    StringBuilder model = new StringBuilder();
+    StringBuilder weights = new StringBuilder();
+    StringBuilder vars = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      model
+          .append("var 0..100000: s")
+          .append(i)
+          .append(";\nvar 0..100000: e")
+          .append(i)
+          .append(";\n");
+      weights.append(i == 0 ? "" : ",").append("1,-1");
+      vars.append(i == 0 ? "" : ",").append("e").append(i).append(",s").append(i);
+    }
+    model.append("constraint int_lin_le([").append(weights).append("],[").append(vars);
+    model.append("],").append(100000 * n).append(");\n");
+    for (int i = 0; i < n; i++) {
+      model.append("constraint int_lin_le([1,-1],[s").append(i).append(",e").append(i);
+      model.append("],-5);\n");
+    }
+    model.append("solve satisfy;\n");
+    String out =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(60), () -> run(model.toString(), "-debug", "-t", "30000"))[0];
+    Matcher built = Pattern.compile("% cancelling rows: \\d+ rows, (\\d+) sums built").matcher(out);
+    assertTrue(built.find(), out.length() > 2000 ? out.substring(0, 2000) : out);
+    // each sum built reads the long row of 2n terms; the budget allows 5 * 10^6 terms
+    assertTrue(Integer.parseInt(built.group(1)) <= 5_000_000 / (2 * n) + 1, built.group());
+    assertTrue(out.contains("----------"));
+  }
+
+  /**
    * The bounds of a knapsack cut by its rows take a row with at most four other variables: an
    * objective summing the profits and capacities of many knapsacks gave each of them bounds over
    * all the other sums, woken by every change of them (800 knapsacks took 7 s to post and searched

@@ -59,6 +59,7 @@ import org.jacop.fz.constraints.ArgMaxFunctionDetector;
 import org.jacop.fz.constraints.ArgumentCheck;
 import org.jacop.fz.constraints.BalanceDetector;
 import org.jacop.fz.constraints.BinPackingCostBound;
+import org.jacop.fz.constraints.CancellingRowsDetector;
 import org.jacop.fz.constraints.CardinalityDetector;
 import org.jacop.fz.constraints.CircuitCostDetector;
 import org.jacop.fz.constraints.ClampedBounds;
@@ -1040,11 +1041,34 @@ public class Constraints implements ParserTreeConstants {
 
   /**
    * Reads the rows over the capacity and the profit of the knapsacks, for the redundant bounds
-   * posted with each knapsack; --proof does not encode them.
+   * posted with each knapsack, and posts the sums of the rows whose wide variables cancel, just
+   * before the constraints of the model are posted; --proof does not encode them.
    */
   private void detectKnapsackRows(SimpleNode astTree, Set<SimpleNode> replaced) {
     if (KnapsackRowsDetector.enabled() && support.options.proof() == null) {
       support.knapsackRows = new KnapsackRowsDetector(support, astTree, replaced);
+    }
+    detectCancellingRows(astTree, replaced);
+  }
+
+  /**
+   * Posts the sums of two rows whose wide variables cancel, between which bounds propagation creeps
+   * (CancellingRowsDetector), before any of the rows propagates. When the sums prune, they may
+   * start the rows of an infeasible model creeping round another cycle as they are posted (29 s
+   * where the relaxation checked after posting failed at once), so the relaxation of a model with
+   * few such rows is then checked before.
+   */
+  private void detectCancellingRows(SimpleNode astTree, Set<SimpleNode> replaced) {
+    if (!CancellingRowsDetector.enabled() || support.options.proof() != null) {
+      return;
+    }
+    CancellingRowsDetector detector =
+        new CancellingRowsDetector(support, replaced, dictionary.unusedVariables);
+    if (detector.detect(astTree)
+        && detector.fewRows()
+        && LinearRelaxationCheck.enabled()
+        && new LinearRelaxationCheck(support).infeasible(astTree)) {
+      throw Store.failException;
     }
   }
 
