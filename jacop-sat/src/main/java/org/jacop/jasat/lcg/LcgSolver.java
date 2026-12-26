@@ -1094,7 +1094,7 @@ public final class LcgSolver implements ExternalPropagator {
             + axioms
             + " taken into the model's domains, "
             + late
-            + " variables stated after their first change");
+            + " variables first seen after the root trail, stated with their root domains");
     IntDomain[] reached = domains.clone();
     proofTrail = rootTrail;
     proofDomains = reached;

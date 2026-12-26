@@ -123,6 +123,7 @@ import org.jacop.core.BooleanVar;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
+import org.jacop.core.LazyBitSetDomain;
 import org.jacop.core.Store;
 import org.jacop.jasat.cdcl.CdclSolver;
 import org.jacop.lcg.AtomicTrail;
@@ -945,6 +946,34 @@ class VeriPbProofTest {
     String pbp = proof.toString(StandardCharsets.US_ASCII);
     assertThat(pbp).contains("root changes derived, 0 taken into");
     assertThat(new RupChecker().check(opb(), pbp)).isNull();
+  }
+
+  @Test
+  void lateVariableFirstChangedInADiveKeepsItsRootDomain() {
+    // FlatZinc's --proof attaches the root trail before the constraints are imposed, and a probe
+    // such as Solve.checkSchedule (from maxSatHint) dives at the root level + 1 while it records:
+    // a variable created after the trail, whose LazyBitSetDomain the dive changed first, was
+    // stated with the dive's domain y >= 88, which the logged optimum y = 0 violates
+    // (pattern_set_mining_k1 hepatitis under --proof --lcg on -f)
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 200);
+    AtomicTrail rootTrail = new AtomicTrail(store);
+    IntVar y = new IntVar(store, "y", 0, 200);
+    assertThat(y.dom()).isInstanceOf(LazyBitSetDomain.class);
+    store.imposeWithConsistency(new LinearInt(new IntVar[] {y, a}, new int[] {1, 1}, ">=", 91));
+    int root = store.level;
+    store.setLevel(root + 1);
+    a.domain.inMax(store.level, a, 3);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isEqualTo(88);
+    store.removeLevel(root + 1);
+    store.setLevel(root);
+    LcgSolver lcg = withProof(store, rootTrail);
+    assertThat(lcg.minimize(y)).isEqualTo(CdclSolver.SAT);
+    assertThat(lcg.value(y)).isZero();
+    RupChecker checker = new RupChecker();
+    assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
+    assertThat(checker.conclusion).isEqualTo("BOUNDS 0 0");
   }
 
   @Test
