@@ -1100,7 +1100,9 @@ final class Portfolio {
     private final Object output = new Object();
     private boolean outputClosed;
     private final List<Runnable> closes = new CopyOnWriteArrayList<>();
-    private Thread thread;
+    // the thread that solves, which the portfolio joins at its end; set again by run(String,
+    // SimpleNode)
+    private volatile Thread thread;
     // what the thread printed, set before the thread starts
     private final StatusCapture capture = new StatusCapture();
     private volatile boolean ended;
@@ -1114,7 +1116,26 @@ final class Portfolio {
       this.args = args;
     }
 
+    // hands the work to a thread with the stack of a portfolio thread and ends: the thread that
+    // run(String[], PrintStream) made for this worker has the JVM's stack, 1 MB without -Xss, which
+    // a search of a few thousand decisions overflows. The new thread takes the place of this one,
+    // which the portfolio joins at its end, so that a portfolio keeps one thread per worker (under
+    // ulimit -v a second thread per worker took the room the JVM needed). This thread solves when
+    // the new one cannot start.
     private void run(String file, SimpleNode model) {
+      Thread solver =
+          SolverStack.start(
+              () -> solve(file, model),
+              Thread.currentThread().getName(),
+              SolverStack.portfolioBytes());
+      if (solver == null) {
+        solve(file, model);
+      } else {
+        thread = solver;
+      }
+    }
+
+    private void solve(String file, SimpleNode model) {
       capture.errors = errors;
       capture.portfolio = Portfolio.this;
       capture.ownSearch = ownSearch;

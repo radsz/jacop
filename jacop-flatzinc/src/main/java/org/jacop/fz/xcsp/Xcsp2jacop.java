@@ -42,6 +42,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.jacop.fz.Fz2jacop;
 import org.jacop.fz.Options;
+import org.jacop.fz.SolverStack;
 
 /**
  * Solves an XCSP3 instance with JaCoP and prints the answer in the format of the XCSP3 competition.
@@ -64,7 +65,7 @@ public final class Xcsp2jacop {
    */
   public static void main(String[] args) {
     watchdog = true;
-    System.exit(run(args));
+    System.exit(SolverStack.call(() -> run(args)));
   }
 
   // a run from the command line answers by its time limit, whatever the solver is doing then

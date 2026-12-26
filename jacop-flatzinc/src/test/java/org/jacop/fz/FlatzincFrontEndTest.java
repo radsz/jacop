@@ -14278,8 +14278,9 @@ class FlatzincFrontEndTest {
   @Test
   void aPortfolioWhoseThreadsOverflowTheirStacksPrintsTheStackOverflowLine()
       throws IOException, InterruptedException {
-    // the threads of the portfolio take the stack size of the JVM, so it runs in a JVM of its own
-    // with a small one, deeper than which every decision of the search takes it
+    // the threads of the portfolio take 32 MB of stack or the JVM's when that is larger
+    // (SolverStack); with org.jacop.fz.portfolioStackMB=0 they take the JVM's, so it runs in a JVM
+    // of its own with a small one, deeper than which every decision of the search takes it
     Path fzn = tmp.resolve("deep.fzn");
     Files.writeString(fzn, deepSearchModel(DEEP_SEARCH_VARIABLES), StandardCharsets.UTF_8);
     Path java = Path.of(System.getProperty("java.home"), "bin", "java");
@@ -14287,6 +14288,7 @@ class FlatzincFrontEndTest {
         new ProcessBuilder(
             java.toString(),
             "-Xss" + (SMALL_STACK >> 10) + "k",
+            "-Dorg.jacop.fz.portfolioStackMB=0",
             "-cp",
             System.getProperty("java.class.path"),
             "org.jacop.fz.Fz2jacop",
@@ -14475,6 +14477,26 @@ class FlatzincFrontEndTest {
       assertFalse(out[1].contains("Exception in thread"), out[1]);
       assertEquals(0, lastStatus);
     }
+  }
+
+  /**
+   * The threads of a portfolio solve in a thread with a large stack of their own (SolverStack);
+   * when that thread could not start (out of memory or threads, as under {@code ulimit -v}), the
+   * error was uncaught, the thread never told the portfolio it had ended, and a run without -t
+   * waited for ever. Each thread now solves on its own stack and the portfolio answers.
+   */
+  @Test
+  void aPortfolioAnswersWhenItsSolverThreadsCannotStart() {
+    String model = "var 1..3: x :: output_var;\nconstraint int_ne(x, 2);\nsolve minimize x;\n";
+    SolverStack.failStartForTest = true;
+    String[] out;
+    try {
+      out = assertTimeoutPreemptively(Duration.ofSeconds(60), () -> run(model, "-p", "2"));
+    } finally {
+      SolverStack.failStartForTest = false;
+    }
+    assertTrue(out[0].contains("x = 1;\n----------\n=========="), out[0] + out[1]);
+    assertEquals(0, lastStatus);
   }
 
   /**

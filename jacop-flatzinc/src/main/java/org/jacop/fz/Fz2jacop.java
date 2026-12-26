@@ -101,7 +101,8 @@ public class Fz2jacop {
   void main(String[] args) {
     // a run from the command line ends at its time-out even where the solver does not check it
     watchdog = true;
-    int status = run(args);
+    // in a thread with a stack for deep searches, whether or not the JVM was given -Xss
+    int status = SolverStack.call(() -> run(args));
     // a model JaCoP cannot read or solve must not look like a successful run to MiniZinc or a
     // script, which go by the exit status
     if (status != 0) {
