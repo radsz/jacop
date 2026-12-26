@@ -43,6 +43,7 @@ import java.util.concurrent.TimeUnit;
 import org.jacop.fz.Fz2jacop;
 import org.jacop.fz.Options;
 import org.jacop.fz.SolverStack;
+import org.jacop.jasat.cdcl.CdclSolver;
 
 /**
  * Solves an XCSP3 instance with JaCoP and prints the answer in the format of the XCSP3 competition.
@@ -79,12 +80,13 @@ public final class Xcsp2jacop {
       Long.getLong("org.jacop.fz.xcsp.watchdogMargin", 1000);
 
   private static Thread startWatchdog(PrintStream stdout, long deadlineNanos) {
+    long deadline = wallDeadline(deadlineNanos);
     Thread w =
         new Thread(
             () -> {
               try {
                 long wait;
-                while ((wait = (deadlineNanos - System.nanoTime()) / 1_000_000) > 0) {
+                while ((wait = (deadline - System.nanoTime()) / 1_000_000) > 0) {
                   Thread.sleep(wait);
                 }
               } catch (InterruptedException e) {
@@ -105,6 +107,22 @@ public final class Xcsp2jacop {
     w.setDaemon(true);
     w.start();
     return w;
+  }
+
+  /**
+   * When the watchdog answers: at the deadline, or under the virtual clock, where the search counts
+   * its work and may take longer than the time limit on the wall clock, {@link
+   * Options#VIRTUAL_CLOCK_WALL_FACTOR} times as late, as the watchdog of the FlatZinc front end.
+   *
+   * @param deadlineNanos the time limit and its margin, as given by {@link System#nanoTime()}
+   * @return the time the watchdog answers, as given by {@link System#nanoTime()}
+   */
+  static long wallDeadline(long deadlineNanos) {
+    if (!CdclSolver.VIRTUAL_CLOCK) {
+      return deadlineNanos;
+    }
+    long now = System.nanoTime();
+    return now + Options.VIRTUAL_CLOCK_WALL_FACTOR * Math.max(0, deadlineNanos - now);
   }
 
   /**

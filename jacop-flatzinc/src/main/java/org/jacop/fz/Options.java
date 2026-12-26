@@ -1338,7 +1338,8 @@ public class Options {
    * CdclSolver#VIRTUAL_CLOCK}, system property {@code jacop.virtualClock.wallFactor}): the watchdog
    * waits as long, and building the model and the steps at the root stop there.
    */
-  static final long VIRTUAL_CLOCK_WALL_FACTOR = Long.getLong("jacop.virtualClock.wallFactor", 10);
+  public static final long VIRTUAL_CLOCK_WALL_FACTOR =
+      Long.getLong("jacop.virtualClock.wallFactor", 10);
 
   // the wall-clock milliseconds that building the model and the steps at the root before the
   // search may take: the time-out, or under the virtual clock, where the search counts its work

@@ -41,6 +41,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
@@ -2209,5 +2210,75 @@ class XcspReaderTest {
                   + "</instance>");
       assertTrue(out.contains("s UNSUPPORTED"), heights + ": " + out);
     }
+  }
+
+  /**
+   * Under the virtual clock the watchdog answered at the time limit and its margin on the wall
+   * clock, while the search counts its work and may take longer: at -t 3000 a run of 400 variables
+   * was cut after 4 s of the wall clock, in the middle of a search that needs 7 s, and printed
+   * another last solution from run to run. It now waits as long as the watchdog of the FlatZinc
+   * front end (jacop.virtualClock.wallFactor times as long, here 4). The search's own budget is out
+   * of reach here, so the watchdog ends the run after 8 s, and not after 2 s.
+   */
+  @Test
+  void watchdogWaitsForTheVirtualClock() throws IOException, InterruptedException {
+    Random random = new Random(3);
+    int n = 60;
+    StringBuilder xs = new StringBuilder();
+    StringBuilder weights = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      xs.append(" x[").append(i).append(']');
+      weights.append(' ').append(1 + random.nextInt(9));
+    }
+    StringBuilder cop = new StringBuilder("<instance format=\"XCSP3\" type=\"COP\"><variables>");
+    cop.append("<array id=\"x\" size=\"[").append(n).append("]\"> 0..40 </array>");
+    cop.append("</variables><constraints>");
+    for (int k = 0; k < 30; k++) {
+      StringBuilder list = new StringBuilder();
+      StringBuilder coeffs = new StringBuilder();
+      int sum = 0;
+      for (int j = 0; j < 6; j++) {
+        int c = 1 + random.nextInt(9);
+        sum += c;
+        list.append(" x[").append(random.nextInt(n)).append(']');
+        coeffs.append(' ').append(c);
+      }
+      cop.append("<sum><list>").append(list).append(" </list><coeffs>").append(coeffs);
+      cop.append(" </coeffs><condition> (ge,").append(sum * (10 + random.nextInt(16)));
+      cop.append(") </condition></sum>");
+    }
+    cop.append("</constraints><objectives><minimize type=\"sum\"><list>").append(xs);
+    cop.append(" </list><coeffs>").append(weights).append(" </coeffs></minimize></objectives>");
+    cop.append("</instance>");
+    Path hard = tmp.resolve("virtual.xml");
+    Files.writeString(hard, cop, StandardCharsets.UTF_8);
+    List<String> command =
+        List.of(
+            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-Djacop.virtualClock=true",
+            "-Djacop.virtualClock.propagationsPerMs=1000000000",
+            "-Djacop.virtualClock.wallFactor=4",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.xcsp.Xcsp2jacop",
+            "--lcg",
+            "off",
+            "-t",
+            "1000",
+            hard.toString());
+    Process p =
+        new ProcessBuilder(command)
+            .redirectError(tmp.resolve("virtual.err").toFile())
+            .redirectOutput(tmp.resolve("virtual.out").toFile())
+            .start();
+    boolean early = p.waitFor(5, TimeUnit.SECONDS);
+    boolean ended = early || p.waitFor(30, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly().waitFor();
+    }
+    String out = Files.readString(tmp.resolve("virtual.out"));
+    assertFalse(early, out);
+    assertTrue(ended, "no watchdog: " + out);
+    assertTrue(out.contains("\ns "), out);
   }
 }
