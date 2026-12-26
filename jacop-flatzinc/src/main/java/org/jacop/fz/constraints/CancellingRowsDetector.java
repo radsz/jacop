@@ -32,6 +32,7 @@
 package org.jacop.fz.constraints;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
@@ -514,6 +515,39 @@ public final class CancellingRowsDetector {
         s.append(' ').append(weights[k]).append('*').append(vars[k].id());
       }
       return s.toString();
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      if (this == other) {
+        return true;
+      }
+      return other instanceof Row row
+          && eq == row.eq
+          && b == row.b
+          && Arrays.equals(vars, row.vars)
+          && Arrays.equals(weights, row.weights);
+    }
+
+    @Override
+    public int hashCode() {
+      int result = Arrays.hashCode(vars);
+      result = 31 * result + Arrays.hashCode(weights);
+      result = 31 * result + Long.hashCode(b);
+      return 31 * result + Boolean.hashCode(eq);
+    }
+
+    @Override
+    public String toString() {
+      return "Row[vars="
+          + Arrays.toString(vars)
+          + ", weights="
+          + Arrays.toString(weights)
+          + ", b="
+          + b
+          + ", eq="
+          + eq
+          + "]";
     }
 
     private static long gcd(long a, long b) {
