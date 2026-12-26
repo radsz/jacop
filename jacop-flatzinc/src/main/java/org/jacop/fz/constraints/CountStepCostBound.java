@@ -41,7 +41,6 @@ import java.util.Set;
 import org.jacop.constraints.LinearInt;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
-import org.jacop.core.ValueEnumeration;
 import org.jacop.fz.ASTConstElem;
 import org.jacop.fz.ASTScalarFlatExpr;
 import org.jacop.fz.FzConsole;
@@ -419,19 +418,18 @@ public final class CountStepCostBound {
   // budget of checks runs out
   private long least(List<IntVar> xs, List<Counted> counted) {
     int m = counted.size();
-    Map<Integer, Integer> column = new HashMap<>();
-    for (int j = 0; j < m; j++) {
-      column.put(counted.get(j).value, j);
-    }
     // the variables by the counted values they can take and whether they can take another one
     Map<String, int[]> classes = new LinkedHashMap<>();
     Map<String, Integer> sizes = new HashMap<>();
     for (IntVar x : xs) {
+      // asked value by value: a domain declared var int has 2^30 values
       boolean[] in = new boolean[m + 1];
-      for (ValueEnumeration en = x.dom().valueEnumeration(); en.hasMoreElements(); ) {
-        Integer j = column.get(en.nextElement());
-        in[j == null ? m : j] = true;
+      int counts = 0;
+      for (int j = 0; j < m; j++) {
+        in[j] = x.dom().contains(counted.get(j).value);
+        counts += in[j] ? 1 : 0;
       }
+      in[m] = x.getSize() > counts;
       String key = Arrays.toString(in);
       classes.computeIfAbsent(key, k -> columns(in));
       sizes.merge(key, 1, Integer::sum);

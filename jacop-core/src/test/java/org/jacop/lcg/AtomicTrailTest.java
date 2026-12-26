@@ -3070,4 +3070,37 @@ class AtomicTrailTest {
     assertThat(trail.rootDomain(x).min()).isZero();
     assertThat(trail.rootDomain(x).max()).isEqualTo(134);
   }
+
+  /**
+   * A late variable changed in place keeps its root domain also when the level is raised by a
+   * search or the LCG solver ({@code store.setLevel}) instead of by {@code Store.consistency}, when
+   * it is first changed several levels above the root, and when the trail starts above level 0: the
+   * root domain was the domain it was first pruned to.
+   */
+  @Test
+  void lateVariableChangedInPlaceKeepsItsRootDomainWhateverRaisesTheLevel() {
+    for (int startLevel = 0; startLevel <= 2; startLevel++) {
+      for (int depth = 1; depth <= 3; depth++) {
+        Store store = new Store();
+        IntVar a = new IntVar(store, "a", 0, 200);
+        store.setLevel(startLevel);
+        AtomicTrail trail = new AtomicTrail(store);
+        IntVar x = new IntVar(store, "x", new LazyBitSetDomain(0, 134));
+        store.impose(new LinearInt(new IntVar[] {x, a}, new int[] {1, 1}, ">=", 91));
+        assertThat(store.consistency()).isTrue();
+        for (int d = 1; d <= depth; d++) {
+          store.setLevel(store.level + 1);
+          a.domain.inMax(store.level, a, 10 - d);
+          x.domain.inComplement(store.level, x, 120 + d);
+          assertThat(store.consistency()).isTrue();
+        }
+        String at = "start level " + startLevel + ", depth " + depth;
+        assertThat(x.min()).as(at).isEqualTo(81 + depth);
+        IntDomain root = trail.rootDomain(x);
+        assertThat(root.min()).as(at).isZero();
+        assertThat(root.max()).as(at).isEqualTo(134);
+        assertThat(root.getSize()).as(at).isEqualTo(135);
+      }
+    }
+  }
 }

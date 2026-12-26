@@ -300,7 +300,8 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
 
   /**
    * Returns the number of variables first seen after the trail was created, at their first change
-   * or when asked for: their root domain is the domain then, not when they were created.
+   * or when asked for: their root domain is their domain at the trail's level then, without the
+   * changes made above it, not their domain when they were created.
    *
    * @return the number of such variables
    */
@@ -395,29 +396,6 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
     return booleans.size() - 1;
   }
 
-  // the root domains kept by leavingRoot, of variables not seen yet
-  private final Map<IntVar, IntDomain> rootDomains = new IdentityHashMap<>();
-
-  /**
-   * Keeps the domains of the variables created since the trail that are changed in place, before
-   * the store's level rises above the trail's root level: a {@link LazyBitSetDomain} has no
-   * previous domain that would tell its values at the root level later.
-   */
-  @Override
-  public void leavingRoot() {
-    if (store.level != rootLevel) {
-      return;
-    }
-    for (int k = 0; k < store.size(); k++) {
-      if (store.vars[k] instanceof IntVar x && x.dom() instanceof LazyBitSetDomain d) {
-        int i = id(x);
-        if (i >= root.length || root[i] == null) {
-          rootDomains.put(x, d.cloneLight());
-        }
-      }
-    }
-  }
-
   private int slot(IntVar x) {
     int i = id(x);
     if (i >= numRuns.length) {
@@ -442,17 +420,27 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
       lateVariables++;
       // first seen when it changed above the level the trail started at: the root is its domain
       // at that level, before the changes made above it, which backtracking undoes
-      IntDomain kept = rootDomains.isEmpty() ? null : rootDomains.remove(x);
-      IntDomain d = kept != null && store.level > rootLevel ? kept : x.dom();
-      while (d != kept && d.stamp() > rootLevel && d.previousDomain != null) {
-        d = d.previousDomain;
-      }
-      root[i] = d.cloneLight();
+      root[i] = domainAtRoot(x.dom()).cloneLight();
       rootMin[i] = root[i].min();
       rootMax[i] = root[i].max();
       setShadow(i, root[i]);
     }
     return i;
+  }
+
+  // the domain at the root level, before the changes made above it: a LazyBitSetDomain, which is
+  // changed in place, rebuilds it from the store's domain trail, so that it is found however the
+  // level rose (Store.consistency, a search or the LCG solver setting it) and when the root level
+  // is above 0
+  private IntDomain domainAtRoot(IntDomain current) {
+    if (current instanceof LazyBitSetDomain lazy) {
+      return lazy.domainAtLevel(rootLevel);
+    }
+    IntDomain d = current;
+    while (d.stamp() > rootLevel && d.previousDomain != null) {
+      d = d.previousDomain;
+    }
+    return d;
   }
 
   // slot(x) first: it may grow the arrays, which root[slot(x)] would read before

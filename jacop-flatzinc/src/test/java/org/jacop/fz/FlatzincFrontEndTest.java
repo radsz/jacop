@@ -91,6 +91,7 @@ import org.jacop.fz.constraints.Support;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.restart.RestartHook;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -261,6 +262,312 @@ class FlatzincFrontEndTest {
         solve satisfy;
         """;
     assertEquals(Set.of("P = 0; W = 0; x = 0;"), solveAll(model));
+  }
+
+  /**
+   * x2 from JaCoP's MIN_INT: Knapsack slices it at its minimum, rounding in its relaxation made x2
+   * = -29 mandatory and the minimum -30 (x1 = 40, w = -10, p = 0) was lost.
+   */
+  @Test
+  void aKnapsackOverAQuantityFromMinIntKeepsItsMinimum() throws IOException {
+    String model =
+        """
+        var -40..40: w :: output_var;
+        var 0..9: p :: output_var;
+        var -40..40: x1 :: output_var;
+        var -536870910..100: x2 :: output_var;
+        constraint jacop_knapsack([2,3],[3,4],w,p,[x1,x2]);
+        solve minimize x2;
+        """;
+    for (String[] options : new String[][] {{}, {"--lcg", "on"}, {"-f"}}) {
+      String out = run(model, options)[0];
+      assertTrue(out.contains("x2 = -30;") && out.contains("=========="), out);
+    }
+  }
+
+  /**
+   * Knapsack multiplied a weight of about 5 * 10^13 by a profit of about 7 * 10^5 in long: the
+   * product wrapped around and the model, which has the solution x0 = -5, x1 = -10, came out
+   * unsatisfiable.
+   */
+  @Test
+  void aKnapsackWhoseWeightTimesProfitPassesALongKeepsItsSolutions() throws IOException {
+    String model =
+        """
+        var -536870910..-4: x0 :: output_var;
+        var -536870910..367700014: x1 :: output_var;
+        var -536870910..-3607434: w :: output_var;
+        var -9209596..490864287: p :: output_var;
+        constraint jacop_knapsack([334883,193302],[701511,570204],w,p,[x0,x1]);
+        solve satisfy;
+        """;
+    for (String[] options : new String[][] {{}, {"--lcg", "on"}, {"-f"}}) {
+      String out = run(model, options)[0];
+      assertTrue(out.contains("----------") && !out.contains("UNSATISFIABLE"), out);
+    }
+  }
+
+  /**
+   * After the solution x0 = 0, x1 = 0 the search tried x0 in 1..2 with x1 in -2..-1. Knapsack
+   * raised the minimal capacity from the minimal profit with the more efficient item and the
+   * minimal profit from the minimal capacity with the less efficient one; the efficiencies differ
+   * by about 4 * 10^-9, so each rounding up gained one unit and the two rules raised both minimums
+   * by one per pass, about 1.8 * 10^8 passes, until the run ran out of memory. The linear
+   * decomposition finds the three solutions at once.
+   */
+  @Test
+  void aKnapsackWithNearlyEquallyEfficientItemsDoesNotCreepToItsBounds() throws IOException {
+    String vars =
+        """
+        var 0..536870909: x0 :: output_var;
+        var -2..536870909: x1 :: output_var;
+        var -536870910..536870909: w :: output_var;
+        var -536870910..536870909: p :: output_var;
+        """;
+    String reference =
+        vars
+            + """
+            constraint int_lin_eq([536870912, 536870912, -1],[x0,x1,w],0);
+            constraint int_lin_eq([536870911, 536870909, -1],[x0,x1,p],0);
+            solve satisfy;
+            """;
+    String model =
+        vars
+            + """
+            constraint jacop_knapsack([536870912, 536870912],[536870911, 536870909],w,p,[x0,x1]);
+            solve satisfy;
+            """;
+    Set<String> expected = solveAll(reference);
+    assertEquals(3, expected.size(), expected.toString());
+    for (String[] options : new String[][] {{}, {"--lcg", "on"}, {"-f"}}) {
+      Set<String> found =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(30),
+              () -> new TreeSet<>(solveAllInOrder(model, options)),
+              Arrays.toString(options));
+      assertEquals(expected, found, Arrays.toString(options));
+    }
+  }
+
+  /**
+   * A knapsack and rows over both its capacity and its profit narrowed each other's bounds in
+   * turns, a unit or two per turn, since the relaxation's profit of a capacity is the capacity plus
+   * about 7 and the rows want more: m120 (an objective profit - capacity) took 26 s by default and
+   * ran out of memory under -f, where each turn added atoms to the LCG trail, and m169 (profit -
+   * capacity within -6..3) did not finish posting its rows in 60 s. The decomposition into two sums
+   * solves both at once, and so does the knapsack with KnapsackRowBounds.
+   */
+  @Test
+  void aKnapsackAndRowsOverBothItsSumsDoNotCreepInTurns() throws IOException {
+    String m120 =
+        """
+        var -3..2: x0 :: output_var;
+        var -1..0: x1 :: output_var;
+        var -1..0: x2 :: output_var;
+        var {1,2,4,5,6}: x3 :: output_var;
+        var -322357812..-220443694: w :: output_var;
+        var -536870910..406080000: p :: output_var;
+        var -536870910..536870909: obj :: output_var;
+        constraint jacop_knapsack([134217823,134217820,134217822,134217821],\
+        [134217820,134217819,134217819,134217819],w,p,[x0,x1,x2,x3]);
+        constraint int_lin_le([-1,1],[w,p],18);
+        constraint int_lin_eq([-1,1,-1],[w,p,obj],0);
+        solve maximize obj;
+        """;
+    String m169 =
+        """
+        var -2..1: x0 :: output_var;
+        var {-2,0,1}: x1 :: output_var;
+        var -1..1: x2 :: output_var;
+        var -536870910..536870909: w :: output_var;
+        var -536870910..536870909: p :: output_var;
+        var -536870910..536870909: obj :: output_var;
+        constraint jacop_knapsack([67108882,67108880,67108881],[67108875,67108878,67108879],\
+        w,p,[x0,x1,x2]);
+        constraint int_lin_le([-1,1],[w,p],3);
+        constraint int_lin_le([1,-1],[w,p],6);
+        constraint int_lin_eq([0,1,-1],[w,p,obj],0);
+        solve maximize obj;
+        """;
+    for (String[] model : new String[][] {{m120, "obj = 8;"}, {m169, "obj = 134217757;"}}) {
+      for (String[] options : new String[][] {{}, {"--lcg", "on"}, {"-f"}}) {
+        List<String> found =
+            assertTimeoutPreemptively(
+                Duration.ofSeconds(15),
+                () -> solveAllInOrder(model[0], options),
+                Arrays.toString(options));
+        assertFalse(found.isEmpty(), Arrays.toString(options));
+        assertTrue(
+            found.get(found.size() - 1).contains(model[1]), found + Arrays.toString(options));
+      }
+    }
+  }
+
+  /**
+   * Two rows whose terms over two wide variables cancel, w - p &lt;= 3 and obj = p - w, moved the
+   * bounds of w and p by a unit per round once the search for a better objective imposed obj &lt;=
+   * -4, which asks for more than their sum allows: over 10^9 values it ran out of memory under lazy
+   * clause generation and did not finish in 20 s under -f. The rows of the other models crept the
+   * same way while they were posted (v2 - v0 &lt;= 1 against v0 - v2 + v1 &lt;= -5 with v1 in
+   * -3..6, by a unit per round) or after a decision (v2 + v3 &lt;= 6 once v3 = 6 and v2 = 5 *
+   * 10^8). The sum of the two rows fails or prunes at once. The sum of the rows of the last two
+   * models, with a fixed term of 10^13 and a multiplier of 999983, overflowed a long: it gave the
+   * optimum z = 8447058 for -10^7 and claimed the second model unsatisfiable.
+   */
+  @Test
+  void rowsWhoseWideVariablesCancelDoNotCreep() throws IOException {
+    String objective =
+        """
+        var 1..4: x0 :: output_var;
+        var -2..-1: x1 :: output_var;
+        var 2..7: x2 :: output_var;
+        var -2..-2: x3 :: output_var;
+        var -536870910..536870909: w :: output_var;
+        var -497721936..536870909: p :: output_var;
+        var -536870910..536870909: obj :: output_var;
+        constraint jacop_knapsack([67108956,67108957,67108953,67108956],\
+        [67108954,67108951,67108950,67108953],w,p,[x0,x1,x2,x3]);
+        constraint int_lin_le([1,-1],[w,p],3);
+        constraint int_lin_eq([-1,1,-1],[w,p,obj],0);
+        solve minimize obj;
+        """;
+    String posting =
+        """
+        var -536870910..536870909: v0 :: output_var;
+        var -3..6: v1 :: output_var;
+        var -536870910..536870909: v2 :: output_var;
+        constraint int_lin_le([-1,1],[v0,v2],1);
+        constraint int_lin_le([1,-1,1],[v0,v2,v1],-5);
+        solve maximize v2;
+        """;
+    String search =
+        """
+        var -536870909..536870909: v0 :: output_var;
+        var -536870909..536870909: v2 :: output_var;
+        var -4..6: v3 :: output_var;
+        var -536870909..536870909: v4 :: output_var;
+        constraint int_lin_le([-1,1,1,1],[v0,v4,v2,v3],5);
+        constraint int_lin_eq([-1,1],[v0,v4],-1);
+        constraint int_le(-1,v2);
+        solve :: int_search([v3,v2,v0],input_order,indomain_max,complete) satisfy;
+        """;
+    String overflow =
+        """
+        var 0..2000: x :: output_var;
+        var 0..2000: y :: output_var;
+        var -10000000..-10000000: f :: output_var;
+        var -20000000..20000000: z :: output_var;
+        constraint int_lin_le([1,1,1000000,-1000000],[x,y,f,z],0);
+        constraint int_lin_le([-999983,-999983],[x,y],0);
+        solve minimize z;
+        """;
+    String overflowSat =
+        """
+        var 0..2000: x :: output_var;
+        var 0..2000: y :: output_var;
+        var -10000000..-10000000: f :: output_var;
+        var -20000000..0: z :: output_var;
+        constraint int_lin_le([1,1,1000000,-1000000],[x,y,f,z],0);
+        constraint int_lin_le([-999983,-999983],[x,y],0);
+        constraint int_lin_eq([1,1],[x,y],2);
+        solve satisfy;
+        """;
+    String[][] runs = {
+      {objective, "obj = -3;", "=========="},
+      {objective, "obj = -3;", "==========", "-f"},
+      {objective, "obj = -3;", "==========", "--lcg", "on"},
+      {posting, "=====UNSATISFIABLE=====", "=====UNSATISFIABLE====="},
+      {posting, "=====UNSATISFIABLE=====", "=====UNSATISFIABLE=====", "-f"},
+      {search, "v3 = 6;", "v2 = 0;"},
+      {overflow, "z = -10000000;", "=========="},
+      {overflowSat, "z = -9999999;", "----------"},
+      {overflowSat, "----------", "----------", "-f"},
+      {overflowSat, "----------", "----------", "--lcg", "on"}
+    };
+    for (String[] r : runs) {
+      String[] options = Arrays.copyOfRange(r, 3, r.length);
+      String out =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(5), () -> run(r[0], options), Arrays.toString(options))[0];
+      assertTrue(out.contains(r[1]) && out.contains(r[2]), Arrays.toString(options) + out);
+    }
+  }
+
+  /**
+   * The work budget of the cancelling rows counts both rows of a pair whose sum is built: one long
+   * row sum(e_i - s_i) &lt;= 10^5 * n followed by n short rows s_i - e_i &lt;= -5, each cancelling
+   * two of its variables, built n sums of 2n terms (each left out as longer than the short row)
+   * while only the short rows were counted: 21 s in the detector at n = 10^4 against 4.6 s for the
+   * whole run without it. Now the budget stops the building after 5 * 10^6 terms; the debug line
+   * tells how many sums were built.
+   */
+  @Test
+  void cancellingRowsBudgetCountsTheLongRowOfEachSumBuilt() throws IOException {
+    int n = 3000;
+    StringBuilder model = new StringBuilder();
+    StringBuilder weights = new StringBuilder();
+    StringBuilder vars = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      model
+          .append("var 0..100000: s")
+          .append(i)
+          .append(";\nvar 0..100000: e")
+          .append(i)
+          .append(";\n");
+      weights.append(i == 0 ? "" : ",").append("1,-1");
+      vars.append(i == 0 ? "" : ",").append("e").append(i).append(",s").append(i);
+    }
+    model.append("constraint int_lin_le([").append(weights).append("],[").append(vars);
+    model.append("],").append(100000 * n).append(");\n");
+    for (int i = 0; i < n; i++) {
+      model.append("constraint int_lin_le([1,-1],[s").append(i).append(",e").append(i);
+      model.append("],-5);\n");
+    }
+    model.append("solve satisfy;\n");
+    String out =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(60), () -> run(model.toString(), "-debug", "-t", "30000"))[0];
+    Matcher built = Pattern.compile("% cancelling rows: \\d+ rows, (\\d+) sums built").matcher(out);
+    assertTrue(built.find(), out.length() > 2000 ? out.substring(0, 2000) : out);
+    // each sum built reads the long row of 2n terms; the budget allows 5 * 10^6 terms
+    assertTrue(Integer.parseInt(built.group(1)) <= 5_000_000 / (2 * n) + 1, built.group());
+    assertTrue(out.contains("----------"));
+  }
+
+  /**
+   * The bounds of a knapsack cut by its rows take a row with at most four other variables: an
+   * objective summing the profits and capacities of many knapsacks gave each of them bounds over
+   * all the other sums, woken by every change of them (800 knapsacks took 7 s to post and searched
+   * 200 times fewer nodes). The objective over three knapsacks has five others and is left out; the
+   * rows over one knapsack each are read for the first and for the last knapsack posted.
+   */
+  @Test
+  void knapsackRowBoundsLeaveOutRowsOverManyOtherVariables() throws IOException, ParseException {
+    StringBuilder model = new StringBuilder();
+    for (int k = 0; k < 3; k++) {
+      model.append("var 0..3: x%1$d_0;%nvar 0..3: x%1$d_1;%n".formatted(k));
+      model.append("var 0..20: w%1$d;%nvar 0..100: p%1$d;%n".formatted(k));
+    }
+    model.append("var 0..1000: obj :: output_var;\n");
+    for (int k = 0; k < 3; k++) {
+      model.append(
+          "constraint jacop_knapsack([3,4],[5,7],w%1$d,p%1$d,[x%1$d_0,x%1$d_1]);%n".formatted(k));
+    }
+    model.append(
+        """
+        constraint int_lin_eq([1,-1,1,-1,1,-1,-1],[p0,w0,p1,w1,p2,w2,obj],0);
+        constraint int_lin_le([-1,1],[w0,p0],8);
+        constraint int_lin_le([-1,1],[w2,p2],9);
+        solve maximize obj;
+        """);
+    Path fzn = tmp.resolve("knapsackRows.fzn");
+    Files.writeString(fzn, model.toString(), StandardCharsets.UTF_8);
+    String out = runInThisJvm(new Options(new String[] {"-debug", fzn.toString()}), fzn);
+    List<String> redundant =
+        out.lines().filter(line -> line.startsWith("% redundant KnapsackRowBounds")).toList();
+    assertEquals(2, redundant.size(), out);
+    assertTrue(redundant.stream().noneMatch(line -> line.contains("obj")), out);
+    assertTrue(out.contains("obj = 30;"), out);
   }
 
   /** Five elements of weight 500,000,000: the sum of the possible elements wrapped in int. */
@@ -2304,6 +2611,519 @@ class FlatzincFrontEndTest {
     assertEquals(0, allSolutions(model.formatted("2..20")));
   }
 
+  // a match declared var int: the Alldistinct of GraphMatch made tables over the whole int range
+  // before the In of the candidates narrowed it, and the run ran out of memory. The induced paths
+  // 1-2-3 of the cycle 1-2-3-4-1 are its 8 rotations and reflections.
+  @Test
+  void aGraphMatchOverVarIntImagesKeepsItsSolutions() throws IOException, ParseException {
+    String model =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        constraint jacop_sub_graph_match([1,2,2,3,3,4,4,1],[1,2,2,3],[1,1,1,1],[1,1,1],[x1,x2,x3],1,1);
+        solve satisfy;
+        """;
+    assertEquals(8, allSolutions(model));
+    String iso =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        constraint jacop_graph_match([1,2,2,3],[1,2,2,3],[1,1,1],[1,1,1],[x1,x2,x3],1);
+        solve satisfy;
+        """;
+    assertEquals(2, allSolutions(iso));
+    // a directed 3-cycle is the image of its 3 rotations, and no image of a path: no candidate
+    // for the first node of the path, which left the Alldistinct over the int range
+    String cycle =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        constraint jacop_graph_isomorphism([{2},{3},{1}],[{2},{3},%s],[1,1,1],[1,1,1],[x1,x2,x3],1,1);
+        solve satisfy;
+        """;
+    assertEquals(3, allSolutions(cycle.formatted("{1}")));
+    assertEquals(0, allSolutions(cycle.formatted("{}")));
+  }
+
+  // a value of an out-neighbour set of graph_isomorphism that is no node is no edge, as in the
+  // MiniZinc decomposition, which only asks whether an image is in a set: the native constraint
+  // stopped with "node 5 of the target is outside 1..2"
+  @Test
+  void aGraphIsomorphismIgnoresSetValuesThatAreNoNodes() throws IOException, ParseException {
+    String model =
+        """
+        array [1..2] of var int: m :: output_array([1..2]);
+        constraint jacop_graph_isomorphism([{2,5},{1}],[{2,0},{1,-7}],[1,1],[1,1],m,1,1);
+        solve satisfy;
+        """;
+    assertEquals(2, allSolutions(model));
+  }
+
+  // only the values of a set of graph_isomorphism that are nodes are read: the target sets
+  // 1..2000000000 of six nodes, all adjacent, were enumerated value by value (37 s)
+  @Test
+  @Timeout(10)
+  void aGraphIsomorphismReadsOnlyTheNodesOfLargeSets() throws IOException, ParseException {
+    String all = "1..2000000000";
+    String model =
+        """
+        array [1..6] of var int: m :: output_array([1..6]);
+        constraint jacop_graph_isomorphism([%s],[{2,3,4,5,6},{1,3,4,5,6},{1,2,4,5,6},{1,2,3,5,6},\
+        {1,2,3,4,6},{1,2,3,4,5}],[1,1,1,1,1,1],[1,1,1,1,1,1],m,1,1);
+        solve satisfy;
+        """
+            .formatted(String.join(",", Collections.nCopies(6, all)));
+    assertEquals(720, allSolutions(model));
+  }
+
+  // the images of a graph match lie among the nodes of the graph mapped to: a match declared var
+  // int was clamped to JaCoP's range with no constraint known to bound it, so an unsatisfiable
+  // model was UNKNOWN and an optimum was never proved
+  @Test
+  void aGraphMatchBoundsItsVarIntImages() throws IOException {
+    String vars =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        """;
+    // a triangle is no induced subgraph of a 4-cycle
+    String triangle =
+        """
+        constraint jacop_sub_graph_match([1,2,2,3,3,4,4,1],[1,2,2,3,3,1],[1,1,1,1],[1,1,1],[x1,x2,x3],1,1);
+        solve satisfy;
+        """;
+    assertTrue(run(vars + triangle)[0].contains("=====UNSATISFIABLE====="));
+    String path =
+        """
+        var int: z :: output_var;
+        constraint jacop_graph_match([1,2,2,3],[1,2,2,3],[1,1,1],[1,1,1],[x1,x2,x3],1);
+        constraint int_lin_eq([1,10,100,-1],[x1,x2,x3,z],0);
+        solve maximize z;
+        """;
+    String out = run(vars + path)[0];
+    assertTrue(out.contains("z = 321;") && out.contains("=========="), out);
+    String cycle =
+        """
+        constraint jacop_graph_isomorphism([{2},{3},{1}],[{2},{3},{1}],[1,1,1],[1,1,1],[x1,x2,x3],1,1);
+        constraint int_eq(x1,2);
+        solve satisfy;
+        """;
+    out = run(vars + cycle, "-a")[0];
+    assertTrue(out.contains("x3 = 1;") && out.contains("=========="), out);
+    // the arc 2 -> 1 is the image of 2 -> 3 and of 1 -> 2 of the path 1 -> 2 -> 3
+    String digraph =
+        """
+        var int: y1 :: output_var;
+        var int: y2 :: output_var;
+        constraint jacop_sub_digraph_match([1,2,2,3],[2,1],[1,1,1],[1,1],[y1,y2],1,1);
+        solve satisfy;
+        """;
+    out = run(digraph, "-a")[0];
+    assertTrue(out.split("----------", -1).length == 3 && out.contains("=========="), out);
+  }
+
+  // the index of an element lies within its array; with the index declared var int, ClampedBounds
+  // did not know it, so the optimum over the index and an unsatisfiable model were not proved
+  @Test
+  void anElementBoundsItsVarIntIndex() throws IOException {
+    String[] elements = {
+      "array_int_element(i,[3,5,7,5],z)",
+      "array_var_int_element(i,[a,a,a,a],z)",
+      "array_bool_element(i,[false,true,false,true],b)",
+      "array_var_bool_element(i,[b,true,b,false],b)",
+      "jacop_array_var_int_element_nonshifted(i,[a,a,a],z,2)",
+      "jacop_array_var_bool_element_nonshifted(i,[b,b,b],b,2)"
+    };
+    String vars =
+        """
+        var int: i :: output_var;
+        var int: z :: output_var;
+        var 0..1: a :: output_var;
+        var bool: b :: output_var;
+        """;
+    for (String element : elements) {
+      String out = run(vars + "constraint " + element + ";\nsolve maximize i;\n")[0];
+      assertTrue(out.contains("i = 4;") && out.contains("=========="), element + "\n" + out);
+    }
+    String unsat =
+        """
+        constraint array_int_element(i,[1,2],z);
+        constraint int_lin_eq([1,1],[i,z],5);
+        solve satisfy;
+        """;
+    String out = run(vars + unsat)[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+  }
+
+  // the successors of subcircuit_cost and weighted_subcircuits are nodes, and their tours are
+  // numbered; declared var int, ClampedBounds did not know it and no optimum was proved
+  @Test
+  void costedSubcircuitsBoundTheirVarIntSuccessors() throws IOException {
+    String vars =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        var int: c :: output_var;
+        """;
+    String d = "[0,2,3,4,0,5,6,7,0]";
+    String out =
+        run(
+            vars
+                + """
+                constraint jacop_subcircuit_cost([x1,x2,x3],%s,c);
+                solve maximize c;
+                """
+                    .formatted(d))[0];
+    assertTrue(out.contains("c = 14;") && out.contains("=========="), out);
+    String tours =
+        """
+        var int: t1;
+        var int: t2;
+        var int: t3;
+        var int: c1;
+        var int: c2;
+        constraint jacop_weighted_subcircuits([x1,x2,x3],[t1,t2,t3],%s,[c1,c2],c,1);
+        solve maximize c;
+        """
+            .formatted(d);
+    out = run(vars + tours)[0];
+    assertTrue(out.contains("c = 14;") && out.contains("=========="), out);
+  }
+
+  // counts, violations, sums of weights, the values of a closed gcc and the bins of a bin packing
+  // are bounded by the constants of their built-ins; declared var int, ClampedBounds did not know
+  // it and neither an optimum nor the end of an enumeration was claimed
+  @Test
+  void countingBuiltInsBoundTheirVarIntResults() throws IOException {
+    String vars =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        var int: c :: output_var;
+        """;
+    String[][] optima = {
+      {"jacop_among_var([x1,x2,x3],[x1,x2],c)", "c = 3;"},
+      {"jacop_softalldiff([x1,x2,x3],c,false)", "c = 2;"},
+      {"jacop_softalldiff([x1,x2,x3],c,true)", "c = 3;"},
+      {"jacop_cardinality_matrix([x1,x2,x3,y],2,[1],[c,r],[k1,k2])", "c = 2;"},
+      {"jacop_symmetric_gcc([x1,x2,x3,y],2,[c,r],[k1,k2])", "c = 2;"}
+    };
+    String counts = "var int: y;\nvar int: r;\nvar int: k1;\nvar int: k2;\n";
+    for (String[] optimum : optima) {
+      String out = run(vars + counts + "constraint " + optimum[0] + ";\nsolve maximize c;\n")[0];
+      assertTrue(out.contains(optimum[1]) && out.contains("=========="), optimum[0] + "\n" + out);
+    }
+    String sumSet =
+        "var set of 1..3: s;\nconstraint jacop_sum_set([1,2,3],[4,5,6],s,c);\nsolve maximize c;\n";
+    String out = run(vars + sumSet)[0];
+    assertTrue(out.contains("c = 15;") && out.contains("=========="), out);
+    String gcc =
+        """
+        var int: g1 :: output_var;
+        var int: g2 :: output_var;
+        var int: g :: output_var;
+        constraint jacop_gcc([g1,g2],[g,g],1);
+        solve satisfy;
+        """;
+    out = run(gcc, "-a")[0];
+    assertTrue(out.split("----------", -1).length == 3 && out.contains("=========="), out);
+    String bins =
+        """
+        var int: b1 :: output_var;
+        var int: b2 :: output_var;
+        var int: b3 :: output_var;
+        constraint jacop_bin_packing_capacity([b1,b2,b3],[5,5],[2,3,4],1);
+        """;
+    out = run(bins + "solve satisfy;\n", "-a")[0];
+    assertTrue(out.split("----------", -1).length == 3 && out.contains("=========="), out);
+  }
+
+  // built-ins whose variables take values of other arguments, indices or machines, or that order
+  // them: declared var int, ClampedBounds did not know these bounds and an enumeration of every
+  // solution did not end with ==========
+  @Test
+  void valueBuiltInsBoundTheirVarIntArguments() throws IOException {
+    String[][] cases = {
+      {"var int: y :: output_var;", "jacop_used_by([1,3],[y])", "2"},
+      {
+        "var bool: b1 :: output_var;\nvar bool: b2 :: output_var;\nvar int: y :: output_var;",
+        "jacop_member_bool([b1,b2],y)",
+        "6"
+      },
+      {
+        "var int: f1 :: output_var;\nvar int: f2 :: output_var;\nvar int: g1 :: output_var;\nvar int: g2 :: output_var;",
+        "jacop_assignment([f1,f2],[g1,g2],1,1)",
+        "2"
+      },
+      {
+        "var int: x1 :: output_var;\nvar int: x2 :: output_var;\nvar set of 1..2: s1 :: output_var;\nvar set of 1..2: s2 :: output_var;",
+        "jacop_int_set_channel([x1,x2],[s1,s2],1,1)",
+        "4"
+      },
+      {
+        "var int: m1 :: output_var;\nvar int: m2 :: output_var;",
+        "jacop_cumulatives([0,0],[2,2],[1,1],[m1,m2],[1,1],true,1)",
+        "2"
+      },
+      {
+        "var int: x1 :: output_var;\nvar int: x2 :: output_var;",
+        "jacop_short_table_int([x1,x2],[1,2,3,4,5,6],-99)",
+        "3"
+      },
+      {
+        "var int: y1 :: output_var;\nvar int: y2 :: output_var;\nvar int: z1 :: output_var;\nvar int: z2 :: output_var;",
+        "jacop_sort_permutation([3,1],[y1,y2],[z1,z2],1)",
+        "1"
+      },
+      {"var int: y1 :: output_var;\nvar int: y2 :: output_var;", "jacop_same([3,1],[y1,y2])", "2"},
+      {"var int: x :: output_var;", "jacop_increasing([1,x,3])", "3"}
+    };
+    for (String[] c : cases) {
+      String out = run(c[0] + "\nconstraint " + c[1] + ";\nsolve satisfy;\n", "-a")[0];
+      int solutions = out.split("----------", -1).length - 1;
+      assertTrue(
+          solutions == Integer.parseInt(c[2]) && out.contains("=========="), c[1] + "\n" + out);
+    }
+  }
+
+  // the source, target and root of the graph built-ins are nodes and their weights sums of edge
+  // weights: declared var int, ClampedBounds did not know it and claimed no optimum or end of an
+  // enumeration
+  @Test
+  void graphBuiltInsBoundTheirVarIntNodesAndWeights() throws IOException {
+    String vars =
+        """
+        var int: s :: output_var;
+        var int: t :: output_var;
+        var int: k :: output_var;
+        array [1..3] of var bool: n :: output_array([1..3]);
+        array [1..2] of var bool: e :: output_array([1..2]);
+        """;
+    String[] weighted = {
+      "jacop_bounded_dpath([1,2],[2,3],[4,5],s,t,n,e,k,1)",
+      "jacop_bounded_path([1,2],[2,3],[4,5],s,t,n,e,k,1)",
+      "jacop_steiner([1,2],[2,3],[4,5],n,e,k,1)",
+      "jacop_dsteiner([1,2],[2,3],[4,5],s,n,e,k,1)",
+      "jacop_wst(3,[1,2],[2,3],[4,5],e,k)",
+      "jacop_dwst(3,[1,2],[2,3],[4,5],s,e,k)"
+    };
+    for (String c : weighted) {
+      String out = run(vars + "constraint " + c + ";\nsolve maximize k;\n")[0];
+      assertTrue(out.contains("k = 9;") && out.contains("=========="), c + "\n" + out);
+    }
+    String[][] enumerated = {
+      {"jacop_dpath([1,2],[2,3],s,t,n,e,1)", "6"},
+      {"jacop_reachable([1,2],[2,3],s,n,e,1);\nconstraint int_eq(t,0)", "10"},
+      {"jacop_dtree([1,2],[2,3],s,n,e,1);\nconstraint int_eq(t,0)", "6"}
+    };
+    for (String[] c : enumerated) {
+      String out =
+          run(vars + "constraint int_eq(k,0);\nconstraint " + c[0] + ";\nsolve satisfy;\n", "-a")[
+              0];
+      int solutions = out.split("----------", -1).length - 1;
+      assertTrue(
+          solutions == Integer.parseInt(c[1]) && out.contains("=========="), c[0] + "\n" + out);
+    }
+  }
+
+  // the letters of an automaton, a decision diagram or a stretch are its symbols, and the cost of
+  // a word is a sum of one cost per letter: declared var int, ClampedBounds did not know it and
+  // claimed no end of an enumeration or optimum
+  @Test
+  void automataBoundTheirVarIntLetters() throws IOException {
+    String x =
+        "var int: x1 :: output_var;\nvar int: x2 :: output_var;\nvar int: x3 :: output_var;\n";
+    String[][] enumerated = {
+      {"jacop_regular([x1,x2,x3],2,2,[1,2,2,1],1,{2},1)", "4"},
+      {"jacop_regular_set([x1,x2,x3],2,{1,3},[1,2,2,1],1,{2},1)", "4"},
+      {"jacop_regular_nfa([x1,x2,x3],2,1..2,[{1},{2},{2},{1,2}],1,{2},1,1,2)", "7"},
+      {"jacop_stretch([1,2],[1,2],[2,3],[x1,x2,x3,x1])", "1"},
+      {
+        "jacop_mdd([x1,x2,x3],[1,2,2,3,3],[1,1,2,3,4,5],[{1},{2},{3},{1,3},{2},{1,2}],[2,3,4,5,0,0])",
+        "5"
+      }
+    };
+    for (String[] c : enumerated) {
+      String out = run(x + "constraint " + c[0] + ";\nsolve satisfy;\n", "-a")[0];
+      int solutions = out.split("----------", -1).length - 1;
+      assertTrue(
+          solutions == Integer.parseInt(c[1]) && out.contains("=========="), c[0] + "\n" + out);
+    }
+    String costRegular =
+        """
+        var int: c :: output_var;
+        constraint jacop_cost_regular([x1,x2,x3],2,2,[1,2,2,1],1,{2},[1,3,2,5],c);
+        solve maximize c;
+        """;
+    String out = run(x + costRegular)[0];
+    assertTrue(out.contains("c = 11;") && out.contains("=========="), out);
+  }
+
+  // under LCG the loads of a bin packing are also posted as sums over a 0/1 variable per item and
+  // bin, found by enumerating the domain of each item: about 10^9 values for an item declared
+  // var int, a second or more for each item before anything was pruned
+  @Test
+  void binPackingLoadSumsOverVarIntItemsVisitOnlyTheBins() {
+    StringBuilder model = new StringBuilder();
+    StringBuilder bins = new StringBuilder();
+    for (int i = 1; i <= 6; i++) {
+      model.append("var int: b").append(i).append(" :: output_var;\n");
+      bins.append(i > 1 ? "," : "").append("b").append(i);
+    }
+    model.append(
+        "var int: l1 :: output_var;\nvar int: l2 :: output_var;\nvar int: l3 :: output_var;\n");
+    model
+        .append("constraint jacop_bin_packing([")
+        .append(bins)
+        .append("],[l1,l2,l3],[2,3,4,5,6,7],1);\n");
+    model.append("solve maximize l1;\n");
+    String out =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(4), () -> run(model.toString(), "--lcg", "on"))[0];
+    assertTrue(out.contains("l1 = 27;") && out.contains("=========="), out);
+  }
+
+  // knapsack.mzn posts x >= 0 beside jacop_knapsack, whose capacity and profit are sums over x;
+  // with x, the capacity and the profit declared var int, ClampedBounds did not read the sums and
+  // claimed no optimum
+  @Test
+  void knapsackBoundsItsVarIntProfit() throws IOException {
+    String model =
+        """
+        var int: w :: output_var;
+        var int: p :: output_var;
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        constraint jacop_knapsack([2,3,4],[3,4,5],w,p,[x1,x2,x3]);
+        constraint int_le(w,7);
+        constraint int_le(0,x1);
+        constraint int_le(0,x2);
+        constraint int_le(0,x3);
+        solve maximize p;
+        """;
+    String out = run(model)[0];
+    assertTrue(out.contains("p = 10;") && out.contains("=========="), out);
+  }
+
+  // ClampedBounds bounded a product by its factors but not the factors by the product: x * x = 2,
+  // a sum of two squares at most 100 and a product within 6..12 bound factors declared var int,
+  // yet no search over them claimed unsatisfiability or every solution
+  @Test
+  void productsBoundTheirVarIntFactors() throws IOException {
+    String square = "var int: x :: output_var;\nvar int: y;\nconstraint int_times(x,x,y);\n";
+    assertTrue(
+        run(square + "constraint int_eq(y,2);\nsolve satisfy;\n")[0].contains(
+            "=====UNSATISFIABLE====="));
+    String squares =
+        """
+        var int: a :: output_var;
+        var int: b :: output_var;
+        var int: a2;
+        var int: b2;
+        var 0..100: c;
+        constraint int_times(a,a,a2);
+        constraint int_times(b,b,b2);
+        constraint int_lin_eq([1,1,-1],[a2,b2,c],0);
+        constraint int_lin_le([1,1],[a,b],-14);
+        solve satisfy;
+        """;
+    String out = run(squares, "-s", "-a")[0];
+    assertTrue(out.contains("%%%mzn-stat: solutions=3") && out.contains("=========="), out);
+    String product =
+        """
+        var int: x :: output_var;
+        var int: y :: output_var;
+        var 6..12: z;
+        constraint int_times(x,y,z);
+        constraint int_lin_le([1,1],[x,y],-8);
+        solve satisfy;
+        """;
+    out = run(product, "-s", "-a")[0];
+    assertTrue(out.contains("%%%mzn-stat: solutions=14") && out.contains("=========="), out);
+    // an unbounded square bounds no factor: x = 1600000009 with x * x beyond JaCoP's range is the
+    // true maximum, so x = 9 is no optimum and -a is not complete; a square declared at most
+    // 2 * 10^18 does put x within -1414213562..1414213562, so x = 9 is optimal there
+    String unboundedSquare =
+        """
+        var int: x :: output_var;
+        var %s: z;
+        var 0..1: q :: output_var;
+        var 0..9: r :: output_var;
+        constraint int_times(x,x,z);
+        constraint int_lin_eq([1,-1600000000,-1],[x,q,r],0);
+        solve %s;
+        """;
+    for (String z : new String[] {"int", "0..4000000000000000000"}) {
+      out = run(unboundedSquare.formatted(z, "maximize x"))[0];
+      assertTrue(out.contains("x = 9;") && !out.contains("=========="), out);
+      out = run(unboundedSquare.formatted(z, "satisfy"), "-a")[0];
+      assertTrue(out.contains("----------") && !out.contains("=========="), out);
+    }
+    out = run(unboundedSquare.formatted("0..2000000000000000000", "maximize x"))[0];
+    assertTrue(out.contains("x = 9;") && out.contains("=========="), out);
+  }
+
+  // CountStepCostBound grouped the counted variables by the counted values in their domains by
+  // enumerating each domain: about 10^9 values for a variable declared var int, seconds each
+  @Test
+  void countStepCostBoundOverVarIntVariablesAsksOnlyTheCountedValues() {
+    String model =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        var 0..3: c1;
+        var 0..3: c2;
+        var bool: b1;
+        var bool: b2;
+        var 0..10: y1;
+        var 0..10: y2;
+        var 0..20: z :: output_var;
+        constraint jacop_count([x1,x2,x3],1,c1);
+        constraint jacop_count([x1,x2,x3],2,c2);
+        constraint int_le_reif(c1,1,b1);
+        constraint int_le_reif(c2,1,b2);
+        constraint jacop_if_then_else_int([b1,true],[0,10],y1);
+        constraint jacop_if_then_else_int([b2,true],[0,10],y2);
+        constraint int_lin_eq([1,1,-1],[y1,y2,z],0);
+        constraint int_le(x1,2);
+        constraint int_le(1,x1);
+        solve minimize z;
+        """;
+    String out = assertTimeoutPreemptively(Duration.ofSeconds(8), () -> run(model))[0];
+    assertTrue(out.contains("z = 0;") && out.contains("=========="), out);
+  }
+
+  // value symmetry breaking checked that an objective max(x) takes every value of x up to its own
+  // largest value by enumerating the domains of x: for x declared var int, half a second each
+  @Test
+  void valueSymmetryOfAMaximumOverVarIntVariablesComparesIntervals() {
+    StringBuilder model = new StringBuilder();
+    StringBuilder x = new StringBuilder();
+    for (int i = 1; i <= 16; i++) {
+      model.append("var int: x").append(i).append(";\n");
+      x.append(i > 1 ? "," : "").append("x").append(i);
+    }
+    model.append("var int: m :: output_var;\n");
+    model.append("constraint jacop_alldiff([").append(x).append("]);\n");
+    model.append("constraint jacop_maximum(m,[").append(x).append("]);\n");
+    for (int i = 1; i <= 16; i++) {
+      model.append("constraint int_le(1,x").append(i).append(");\n");
+    }
+    model.append("solve minimize m;\n");
+    String out =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(4), () -> run(model.toString(), "--symmetry", "on"))[0];
+    assertTrue(out.contains("m = 16;") && out.contains("=========="), out);
+  }
+
   // the output of a run of the model with the given options, in this JVM (no watchdog)
   private static String runInThisJvm(Options opt, Path fzn) throws IOException, ParseException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -2486,6 +3306,108 @@ class FlatzincFrontEndTest {
     assertTrue(all.contains("=====UNSATISFIABLE====="), all);
     String proof = run(fzn, "--proof", prefix)[0];
     assertTrue(proof.contains("=====UNSATISFIABLE====="), proof);
+  }
+
+  @Test
+  void sameUnderProofCountsOnlyTheValuesOfBothSides() throws IOException {
+    // Under --proof jacop_same counts every value of y one by one, and a y declared var int has
+    // about 10^9 of them: the model ran out of memory before the search. Every y takes the value
+    // of some x, so the values of x are the only ones counted.
+    String fzn =
+        """
+        var 1..3: x1:: output_var;
+        var 1..3: x2:: output_var;
+        var int: y1:: output_var;
+        var int: y2:: output_var;
+        constraint jacop_same([x1,x2],[y1,y2]);
+        solve satisfy;
+        """;
+    String prefix = tmp.resolve("samevarint").toString();
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          String all = run(fzn, "-s", "-a", "--proof", prefix)[0];
+          assertTrue(all.contains("%%%mzn-stat: solutions=15") && all.contains("=========="), all);
+          String unsat =
+              run(fzn.replace("solve", "constraint int_eq(y2,4);\nsolve"), "--proof", prefix)[0];
+          assertTrue(unsat.contains("=====UNSATISFIABLE====="), unsat);
+        });
+    // a side without a common value was narrowed to an empty domain before anything was posed, so
+    // no proof was written; a posed constraint now fails and the proof concludes UNSAT
+    String[] noCommonValue = {
+      """
+      var 1..2: x1 :: output_var;
+      var 3..4: y1 :: output_var;
+      constraint jacop_same([x1],[y1]);
+      solve satisfy;
+      """,
+      """
+      var 1..2: x1 :: output_var;
+      var 3..4: y1 :: output_var;
+      constraint jacop_used_by([x1],[y1]);
+      solve satisfy;
+      """,
+      """
+      var 1..2: x1 :: output_var;
+      var 5..6: x2 :: output_var;
+      var 1..2: y1 :: output_var;
+      var 1..2: y2 :: output_var;
+      constraint jacop_same([x1,x2],[y1,y2]);
+      solve satisfy;
+      """
+    };
+    for (String model : noCommonValue) {
+      String[] out = run(model, "--proof", prefix);
+      assertTrue(
+          out[0].contains("=====UNSATISFIABLE=====") && !String.join("", out).contains("no proof"),
+          model + String.join("", out));
+      String proof = Files.readString(Path.of(prefix + ".pbp"), StandardCharsets.UTF_8);
+      assertTrue(proof.contains("conclusion UNSAT"), proof);
+    }
+  }
+
+  @Test
+  void linearGcdFailureAtRootUnderProofIsDerived() throws IOException {
+    // 6a - 6b + z = 0 with z = 1 fails by the gcd of the free weights, a rule no rup step derives.
+    // The front end propagates each constraint as it is posted, and the proof derives that
+    // propagation; the rule was turned off only once the model was written, so the root failed
+    // after a dozen changes and the proof concluded by a step unit propagation does not derive
+    assertRootChangesDerived(
+        """
+        var 0..300: a :: output_var;
+        var 0..300: b :: output_var;
+        var 1..1: z :: output_var;
+        constraint int_lin_eq([6,-6,1],[a,b,z],0);
+        solve satisfy;
+        """);
+  }
+
+  // --proof logs the proof from the start, so the root propagation uses no rule the proof cannot
+  // derive: the bounds creep until they meet and the proof derives each change (VeriPbProofTest
+  // checks such proofs with RupChecker)
+  private void assertRootChangesDerived(String model) throws IOException {
+    String prefix = tmp.resolve("gcdroot").toString();
+    String out = run(model, "--lcg", "on", "--proof", prefix)[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+    String proof = Files.readString(Path.of(prefix + ".pbp"), StandardCharsets.UTF_8);
+    assertTrue(proof.contains("conclusion UNSAT"), proof);
+    Matcher derived = Pattern.compile("% (\\d+) root changes derived").matcher(proof);
+    assertTrue(derived.find() && Integer.parseInt(derived.group(1)) > 200, proof);
+  }
+
+  @Test
+  void knapsackGcdFailureAtRootUnderProofIsDerived() throws IOException {
+    // the gcd 2 of the profits does not divide 201: the knapsack rounded the profit to the gcd at
+    // the root, which no rup step derives from its rows, before the model was written
+    assertRootChangesDerived(
+        """
+        var 0..200: q0 :: output_var;
+        var 0..200: q1 :: output_var;
+        var 0..2000: w :: output_var;
+        var 201..201: p :: output_var;
+        constraint jacop_knapsack([3,5],[2,2],w,p,[q0,q1]);
+        solve satisfy;
+        """);
   }
 
   @Test
@@ -22247,6 +23169,113 @@ class FlatzincFrontEndTest {
         String out = run(model, options)[0];
         assertFalse(out.contains("==========") || out.contains("UNSATISFIABLE"), model + out);
       }
+    }
+  }
+
+  /**
+   * The aggregated flow of a regular constraint listed the values of every position: over var int
+   * positions, 2^30 values each, set-up took a second per position. Such a regular gets no flow,
+   * and the model keeps the solutions of its positions in 1..2.
+   */
+  @Test
+  void regularFlowOverVarIntPositionsIsQuick() throws IOException {
+    StringBuilder model = new StringBuilder();
+    StringBuilder x = new StringBuilder();
+    StringBuilder even = new StringBuilder();
+    StringBuilder odd = new StringBuilder();
+    for (int i = 0; i < 12; i++) {
+      model.append("var int: x").append(i).append(" :: output_var;\n");
+      x.append(i > 0 ? "," : "").append("x").append(i);
+      StringBuilder half = i % 2 == 0 ? even : odd;
+      half.append(half.isEmpty() ? "" : ",").append("x").append(i);
+    }
+    model.append("constraint jacop_regular([").append(x).append("],2,2,[1,2,1,2],1,{1,2},1);\n");
+    model.append("constraint jacop_count_values_bounds([").append(even);
+    model.append("],[1,2],[1,1],[5,5]);\n");
+    model.append("constraint jacop_count_values_bounds([").append(odd);
+    model.append("],[1,2],[3,3],[3,3]);\n");
+    model.append("solve satisfy;\n");
+    String wide = model.toString();
+    String narrow = wide.replace("var int:", "var 1..2:");
+    String expected = run(narrow, "-a")[0];
+    // the even positions take 1 to 5 ones, the odd ones three: (64 - 2) * 20 solutions
+    assertEquals(1240, expected.split("----------", -1).length - 1, expected);
+    String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(wide, "-a"))[0];
+    assertEquals(1240, out.split("----------", -1).length - 1, out);
+  }
+
+  /**
+   * The successor forest detector (off by default) listed every value of the variables of each
+   * output array to find the arcs: over var int variables, 2^30 values each, set-up took two
+   * seconds per variable. An output array with domains that wide is no successor array.
+   */
+  @Test
+  void successorForestOverVarIntOutputsIsQuick() {
+    String model =
+        """
+        var int: x1 :: output_var;
+        var int: x2 :: output_var;
+        var int: x3 :: output_var;
+        var int: x4 :: output_var;
+        var int: x5 :: output_var;
+        var 0..5: p1;
+        var 0..5: p2;
+        var 0..5: p3;
+        var 0..5: p4;
+        var 0..5: p5;
+        var 1..5: k;
+        var 0..10: y :: output_var;
+        array [1..5] of var int: x :: output_array([1..5]) = [x1,x2,x3,x4,x5];
+        constraint array_var_int_element(k,[p1,p2,p3,p4,p5],y);
+        constraint int_lin_le([1,1,1,1,1],[x1,x2,x3,x4,x5],100);
+        solve minimize y;
+        """;
+    try {
+      System.setProperty("org.jacop.fz.successorForest", "true");
+      String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(model))[0];
+      assertTrue(out.contains("y = 0;") && out.contains("=========="), out);
+    } finally {
+      System.clearProperty("org.jacop.fz.successorForest");
+    }
+  }
+
+  /**
+   * The token aggregation (off by default) checked that the counted values cover the values of each
+   * token over the interval of its domain: a token in {1, 500000000} took half a billion steps, a
+   * second or more per token.
+   */
+  @Test
+  void tokenAggregationOverTokensWithWideHolesIsQuick() {
+    String model =
+        """
+        var {1,500000000}: t1 :: output_var;
+        var {1,500000000}: t2 :: output_var;
+        var {1,500000000}: t3 :: output_var;
+        var {1,500000000}: t4 :: output_var;
+        var {1,500000000}: t5 :: output_var;
+        var 1..2: t6 :: output_var;
+        var 1..2: t7 :: output_var;
+        var 1..2: t8 :: output_var;
+        var 0..10: c6;
+        var 0..10: c7;
+        var 0..10: c8;
+        var 0..8: n1 :: output_var;
+        var 0..8: n2 :: output_var;
+        var 0..30: obj :: output_var;
+        constraint array_int_element(t6,[3,5],c6);
+        constraint array_int_element(t7,[3,5],c7);
+        constraint array_int_element(t8,[3,5],c8);
+        constraint jacop_count_values([t1,t2,t3,t4,t5,t6,t7,t8],[1,500000000],[n1,n2]);
+        constraint int_lin_eq([1,1,1,-1],[c6,c7,c8,obj],0);
+        solve minimize obj;
+        """;
+    try {
+      System.setProperty("org.jacop.fz.tokenAggregation", "true");
+      String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(model, "-debug"))[0];
+      assertTrue(out.contains("% token aggregation: 1 cardinality constraints"), out);
+      assertTrue(out.contains("obj = 9;") && out.contains("=========="), out);
+    } finally {
+      System.clearProperty("org.jacop.fz.tokenAggregation");
     }
   }
 }
