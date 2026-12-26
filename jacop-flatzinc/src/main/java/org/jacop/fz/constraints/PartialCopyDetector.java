@@ -229,8 +229,15 @@ public class PartialCopyDetector implements ParserTreeConstants {
     varImps.computeIfAbsent(v2, x -> new ArrayList<>()).add(new VarImp(v1, b, node));
   }
 
-  /** The clause [c, b] with no negative literals, or null. */
+  /**
+   * The clause [c, b] with no negative literals, or null. It is null too when c is fixed: c is then
+   * no free choice of a default, a copy with c true always takes k and one with c false always
+   * takes x, so the copy is not b ? x : k and dropping its clause would lose that.
+   */
   private SimpleNode clauseOf(IntVar c, IntVar b) {
+    if (c.singleton()) {
+      return null;
+    }
     for (SimpleNode node : binaryClauses.getOrDefault(c, List.of())) {
       IntVar[] pos = support.getVarArray(child(node, 0));
       if (pos[0] == b || pos[1] == b) {
