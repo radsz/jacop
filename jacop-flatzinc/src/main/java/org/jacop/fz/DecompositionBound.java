@@ -1492,6 +1492,34 @@ final class DecompositionBound {
     // the reduced cost of each variable: a weight on its value and a cost on some values
     Map<IntVar, long[]> linear = new LinkedHashMap<>();
     Map<IntVar, Map<Integer, Long>> valued = new LinkedHashMap<>();
+    if (!reducedCosts(block, k, yk, linear, valued)) {
+      // the reduced costs overflow a long: no minimum and no lower bound of the block
+      return new Pricing();
+    }
+    IntVar[] cvars = costVariables(block, linear, valued);
+    long[] w = new long[cvars.length];
+    @SuppressWarnings("unchecked")
+    Map<Integer, Long>[] vc = new Map[cvars.length];
+    for (int i = 0; i < cvars.length; i++) {
+      long[] lw = linear.get(cvars[i]);
+      w[i] = lw == null ? 0 : lw[0];
+      vc[i] = valued.get(cvars[i]);
+    }
+    return priceBlock(b, block, cvars, w, vc, deadline);
+  }
+
+  /**
+   * Fills the reduced cost of each variable of the block: K times its weight in the objective less
+   * the multipliers of its linear rows, and the negated multipliers of the values it counts.
+   *
+   * @return false if a reduced cost overflows a long
+   */
+  private static boolean reducedCosts(
+      Block block,
+      long k,
+      long[] yk,
+      Map<IntVar, long[]> linear,
+      Map<IntVar, Map<Integer, Long>> valued) {
     try {
       for (Map.Entry<IntVar, Long> e : block.objective.entrySet()) {
         long[] a = linear.computeIfAbsent(e.getKey(), x -> new long[1]);
@@ -1511,38 +1539,42 @@ final class DecompositionBound {
         }
       }
     } catch (ArithmeticException e) {
-      // the reduced costs overflow a long: no minimum and no lower bound of the block
-      return new Pricing();
+      return false;
     }
     for (IntVar x : block.countedVars) {
       valued.computeIfAbsent(x, z -> new HashMap<>());
     }
+    return true;
+  }
+
+  /**
+   * The variables of the reduced cost, each once: those with a weight, those with costs on values,
+   * then the other variables of the block's linear rows.
+   */
+  private static IntVar[] costVariables(
+      Block block, Map<IntVar, long[]> linear, Map<IntVar, Map<Integer, Long>> valued) {
     List<IntVar> costVars = new ArrayList<>();
     Set<IntVar> cv = Collections.newSetFromMap(new IdentityHashMap<>());
-    for (IntVar x : linear.keySet()) {
-      if (cv.add(x)) {
-        costVars.add(x);
+    addNew(linear.keySet(), cv, costVars);
+    addNew(valued.keySet(), cv, costVars);
+    addNew(block.linearVars, cv, costVars);
+    return costVars.toArray(new IntVar[0]);
+  }
+
+  private static void addNew(Collection<IntVar> xs, Set<IntVar> seen, List<IntVar> out) {
+    for (IntVar x : xs) {
+      if (seen.add(x)) {
+        out.add(x);
       }
     }
-    for (IntVar x : valued.keySet()) {
-      if (cv.add(x)) {
-        costVars.add(x);
-      }
-    }
-    for (IntVar x : block.linearVars) {
-      if (cv.add(x)) {
-        costVars.add(x);
-      }
-    }
-    IntVar[] cvars = costVars.toArray(new IntVar[0]);
-    long[] w = new long[cvars.length];
-    @SuppressWarnings("unchecked")
-    Map<Integer, Long>[] vc = new Map[cvars.length];
-    for (int i = 0; i < cvars.length; i++) {
-      long[] lw = linear.get(cvars[i]);
-      w[i] = lw == null ? 0 : lw[0];
-      vc[i] = valued.get(cvars[i]);
-    }
+  }
+
+  /**
+   * Minimizes the reduced cost of block b in a copy once its pricing went there, or else by branch
+   * and bound in the store, and in a copy from then on when the store runs out of time.
+   */
+  private Pricing priceBlock(
+      int b, Block block, IntVar[] cvars, long[] w, Map<Integer, Long>[] vc, long deadline) {
     if (block.copy && block.copyable) {
       Pricing p = priceCopy(b, block, cvars, w, vc, deadline);
       if (block.copyable) {
@@ -1556,11 +1588,22 @@ final class DecompositionBound {
       block.copy = true;
       Pricing p = priceCopy(b, block, cvars, w, vc, deadline);
       if (block.copyable) {
-        p.columns.addAll(result.columns);
-        return p;
+        return withStoreColumns(p, result);
       }
     }
     return result;
+  }
+
+  /**
+   * The pricing of a copy with the columns that the search in the store found before it ran out of
+   * time, or null if the copy proved that the block has no solution: then neither has the model.
+   */
+  private static Pricing withStoreColumns(Pricing copied, Pricing store) {
+    if (copied == null) {
+      return null;
+    }
+    copied.columns.addAll(store.columns);
+    return copied;
   }
 
   /** Minimizes the reduced cost of block b by branch and bound in the store. */
