@@ -461,6 +461,159 @@ class SearchFixesFlatzincTest {
     assertEquals(withoutTimes(first), withoutTimes(second));
   }
 
+  /**
+   * Under the virtual clock each subproblem of goal_hierarchy got the time left on the wall clock,
+   * so that the second of two goals got -t 3113 or 3147 of 4000 from run to run, and another
+   * solution. Each subproblem now gets the time-out less the work of the searches before it. Here,
+   * at one call of consistency to a millisecond, the first goal takes some 29,500 of the 40,000
+   * calls and the second goal stops at the time-out; on the wall clock it got almost the whole
+   * time-out again, and the run took 60,884 calls.
+   */
+  @Test
+  void goalHierarchySubproblemsShareTheVirtualTimeOut() throws Exception {
+    String model;
+    try (InputStream in = getClass().getResourceAsStream("goal_hierarchy_budget.fzn")) {
+      assertNotNull(in);
+      model = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    }
+    List<String> clock =
+        List.of("-Djacop.virtualClock=true", "-Djacop.virtualClock.propagationsPerMs=1");
+    List<String> options =
+        List.of("--lcg", "off", "--presolve", "off", "--symmetry", "off", "-s", "-t", "40000");
+    String first = run(model, clock, options);
+    List<String> other = new ArrayList<>(List.of("-XX:TieredStopAtLevel=1"));
+    other.addAll(clock);
+    String second = run(model, other, options);
+    assertTrue(first.contains("c1 = 471;") && first.contains("=====TIME-OUT====="), first);
+    assertTrue(statistic(first, "propagations") < 40_000 + 1000, first);
+    assertEquals(withoutTimes(first), withoutTimes(second));
+  }
+
+  /**
+   * The subproblems of several goals are charged the virtual time they spent on the clock that
+   * counts their time-out: with LCG the work of its solver, and not only the calls of consistency
+   * of the store (la05_x3 at -t 1000: 561 ms, where the calls count 208).
+   */
+  @Test
+  void subRunReadsTheClockOfLcg() throws Exception {
+    String out =
+        subRunSpent(
+            List.of(),
+            "-t",
+            "1000",
+            Path.of("../jacop-benchmarks/src/test/fz/above10min/rcpsp-data_la_x/la05_x3.fzn")
+                .toAbsolutePath()
+                .toString());
+    assertTrue(subRunValue(out, "spent") > subRunValue(out, "calls"), out);
+  }
+
+  /**
+   * The workers of a portfolio make their options in threads of their own; they belong to the run
+   * in turn all the same, so a subproblem solved with -p is charged the time its workers spent, not
+   * nothing.
+   */
+  @Test
+  void subRunReachesThePortfolioWorkers() throws Exception {
+    String out =
+        subRunSpent(
+            List.of("-Djacop.virtualClock.propagationsPerMs=1"),
+            "-p",
+            "2",
+            "--lcg",
+            "off",
+            "-t",
+            "40000",
+            firstGoal());
+    assertEquals(3, subRunValue(out, "runs"), out);
+    long spent = subRunValue(out, "spent");
+    assertTrue(spent > 20_000 && spent <= 40_000, out);
+  }
+
+  /**
+   * A subproblem started with a small rest of the time-out keeps the wall-clock guard of the
+   * calling run for its set-up, not wallFactor times its own small -t: here 60 s from the start,
+   * not 50 ms.
+   */
+  @Test
+  void subRunKeepsTheWallGuardOfTheCallingRun() throws Exception {
+    String out = subRunSpent(List.of(), "-t", "5", firstGoal());
+    assertTrue(subRunValue(out, "setUp") > 50_000, out);
+  }
+
+  // the first goal of goal_hierarchy_budget.fzn as a model of its own
+  private String firstGoal() throws IOException {
+    String model;
+    try (InputStream in = getClass().getResourceAsStream("goal_hierarchy_budget.fzn")) {
+      assertNotNull(in);
+      model = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    }
+    Path file = tmp.resolve("first_goal.fzn");
+    Files.writeString(file, model.replaceAll("(?m)^solve .*$", "solve minimize c1;"));
+    return file.toString();
+  }
+
+  // runs SubRunSpent under the virtual clock with the properties and arguments given
+  private static String subRunSpent(List<String> properties, String... args) throws Exception {
+    List<String> line = new ArrayList<>();
+    line.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+    line.add("-Djacop.virtualClock=true");
+    line.addAll(properties);
+    line.add("-cp");
+    line.add(System.getProperty("java.class.path"));
+    line.add(SubRunSpent.class.getName());
+    line.addAll(List.of(args));
+    Process p = new ProcessBuilder(line).redirectErrorStream(true).start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertTrue(p.waitFor(120, TimeUnit.SECONDS), out);
+    return out;
+  }
+
+  private static long subRunValue(String out, String name) {
+    Matcher m = Pattern.compile(" " + name + "=(\\d+)").matcher(out);
+    assertTrue(m.find(), out);
+    return Long.parseLong(m.group(1));
+  }
+
+  /**
+   * Solves a model as a run in turn ({@link Options.SubRun}) under a guard of the calling run that
+   * ends in a minute, with the arguments given, and prints the virtual time the run spent, the most
+   * that the clock of the calls of consistency of one of its options counted, the options in the
+   * run and the set-up deadline of the first, as milliseconds from the start.
+   */
+  static final class SubRunSpent {
+
+    private SubRunSpent() {}
+
+    public static void main(String[] args) {
+      long start = System.currentTimeMillis();
+      Options.SubRun run = new Options.SubRun(start + 60_000);
+      List<Options> runs = new ArrayList<>();
+      int status =
+          Options.solveAsSubRun(
+              run,
+              () -> {
+                int s = new Fz2jacop().callMain(args);
+                runs.addAll(run.runs());
+                return s;
+              });
+      long calls = 0;
+      for (Options o : runs) {
+        calls = Math.max(calls, o.virtualSearchMillisSpent());
+      }
+      IO.println(
+          "status="
+              + status
+              + " spent="
+              + run.spentMillis()
+              + " calls="
+              + calls
+              + " runs="
+              + runs.size()
+              + " setUp="
+              + (runs.get(0).setUpDeadline() - start));
+    }
+  }
+
   // the output without the lines of times and memory, which differ from run to run
   private static String withoutTimes(String out) {
     return out.lines()

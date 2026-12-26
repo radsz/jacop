@@ -1146,6 +1146,7 @@ final class Portfolio {
         a.add(file);
         Options opt = new Options(a.toArray(new String[0]));
         opt.portfolioWorker = this;
+        opt.joinSubRun(options);
         Error error = workerErrorForTest;
         if (error != null) {
           throw error;
