@@ -37,6 +37,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 import org.jacop.constraints.lp.LinearRelaxation;
 import org.jacop.core.Store;
 import org.jacop.floats.core.FloatDomain;
@@ -139,6 +141,7 @@ public class Options {
    * @param args arguments to flatzinc to jacop parser.
    */
   public Options(String[] args) {
+    joinNextSubRun();
 
     if (args.length == 0) {
       IO.println("fz2jacop: no model file specified");
@@ -1147,6 +1150,134 @@ public class Options {
     }
   }
 
+  /**
+   * A run solved as one of several in turn (a subproblem of {@link Goals}) under the virtual clock:
+   * the options of the run and of its portfolio workers, so that the caller can read the virtual
+   * time the run spent ({@link #spentMillis}), and the end of the wall-clock guard of the whole
+   * calling run, which the set-up of the run keeps instead of one of its own.
+   */
+  static final class SubRun {
+
+    private final List<Options> runs = new ArrayList<>();
+    private final long wallEnd;
+
+    /**
+     * Creates the shared part of a run solved in turn.
+     *
+     * @param wallEnd the end of the wall-clock guard of the calling run, as given by {@link
+     *     System#currentTimeMillis()}
+     */
+    SubRun(long wallEnd) {
+      this.wallEnd = wallEnd;
+    }
+
+    private synchronized void add(Options o) {
+      runs.add(o);
+    }
+
+    /**
+     * The options of the run and of the workers of its portfolio, in the order they were made.
+     *
+     * @return a copy of the list
+     */
+    synchronized List<Options> runs() {
+      return new ArrayList<>(runs);
+    }
+
+    /**
+     * The virtual milliseconds the run spent: the most that one of its searches (the run, or a
+     * worker of its portfolio) spent on all its clocks ({@link #virtualMillisSpent}).
+     *
+     * @return the milliseconds
+     */
+    synchronized long spentMillis() {
+      long most = 0;
+      for (Options o : runs) {
+        most = Math.max(most, o.virtualMillisSpent());
+      }
+      return most;
+    }
+  }
+
+  // the run that the options created next in this thread belong to ({@link #solveAsSubRun})
+  private static final ThreadLocal<SubRun> NEXT_SUB_RUN = new ThreadLocal<>();
+
+  // the run solved in turn that these options belong to, or null
+  private SubRun subRun;
+
+  // the virtual milliseconds the run spent on all its clocks, once its search was set up
+  private LongSupplier virtualSpent;
+
+  /**
+   * Solves a model as a run in turn: the options created in this thread while the call runs (those
+   * of the front end, {@link Fz2jacop#callMain}, which keeps the thread) belong to the run, and a
+   * portfolio passes it on to the options of its workers ({@link #joinSubRun}).
+   *
+   * @param run the run
+   * @param call the call that solves the model
+   * @return the exit status of the call
+   */
+  static int solveAsSubRun(SubRun run, IntSupplier call) {
+    NEXT_SUB_RUN.set(run);
+    try {
+      return call.getAsInt();
+    } finally {
+      NEXT_SUB_RUN.remove();
+    }
+  }
+
+  // joins the run solved in turn that this thread solves, if any
+  private void joinNextSubRun() {
+    SubRun run = NEXT_SUB_RUN.get();
+    if (run != null) {
+      subRun = run;
+      run.add(this);
+    }
+  }
+
+  /**
+   * Makes these options, those of a worker of a portfolio, part of the run in turn of the options
+   * of the portfolio, if any: the worker's thread is not the one that started the run.
+   *
+   * @param portfolio the options of the portfolio
+   */
+  void joinSubRun(Options portfolio) {
+    if (portfolio.subRun != null) {
+      subRun = portfolio.subRun;
+      subRun.add(this);
+    }
+  }
+
+  /**
+   * Sets how the run reads the virtual milliseconds it spent on all its clocks (the calls of
+   * consistency of its search and the work of its SAT solvers), from the start of its search.
+   *
+   * @param spent the clock
+   */
+  void measureVirtualTimeWith(LongSupplier spent) {
+    virtualSpent = spent;
+  }
+
+  /**
+   * The virtual milliseconds the run spent on all its clocks ({@link #measureVirtualTimeWith}), or
+   * on the clock of its search alone; 0 before its search.
+   *
+   * @return the milliseconds
+   */
+  long virtualMillisSpent() {
+    return virtualSpent != null ? virtualSpent.getAsLong() : virtualSearchMillisSpent();
+  }
+
+  /**
+   * The milliseconds of the virtual clock of the search since it started, 0 when it has not started
+   * (no virtual clock, or no search).
+   *
+   * @return the milliseconds
+   */
+  long virtualSearchMillisSpent() {
+    return searchStore == null ? 0 : virtualSearchMillis();
+  }
+
   // the milliseconds of the virtual clock of the search since it started
   private long virtualSearchMillis() {
     return (searchStore.numberConsistencyCalls - searchStartCalls)
@@ -1191,7 +1322,15 @@ public class Options {
    * @return true if a time-out was set and it has passed.
    */
   public boolean timeOutPassed() {
-    return timeOut > 0 && System.currentTimeMillis() - startTime > setUpTimeOut();
+    return timeOut > 0 && System.currentTimeMillis() > setUpEnd();
+  }
+
+  // the end of the time the set-up may take on the wall clock (setUpTimeOut from the start of the
+  // run); under the virtual clock, for a run in turn, the end of the guard of the calling run: the
+  // time-out of a run in turn is the rest of the calling run's, and wallFactor times a small rest
+  // cut its set-up short on a loaded machine before its search started
+  private long setUpEnd() {
+    return CdclSolver.VIRTUAL_CLOCK && subRun != null ? subRun.wallEnd : startTime + setUpTimeOut();
   }
 
   /**
@@ -1221,8 +1360,7 @@ public class Options {
     if (timeOut <= 0) {
       return 0;
     }
-    long now = System.currentTimeMillis();
-    return now + Math.max(1, setUpTimeOut() - (now - startTime));
+    return Math.max(System.currentTimeMillis() + 1, setUpEnd());
   }
 
   /**

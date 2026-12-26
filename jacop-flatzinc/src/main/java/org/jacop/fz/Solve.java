@@ -1009,6 +1009,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
     // under the virtual clock the time-outs of the searches count their work from here
     opt.startVirtualSearchClock(store);
+    opt.measureVirtualTimeWith(this::virtualMillisSpent);
 
     int count = node.jjtGetNumChildren();
     if (count == 1) {
@@ -4912,11 +4913,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (options.debug()) {
       FzConsole.println("% clausal model: " + cnf.numVars() + " variables solved by JaSAT");
     }
-    if (options.getTimeOut() > 0 && CdclSolver.VIRTUAL_CLOCK) {
-      solver.setDeadline(solver.now() + options.getTimeOut() * 1_000_000L);
-    } else if (options.getTimeOut() > 0) {
-      solver.setDeadline(System.nanoTime() + options.getRemainingTimeOut() * 1_000_000L);
-    }
+    setClausalDeadline(solver);
     String dump = System.getProperty("org.jacop.fz.clausal.dump");
     if (dump != null) {
       try (java.io.Writer w = Files.newBufferedWriter(Path.of(dump))) {
@@ -5054,6 +5051,48 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * @param deadline the deadline of LCG search, a time of its clock
    * @param clock the clock of LCG search, still running
    */
+  // the JaSAT solver of the clausal model, kept for the virtual time the run spent
+  private CdclSolver clausalSat;
+
+  // sets the time-out of the JaSAT solver of the clausal model
+  private void setClausalDeadline(CdclSolver solver) {
+    clausalSat = solver;
+    if (options.getTimeOut() > 0 && CdclSolver.VIRTUAL_CLOCK) {
+      solver.setDeadline(solver.now() + options.getTimeOut() * 1_000_000L);
+    } else if (options.getTimeOut() > 0) {
+      solver.setDeadline(System.nanoTime() + options.getRemainingTimeOut() * 1_000_000L);
+    }
+  }
+
+  /**
+   * The virtual milliseconds the run spent of its time-out under the virtual clock. Each engine
+   * counts the time-out on its own clock: the depth-first and free searches the calls of
+   * consistency since the search started, LCG and JaSAT the work of their solver from its start,
+   * which goes on counting the work of the store once LCG gave way. LCG and JaSAT get the whole
+   * time-out on their clock whatever ran before them, so once one ran its clock is the one that
+   * ends the run, and the calls of consistency, which also count the propagation inside LCG, are
+   * not; without them the calls are.
+   *
+   * @return the milliseconds
+   */
+  long virtualMillisSpent() {
+    long sat = -1;
+    LcgSolver solver = lcg;
+    if (solver != null) {
+      sat = solver.sat().now() / 1_000_000L;
+    }
+    SlowLcg slow = slowLcg;
+    if (slow != null) {
+      sat = Math.max(sat, slow.now() / 1_000_000L);
+    }
+    for (CdclSolver s : new CdclSolver[] {pureSat, clausalSat}) {
+      if (s != null) {
+        sat = Math.max(sat, s.now() / 1_000_000L);
+      }
+    }
+    return sat >= 0 ? sat : options.virtualSearchMillisSpent();
+  }
+
   record SlowLcg(
       long conflicts, long decisions, int peakSearchDepth, long deadline, LongSupplier clock) {
     static SlowLcg of(LcgSolver solver) {

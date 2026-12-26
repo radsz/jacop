@@ -52,6 +52,7 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jacop.jasat.cdcl.CdclSolver;
 import org.jacop.search.MultiObjective;
 import org.jacop.search.MultiObjective.Status;
 import org.jacop.search.MultiObjective.Subproblem;
@@ -151,6 +152,13 @@ final class Goals implements MultiObjective.Subsolver<String> {
   private boolean answered;
   private volatile MultiObjective<String> mo;
   private long start;
+
+  // under the virtual clock, the milliseconds of the time-out that the subproblems solved so far
+  // spent ({@link #charge})
+  private long virtualSpent;
+
+  // under the virtual clock, the last subproblem until it is charged
+  private Options.SubRun lastRun;
 
   private Goals(
       Options options,
@@ -623,7 +631,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
     if (error != null || printed >= limit) {
       return false;
     }
-    if (options.getTimeOut() > 0 && options.timeOutPassed()) {
+    if (timeOutPassed()) {
       return false;
     }
     Path file = null;
@@ -641,7 +649,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
       PrintStream capture = new PrintStream(phase, true, out.charset());
       System.setOut(capture);
       try {
-        status = new Fz2jacop().callMain(arguments(file));
+        status = callSubsolver(arguments(file));
       } finally {
         capture.flush();
         System.setOut(out);
@@ -650,7 +658,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
         error = "subproblem " + p + " failed";
         return false;
       }
-      return phase.complete;
+      return charge(phase.complete);
     } catch (IOException e) {
       error = e.toString();
       FzConsole.printlnErr("%% " + error);
@@ -756,6 +764,63 @@ final class Goals implements MultiObjective.Subsolver<String> {
     return prefix + i + "_";
   }
 
+  /**
+   * Tells whether the time-out has passed before a subproblem: on the wall clock, or under the
+   * virtual clock, where the wall clock only guards against a run that hangs ({@link
+   * Options#timeOutPassed}), once the subproblems before spent it.
+   */
+  private boolean timeOutPassed() {
+    return options.getTimeOut() > 0
+        && (options.timeOutPassed()
+            || CdclSolver.VIRTUAL_CLOCK && virtualSpent >= options.getTimeOut());
+  }
+
+  /**
+   * The time-out of the next subproblem: the time left on the wall clock, or under the virtual
+   * clock the time-out less the virtual time the subproblems before spent, so that a run gives its
+   * subproblems the same time-outs whatever the load of the machine (on the wall clock the second
+   * of two goals got -t 3113 or 3147 of 4000 from run to run, and a different solution).
+   */
+  private int timeLeft() {
+    if (CdclSolver.VIRTUAL_CLOCK) {
+      return (int) Math.max(1, options.getTimeOut() - virtualSpent);
+    }
+    return options.getRemainingTimeOut();
+  }
+
+  /**
+   * Solves a subproblem in this thread; under the virtual clock as a run in turn ({@link
+   * Options.SubRun}), whose set-up keeps the wall-clock guard of this run and whose virtual time
+   * {@link #charge} reads.
+   *
+   * @param arguments the arguments of the subproblem
+   * @return the exit status of the run
+   */
+  private int callSubsolver(String[] arguments) {
+    if (!CdclSolver.VIRTUAL_CLOCK) {
+      return new Fz2jacop().callMain(arguments);
+    }
+    lastRun = new Options.SubRun(options.setUpDeadline());
+    return Options.solveAsSubRun(lastRun, () -> new Fz2jacop().callMain(arguments));
+  }
+
+  /**
+   * Under the virtual clock adds the time the last subproblem spent of its time-out to {@link
+   * #virtualSpent}: all of it when its search was not complete (it ended at its time-out, on
+   * whichever of its clocks), else the virtual time it spent on its clocks, at most its time-out.
+   *
+   * @param complete whether the search of the subproblem was complete
+   * @return complete
+   */
+  private boolean charge(boolean complete) {
+    if (CdclSolver.VIRTUAL_CLOCK && options.getTimeOut() > 0 && lastRun != null) {
+      long given = timeLeft();
+      virtualSpent += complete ? Math.min(given, lastRun.spentMillis()) : given;
+      lastRun = null;
+    }
+    return complete;
+  }
+
   /** The arguments of a subproblem: those given, with -a and the time left. */
   private String[] arguments(Path file) {
     List<String> a = new ArrayList<>();
@@ -783,7 +848,7 @@ final class Goals implements MultiObjective.Subsolver<String> {
     a.add("-a");
     if (options.getTimeOut() > 0) {
       a.add("-t");
-      a.add(Integer.toString(options.getRemainingTimeOut()));
+      a.add(Integer.toString(timeLeft()));
     }
     a.add(file.toString());
     return a.toArray(new String[0]);
