@@ -39,11 +39,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -289,6 +291,39 @@ class SearchFixesFlatzincTest {
       }
       assertEquals(first, counts, out);
     }
+  }
+
+  /**
+   * Under the virtual clock the time-out of a depth-first search was a time of the wall clock: the
+   * front end gave each search the time left on the wall clock, so box (float_search) ended at
+   * 823,521 or 840,433 nodes at -t 5000 from run to run. It now counts the calls of consistency,
+   * here one to a millisecond: the search stops after about 2,000 of them, and runs with other
+   * settings of the JVM stop at the same node. Before, it ran for the 2 s of the wall clock, some
+   * 160,000 calls or more.
+   */
+  @Test
+  void depthFirstSearchTimeOutCountsWorkUnderTheVirtualClock() throws Exception {
+    String model =
+        Files.readString(Path.of("../jacop-benchmarks/src/test/fz/upTo5sec/box/box.fzn"));
+    List<String> clock =
+        List.of("-Djacop.virtualClock=true", "-Djacop.virtualClock.propagationsPerMs=1");
+    List<String> options = List.of("-t", "2000");
+    String first = run(model, clock, options);
+    List<String> other = new ArrayList<>(List.of("-XX:+UnlockExperimentalVMOptions"));
+    other.addAll(List.of("-XX:hashCode=4", "-Xmx600m"));
+    other.addAll(clock);
+    String second = run(model, other, options);
+    assertTrue(first.contains("=====TIME-OUT====="), first);
+    assertTrue(statistic(first, "propagations") < 50_000, first);
+    assertEquals(withoutTimes(first), withoutTimes(second));
+  }
+
+  // the output without the lines of times and memory, which differ from run to run
+  private static String withoutTimes(String out) {
+    return out.lines()
+        .filter(l -> !l.matches("%%%mzn-stat: (\\w*[Tt]ime|peakMem)=.*"))
+        .filter(l -> !l.startsWith("Picked up"))
+        .collect(Collectors.joining("\n"));
   }
 
   private static long statistic(String out, String name) {

@@ -54,6 +54,7 @@ import org.jacop.search.SearchHandlerRegistry;
 import org.jacop.search.SelectChoicePoint;
 import org.jacop.search.SimpleSolutionListener;
 import org.jacop.search.SolutionListener;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * Implements restart search. Only cost as IntVar is possible.
@@ -424,7 +425,7 @@ public class RestartSearch<T extends Var> {
       // restarts, and a run that fails at once proves nothing
       return Optional.of(Boolean.FALSE);
     }
-    if (timeOutCheck && System.currentTimeMillis() > timeOut) {
+    if (timeOutCheck && clock() > timeOut) {
       search.timeOutOccured = true;
       log.info("%% =====TIME-OUT=====");
       return Optional.of(Boolean.FALSE);
@@ -543,18 +544,32 @@ public class RestartSearch<T extends Var> {
    * @param timeout the number of seconds before the search exits.
    */
   public void setTimeOut(long timeout) {
-    timeOutCheck = true;
-    timeOut = System.currentTimeMillis() + timeout * 1000;
+    setTimeOutMilliseconds(timeout * 1000);
   }
 
   /**
-   * Sets the timeout in milliseconds after which the search will exit.
+   * Sets the timeout in milliseconds after which the search will exit. Under the virtual clock
+   * ({@link FreeSearch#VIRTUAL_CLOCK}) the milliseconds count calls of consistency of the store,
+   * {@link FreeSearch#VIRTUAL_PROPAGATIONS_PER_MS} to a millisecond, as for the depth-first search.
    *
    * @param timeout the number of milliseconds before the search exits.
    */
   public void setTimeOutMilliseconds(long timeout) {
     timeOutCheck = true;
-    timeOut = System.currentTimeMillis() + timeout;
+    timeOut = clock() + (FreeSearch.VIRTUAL_CLOCK ? virtualCalls(timeout) : timeout);
+  }
+
+  // the clock of the time-out: the wall clock, or under the virtual clock the calls of consistency
+  private long clock() {
+    return FreeSearch.VIRTUAL_CLOCK ? store.numberConsistencyCalls : System.currentTimeMillis();
+  }
+
+  // the calls of consistency that count as the milliseconds under the virtual clock, without
+  // passing the largest time point
+  private long virtualCalls(long millis) {
+    long rate = FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
+    long calls = millis < Long.MAX_VALUE / rate ? millis * rate : Long.MAX_VALUE;
+    return Math.min(calls, Long.MAX_VALUE - store.numberConsistencyCalls);
   }
 
   /**
