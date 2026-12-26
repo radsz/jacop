@@ -46,6 +46,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntSupplier;
 import java.util.regex.Matcher;
@@ -404,6 +405,60 @@ class SearchFixesFlatzincTest {
       IO.println(
           "calls=" + store.numberConsistencyCalls + " masterTimeOut=" + master.timeOutOccured);
     }
+  }
+
+  /**
+   * Under the virtual clock the probes of the impact heuristic before search stopped after a second
+   * of the wall clock (org.jacop.search.impact.probeMillis): 1000 variables, 3000 rows and 3000
+   * disequalities made 16,000 probes and printed one solution, and 7,606 probes and another one in
+   * an interpreted JVM. The budget now counts calls of consistency, here one to a millisecond: 100
+   * ms make fewer than 100 probes, where the wall clock let the 1,279 probes of this model run.
+   */
+  @Test
+  void impactProbesCountWorkUnderTheVirtualClock() throws Exception {
+    Random random = new Random(7);
+    int n = 80;
+    StringBuilder s = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      s.append("var 1..30: x").append(i).append(" :: output_var;\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+    }
+    for (int k = 0; k < 120; k++) {
+      List<String> cs = new ArrayList<>();
+      List<String> vs = new ArrayList<>();
+      int sum = 0;
+      for (int j = 0; j < 4; j++) {
+        int c = 1 + random.nextInt(9);
+        sum += c;
+        cs.add(Integer.toString(c));
+        vs.add("x" + random.nextInt(n));
+      }
+      s.append("constraint int_lin_le([").append(String.join(",", cs)).append("],[");
+      s.append(String.join(",", vs)).append("],").append(sum * (10 + random.nextInt(13)));
+      s.append(");\n");
+    }
+    for (int k = 0; k < 150; k++) {
+      int a = random.nextInt(n);
+      int b = (a + 1 + random.nextInt(n - 1)) % n;
+      s.append("constraint int_ne(x").append(a).append(",x").append(b).append(");\n");
+    }
+    s.append("solve :: int_search([").append(xs).append("], impact, indomain_max, complete)");
+    s.append(" satisfy;\n");
+    List<String> clock =
+        List.of(
+            "-Djacop.virtualClock=true",
+            "-Djacop.virtualClock.propagationsPerMs=1",
+            "-Dorg.jacop.search.impact.probeMillis=100");
+    List<String> options = List.of("--lcg", "off", "--search-statistics");
+    String first = run(s.toString(), clock, options);
+    List<String> other = new ArrayList<>(List.of("-XX:TieredStopAtLevel=1"));
+    other.addAll(clock);
+    String second = run(s.toString(), other, options);
+    assertTrue(first.contains("----------"), first);
+    long probes = statistic(first, "impactProbes");
+    assertTrue(probes > 0 && probes < 100, first);
+    assertEquals(withoutTimes(first), withoutTimes(second));
   }
 
   // the output without the lines of times and memory, which differ from run to run

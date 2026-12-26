@@ -134,7 +134,7 @@ public final class VarImpacts<T extends Var> extends ImpactsBase {
   @Override
   void probeAll(Store store, long deadline) {
     double before = logSize();
-    for (int i = 0; i < vars.length && System.nanoTime() < deadline; i++) {
+    for (int i = 0; i < vars.length && probeClock(store) < deadline; i++) {
       T x = vars[i];
       if (x.singleton() || positions.get(x) != i) {
         continue;
@@ -143,7 +143,7 @@ public final class VarImpacts<T extends Var> extends ImpactsBase {
       double sum = 0.0d;
       int n = 0;
       for (PrimitiveConstraint c : probeDecisions.apply(x)) {
-        if (System.nanoTime() >= deadline) {
+        if (probeClock(store) >= deadline) {
           break;
         }
         sum += impactOf(before, probe(store, () -> store.impose(c)));
