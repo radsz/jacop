@@ -375,4 +375,103 @@ class DecompositionBoundFlatzincTest {
     // left there
     assertTrue(store.consistency(), "a propagation cut by the budget is no failure of the root");
   }
+
+  /**
+   * Under the virtual clock a pricing search in the store was limited by its nodes alone: on three
+   * blocks of 150 dense rows each node propagates for long, and the bound, whose budget was 400 ms
+   * of virtual time at -t 2000, ran for 30 s on the wall clock, so that the watchdog (ten times the
+   * time-out) ended the run before the model was posed. The search now counts its calls of
+   * consistency too. With a billion nodes a millisecond the nodes do not limit the search at all:
+   * it must still stop at its budget of propagation, which the statistics show whatever the speed
+   * of the machine (the search in the store times out, and the bound keeps to its 400 ms).
+   */
+  @Test
+  void aPricingSearchUnderTheVirtualClockCountsItsPropagation() throws Exception {
+    String out =
+        FlatzincJvm.run(
+            tmp,
+            denseBlocksModel(new Random(1), 3, 20, 5),
+            List.of(
+                "-Djacop.virtualClock=true",
+                "-Djacop.virtualClock.dbNodesPerMs=1000000000",
+                "-Dorg.jacop.fz.decomposition=true"),
+            List.of("-t", "2000", "--search-statistics"));
+    assertTrue(out.contains("obj = "), out);
+    Matcher timeOuts = Pattern.compile("dbPricingTimeOuts=(\\d+)").matcher(out);
+    assertTrue(timeOuts.find() && Long.parseLong(timeOuts.group(1)) >= 1, out);
+    Matcher time = Pattern.compile("dbTime=(\\d+\\.\\d+)").matcher(out);
+    assertTrue(time.find() && Double.parseDouble(time.group(1)) <= 0.45, out);
+  }
+
+  /**
+   * Blocks of n variables in 0..dom with 150 random dense rows each and a chain of disequalities,
+   * linked by a row for each position that sums it over the blocks, and a random linear objective.
+   */
+  private static String denseBlocksModel(Random random, int blocks, int n, int dom) {
+    StringBuilder s = new StringBuilder();
+    StringBuilder con = new StringBuilder();
+    for (int b = 0; b < blocks; b++) {
+      for (int i = 0; i < n; i++) {
+        s.append("var 0..").append(dom).append(": ").append(name(b, i)).append(";\n");
+      }
+      for (int c = 0; c < 150; c++) {
+        denseRow(random, con, b, n, dom);
+      }
+      for (int i = 0; i + 1 < n; i++) {
+        con.append("constraint int_ne(").append(name(b, i)).append(',');
+        con.append(name(b, i + 1)).append(");\n");
+      }
+    }
+    // the linking rows: each position takes at least a third of its maximum over the blocks
+    for (int i = 0; i < n; i++) {
+      linkingRow(con, blocks, i, dom);
+    }
+    StringBuilder ws = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    int sum = 0;
+    for (int b = 0; b < blocks; b++) {
+      for (int i = 0; i < n; i++) {
+        int w = 1 + random.nextInt(20);
+        sum += w;
+        ws.append(w).append(',');
+        xs.append(name(b, i)).append(',');
+      }
+    }
+    s.append("var 0..").append(sum * dom).append(": obj:: output_var;\n");
+    con.append("constraint int_lin_eq([").append(ws).append("-1],[").append(xs);
+    con.append("obj],0);\n");
+    return s.append(con).append("solve minimize obj;\n").toString();
+  }
+
+  private static void linkingRow(StringBuilder con, int blocks, int i, int dom) {
+    StringBuilder ws = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int b = 0; b < blocks; b++) {
+      String comma = b + 1 < blocks ? "," : "";
+      ws.append("-1").append(comma);
+      xs.append(name(b, i)).append(comma);
+    }
+    con.append("constraint int_lin_le([").append(ws).append("],[").append(xs).append("],");
+    con.append(-blocks * dom / 3).append(");\n");
+  }
+
+  private static String name(int b, int i) {
+    return "x" + b + "_" + i;
+  }
+
+  /** A row sum w x &lt;= half the largest sum over the variables of block b. */
+  private static void denseRow(Random random, StringBuilder con, int b, int n, int dom) {
+    StringBuilder ws = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    int sum = 0;
+    for (int i = 0; i < n; i++) {
+      int w = 1 + random.nextInt(9);
+      sum += w;
+      String comma = i + 1 < n ? "," : "";
+      ws.append(w).append(comma);
+      xs.append(name(b, i)).append(comma);
+    }
+    con.append("constraint int_lin_le([").append(ws).append("],[").append(xs).append("],");
+    con.append(sum * dom / 2).append(");\n");
+  }
 }
