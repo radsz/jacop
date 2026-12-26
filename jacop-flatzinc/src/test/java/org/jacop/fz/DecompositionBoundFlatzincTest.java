@@ -474,4 +474,89 @@ class DecompositionBoundFlatzincTest {
     con.append("constraint int_lin_le([").append(ws).append("],[").append(xs).append("],");
     con.append(sum * dom / 2).append(");\n");
   }
+
+  /**
+   * A block whose search in the store ran out of time (no time for it) went to a copy with lazy
+   * clause generation, which proved that the block has no solution: the pricing then added the
+   * store's columns to a pricing of the copy that was null, a NullPointerException where the answer
+   * is =====UNSATISFIABLE===== (found by a random model with tables, whose blocks the store
+   * prices).
+   */
+  @Test
+  void aBlockThatACopyProvesInfeasibleMakesTheModelUnsatisfiable() throws IOException {
+    String model =
+        """
+        var 0..1: x0_0;
+        var 0..1: x0_1;
+        var 0..1: x0_2;
+        var 0..1: x0_3;
+        var 0..1: x0_4;
+        var 0..1: x0_5;
+        var 0..1: x0_6;
+        var 0..1: x1_0;
+        var 0..1: x1_1;
+        var 0..1: x1_2;
+        var 0..1: x1_3;
+        var 0..1: x1_4;
+        var 0..1: x1_5;
+        var 0..1: x1_6;
+        var 0..1: x2_0;
+        var 0..1: x2_1;
+        var 0..1: x2_2;
+        var 0..1: x2_3;
+        var 0..1: x2_4;
+        var 0..1: x2_5;
+        var 0..1: x2_6;
+        var 0..1: x3_0;
+        var 0..1: x3_1;
+        var 0..1: x3_2;
+        var 0..1: x3_3;
+        var 0..1: x3_4;
+        var 0..1: x3_5;
+        var 0..1: x3_6;
+        var -1000..1000: obj:: output_var;
+        constraint int_ne(x0_0,x0_1);
+        constraint int_ne(x0_1,x0_2);
+        constraint int_ne(x0_2,x0_3);
+        constraint int_ne(x0_4,x0_5);
+        constraint int_ne(x0_5,x0_6);
+        constraint jacop_table_int([x0_2,x0_3],[0,1,1,1,1,1,1,1,0,0,0,0,1,0,0,0,0,1]);
+        constraint int_lin_ne([-2,1,3,3,-2,3,-2],[x0_0,x0_1,x0_2,x0_3,x0_4,x0_5,x0_6],3);
+        constraint int_lin_le([1,3,2,1,0,-1,1],[x0_0,x0_1,x0_2,x0_3,x0_4,x0_5,x0_6],5);
+        constraint int_lin_eq([-1,1,-1,0,-1,1,3],[x0_0,x0_1,x0_2,x0_3,x0_4,x0_5,x0_6],0);
+        constraint int_lin_le([3,0,-1,0,-1,1,1],[x0_0,x0_1,x0_2,x0_3,x0_4,x0_5,x0_6],1);
+        constraint int_ne(x1_0,x1_1);
+        constraint int_ne(x1_1,x1_2);
+        constraint int_ne(x1_2,x1_3);
+        constraint int_ne(x1_3,x1_4);
+        constraint int_ne(x1_4,x1_5);
+        constraint int_ne(x1_5,x1_6);
+        constraint int_lin_ne([1,-1,2,0,1,0,1],[x1_0,x1_1,x1_2,x1_3,x1_4,x1_5,x1_6],0);
+        constraint int_lin_le([0,-1,-1,0,-1,1,1],[x1_0,x1_1,x1_2,x1_3,x1_4,x1_5,x1_6],-1);
+        constraint int_lin_le([0,1,2,-2,3,0,1],[x1_0,x1_1,x1_2,x1_3,x1_4,x1_5,x1_6],1);
+        constraint int_lin_ne([-2,1,2,0,-1,3,3],[x1_0,x1_1,x1_2,x1_3,x1_4,x1_5,x1_6],3);
+        constraint int_ne(x2_0,x2_1);
+        constraint int_ne(x2_1,x2_2);
+        constraint int_ne(x2_2,x2_3);
+        constraint int_ne(x2_3,x2_4);
+        constraint int_ne(x2_4,x2_5);
+        constraint int_ne(x2_5,x2_6);
+        constraint jacop_table_int([x2_0,x2_1],[0,0,0,1,0,0]);
+        constraint int_ne(x3_0,x3_1);
+        constraint int_ne(x3_4,x3_5);
+        constraint jacop_table_int([x3_0,x3_1],[0,1,0,1,1,0,0,0,0,1,1,1,1,0,0,0,0,0,1,0,0,1,1,0]);
+        constraint int_lin_ne([1,0,0,-1,2,-1,-1],[x3_0,x3_1,x3_2,x3_3,x3_4,x3_5,x3_6],0);
+        constraint int_lin_ne([2,0,-2,0,-2,3,-2],[x3_0,x3_1,x3_2,x3_3,x3_4,x3_5,x3_6],3);
+        constraint int_lin_le([0,3,3,2,3,-2,-2],[x3_0,x3_1,x3_2,x3_3,x3_4,x3_5,x3_6],3);
+        constraint int_lin_ne([-1,0,3,3,1,2,2],[x3_0,x3_1,x3_2,x3_3,x3_4,x3_5,x3_6],3);
+        constraint int_lin_le([1,1,2,2],[x0_2,x1_2,x2_5,x3_3],3);
+        constraint jacop_count_values_bounds([x0_4,x1_5,x2_3,x3_6],[1],[1],[4]);
+        constraint int_lin_le([-2,-2,-3,-1],[x0_5,x1_1,x2_3,x3_2],-4);
+        constraint int_lin_eq([-5,-5,-4,-5,5,5,-3,-4,1,-4,-5,1,4,-2,2,6,2,0,5,2,-6,-5,-2,5,5,4,5,6,-1],[x0_0,x0_1,x0_2,x0_3,x0_4,x0_5,x0_6,x1_0,x1_1,x1_2,x1_3,x1_4,x1_5,x1_6,x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x3_0,x3_1,x3_2,x3_3,x3_4,x3_5,x3_6,obj],0);
+        solve minimize obj;
+        """;
+    assertEquals("UNSATISFIABLE", optimum(run(model, false, false, "--lcg", "off")));
+    String out = run(model, true, true, "-s", "--search-statistics", "--lcg", "off");
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+  }
 }
