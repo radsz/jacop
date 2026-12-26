@@ -34,6 +34,9 @@ import static org.jacop.fz.FlatzincJvm.PLAIN;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -44,6 +47,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -408,6 +412,82 @@ class SearchFixesFlatzincTest {
         .filter(l -> !l.matches("%%%mzn-stat: (\\w*[Tt]ime|peakMem)=.*"))
         .filter(l -> !l.startsWith("Picked up"))
         .collect(Collectors.joining("\n"));
+  }
+
+  /**
+   * The search takes a stack frame per left branch, and 5000 int_le_imp minimized with {@code -t
+   * 600000} overflowed the 1 MB stack of a JVM started without -Xss: with -t at 300 s or more, the
+   * search without learning that runs before LCG got a slice of a second (0.5 % of -t, at most 1
+   * s), long enough to dive 2600 levels once compiled. The command line and the portfolio threads
+   * now solve in a thread with a stack of their own. A JVM with a 256 KB stack and a dive of 5000
+   * levels without a time-out reproduce it at once, for one thread and for the threads of a
+   * portfolio.
+   */
+  @Test
+  void deepSearchDoesNotOverflowTheStackOfTheJvm() throws Exception {
+    int n = 5000;
+    StringBuilder model = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      model.append("var 0..3: x").append(i).append(";\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+    }
+    model.append("var 0..3: last :: output_var;\n");
+    model.append("array [1..").append(n + 1).append("] of var int: xs = [").append(xs);
+    model.append(",last];\nconstraint int_lin_le([1,1],[x0,x1],5);\n");
+    model.append("solve :: int_search(xs,input_order,indomain_max,complete) satisfy;\n");
+    List<String> portfolio = new ArrayList<>(PLAIN);
+    // two threads that split the annotation's search, so that no thread with LCG answers for them
+    portfolio.addAll(List.of("-p", "2", "--free-config", "portfolio-dfs-split=2"));
+    for (List<String> options : List.of(PLAIN, portfolio)) {
+      String out = run(model.toString(), List.of("-Xss256k"), options);
+      assertFalse(out.contains("Stack overflow"), out);
+      assertTrue(out.contains("last = 3;"), out);
+    }
+  }
+
+  /**
+   * A solver thread that cannot start (out of memory or threads, as under {@code ulimit -v}) left
+   * its error uncaught in a portfolio thread, and the portfolio waited for that thread for ever.
+   * The calling thread now runs the task itself; an error of the task, raised once the thread runs,
+   * is thrown again without running the task a second time.
+   */
+  @Test
+  void solverStackRunsTheTaskInTheCallerWhenItsThreadCannotStart() {
+    Thread caller = Thread.currentThread();
+    int[] runs = new int[1];
+    Thread[] ranIn = new Thread[1];
+    IntSupplier task =
+        () -> {
+          runs[0]++;
+          ranIn[0] = Thread.currentThread();
+          return 7;
+        };
+    assertEquals(7, SolverStack.call(task, "solver", 1 << 20));
+    assertEquals(1, runs[0]);
+    assertNotSame(caller, ranIn[0]);
+    SolverStack.failStartForTest = true;
+    try {
+      assertEquals(7, SolverStack.call(task, "solver", 1 << 20));
+    } finally {
+      SolverStack.failStartForTest = false;
+    }
+    assertEquals(2, runs[0]);
+    assertSame(caller, ranIn[0]);
+    int[] failing = new int[1];
+    OutOfMemoryError thrown =
+        assertThrows(
+            OutOfMemoryError.class,
+            () ->
+                SolverStack.call(
+                    () -> {
+                      failing[0]++;
+                      throw new OutOfMemoryError("in the task");
+                    },
+                    "solver",
+                    1 << 20));
+    assertEquals("in the task", thrown.getMessage());
+    assertEquals(1, failing[0]);
   }
 
   private static long statistic(String out, String name) {

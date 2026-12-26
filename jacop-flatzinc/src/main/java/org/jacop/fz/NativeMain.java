@@ -38,32 +38,20 @@ package org.jacop.fz;
  * takes 0.03-0.1 s instead of 0.3-0.6 s (osolpro benchmarks/native-startup).
  *
  * <p>The main thread of a native image has the stack of the operating system (often 8 MB), and
- * {@code -Xss} only sets the stack of new threads. The solver therefore runs in a thread of its
- * own, with the stack the JVM launchers give it ({@code -Xss100M}); {@code
- * -Dorg.jacop.fz.stackMB=...} changes it.
+ * {@code -Xss} only sets the stack of new threads. The solver runs in a thread of its own, as on
+ * the JVM ({@link SolverStack}), with 100 MB of stack; {@code -Dorg.jacop.fz.stackMB=...} changes
+ * it.
  */
 public final class NativeMain {
-
-  /** Stack of the solver thread in MB, as -Xss100M of the fzn-jacop launcher. */
-  static final long STACK_MB = Long.getLong("org.jacop.fz.stackMB", 100);
 
   private NativeMain() {}
 
   /**
-   * Runs {@link Fz2jacop} in a thread with a large stack and waits for it.
+   * Runs {@link Fz2jacop}, which solves in a thread with a large stack.
    *
    * @param args the arguments of fzn-jacop
-   * @throws InterruptedException never in practice; the main thread only waits
    */
-  public static void main(String[] args) throws InterruptedException {
-    Thread solver = new Thread(null, () -> new Fz2jacop().main(args), "main", STACK_MB << 20);
-    // as an exception that leaves main ends the JVM with status 1, after the same report
-    solver.setUncaughtExceptionHandler(
-        (t, e) -> {
-          t.getThreadGroup().uncaughtException(t, e);
-          System.exit(1);
-        });
-    solver.start();
-    solver.join();
+  public static void main(String[] args) {
+    new Fz2jacop().main(args);
   }
 }
