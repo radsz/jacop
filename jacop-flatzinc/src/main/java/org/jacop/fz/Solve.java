@@ -9498,26 +9498,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       return null;
     }
     long start = System.currentTimeMillis();
-    long budget = Long.parseLong(options.freeConfig("pump-max", "0"));
-    if (budget <= 0) {
-      budget =
-          options.getTimeOut() > 0 ? Math.min(30_000, options.getRemainingTimeOut() / 10) : 30_000;
-    }
-    List<LinearForm> tables =
-        dictionary.tables().isEmpty()
-            ? List.of()
-            : TableCliques.rows(
-                    dictionary.tables(),
-                    options.lcg() ? implications(sat.collectedClauses()) : Map.of(),
-                    FeasibilityPump.HULL_DOMAIN)
-                .all();
-    List<IntVar> defined = new ArrayList<>();
-    for (Var v : dictionary.definedVariables) {
-      if (v instanceof IntVar x) {
-        defined.add(x);
-      }
-    }
-    FeasibilityPump pump = FeasibilityPump.of(store, tables, defined);
+    long budget = pumpBudget();
+    FeasibilityPump pump = FeasibilityPump.of(store, pumpTables(), definedIntVariables());
     if (pump != null) {
       pumpResult =
           pump.run(
@@ -9526,25 +9508,61 @@ public class Solve<T extends Var> implements ParserTreeConstants {
               new Random(options.getRandomSeed()));
     }
     if (options.searchStatistics()) {
-      IO.println(
-          "%%%mzn-stat: pumpTime="
-              + (System.currentTimeMillis() - start) / 1000.0
-              + "\n%%%mzn-stat: pumpRows="
-              + (pump == null ? 0 : pump.rows())
-              + "\n%%%mzn-stat: pumpColumns="
-              + (pump == null ? 0 : pump.binaryColumns())
-              + (pumpResult == null
-                  ? ""
-                  : "\n%%%mzn-stat: pumpIterations="
-                      + pumpResult.iterations()
-                      + "\n%%%mzn-stat: pumpIntegral="
-                      + pumpResult.integral()
-                      + "\n%%%mzn-stat: pumpDistance="
-                      + String.format(Locale.ROOT, "%.2f", pumpResult.distance())
-                      + "\n%%%mzn-stat: pumpPivots="
-                      + pump.pivots()));
+      printPumpStatistics(pump, start);
     }
     return pumpResult == null ? null : new Hint(pumpResult.vars(), pumpResult.values());
+  }
+
+  // the milliseconds of the feasibility pump: pump-max, else a tenth of the time left, at most 30 s
+  private long pumpBudget() {
+    long budget = Long.parseLong(options.freeConfig("pump-max", "0"));
+    if (budget <= 0) {
+      budget =
+          options.getTimeOut() > 0 ? Math.min(30_000, options.getRemainingTimeOut() / 10) : 30_000;
+    }
+    return budget;
+  }
+
+  // the rows of the convex hulls of the tables for the feasibility pump
+  private List<LinearForm> pumpTables() {
+    return dictionary.tables().isEmpty()
+        ? List.of()
+        : TableCliques.rows(
+                dictionary.tables(),
+                options.lcg() ? implications(sat.collectedClauses()) : Map.of(),
+                FeasibilityPump.HULL_DOMAIN)
+            .all();
+  }
+
+  // the integer variables that the model defines
+  private List<IntVar> definedIntVariables() {
+    List<IntVar> defined = new ArrayList<>();
+    for (Var v : dictionary.definedVariables) {
+      if (v instanceof IntVar x) {
+        defined.add(x);
+      }
+    }
+    return defined;
+  }
+
+  private void printPumpStatistics(FeasibilityPump pump, long start) {
+    IO.println(
+        "%%%mzn-stat: pumpTime="
+            + (System.currentTimeMillis() - start) / 1000.0
+            + "\n%%%mzn-stat: pumpRows="
+            + (pump == null ? 0 : pump.rows())
+            + "\n%%%mzn-stat: pumpColumns="
+            + (pump == null ? 0 : pump.binaryColumns())
+            + (pumpResult == null
+                ? ""
+                : "\n%%%mzn-stat: pumpIterations="
+                    + pumpResult.iterations()
+                    + "\n%%%mzn-stat: pumpIntegral="
+                    + pumpResult.integral()
+                    + "\n%%%mzn-stat: pumpDistance="
+                    + String.format(Locale.ROOT, "%.2f", pumpResult.distance())
+                    + "\n%%%mzn-stat: pumpPivots="
+                    + pump.pivots()));
   }
 
   /**

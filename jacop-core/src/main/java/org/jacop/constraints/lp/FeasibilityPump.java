@@ -384,35 +384,13 @@ public final class FeasibilityPump {
     double distance;
     boolean integral;
     while (true) {
-      for (int j = 0; j < n; j++) {
-        x[j] = lp.value(j);
-      }
-      for (int i = 0; i < modelVars.length; i++) {
-        values[i] = preferred(i, x);
-      }
-      distance = 0;
-      for (int j : binary) {
-        distance += Math.abs(x[j] - roundingOf(j, values));
-      }
+      distance = round(lp, x, values);
       integral = distance < EPSILON;
       if (integral || done >= iterations || System.currentTimeMillis() > deadline) {
         break;
       }
-      long h = hash(values);
-      boolean cycled = h == last[0];
-      boolean longer = !cycled && (h == last[1] || h == last[2]);
-      if (cycled) {
-        perturb(x, values, rnd, false);
-      } else if (longer || done > 0 && done % 100 == 0) {
-        perturb(x, values, rnd, true);
-      }
-      last[2] = last[1];
-      last[1] = last[0];
-      last[0] = h;
-      Arrays.fill(cost, 0.0d);
-      for (int j : binary) {
-        cost[j] = roundingOf(j, values) == 0 ? 1.0d : -1.0d;
-      }
+      perturbRepeated(last, x, values, rnd, done);
+      distanceCost(cost, values);
       lp.setCost(cost);
       before = lp.pivots();
       status = lp.solvePrimal(limit);
@@ -423,6 +401,44 @@ public final class FeasibilityPump {
       }
     }
     return new Result(modelVars.clone(), values, integral, done, distance);
+  }
+
+  // reads the LP point into x, rounds it into values and returns the distance of the rounding
+  private double round(RevisedDualSimplex lp, double[] x, int[] values) {
+    for (int j = 0; j < x.length; j++) {
+      x[j] = lp.value(j);
+    }
+    for (int i = 0; i < modelVars.length; i++) {
+      values[i] = preferred(i, x);
+    }
+    double distance = 0;
+    for (int j : binary) {
+      distance += Math.abs(x[j] - roundingOf(j, values));
+    }
+    return distance;
+  }
+
+  // perturbs a rounding that repeats one of the last three (their hashes, the latest first)
+  private void perturbRepeated(long[] last, double[] x, int[] values, Random rnd, int done) {
+    long h = hash(values);
+    boolean cycled = h == last[0];
+    boolean longer = !cycled && (h == last[1] || h == last[2]);
+    if (cycled) {
+      perturb(x, values, rnd, false);
+    } else if (longer || done > 0 && done % 100 == 0) {
+      perturb(x, values, rnd, true);
+    }
+    last[2] = last[1];
+    last[1] = last[0];
+    last[0] = h;
+  }
+
+  // the cost of the distance to a rounding: towards 0 or 1 on each 0/1 column
+  private void distanceCost(double[] cost, int[] values) {
+    Arrays.fill(cost, 0.0d);
+    for (int j : binary) {
+      cost[j] = roundingOf(j, values) == 0 ? 1.0d : -1.0d;
+    }
   }
 
   // the rounding of a 0/1 column under the values of the store's variables
