@@ -102,6 +102,9 @@ public class EnforcementInliner implements ParserTreeConstants {
     final List<IntVar> neg;
     boolean dead;
     boolean changed;
+    // whether a fixed literal satisfies the clause, read once: a clause over n controls is asked
+    // by each of them
+    Boolean satisfied;
 
     Clause(SimpleNode node, List<IntVar> pos, List<IntVar> neg) {
       this.node = node;
@@ -305,6 +308,21 @@ public class EnforcementInliner implements ParserTreeConstants {
     }
   }
 
+  // whether a literal of the clause is fixed true: a positive one at 1 or a negative one at 0
+  private boolean satisfiedByFixedLiteral(SimpleNode clause) {
+    for (IntVar v : support.getVarArray((SimpleNode) clause.jjtGetChild(0))) {
+      if (v.singleton(1)) {
+        return true;
+      }
+    }
+    for (IntVar v : support.getVarArray((SimpleNode) clause.jjtGetChild(1))) {
+      if (v.singleton(0)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private Info info(IntVar v) {
     Info i = infos.get(v);
     if (i == null) {
@@ -436,7 +454,25 @@ public class EnforcementInliner implements ParserTreeConstants {
         && !i.control.body().contains(b)
         && support.imply.variablesOf(b).isEmpty()
         && support.reif.variablesOf(b).isEmpty()
-        && live(i) > 0;
+        && live(i) > 0
+        && !inSatisfiedClause(i);
+  }
+
+  /**
+   * Whether a clause of the variable holds by a fixed literal. Its fixed literals are left out of
+   * the clause, so [t, c] with t fixed true reads as the unit clause [c]; c is then no free choice
+   * that the clause forces, and inlining it would post a clause the model does not have.
+   */
+  private boolean inSatisfiedClause(Info i) {
+    for (Clause c : i.clauses()) {
+      if (c.satisfied == null) {
+        c.satisfied = satisfiedByFixedLiteral(c.node);
+      }
+      if (c.satisfied) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static int live(Info i) {
