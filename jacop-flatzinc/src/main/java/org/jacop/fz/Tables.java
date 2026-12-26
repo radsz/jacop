@@ -3270,4 +3270,46 @@ public class Tables {
     }
     s.append("}\n");
   }
+
+  /**
+   * The variables named in the solve item of a parsed model: the objective and the variables of its
+   * annotations, the elements of named arrays included.
+   *
+   * @param astTree the root of the parsed model.
+   * @return the variables, compared by identity.
+   */
+  public Set<IntVar> solveItemVariables(SimpleNode astTree) {
+    Set<IntVar> vars = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (int i = 0; i < astTree.jjtGetNumChildren(); i++) {
+      SimpleNode node = (SimpleNode) astTree.jjtGetChild(i);
+      if (node.getId() == ParserTreeConstants.JJTMODELEND) {
+        namedVariables(node, vars);
+      }
+    }
+    return vars;
+  }
+
+  private void namedVariables(Node node, Set<IntVar> vars) {
+    String ident =
+        switch (node) {
+          case ASTScalarFlatExpr e -> e.getIdent();
+          case ASTVariableExpr e -> e.getIdent();
+          case ASTSolveExpr e -> e.getIdent();
+          case ASTAnnExpr e -> e.getIdent();
+          default -> null;
+        };
+    if (ident != null) {
+      IntVar v = variableTable.get(ident);
+      if (v != null) {
+        vars.add(v);
+      }
+      IntVar[] a = variableArrayTable.get(ident);
+      if (a != null) {
+        Collections.addAll(vars, a);
+      }
+    }
+    for (int i = 0; i < node.jjtGetNumChildren(); i++) {
+      namedVariables(node.jjtGetChild(i), vars);
+    }
+  }
 }

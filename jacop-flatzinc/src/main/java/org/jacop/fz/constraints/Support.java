@@ -1336,6 +1336,7 @@ public class Support implements ParserTreeConstants {
    * @throws ModelTimeOut when the time-out has passed.
    */
   public boolean hasConstraint(SimpleNode astTree, Set<String> kinds) {
+    root = astTree;
     if (DISABLED.equals(System.getProperty("org.jacop.fz.detectorGates"))) {
       return true;
     }
@@ -1359,6 +1360,7 @@ public class Support implements ParserTreeConstants {
    * @throws ModelTimeOut when the time-out has passed.
    */
   public boolean hasConstraint(SimpleNode astTree, Predicate<String> kind) {
+    root = astTree;
     if (DISABLED.equals(System.getProperty("org.jacop.fz.detectorGates"))) {
       return true;
     }
@@ -1369,6 +1371,19 @@ public class Support implements ParserTreeConstants {
       }
     }
     return false;
+  }
+
+  // the root of the model last given to a gate (hasConstraint), which every detector asks first
+  private SimpleNode root;
+
+  /**
+   * The root of the parsed model that a detector last gave to {@link #hasConstraint(SimpleNode,
+   * Set)} or {@link #hasConstraint(SimpleNode, Predicate)}, gates on or off.
+   *
+   * @return the root, or null before any gate.
+   */
+  public SimpleNode modelRoot() {
+    return root;
   }
 
   // the names of the constraints of the model whose root is kindsOf, read once: the constraint

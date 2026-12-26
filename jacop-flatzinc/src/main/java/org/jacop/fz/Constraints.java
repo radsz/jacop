@@ -35,10 +35,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1029,14 +1027,7 @@ public class Constraints implements ParserTreeConstants {
   }
 
   private Set<IntVar> solveItemVariables(SimpleNode astTree) {
-    Set<IntVar> vars = Collections.newSetFromMap(new IdentityHashMap<>());
-    for (int i = 0; i < astTree.jjtGetNumChildren(); i++) {
-      SimpleNode node = (SimpleNode) astTree.jjtGetChild(i);
-      if (node.getId() == JJTMODELEND) {
-        namedVariables(node, vars);
-      }
-    }
-    return vars;
+    return dictionary.solveItemVariables(astTree);
   }
 
   /**
@@ -1093,30 +1084,6 @@ public class Constraints implements ParserTreeConstants {
     // the equality posted for var x = y stays on those variables
     dictionary.addDeclaredEqualities(vars);
     return vars;
-  }
-
-  private void namedVariables(Node node, Set<IntVar> vars) {
-    String ident =
-        switch (node) {
-          case ASTScalarFlatExpr e -> e.getIdent();
-          case ASTVariableExpr e -> e.getIdent();
-          case ASTSolveExpr e -> e.getIdent();
-          case ASTAnnExpr e -> e.getIdent();
-          default -> null;
-        };
-    if (ident != null) {
-      IntVar v = dictionary.variableTable.get(ident);
-      if (v != null) {
-        vars.add(v);
-      }
-      IntVar[] a = dictionary.variableArrayTable.get(ident);
-      if (a != null) {
-        Collections.addAll(vars, a);
-      }
-    }
-    for (int i = 0; i < node.jjtGetNumChildren(); i++) {
-      namedVariables(node.jjtGetChild(i), vars);
-    }
   }
 
   private void generateConstraint(SimpleNode constraintWithAnnotations, boolean implied)
