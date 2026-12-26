@@ -9502,9 +9502,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     FeasibilityPump pump = FeasibilityPump.of(store, pumpTables(), definedIntVariables());
     if (pump != null) {
       pumpResult =
-          pump.run(
+          pump.runForBudget(
               Integer.parseInt(options.freeConfig("pump-iterations", "200")),
-              start + budget,
+              start,
+              budget,
               new Random(options.getRandomSeed()));
     }
     if (options.searchStatistics()) {

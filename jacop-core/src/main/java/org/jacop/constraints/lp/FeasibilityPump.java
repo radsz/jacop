@@ -348,16 +348,56 @@ public final class FeasibilityPump {
   }
 
   /**
-   * Pumps from the domains the pump was built over.
+   * Pumps from the domains the pump was built over until a wall-clock deadline.
    *
    * @param iterations the most distance problems to solve.
-   * @param deadline the time, in milliseconds of {@link System#currentTimeMillis()}, after which no
-   *     further problem is solved.
+   * @param wallDeadline the time, in milliseconds of {@link System#currentTimeMillis()}, after
+   *     which no further problem is solved.
    * @param rnd the random numbers of the perturbations.
    * @return the last rounding, or null when the relaxation is infeasible or its first solve does
    *     not finish.
    */
-  public Result run(int iterations, long deadline, Random rnd) {
+  public Result run(int iterations, long wallDeadline, Random rnd) {
+    return pump(iterations, new Limit(false, wallDeadline), rnd);
+  }
+
+  /**
+   * Pumps from the domains the pump was built over for a budget of time: on the wall clock from
+   * {@code start}, or under the virtual clock ({@link LpClock#VIRTUAL}) as work of the pump's
+   * simplex, counted at {@code jacop.virtualClock.lpWorkPerMs} to a millisecond, so that the pump
+   * solves the same problems whatever the load of the machine.
+   *
+   * @param iterations the most distance problems to solve.
+   * @param start the start of the budget, in milliseconds of {@link System#currentTimeMillis()}.
+   * @param budgetMillis the budget in milliseconds.
+   * @param rnd the random numbers of the perturbations.
+   * @return the last rounding, or null when the relaxation is infeasible or its first solve does
+   *     not finish.
+   */
+  public Result runForBudget(int iterations, long start, long budgetMillis, Random rnd) {
+    Limit limit =
+        LpClock.VIRTUAL ? new Limit(true, budgetMillis) : new Limit(false, start + budgetMillis);
+    return pump(iterations, limit, rnd);
+  }
+
+  /**
+   * When a run stops: after a time of the wall clock, or once the pump's simplex did the work of a
+   * number of milliseconds.
+   *
+   * @param work whether the limit counts work of the simplex, not the wall clock
+   * @param millis the work in milliseconds, or the time of {@link System#currentTimeMillis()}
+   */
+  private record Limit(boolean work, long millis) {
+
+    boolean passed(RevisedDualSimplex lp) {
+      if (work) {
+        return lp.work() / LpClock.VIRTUAL_WORK_PER_MS > millis;
+      }
+      return System.currentTimeMillis() > millis;
+    }
+  }
+
+  private Result pump(int iterations, Limit stop, Random rnd) {
     int n = columns.size();
     RevisedDualSimplex lp =
         new RevisedDualSimplex(rowColumns, rowWeights, rowLo, rowHi, new double[n]);
@@ -386,7 +426,7 @@ public final class FeasibilityPump {
     while (true) {
       distance = round(lp, x, values);
       integral = distance < EPSILON;
-      if (integral || done >= iterations || System.currentTimeMillis() > deadline) {
+      if (integral || done >= iterations || stop.passed(lp)) {
         break;
       }
       perturbRepeated(last, x, values, rnd, done);

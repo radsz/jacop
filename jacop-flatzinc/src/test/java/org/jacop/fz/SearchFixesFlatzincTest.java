@@ -614,6 +614,69 @@ class SearchFixesFlatzincTest {
     }
   }
 
+  /**
+   * Under the virtual clock the feasibility pump (--free-config pump=1) stopped at a deadline of
+   * the wall clock: a multi-knapsack of 300 0/1 variables at -t 3000 made one distance problem when
+   * idle and none under load, and the search then took 7,603 or 8,781 nodes. The deadline now
+   * counts the work of the pump's simplex. Here a millisecond of it is out of reach, so the pump
+   * makes the 3 problems that pump-iterations allows, where the 1 ms of pump-max on the wall clock
+   * ended it before the first.
+   */
+  @Test
+  void feasibilityPumpCountsWorkUnderTheVirtualClock() throws Exception {
+    Random random = new Random(5);
+    int n = 300;
+    StringBuilder s = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      s.append("var 0..1: x").append(i).append(" :: output_var;\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+    }
+    s.append("var 0..30000: obj :: output_var;\n");
+    for (int k = 0; k < 60; k++) {
+      StringBuilder w = new StringBuilder();
+      int sum = 0;
+      for (int i = 0; i < n; i++) {
+        int c = 1 + random.nextInt(60);
+        sum += c;
+        w.append(i == 0 ? "" : ",").append(c);
+      }
+      s.append("constraint int_lin_le([").append(w).append("],[").append(xs).append("],");
+      s.append(sum / 4).append(");\n");
+    }
+    for (int k = 0; k < 240; k++) {
+      StringBuilder vs = new StringBuilder();
+      for (int j = 0; j < 7; j++) {
+        vs.append(j == 0 ? "" : ",").append('x').append(random.nextInt(n));
+      }
+      s.append("constraint int_lin_le([-3,-3,-3,-3,-3,-3,-3],[").append(vs).append("],-4);\n");
+    }
+    for (int k = 0; k < 120; k++) {
+      int a = random.nextInt(n);
+      int b = (a + 1 + random.nextInt(n - 1)) % n;
+      s.append("constraint int_lin_le([1,1],[x").append(a).append(",x").append(b);
+      s.append("],1);\n");
+    }
+    StringBuilder p = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      p.append(1 + random.nextInt(99)).append(',');
+    }
+    s.append("constraint int_lin_eq([").append(p).append("-1],[").append(xs).append(",obj],0);\n");
+    s.append("solve maximize obj;\n");
+    String out =
+        run(
+            s.toString(),
+            List.of("-Djacop.virtualClock=true", "-Djacop.virtualClock.lpWorkPerMs=1000000000000"),
+            List.of(
+                "-f",
+                "--search-statistics",
+                "-t",
+                "3000",
+                "--free-config",
+                "pump=1,pump-max=1,pump-iterations=3"));
+    assertEquals(3, statistic(out, "pumpIterations"), out);
+  }
+
   // the output without the lines of times and memory, which differ from run to run
   private static String withoutTimes(String out) {
     return out.lines()
