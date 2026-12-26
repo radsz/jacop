@@ -2222,34 +2222,7 @@ class XcspReaderTest {
    */
   @Test
   void watchdogWaitsForTheVirtualClock() throws IOException, InterruptedException {
-    Random random = new Random(3);
-    int n = 60;
-    StringBuilder xs = new StringBuilder();
-    StringBuilder weights = new StringBuilder();
-    for (int i = 0; i < n; i++) {
-      xs.append(" x[").append(i).append(']');
-      weights.append(' ').append(1 + random.nextInt(9));
-    }
-    StringBuilder cop = new StringBuilder("<instance format=\"XCSP3\" type=\"COP\"><variables>");
-    cop.append("<array id=\"x\" size=\"[").append(n).append("]\"> 0..40 </array>");
-    cop.append("</variables><constraints>");
-    for (int k = 0; k < 30; k++) {
-      StringBuilder list = new StringBuilder();
-      StringBuilder coeffs = new StringBuilder();
-      int sum = 0;
-      for (int j = 0; j < 6; j++) {
-        int c = 1 + random.nextInt(9);
-        sum += c;
-        list.append(" x[").append(random.nextInt(n)).append(']');
-        coeffs.append(' ').append(c);
-      }
-      cop.append("<sum><list>").append(list).append(" </list><coeffs>").append(coeffs);
-      cop.append(" </coeffs><condition> (ge,").append(sum * (10 + random.nextInt(16)));
-      cop.append(") </condition></sum>");
-    }
-    cop.append("</constraints><objectives><minimize type=\"sum\"><list>").append(xs);
-    cop.append(" </list><coeffs>").append(weights).append(" </coeffs></minimize></objectives>");
-    cop.append("</instance>");
+    String cop = randomCop();
     Path hard = tmp.resolve("virtual.xml");
     Files.writeString(hard, cop, StandardCharsets.UTF_8);
     List<String> command =
@@ -2280,5 +2253,92 @@ class XcspReaderTest {
     assertFalse(early, out);
     assertTrue(ended, "no watchdog: " + out);
     assertTrue(out.contains("\ns "), out);
+  }
+
+  // a COP of 60 variables 0..40 with 30 random weighted sums at least a bound, which depth-first
+  // search improves for a long time
+  private static String randomCop() {
+    Random random = new Random(3);
+    int n = 60;
+    StringBuilder xs = new StringBuilder();
+    StringBuilder weights = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      xs.append(" x[").append(i).append(']');
+      weights.append(' ').append(1 + random.nextInt(9));
+    }
+    StringBuilder cop = new StringBuilder("<instance format=\"XCSP3\" type=\"COP\"><variables>");
+    cop.append("<array id=\"x\" size=\"[").append(n).append("]\"> 0..40 </array>");
+    cop.append("</variables><constraints>");
+    for (int k = 0; k < 30; k++) {
+      StringBuilder list = new StringBuilder();
+      StringBuilder coeffs = new StringBuilder();
+      int sum = 0;
+      for (int j = 0; j < 6; j++) {
+        int c = 1 + random.nextInt(9);
+        sum += c;
+        list.append(" x[").append(random.nextInt(n)).append(']');
+        coeffs.append(' ').append(c);
+      }
+      cop.append("<sum><list>").append(list).append(" </list><coeffs>").append(coeffs);
+      cop.append(" </coeffs><condition> (ge,").append(sum * (10 + random.nextInt(16)));
+      cop.append(") </condition></sum>");
+    }
+    cop.append("</constraints><objectives><minimize type=\"sum\"><list>").append(xs);
+    cop.append(" </list><coeffs>").append(weights).append(" </coeffs></minimize></objectives>");
+    cop.append("</instance>");
+    return cop.toString();
+  }
+
+  /**
+   * Under the virtual clock the solver got the time limit less the time it took to read the
+   * instance on the wall clock, which differs from run to run: at -t 3000 a run of 400 variables
+   * printed 366, 367 or 368 solutions. It now gets the whole limit, as the search counts its work
+   * only. Here, at 50 calls of consistency to a millisecond, the run prints as many solutions as
+   * the FlatZinc model solved with the same -t; before, the 100 ms or so of reading in a new JVM
+   * left some 5,000 calls fewer and 139 solutions instead of 145.
+   */
+  @Test
+  void solverGetsTheWholeTimeLimitUnderTheVirtualClock() throws IOException, InterruptedException {
+    Path xml = tmp.resolve("limit.xml");
+    Files.writeString(xml, randomCop(), StandardCharsets.UTF_8);
+    Path fzn = tmp.resolve("limit.fzn");
+    assertEquals(
+        0, Xcsp2jacop.run(new String[] {"--fzn", fzn.toString(), "--fzn-only", xml.toString()}));
+    String xcsp =
+        virtualClockRun("org.jacop.fz.xcsp.Xcsp2jacop", "limit-xcsp", List.of(xml.toString()));
+    String flatzinc =
+        virtualClockRun("org.jacop.fz.Fz2jacop", "limit-fzn", List.of("-a", fzn.toString()));
+    long solutions = xcsp.lines().filter(l -> l.startsWith("o ")).count();
+    assertTrue(solutions > 0, xcsp);
+    assertEquals(flatzinc.lines().filter("----------"::equals).count(), solutions, xcsp);
+  }
+
+  // runs a front end under the virtual clock, 50 calls of consistency to a millisecond, at -t 1000
+  // without learning, and returns what it printed
+  private String virtualClockRun(String main, String name, List<String> args)
+      throws IOException, InterruptedException {
+    List<String> command =
+        new ArrayList<>(
+            List.of(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Djacop.virtualClock=true",
+                "-Djacop.virtualClock.propagationsPerMs=50",
+                "-cp",
+                System.getProperty("java.class.path"),
+                main,
+                "--lcg",
+                "off",
+                "-t",
+                "1000"));
+    command.addAll(args);
+    Process p =
+        new ProcessBuilder(command)
+            .redirectError(tmp.resolve(name + ".err").toFile())
+            .redirectOutput(tmp.resolve(name + ".out").toFile())
+            .start();
+    if (!p.waitFor(60, TimeUnit.SECONDS)) {
+      p.destroyForcibly().waitFor();
+    }
+    return Files.readString(tmp.resolve(name + ".out"));
   }
 }

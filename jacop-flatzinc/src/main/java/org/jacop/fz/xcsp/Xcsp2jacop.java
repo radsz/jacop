@@ -329,11 +329,27 @@ public final class Xcsp2jacop {
       fzArgs.add(0, "-a");
     }
     if (limit > 0) {
-      // the time limit runs from the start, reading included
-      long left = limit - (System.nanoTime() - t0) / 1_000_000;
       fzArgs.add("-t");
-      fzArgs.add(Long.toString(Math.max(1, left)));
+      fzArgs.add(Long.toString(solverTimeOut(t0, limit)));
     }
+  }
+
+  /**
+   * The time-out of the FlatZinc solver: the time limit runs from the start, reading included;
+   * under the virtual clock, where the search counts its work and gets the whole time-out whenever
+   * it starts, the whole limit, so that the time it took to read the instance on the wall clock
+   * does not change the run.
+   *
+   * @param t0 the start of the run, as given by {@link System#nanoTime()}
+   * @param limit the time limit in milliseconds
+   * @return the time-out in milliseconds, at least 1
+   */
+  static long solverTimeOut(long t0, long limit) {
+    if (CdclSolver.VIRTUAL_CLOCK) {
+      return limit;
+    }
+    long left = limit - (System.nanoTime() - t0) / 1_000_000;
+    return Math.max(1, left);
   }
 
   // the xz program: the property org.jacop.fz.xcsp.xz, else the first of the fixed system paths
