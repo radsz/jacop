@@ -74,6 +74,7 @@ import org.jacop.jalp.RevisedDualSimplex;
 import org.jacop.jasat.cdcl.CdclSolver;
 import org.jacop.jasat.lcg.LcgSolver;
 import org.jacop.lcg.LinearForm;
+import org.jacop.search.ConsistencyListener;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.IndomainMiddle;
 import org.jacop.search.IndomainMin;
@@ -83,6 +84,7 @@ import org.jacop.search.SimpleSelect;
 import org.jacop.search.SimpleSolutionListener;
 import org.jacop.search.SmallestDomain;
 import org.jacop.search.SplitSelect;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * A root bound on the objective from a Dantzig-Wolfe decomposition of the model into blocks that
@@ -352,6 +354,9 @@ final class DecompositionBound {
 
   // the work done so far, in nanoseconds of the virtual clock
   private long spentNanos;
+
+  // the calls of consistency of the store when the current pricing search in the store started
+  private long pricingCalls;
 
   // the time in milliseconds: the wall clock, or the work done under the virtual clock
   private long now() {
@@ -1591,11 +1596,7 @@ final class DecompositionBound {
       result.complete = false;
       return result;
     }
-    if (VIRTUAL) {
-      label.setNodesOut(left * NODES_PER_MS);
-    } else {
-      label.setTimeOutMilliseconds(left);
-    }
+    limitPricing(label, left);
     Map<String, Column> found = new LinkedHashMap<>();
     SimpleSolutionListener<IntVar> listener =
         new SimpleSolutionListener<>() {
@@ -1629,7 +1630,7 @@ final class DecompositionBound {
               : new SimpleSelect<>(array, new SmallestDomain<>(), new IndomainMin<>());
       label.labeling(store, select);
     } finally {
-      spentNanos += label.getNodes() * 1_000_000L / NODES_PER_MS;
+      spentNanos += pricingWork(label);
       store.removeLevel(level + 1);
       store.setLevel(level);
       for (Constraint c : posted) {
@@ -1646,6 +1647,71 @@ final class DecompositionBound {
     int from = Math.max(0, cs.size() - 3);
     result.columns.addAll(cs.subList(from, cs.size()));
     return result;
+  }
+
+  /**
+   * Limits a pricing search in the store to the time left: on the wall clock, or under the virtual
+   * clock to its nodes and to its calls of consistency, at the rate of free search ({@link
+   * FreeSearch#VIRTUAL_PROPAGATIONS_PER_MS}). Nodes alone left a search whose nodes propagate much
+   * without a limit: 30 s on the wall clock for a bound of 2 s at -t 10000.
+   */
+  private void limitPricing(DepthFirstSearch<IntVar> label, long left) {
+    pricingCalls = store.numberConsistencyCalls;
+    if (!VIRTUAL) {
+      label.setTimeOutMilliseconds(left);
+      return;
+    }
+    label.setNodesOut(left * NODES_PER_MS);
+    long calls =
+        left < Long.MAX_VALUE / FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS
+            ? left * FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS
+            : Long.MAX_VALUE;
+    label.setConsistencyListener(new CallLimit(store, label, pricingCalls, calls));
+  }
+
+  /** The work of a pricing search in the store, in nanoseconds of the virtual clock. */
+  private long pricingWork(DepthFirstSearch<IntVar> label) {
+    long byNodes = label.getNodes() * 1_000_000L / NODES_PER_MS;
+    long calls = store.numberConsistencyCalls - pricingCalls;
+    return Math.max(byNodes, calls * 1_000_000L / FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS);
+  }
+
+  /**
+   * Ends a search at its next node once the store made more calls of consistency than its budget
+   * since the search started.
+   */
+  private static final class CallLimit implements ConsistencyListener {
+
+    private final Store store;
+    private final DepthFirstSearch<IntVar> label;
+    private final long from;
+    private final long calls;
+
+    CallLimit(Store store, DepthFirstSearch<IntVar> label, long from, long calls) {
+      this.store = store;
+      this.label = label;
+      this.from = from;
+      this.calls = calls;
+    }
+
+    @Override
+    public boolean executeAfterConsistency(boolean consistent) {
+      if (store.numberConsistencyCalls - from > calls) {
+        // the search checks its limits before each node and ends there as at a time-out
+        label.setNodesOut(0);
+      }
+      return consistent;
+    }
+
+    @Override
+    public void setChildrenListeners(ConsistencyListener[] children) {
+      throw new UnsupportedOperationException("a call limit has no child listeners");
+    }
+
+    @Override
+    public void setChildrenListeners(ConsistencyListener child) {
+      throw new UnsupportedOperationException("a call limit has no child listeners");
+    }
   }
 
   /** A copy of a block in a store of its own, with the map from the block's variables. */
