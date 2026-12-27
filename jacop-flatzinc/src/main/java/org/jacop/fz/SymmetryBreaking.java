@@ -57,6 +57,7 @@ import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
 import org.jacop.fz.constraints.ClausalModel;
+import org.jacop.jasat.cdcl.CdclSolver;
 import org.jacop.presolve.GraphAutomorphisms;
 import org.jacop.set.constraints.ChannelBoolSet;
 import org.jacop.set.core.SetDomain;
@@ -505,7 +506,29 @@ final class SymmetryBreaking implements ParserTreeConstants {
   private final Store store;
   private final Tables dictionary;
   // the clock of the time given, in nanoseconds; tests replace it to end the time at every check
-  static LongSupplier clock = System::nanoTime;
+  static LongSupplier clock = SymmetryBreaking::now;
+
+  /**
+   * Under the virtual clock, the nanoseconds a step of the check of the model's lex-leader
+   * constraints counts (a read of the clock: a constraint keyed, or one checked or queued for a
+   * swap), about the rate of a JIT-compiled run (system property {@code
+   * jacop.virtualClock.lexStepNanos}).
+   */
+  // flener_et_al_15_350_100 of opd takes 1,048,236 steps in about 4 s
+  private static final long STEP_NANOS_DEFAULT = 4000;
+
+  static final long LEX_STEP_NANOS =
+      Math.max(1, Long.getLong("jacop.virtualClock.lexStepNanos", STEP_NANOS_DEFAULT));
+
+  // the steps counted on this thread while it checks the model's lex-leader constraints under the
+  // virtual clock, or null: the clock then reads the wall clock
+  private static final ThreadLocal<long[]> LEX_STEPS = new ThreadLocal<>();
+
+  private static long now() {
+    long[] steps = LEX_STEPS.get();
+    return steps == null ? System.nanoTime() : ++steps[0] * LEX_STEP_NANOS;
+  }
+
   // when the time given to run ends (clock)
   private long deadline = Long.MAX_VALUE;
   // whether the lex-leader keeps the largest solution of an orbit instead of the smallest
@@ -2130,10 +2153,17 @@ final class SymmetryBreaking implements ParserTreeConstants {
     if (pendingItems != null) {
       List<Item> items = pendingItems;
       pendingItems = null;
+      // under the virtual clock the check counts its steps, so that where it stops does not depend
+      // on the load of the machine
+      if (CdclSolver.VIRTUAL_CLOCK) {
+        LEX_STEPS.set(new long[1]);
+      }
       try {
         modelLexSymmetries(items, pendingObjective, maxNanos);
       } catch (Unsupported | IllegalArgumentException | ClassCastException e) {
         // the model's lex-leader constraints stay with local search
+      } finally {
+        LEX_STEPS.remove();
       }
     }
     return canonicalizer;

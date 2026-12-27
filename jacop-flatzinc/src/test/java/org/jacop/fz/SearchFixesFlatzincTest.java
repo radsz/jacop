@@ -45,8 +45,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
+import java.util.StringJoiner;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntSupplier;
 import java.util.regex.Matcher;
@@ -488,6 +490,87 @@ class SearchFixesFlatzincTest {
     assertTrue(first.contains("c1 = 471;") && first.contains("=====TIME-OUT====="), first);
     assertTrue(statistic(first, "propagations") < 40_000 + 1000, first);
     assertEquals(withoutTimes(first), withoutTimes(second));
+  }
+
+  /**
+   * Local search leaves the model's own lex-leader constraints to the canonicalizer once a check
+   * finds them a symmetry of the model. The check had a wall-time budget, a twentieth of the time
+   * left, also under the virtual clock: opd flener_et_al_15_350_100 at -t 90000 -f took 4 s of its
+   * 4.5 s and found 25, under load it was cut short and found 45. Under the virtual clock it now
+   * counts its steps (4 microseconds each) against a twentieth of the time-out. Here, an optimal
+   * design with 5 rows of 20, whose check takes 5056 steps: under -t 1000 (12,500 steps) it ends
+   * even in the interpreter, which took more than the 50 ms of the wall-time budget, and under -t
+   * 300 (3750 steps) it is cut short at every run. The watchdog waits 40 times the time-out, so
+   * that a loaded machine does not end the interpreted run first.
+   */
+  @Test
+  void modelLexCheckIsNotCutByTheWallClockUnderTheVirtualClock() throws Exception {
+    int v = 5;
+    int b = 20;
+    StringBuilder vars = new StringBuilder();
+    StringBuilder cons = new StringBuilder();
+    String ones = String.join(",", Collections.nCopies(b, "1"));
+    for (int i = 0; i < v; i++) {
+      StringJoiner row = new StringJoiner(",");
+      for (int k = 0; k < b; k++) {
+        vars.append("var 0..1: x").append(i).append('_').append(k).append(";\n");
+        row.add("x" + i + "_" + k);
+      }
+      cons.append("constraint int_lin_eq([").append(ones).append("],[").append(row);
+      cons.append("],").append(b / 2).append(");\n");
+    }
+    vars.append("var 0..").append(b).append(": objective :: output_var;\n");
+    for (int i = 0; i < v; i++) {
+      for (int j = i + 1; j < v; j++) {
+        StringJoiner products = new StringJoiner(",");
+        for (int k = 0; k < b; k++) {
+          String p = "p" + i + "_" + j + "_" + k;
+          vars.append("var 0..1: ").append(p).append(";\n");
+          cons.append("constraint int_times(x").append(i).append('_').append(k).append(",x");
+          cons.append(j).append('_').append(k).append(',').append(p).append(");\n");
+          products.add(p);
+        }
+        cons.append("constraint int_lin_le([").append(ones).append(",-1],[").append(products);
+        cons.append(",objective],0);\n");
+      }
+    }
+    for (int i = 0; i + 1 < v; i++) {
+      cons.append("constraint jacop_lex_lesseq_int(").append(line(i + 1, -1, b));
+      cons.append(',').append(line(i, -1, b)).append(");\n");
+    }
+    for (int k = 0; k + 1 < b; k++) {
+      cons.append("constraint jacop_lex_lesseq_int(").append(line(-1, k + 1, v));
+      cons.append(',').append(line(-1, k, v)).append(");\n");
+    }
+    StringJoiner all = new StringJoiner(",");
+    for (int i = 0; i < v; i++) {
+      for (int k = 0; k < b; k++) {
+        all.add("x" + i + "_" + k);
+      }
+    }
+    String model =
+        vars.toString()
+            + cons
+            + "solve :: seq_search([int_search(["
+            + all
+            + "],input_order,indomain_max,complete),"
+            + "int_search([objective],input_order,indomain_min,complete)]) minimize objective;\n";
+    List<String> clock = List.of("-Djacop.virtualClock=true", "-Djacop.virtualClock.wallFactor=40");
+    List<String> interpreted = new ArrayList<>(List.of("-Xint"));
+    interpreted.addAll(clock);
+    String out = run(model, interpreted, List.of("-f", "--search-statistics", "-t", "1000"));
+    assertTrue(out.contains("%%%mzn-stat: lsModelLex=23"), out);
+    out = run(model, clock, List.of("-f", "--search-statistics", "-t", "300"));
+    assertTrue(out.contains("objective = ") && !out.contains("lsModelLex"), out);
+  }
+
+  // row i (column -1) or column k (row -1) of the matrix x, of n cells
+  private static String line(int i, int k, int n) {
+    StringJoiner cells = new StringJoiner(",", "[", "]");
+    for (int c = 0; c < n; c++) {
+      cells.add("x" + (i < 0 ? c : i) + "_" + (i < 0 ? k : c));
+    }
+    return cells.toString();
   }
 
   /**
