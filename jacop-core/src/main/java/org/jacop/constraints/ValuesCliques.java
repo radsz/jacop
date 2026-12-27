@@ -42,7 +42,6 @@ import org.jacop.core.Domain;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
-import org.jacop.core.LazyBitSetDomain;
 import org.jacop.core.Store;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.DomainCover;
@@ -254,18 +253,10 @@ final class ValuesCliques {
     }
   }
 
-  // the domain of v at the root level, with its constraints then, which hold at every level: a
-  // LazyBitSetDomain is changed in place and has no previous domain, so it is rebuilt from the
-  // domain trail
+  // the domain of v at the root level, with its values and constraints then, which hold at every
+  // level (a domain changed in place rebuilds it from the domain trail)
   static IntDomain root(IntVar v) {
-    if (v.domain instanceof LazyBitSetDomain lazy) {
-      return lazy.domainAtLevel(0);
-    }
-    IntDomain d = v.domain;
-    while (d.stamp > 0 && d.previousDomain != null) {
-      d = d.previousDomain;
-    }
-    return d;
+    return v.domain.domainAtLevel(0);
   }
 
   // whether v is in the root domain of t; the domain of a view holds no values of its own, so a

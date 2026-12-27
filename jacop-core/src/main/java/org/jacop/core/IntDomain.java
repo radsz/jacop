@@ -1353,6 +1353,25 @@ public abstract class IntDomain extends Domain {
   public abstract IntDomain getPreviousDomain();
 
   /**
+   * Returns the domain object as it was at a level, with the values and the model constraint lists
+   * it had then, which backtracking to that level restores. It is found through the previous
+   * domains of the stamps above the level; a domain created above the level is returned as the
+   * oldest one there is. A domain changed in place ({@link LazyBitSetDomain}) rebuilds it. A domain
+   * whose values are those of another variable ({@link AffineDomain}) keeps only its constraint
+   * lists by level, so its values are those of {@link #getPreviousDomain}, not of this object.
+   *
+   * @param level the level
+   * @return the domain at that level
+   */
+  public IntDomain domainAtLevel(int level) {
+    IntDomain d = this;
+    while (d.stamp > level && d.previousDomain != null) {
+      d = d.previousDomain;
+    }
+    return d;
+  }
+
+  /**
    * It specifies if the other int domain is equal to this one.
    *
    * @param domain the domain which is compared to this domain.

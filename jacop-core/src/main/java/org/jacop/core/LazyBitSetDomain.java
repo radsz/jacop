@@ -1499,6 +1499,7 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
    * @param level the level
    * @return the domain at that level
    */
+  @Override
   public IntDomain domainAtLevel(int level) {
     int entry = levelEntry;
     if (stamp <= level || entry < 0) {

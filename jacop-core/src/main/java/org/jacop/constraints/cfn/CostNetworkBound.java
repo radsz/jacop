@@ -44,7 +44,6 @@ import org.jacop.constraints.Constraint;
 import org.jacop.core.AffineView;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
-import org.jacop.core.LazyBitSetDomain;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
 import org.jacop.lcg.AtomicTrail;
@@ -277,20 +276,9 @@ public final class CostNetworkBound extends Constraint
       long u = v - view.offset();
       return u % view.factor() == 0 && inRoot(view.base(), u / view.factor());
     }
-    return v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE && rootDomain(t).contains((int) v);
-  }
-
-  // a LazyBitSetDomain is changed in place and has no previous domain: its root domain is rebuilt
-  // from the domain trail
-  private static IntDomain rootDomain(IntVar t) {
-    if (t.domain instanceof LazyBitSetDomain lazy) {
-      return lazy.domainAtLevel(0);
-    }
-    IntDomain d = t.domain;
-    while (d.stamp > 0 && d.previousDomain != null) {
-      d = d.previousDomain;
-    }
-    return d;
+    return v >= Integer.MIN_VALUE
+        && v <= Integer.MAX_VALUE
+        && t.domain.domainAtLevel(0).contains((int) v);
   }
 
   private synchronized void reparametrise() {
