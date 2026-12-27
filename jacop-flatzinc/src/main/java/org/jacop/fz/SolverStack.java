@@ -31,7 +31,10 @@
 package org.jacop.fz;
 
 import com.sun.management.HotSpotDiagnosticMXBean;
+import java.io.IOException;
 import java.lang.management.ManagementFactory;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.function.IntSupplier;
 
 /**
@@ -43,8 +46,8 @@ import java.util.function.IntSupplier;
  * scripts start the JVM with {@code -Xss100M}, but a plain {@code java} did not have it. The
  * command line and each thread of a portfolio therefore solve in a thread made here, with {@link
  * #STACK_MB} MB (some 250,000 decision levels, also in the interpreter), {@link
- * #PORTFOLIO_STACK_MB} MB for a thread of a portfolio, or the {@code -Xss} given when it is larger.
- * A thread's stack is reserved address space, of which only the pages used take memory. When such a
+ * #portfolioBytes(int)} for a thread of a portfolio, or the {@code -Xss} given when it is larger. A
+ * thread's stack is reserved address space, of which only the pages used take memory. When such a
  * thread cannot start, the calling thread solves on its own stack.
  */
 public final class SolverStack {
@@ -59,6 +62,19 @@ public final class SolverStack {
    */
   static final long PORTFOLIO_STACK_MB = Long.getLong("org.jacop.fz.portfolioStackMB", 32);
 
+  /**
+   * Stack in MB that the threads of a portfolio take together, that of 17 threads of {@link
+   * #PORTFOLIO_STACK_MB} MB: a portfolio of fewer threads gives each its share, up to {@link
+   * #STACK_MB} MB, so that a search deep enough for the command line's stack is so in a thread of a
+   * small portfolio too. A small portfolio thus reserves more than its threads took at {@link
+   * #PORTFOLIO_STACK_MB} MB (two threads 200 MB, not 64 MB), though never more than 17 such
+   * threads. Under a limit of address space (ulimit -v) the threads take {@link
+   * #PORTFOLIO_STACK_MB} MB, and a thread that cannot start with its share starts with {@link
+   * #PORTFOLIO_STACK_MB} MB ({@link #startPortfolio}).
+   */
+  static final long PORTFOLIO_STACKS_MB =
+      Long.getLong("org.jacop.fz.portfolioStacksMB", 17 * PORTFOLIO_STACK_MB);
+
   private SolverStack() {}
 
   /**
@@ -72,13 +88,16 @@ public final class SolverStack {
   }
 
   /**
-   * Returns the stack size of a thread of a portfolio: {@link #PORTFOLIO_STACK_MB} MB, or the stack
-   * of the JVM's threads ({@code -Xss}) when that is larger.
+   * Returns the stack size of a thread of a portfolio of the given number of threads: its share of
+   * {@link #PORTFOLIO_STACKS_MB} within {@link #PORTFOLIO_STACK_MB} and {@link #STACK_MB} MB, or
+   * the stack of the JVM's threads ({@code -Xss}) when that is larger.
    *
+   * @param threads the number of threads of the portfolio
    * @return the stack size in bytes
    */
-  static long portfolioBytes() {
-    return bytes(PORTFOLIO_STACK_MB);
+  static long portfolioBytes(int threads) {
+    long share = PORTFOLIO_STACKS_MB / Math.max(1, threads);
+    return bytes(Math.max(PORTFOLIO_STACK_MB, Math.min(STACK_MB, share)));
   }
 
   private static long bytes(long megabytes) {
@@ -102,6 +121,13 @@ public final class SolverStack {
   // set once a solver thread could not start: the later ones are not tried, since each try takes
   // address space the threads already running may need and prints a warning of the JVM
   private static volatile boolean startFailed;
+
+  // set once a thread of a portfolio could not start with more than PORTFOLIO_STACK_MB MB: the
+  // later ones start with PORTFOLIO_STACK_MB MB at once, for the same reasons
+  static volatile boolean shareFailed;
+
+  // test hook: a thread with a larger stack than this fails to start, as under a limit of memory
+  static volatile long maxStartBytesForTest = Long.MAX_VALUE;
 
   /**
    * Runs a task in a thread named main with the stack of a solver thread and waits for it, as if
@@ -162,13 +188,73 @@ public final class SolverStack {
       return null;
     }
     try {
-      Thread solver = new Thread(null, body, name, stackBytes);
+      Thread solver = newThread(body, name, stackBytes);
       solver.start();
       return solver;
     } catch (OutOfMemoryError _) {
       startFailed = true;
       return null;
     }
+  }
+
+  /**
+   * Starts a thread of a portfolio of the given number of threads with {@link #portfolioBytes(int)}
+   * of stack; when it cannot start with more than {@link #PORTFOLIO_STACK_MB} MB (under a limit of
+   * address space, ulimit -v), it is started with {@link #PORTFOLIO_STACK_MB} MB, the stack it had
+   * before the share, as {@link #start}.
+   *
+   * @param body the task of the thread
+   * @param name the name of the thread
+   * @param threads the number of threads of the portfolio
+   * @return the thread, or null when it could not start
+   */
+  static Thread startPortfolio(Runnable body, String name, int threads) {
+    return startWithFallback(body, name, portfolioBytes(threads), bytes(PORTFOLIO_STACK_MB));
+  }
+
+  // starts a thread with share bytes of stack, or with fallback bytes under a limit of address
+  // space or once a thread could not start with more than fallback
+  static Thread startWithFallback(Runnable body, String name, long share, long fallback) {
+    if (share > fallback
+        && !shareFailed
+        && !failStartForTest
+        && !startFailed
+        && ADDRESS_SPACE_UNLIMITED) {
+      try {
+        Thread solver = newThread(body, name, share);
+        solver.start();
+        return solver;
+      } catch (OutOfMemoryError _) {
+        shareFailed = true;
+      }
+    }
+    return start(body, name, fallback);
+  }
+
+  // whether the address space of the process is unlimited (no ulimit -v), as Linux tells in
+  // /proc/self/limits; true where it does not tell. Under a limit a thread of a portfolio takes
+  // PORTFOLIO_STACK_MB MB at once: a failed start prints a warning of the JVM on the output
+  static final boolean ADDRESS_SPACE_UNLIMITED =
+      addressSpaceUnlimited(Path.of("/proc/self/limits"));
+
+  static boolean addressSpaceUnlimited(Path limits) {
+    try {
+      for (String line : Files.readAllLines(limits)) {
+        if (line.startsWith("Max address space")) {
+          return line.substring("Max address space".length()).strip().startsWith("unlimited");
+        }
+      }
+    } catch (IOException | RuntimeException _) {
+      // no such file (not Linux): no limit known
+    }
+    return true;
+  }
+
+  private static Thread newThread(Runnable body, String name, long stackBytes) {
+    if (stackBytes > maxStartBytesForTest) {
+      throw new OutOfMemoryError("unable to create native thread (test)");
+    }
+    return new Thread(null, body, name, stackBytes);
   }
 
   private static void joinPassingInterrupts(Thread solver) {
