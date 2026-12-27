@@ -534,6 +534,36 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * A cycle z = x + y, u &gt;= z, x &gt;= u + v + 1 holds no difference constraint before search
+   * fixes the offsets y and v; at each node where y + v &gt;= 0 bounds propagation then moved the
+   * bounds of x, z and u by y + v + 1 at a time across their domains: 6 s over 0..10^7 for the 40
+   * such nodes before the first solution, out of memory under lazy clause generation (each round
+   * adds bound literals), and minutes over 0..5 * 10^8. DifferenceCycles over the offset arcs of
+   * wide variables fails each node at once.
+   */
+  @Test
+  void offsetCyclesOverWideVariablesFailAtOnceInSearch() throws IOException {
+    String model =
+        """
+        var -10..10: y :: output_var;
+        var -10..10: v :: output_var;
+        var 0..500000000: x :: output_var;
+        var 0..500000000: z :: output_var;
+        var 0..500000000: u :: output_var;
+        constraint int_lin_eq([1,1,-1],[x,y,z],0);
+        constraint int_le(z,u);
+        constraint int_lin_le([1,1,-1],[u,v,x],-1);
+        solve :: int_search([y,v],input_order,indomain_max,complete) satisfy;
+        """;
+    for (String[] options : new String[][] {{"--lcg", "off"}, {}}) {
+      String out =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(5), () -> run(model, options), Arrays.toString(options))[0];
+      assertTrue(out.contains("y = 9;\nv = -10;\n"), out);
+    }
+  }
+
+  /**
    * The work budget of the cancelling rows counts both rows of a pair whose sum is built: one long
    * row sum(e_i - s_i) &lt;= 10^5 * n followed by n short rows s_i - e_i &lt;= -5, each cancelling
    * two of its variables, built n sums of 2n terms (each left out as longer than the short row)

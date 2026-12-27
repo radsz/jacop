@@ -56,7 +56,11 @@ import org.jacop.fz.SimpleNode;
  * the ones that hold make a cycle of negative weight (incremental negative-cycle detection of
  * Cotton and Maler, SAT 2006, after Ramalingam, Song, Joskowicz and Miller, Algorithmica 1999). It
  * is posted only when a conditional difference constraint lies on a cycle of the graph of all of
- * them, as in job shop and RCPSP/max models with precedences chosen by 0/1 variables.
+ * them, as in job shop and RCPSP/max models with precedences chosen by 0/1 variables, or when a
+ * cycle with an offset variable runs through a variable of at least {@value #WIDE} values: bounds
+ * propagation moves the bounds round a cycle that the offsets fixed by search make negative by its
+ * weight at a time, which took 6 s over 0..10^7 for 40 such nodes and ran out of memory under lazy
+ * clause generation, as each round adds bound literals.
  *
  * <p>Setting the system property {@code org.jacop.fz.differenceCycles} to false turns it off.
  *
@@ -72,6 +76,12 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
   // arcs of the elements y = a[index] over arrays of variables, conditional on the index
   private static final boolean ELEMENTS =
       !"false".equalsIgnoreCase(System.getProperty("org.jacop.fz.differenceElements"));
+
+  /**
+   * The narrowest domain of a variable on a cycle with offsets for which the constraint is posted
+   * without conditional arcs.
+   */
+  static final long WIDE = 100_000;
 
   private final Support support;
 
@@ -143,7 +153,7 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
             collect(node);
           }
         });
-    if (bs.stream().allMatch(b -> b == null)) {
+    if (bs.stream().allMatch(b -> b == null) && os.stream().allMatch(o -> o == null)) {
       return;
     }
     int m = xs.size();
@@ -173,8 +183,11 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
     }
     // offset arcs alone are mostly the bounds reasoning that propagation does anyway: on cycles
     // of unit rows without a literal (costas-array, road-cons, city-position, celar) the constraint
-    // cost more than it gained, so it is posted only with conditional arcs
-    if (cycles.conditionalArcs() == 0) {
+    // cost more than it gained, so it is posted only with conditional arcs or over wide variables,
+    // across which propagation creeps at each node where the offsets make a cycle negative (the
+    // widest of the wide-set without conditional arcs is 11815, team-assignment)
+    if (cycles.conditionalArcs() == 0
+        && (cycles.offsetArcs() == 0 || cycles.offsetArcWidth() < WIDE)) {
       return;
     }
     // redundant, so degree-based variable selections see the degrees of the model
