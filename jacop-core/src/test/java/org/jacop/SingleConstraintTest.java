@@ -16354,6 +16354,34 @@ class SingleConstraintTest extends TestHelper {
   }
 
   /**
+   * The same over a variable spanning more than 64 values, whose LazyBitSetDomain is changed in
+   * place and has no previous domain: the reparametrisation took x as pruned by x >= 50 for its
+   * root domain, made x < 50 forbidden for good and failed x = 0 after the backtrack.
+   */
+  @Test
+  void costNetworkBoundFirstPropagatedUnderADecisionReadsTheRootOfADomainChangedInPlace() {
+    Store store = new Store();
+    int[] values = IntStream.rangeClosed(0, 100).toArray();
+    IntVar x = new IntVar(store, "x", 0, 100);
+    IntVar z = new IntVar(store, "z", 0, 1000);
+    CostNetwork network = new CostNetwork(new int[][] {values});
+    for (int a = 0; a < values.length; a++) {
+      network.addUnary(0, a, a);
+    }
+    store.impose(new CostNetworkBound(z, false, new IntVar[] {x}, network));
+    store.setLevel(1);
+    x.domain.inMin(1, x, 50);
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.min()).isEqualTo(50);
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.setLevel(1);
+    x.domain.in(1, x, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.min()).isZero();
+  }
+
+  /**
    * A conjunction sum first propagated under the decisions that make its term hold, then
    * backtracked to the level of the decisions: the store owes it a first run there, but it did not
    * queue its variables again, so the term the removed level had activated stayed inactive and the
