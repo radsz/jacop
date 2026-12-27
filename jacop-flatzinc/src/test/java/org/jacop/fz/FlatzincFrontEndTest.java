@@ -1565,6 +1565,29 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void ifThenElseBoolTakesParArraysOfBranches() throws IOException {
+    // MiniZinc flattens "if b then arg_max(..) = i else false endif" with the JaCoP library to
+    // jacop_if_then_else_bool over a par array of branches, whose constants are 0/1 IntVars: the
+    // front end cast them to BooleanVar for IfThenElseBool and threw ClassCastException.
+    String fzn =
+        """
+        predicate jacop_if_then_else_bool(array [int] of var bool: c,array [int] of bool: x,var bool: y);
+        array [1..2] of bool: X = [true,false];
+        var bool: b:: output_var;
+        var bool: d:: output_var;
+        array [1..2] of var bool: C = [b,true];
+        constraint jacop_if_then_else_bool(C,X,true);
+        constraint jacop_if_then_else_bool([d,true],[false,true],true);
+        solve satisfy;
+        """;
+
+    for (String lcg : List.of("off", "on")) {
+      assertEquals(
+          List.of("b = true; d = false;"), solveAllInOrder(fzn, "--lcg", lcg), "--lcg " + lcg);
+    }
+  }
+
+  @Test
   void listDomainsKeepExactlyTheListedValues() throws IOException {
     // Value lists spanning at most 64 values become small dense domains, wider ones stay
     // interval domains; both must hold exactly the listed values, also at the 64 value boundary.

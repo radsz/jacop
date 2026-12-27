@@ -5180,10 +5180,15 @@ class GlobalConstraints implements ParserTreeConstants {
     if (y.min() == 1) {
       if (x[1].min() == 1) {
         support.pose(support.fzIfThenBool(b[0], x[0]));
-      } else {
-        support.pose(new IfThenElseBool((BooleanVar) b[0], (BooleanVar) x[0], (BooleanVar) x[1]));
+        return true;
       }
-      return true;
+      // the constants of a par array of branches are 0/1 IntVars, not BooleanVars
+      if (b[0] instanceof BooleanVar c
+          && x[0] instanceof BooleanVar thenBranch
+          && x[1] instanceof BooleanVar elseBranch) {
+        support.pose(new IfThenElseBool(c, thenBranch, elseBranch));
+        return true;
+      }
     }
     return false;
   }
