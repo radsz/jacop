@@ -2764,6 +2764,55 @@ class FlatzincFrontEndTest {
     assertEquals(2, allSolutions(model));
   }
 
+  // with pattern indexed 0..n-1 and map 1..n, fzn_graph_isomorphism numbers the pattern nodes
+  // from min(index_set(pattern)) and reads map by position, while the decomposition read
+  // pattern_graph[i] and pattern_type[i] for i in index_set(map): it took node i for node i - 1
+  // and indexed pattern_graph[n] out of range, so the model had no solution there
+  @Test
+  void graphIsomorphismDecompositionReadsThePatternByPosition() throws IOException, ParseException {
+    String text =
+        Files.readString(
+            Path.of(
+                "src/main/minizinc/org/jacop/minizinc/graph/fzn_graph_isomorphism_decomposed.mzn"),
+            StandardCharsets.UTF_8);
+    assertFalse(text.contains("pattern_type[i] ="), text);
+    assertFalse(text.contains("j in pattern_graph[i]"), text);
+    assertTrue(text.contains("j - mb + pb in pattern_graph[i - mb + pb]"), text);
+    // the target path 1-2-3 and the pattern path 0-2-1 (pattern indexed 0..2), natively
+    String target = "[{2},{1,3},{2}]";
+    String nativeModel =
+        """
+        array [1..3] of var int: m :: output_array([1..3]);
+        constraint jacop_graph_isomorphism(%s,[{2},{2},{0,1}],[1,1,1],[1,1,1],m,1,0);
+        solve satisfy;
+        """
+            .formatted(target);
+    // and as the decomposition flattens it: the k-th of map is the image of pattern node k - 1
+    String decomposed =
+        """
+        var 1..3: m1 :: output_var;
+        var 1..3: m2 :: output_var;
+        var 1..3: m3 :: output_var;
+        var set of 1..3: s1;
+        var set of 1..3: s2;
+        var set of 1..3: s3;
+        constraint jacop_alldiff([m1,m2,m3]);
+        constraint array_set_element(m1,%1$s,s1);
+        constraint array_set_element(m2,%1$s,s2);
+        constraint array_set_element(m3,%1$s,s3);
+        constraint set_in_reif(m2,s1,false);
+        constraint set_in(m3,s1);
+        constraint set_in_reif(m1,s2,false);
+        constraint set_in(m3,s2);
+        constraint set_in(m1,s3);
+        constraint set_in(m2,s3);
+        solve satisfy;
+        """
+            .formatted(target);
+    assertEquals(2, allSolutions(nativeModel));
+    assertEquals(2, allSolutions(decomposed));
+  }
+
   // only the values of a set of graph_isomorphism that are nodes are read: the target sets
   // 1..2000000000 of six nodes, all adjacent, were enumerated value by value (37 s)
   @Test
