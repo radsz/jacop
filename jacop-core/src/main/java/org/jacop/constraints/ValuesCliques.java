@@ -254,8 +254,13 @@ final class ValuesCliques {
     }
   }
 
-  // the domain of v at the root level, which holds at every level
+  // the domain of v at the root level, with its constraints then, which hold at every level: a
+  // LazyBitSetDomain is changed in place and has no previous domain, so it is rebuilt from the
+  // domain trail
   static IntDomain root(IntVar v) {
+    if (v.domain instanceof LazyBitSetDomain lazy) {
+      return lazy.domainAtLevel(0);
+    }
     IntDomain d = v.domain;
     while (d.stamp > 0 && d.previousDomain != null) {
       d = d.previousDomain;
@@ -271,16 +276,7 @@ final class ValuesCliques {
       return u % view.factor() == 0 && holds(view.base(), u / view.factor());
     }
     // a domain may hold any int, also beyond MIN_INT..MAX_INT
-    return v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE && rootValues(t).contains((int) v);
-  }
-
-  // the values of t at the root level: a LazyBitSetDomain is changed in place and has no previous
-  // domain, so its root values are rebuilt from the domain trail
-  private static IntDomain rootValues(IntVar t) {
-    if (t.domain instanceof LazyBitSetDomain lazy) {
-      return lazy.domainAtLevel(0);
-    }
-    return root(t);
+    return v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE && root(t).contains((int) v);
   }
 
   private static void clique(

@@ -21314,6 +21314,36 @@ class SingleConstraintTest extends TestHelper {
   }
 
   @Test
+  void valuesCliquesReadTheRootConstraintsOfADomainChangedInPlace() {
+    // x != y imposed by a decision above the root: ValuesCliques read the constraints of x from
+    // its LazyBitSetDomain as it was then, which is changed in place, linked x and y for the whole
+    // search and so failed x = y = 3 with one value in the other branch
+    for (int hi : new int[] {100, 100_000}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, hi);
+      IntVar y = new IntVar(store, "y", 0, hi);
+      IntVar n = new IntVar(store, "n", 1, 2);
+      store.impose(new Values(new IntVar[] {x, y}, n));
+      assertThat(store.consistency()).isTrue();
+      store.setLevel(1);
+      store.impose(new XneqY(x, y));
+      assertThat(store.consistency()).isTrue();
+      store.setLevel(2);
+      x.domain.in(2, x, 0, 5);
+      assertThat(store.consistency()).isTrue();
+      store.removeLevel(2);
+      store.setLevel(1);
+      store.removeLevel(1);
+      store.setLevel(0);
+      store.setLevel(1);
+      x.domain.in(1, x, 3, 3);
+      y.domain.in(1, y, 3, 3);
+      assertThat(store.consistency()).as("hi " + hi).isTrue();
+      assertThat(n.value()).isEqualTo(1);
+    }
+  }
+
+  @Test
   void disjointConditionalKeepsRectanglesApartBeyondTheIntegerRangeOfDomains() {
     // DisjointConditional started the end of the rectangles that block an origin at MAX_INT, so
     // beyond it it found no forbidden origins and accepted two overlapping fixed squares; it
