@@ -250,6 +250,30 @@ class FlatzincFrontEndTest {
     }
   }
 
+  /**
+   * No decision diagram accepts the empty word: its root (node 1) is not its terminal (node 0), and
+   * the MiniZinc standard library flattens mdd, mdd_nondet and cost_mdd on an empty x to false.
+   * jacop_mdd and jacop_cost_mdd accepted it, also with a node at level 0 (which threw).
+   */
+  @Test
+  void aDecisionDiagramOverNoVariableFails() throws IOException {
+    String head = "var 0..3: y :: output_var;\n";
+    String tail = "solve satisfy;\n";
+    for (String call :
+        new String[] {
+          "jacop_mdd([],[1],[],[],[])",
+          "jacop_mdd([],[1,2],[1],[{1}],[2])",
+          "jacop_mdd([],[1,0],[2],[{1}],[0])",
+          "jacop_cost_mdd([],[1],[],[],[],[],y)",
+          "jacop_cost_mdd([],[1,2],[1],[{1}],[3],[2],y)"
+        }) {
+      String model = head + "constraint " + call + ";\n" + tail;
+      for (String[] options : new String[][] {{"-a"}, {"-a", "--lcg", "off"}}) {
+        assertTrue(run(model, options)[0].contains("=====UNSATISFIABLE====="), model);
+      }
+    }
+  }
+
   /** x repeated three times with weights of 1,500,000,000 each: the merged item passed an int. */
   @Test
   void aKnapsackWhoseRepeatedItemPassesIntIsPostedAsSums() throws IOException {
