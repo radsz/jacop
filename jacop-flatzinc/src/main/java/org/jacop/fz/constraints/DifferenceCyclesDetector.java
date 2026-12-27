@@ -290,6 +290,10 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
       offsetRow(node, a, equation);
       return;
     }
+    if (OFFSETS && a != null && a.length == 3) {
+      conditionalOffsetRow(node, a, literal, equation, reified);
+      return;
+    }
     if (a == null || a.length != 2 || a[0] != -a[1] || a[0] == 0 || a[0] == Integer.MIN_VALUE) {
       return;
     }
@@ -356,6 +360,81 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
       return;
     }
     add(x, y, (int) c, null, 1, z, s);
+  }
+
+  // a row a0 x0 + a1 x1 + a2 x2 <= c (or = c) of unit coefficients that holds when the literal is
+  // 1, and whose negation holds when it is 0 for a reified inequality, as the precedences with a
+  // variable duration of disjunctive scheduling: the arcs of offsetRow under the literal
+  private void conditionalOffsetRow(
+      ASTConstElem node, int[] a, IntVar literal, boolean equation, boolean reified) {
+    for (int k : a) {
+      if (k != 1 && k != -1) {
+        return;
+      }
+    }
+    IntVar[] x = vars((SimpleNode) node.jjtGetChild(1), 3);
+    if (x == null) {
+      return;
+    }
+    long c = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        if (a[i] == 1 && a[j] == -1) {
+          int r = 3 - i - j;
+          conditionalOpposite(x[i], x[j], c, x[r], a[r], literal, equation, reified);
+        }
+      }
+    }
+  }
+
+  // u - v + s z <= c (or = c) when literal is 1; for a reified inequality v - u - s z <= -c - 1
+  // when it is 0
+  private void conditionalOpposite(
+      IntVar u,
+      IntVar v,
+      long c,
+      IntVar z,
+      int s,
+      IntVar literal,
+      boolean equation,
+      boolean reified) {
+    offsetArc(u, v, c, z, s, literal, 1);
+    if (equation) {
+      offsetArc(v, u, -c, z, -s, literal, 1);
+    } else if (reified) {
+      offsetArc(v, u, -c - 1, z, -s, literal, 0);
+    }
+  }
+
+  // x - y <= c - s * z when literal == value, for a 0/1 literal
+  private void offsetArc(IntVar x, IntVar y, long c, IntVar z, int s, IntVar literal, int value) {
+    if (z.singleton()) {
+      difference(x, y, c - (long) s * z.value(), literal, value);
+      return;
+    }
+    IntVar b = literal;
+    int holds = value;
+    Support.ControlSubstitution substitution = support.substitutedControl(literal);
+    if (substitution != null) {
+      b = substitution.to();
+      holds = substitution.negated() ? 1 - value : value;
+    }
+    if (b.singleton()) {
+      if (b.value() != holds) {
+        return;
+      }
+      b = null;
+    } else if (b.min() < 0 || b.max() > 1) {
+      return;
+    }
+    if (x == y
+        || x.singleton()
+        || y.singleton()
+        || c < Integer.MIN_VALUE
+        || c > Integer.MAX_VALUE) {
+      return;
+    }
+    add(x, y, (int) c, b, holds, z, s);
   }
 
   // y = a[index - first]: for each value j of the index, y - a[j] <= 0 and a[j] - y <= 0 hold
