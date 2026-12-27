@@ -47,13 +47,20 @@ import org.jacop.fz.SimpleNode;
 
 /**
  * It tightens the bounds of the variables of the difference constraints x - y &lt;= c of a model
- * (int_lin_le and int_lin_eq on [1, -1], int_le, int_lt) to their shortest-path bounds, before any
- * constraint is posted, and finds a negative cycle among them. Bounds propagation reaches the same
- * bounds, but on a cycle of negative weight it only moves them by the weight of the cycle each time
- * round, so with wide domains it may run for hours before the model fails (2009 prop_stress: a
- * cycle of weight -1 through 80,000 constraints over 0..160000). Bellman-Ford with a queue (SPFA)
- * finds the cycle after at most as many rounds as there are variables, and in the other models it
- * computes the bounds propagation would compute anyway.
+ * (int_lin_le and int_lin_eq on [k, -k], int_le, int_lt, int_plus with a constant) to their
+ * shortest-path bounds, before any constraint is posted, and finds a negative cycle among them.
+ * Bounds propagation reaches the same bounds, but on a cycle of negative weight it only moves them
+ * by the weight of the cycle each time round, so with wide domains it may run for hours before the
+ * model fails (2009 prop_stress: a cycle of weight -1 through 80,000 constraints over 0..160000).
+ * Bellman-Ford with a queue (SPFA) finds the cycle after at most as many rounds as there are
+ * variables, and in the other models it computes the bounds propagation would compute anyway.
+ *
+ * <p>Some constraints over three variables imply difference constraints whose constant is a bound
+ * of the third variable at set-up: x - y &lt;= c - min(s * z) for a row s x - s y + t z &lt;= c of
+ * unit coefficients and int_plus over variables, m - x &gt;= 0 for int_max and int_min, y - x &gt;=
+ * 0 for int_abs, and z - x &gt;= 0 for int_times over x &gt;= 0 and y &gt;= 1. Bounds propagation
+ * creeps round their cycles too, while the third variable keeps its bounds: {@code z = x + y, z <
+ * x} over 0..4 * 10^8 with y &gt;= 0 took 22 s to fail.
  *
  * <p>The work is bounded; the bounds found when the budget runs out are still sound, so they are
  * kept. Setting the system property {@code org.jacop.fz.differenceBounds} to false turns it off.
@@ -230,28 +237,100 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
       case "int_lin_eq" -> linear(node, true);
       case "int_le" -> edge(variable(node, 0), variable(node, 1), 0);
       case "int_lt" -> edge(variable(node, 0), variable(node, 1), -1);
+      case "int_plus" -> plus(variable(node, 0), variable(node, 1), variable(node, 2));
+      case "int_max" -> {
+        // m >= x and m >= y
+        edge(variable(node, 0), variable(node, 2), 0);
+        edge(variable(node, 1), variable(node, 2), 0);
+      }
+      case "int_min" -> {
+        // m <= x and m <= y
+        edge(variable(node, 2), variable(node, 0), 0);
+        edge(variable(node, 2), variable(node, 1), 0);
+      }
+      // |x| >= x
+      case "int_abs" -> edge(variable(node, 0), variable(node, 1), 0);
+      case "int_times" -> {
+        times(variable(node, 0), variable(node, 1), variable(node, 2));
+        times(variable(node, 1), variable(node, 0), variable(node, 2));
+      }
       default -> {
         // not a difference constraint
       }
     }
   }
 
-  // a[0] * x[0] + a[1] * x[1] <= c (or = c) with {a[0], a[1]} = {1, -1}
+  // k * x[0] - k * x[1] <= c (or = c), or a row of three unit coefficients
   private void linear(ASTConstElem node, boolean equation) {
     int[] a = support.getIntArray((SimpleNode) node.jjtGetChild(0));
-    if (a == null || a.length != 2 || a[0] != -a[1] || Math.abs(a[0]) != 1) {
+    if (a == null || a.length < 2 || a.length > 3) {
       return;
     }
     IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(1));
-    if (x.length != 2) {
+    if (x.length != a.length) {
       return;
     }
     long c = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
-    IntVar plus = a[0] == 1 ? x[0] : x[1];
-    IntVar minus = a[0] == 1 ? x[1] : x[0];
-    edge(plus, minus, c);
+    if (a.length == 3) {
+      unitRow(a, x, c, equation);
+      return;
+    }
+    if (a[0] != -a[1] || a[0] == 0 || a[0] == Integer.MIN_VALUE) {
+      return;
+    }
+    long k = Math.abs(a[0]);
+    IntVar plus = a[0] > 0 ? x[0] : x[1];
+    IntVar minus = a[0] > 0 ? x[1] : x[0];
+    // plus - minus <= floor(c / k)
+    edge(plus, minus, Math.floorDiv(c, k));
+    if (equation && c % k == 0) {
+      edge(minus, plus, -c / k);
+    }
+  }
+
+  // a[0] x[0] + a[1] x[1] + a[2] x[2] <= c (or = c) with unit coefficients
+  private void unitRow(int[] a, IntVar[] x, long c, boolean equation) {
+    for (int k : a) {
+      if (k != 1 && k != -1) {
+        return;
+      }
+    }
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        if (a[i] == 1 && a[j] == -1) {
+          opposite(x[i], x[j], x[3 - i - j], a[3 - i - j], c, equation);
+        }
+      }
+    }
+  }
+
+  // u - v + s z <= c (or = c): u - v <= c - min(s z), and v - u <= max(s z) - c for an equation
+  private void opposite(IntVar u, IntVar v, IntVar z, int s, long c, boolean equation) {
+    long min = s == 1 ? z.min() : -(long) z.max();
+    long max = s == 1 ? z.max() : -(long) z.min();
+    edge(u, v, c - min);
     if (equation) {
-      edge(minus, plus, -c);
+      edge(v, u, max - c);
+    }
+  }
+
+  // x + y = z: x - z = -y and y - z = -x, between minus the bounds of the other one
+  private void plus(IntVar x, IntVar y, IntVar z) {
+    edge(x, z, -(long) y.min());
+    edge(z, x, y.max());
+    edge(y, z, -(long) x.min());
+    edge(z, y, x.max());
+  }
+
+  // x * y = z with y >= 1: z - x = x (y - 1) has the sign of x
+  private void times(IntVar x, IntVar y, IntVar z) {
+    if (y.min() < 1) {
+      return;
+    }
+    if (x.min() >= 0) {
+      edge(x, z, 0);
+    } else if (x.max() <= 0) {
+      edge(z, x, 0);
     }
   }
 
