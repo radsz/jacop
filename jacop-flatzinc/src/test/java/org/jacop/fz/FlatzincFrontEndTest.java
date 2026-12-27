@@ -3132,6 +3132,32 @@ class FlatzincFrontEndTest {
     assertTrue(le.contains("c = 1;") && le.contains("=========="), le);
   }
 
+  // the probability of chance_table is a sum of some of the scenario weights, that of prob_mdd at
+  // most its scale; declared var int and maximised, ClampedBounds did not read them and claimed no
+  // optimum
+  @Test
+  void probabilityBuiltInsBoundTheirVarIntProbability() throws IOException {
+    String table =
+        """
+        var 1..2: x1 :: output_var;
+        var int: p :: output_var;
+        constraint jacop_chance_table([x1],[1],[1],[1],[1],[1],[1],[3],p);
+        solve maximize p;
+        """;
+    String out = run(table)[0];
+    assertTrue(out.contains("p = 3;") && out.contains("=========="), out);
+    // one decision level of x1 to the true sink on value 1
+    String mdd =
+        """
+        var 1..2: x1 :: output_var;
+        var int: p :: output_var;
+        constraint jacop_prob_mdd([x1],[1],[1],[1],[1],[1],[0],16,p);
+        solve maximize p;
+        """;
+    out = run(mdd)[0];
+    assertTrue(out.contains("p = 16;") && out.contains("=========="), out);
+  }
+
   // ClampedBounds bounded a product by its factors but not the factors by the product: x * x = 2,
   // a sum of two squares at most 100 and a product within 6..12 bound factors declared var int,
   // yet no search over them claimed unsatisfiability or every solution
