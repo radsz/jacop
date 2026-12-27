@@ -8578,11 +8578,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   /**
    * The time the check of the model's own lex-leader constraints may take: at most 10 s, and a
-   * twentieth of the time left (flener_et_al_15_350_100 of opd takes 3 s for 363 of them).
+   * twentieth of the time left (flener_et_al_15_350_100 of opd takes 3 s for 363 of them). Under
+   * the virtual clock the check counts its steps ({@link SymmetryBreaking#LEX_STEP_NANOS}) and gets
+   * a twentieth of the whole time-out: on the wall clock a loaded machine cut it short and local
+   * search ran without the model's lex-leader constraints (flener_et_al_15_350_100 at -t 90000 -f:
+   * 25, or 45 under load).
    */
   private long modelLexCheck() {
     long check = 10_000_000_000L;
-    if (options.getTimeOut() > 0) {
+    if (options.getTimeOut() > 0 && CdclSolver.VIRTUAL_CLOCK) {
+      check = Math.min(check, options.getTimeOut() * 1_000_000L / 20);
+    } else if (options.getTimeOut() > 0) {
       check = Math.min(check, options.getRemainingTimeOut() * 1_000_000L / 20);
     }
     return check;
