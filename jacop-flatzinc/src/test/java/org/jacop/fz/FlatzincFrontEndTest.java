@@ -18662,6 +18662,31 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void mddLibraryReifiesOverTheVariablesByPosition() throws IOException {
+    // fzn_mdd posts jacop_mdd on array1d(x), but the standard fzn_mdd_reif reads x[level] in the
+    // index set of x: b <-> mdd(array1d(0..0, [x]), 1, [1], 1, [1], [{1}], [0]) over 0..2 had
+    // b = false for every x, while the constraint holds for x = 1
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_mdd_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("fzn_mdd_nondet_reif(x, N, level, E, from, label, to, b)"), text);
+    // the FlatZinc of that library for
+    // b <-> mdd(array1d(0..1, [x, y]), 3, [1, 2, 2], 3, [1, 1, 2], [{0}, {1}, {1}], [2, 3, 0])
+    String model =
+        "var 0..2: x :: output_var;\nvar 0..2: y :: output_var;\n"
+            + "var bool: x0;\nvar bool: y1;\nvar bool: s;\n"
+            + "var bool: b :: output_var = s;\n"
+            + "constraint set_in_reif(x, 0..0, x0);\nconstraint set_in_reif(y, 1..1, y1);\n"
+            + "constraint array_bool_and([x0, y1], s);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(9, out.split("----------", -1).length - 1, out);
+    assertEquals(1, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x = 0;\ny = 1;\nb = true;"), out);
+  }
+
+  @Test
   void allDifferentOptLibraryReifiesUnboundedValues() throws IOException {
     // the reified all_different of optional integers stood absent values in for lb_array(x) - 1,
     // which aborted flattening ("arithmetic operation on infinite value") for var opt int
