@@ -1208,6 +1208,7 @@ public final class ClampedBounds {
         case "jacop_gcc" -> gccValues(support, node);
         case "jacop_bin_packing_capacity" -> binPackingCapacityFunction(support, node);
         case "jacop_weighted_subcircuits" -> weightedSubcircuitsFunction(support, node);
+        case "jacop_count_var_le", "jacop_count_var_ge" -> countRelationBound(support, node, name);
         default -> {
           // read by function() alone, or no bound
         }
@@ -1369,6 +1370,18 @@ public final class ClampedBounds {
           b,
           false);
     }
+  }
+
+  // count(x, y) + k <= c (le) or c + k <= count(x, y) (ge), with the count within 0..n: c is at
+  // least k or at most n - k
+  private void countRelationBound(Support support, ASTConstElem node, String name) {
+    long n = support.getVarArray((SimpleNode) node.jjtGetChild(0)).length;
+    IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+    long k = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+    functions.add(
+        name.endsWith("_le")
+            ? new long[] {ELEMENT_CONST, id(c), k, INF}
+            : new long[] {ELEMENT_CONST, id(c), -INF, n - k});
   }
 
   // the number of positions of x that hold one of the values of v: 0..n
