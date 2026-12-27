@@ -271,14 +271,26 @@ public final class CostNetworkBound extends Constraint
   // whether v is in the root domain of t (level 0), which the first propagation may be above: a
   // value that only decisions removed is back after a backtrack, so the reparametrisation must not
   // take it as absent. A view reads the root domain of its base
-  private static boolean inRoot(IntVar t, long v) {
+  private boolean inRoot(IntVar t, long v) {
     if (t instanceof AffineView view) {
       long u = v - view.offset();
       return u % view.factor() == 0 && inRoot(view.base(), u / view.factor());
     }
-    return v >= Integer.MIN_VALUE
-        && v <= Integer.MAX_VALUE
-        && t.domain.domainAtLevel(0).contains((int) v);
+    return v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE && rootDomain(t).contains((int) v);
+  }
+
+  // the variable whose root domain inRoot read last, and that domain: the reparametrisation asks
+  // for the values of one variable after another, and a domain changed in place rebuilds its root
+  // domain from the domain trail at every call
+  private IntVar lastRootVariable;
+  private IntDomain lastRootDomain;
+
+  private IntDomain rootDomain(IntVar t) {
+    if (t != lastRootVariable) {
+      lastRootVariable = t;
+      lastRootDomain = t.domain.domainAtLevel(0);
+    }
+    return lastRootDomain;
   }
 
   private synchronized void reparametrise() {
