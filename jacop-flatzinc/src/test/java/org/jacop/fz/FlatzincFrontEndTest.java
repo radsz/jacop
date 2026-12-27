@@ -18603,6 +18603,35 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void sumSetLibraryReifiesOverTheValues() throws IOException {
+    // the standard fzn_sum_set_reif sums the weights of the indices j in the set, not of the
+    // values[j]: b <-> sum_set([2, 1, 0], [0, 2, 1], s, t) read t = 2 * (2 in s) + (3 in s)
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_sum_set_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(
+        text.contains(
+            "b <-> total == sum(j in index_set(values)) ((values[j] in selected) * weights[j])"),
+        text);
+    // the FlatZinc of that library for b <-> sum_set([2, 1, 0], [0, 2, 1], s, t)
+    String model =
+        "var set of 0..3: s :: output_var;\nvar 0..3: t :: output_var;\n"
+            + "var bool: b :: output_var;\nvar bool: i1;\nvar 0..1: n1;\nvar bool: i0;\n"
+            + "var 0..1: n0;\n"
+            + "constraint int_lin_eq_reif([1, -2, -1], [t, n1, n0], 0, b);\n"
+            + "constraint set_in_reif(1, s, i1);\nconstraint bool2int(i1, n1);\n"
+            + "constraint set_in_reif(0, s, i0);\nconstraint bool2int(i0, n0);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(64, out.split("----------", -1).length - 1, out);
+    assertEquals(16, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("s = 0..1;\nt = 3;\nb = true;"), out);
+    assertTrue(out.contains("s = 2..3;\nt = 0;\nb = true;"), out);
+    assertTrue(out.contains("s = 2..3;\nt = 2;\nb = false;"), out);
+  }
+
+  @Test
   void allDifferentOptLibraryReifiesUnboundedValues() throws IOException {
     // the reified all_different of optional integers stood absent values in for lb_array(x) - 1,
     // which aborted flattening ("arithmetic operation on infinite value") for var opt int
