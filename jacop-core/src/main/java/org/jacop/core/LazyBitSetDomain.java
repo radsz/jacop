@@ -112,6 +112,9 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   /** The level at which the constraint lists were last saved, at most stamp. */
   private int constraintsStamp;
 
+  /** The entry of the store's domain trail made at the level of constraintsStamp, or -1. */
+  private int constraintsEntry = -1;
+
   /** The entry of the store's domain trail made at the level of stamp, or -1. */
   private int levelEntry = -1;
 
@@ -510,8 +513,9 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     if (constraintsStamp >= storeLevel) {
       return;
     }
-    int entry = trail.push(this, CONSTRAINTS_ENTRY, storeLevel, 3, 3);
+    int entry = trail.push(this, CONSTRAINTS_ENTRY, storeLevel, 4, 3);
     trail.setInt(entry, 0, constraintsStamp);
+    trail.setInt(entry, 3, constraintsEntry);
     trail.setInt(entry, 1, searchConstraintsToEvaluate);
     trail.setInt(entry, 2, searchConstraintsCloned ? 1 : 0);
     trail.setObject(entry, 1, modelConstraints);
@@ -519,6 +523,7 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     // written last, it marks the entry complete (see undo)
     trail.setObject(entry, 3, searchConstraints);
     constraintsStamp = storeLevel;
+    constraintsEntry = entry;
     // the saved state shares the constraint arrays, so they are copied before they grow
     ownedModelConstraints = null;
     ownedModelConstraintTables = null;
@@ -553,6 +558,7 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
       ((IntVar) from.getObject(entry, 2)).setBounds(minBound, maxBound);
     } else {
       constraintsStamp = from.getInt(entry, 0);
+      constraintsEntry = from.getInt(entry, 3);
       searchConstraintsToEvaluate = from.getInt(entry, 1);
       searchConstraintsCloned = from.getInt(entry, 2) != 0;
       modelConstraints = (Constraint[][]) from.getObject(entry, 1);
@@ -1486,8 +1492,9 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   /**
    * Returns this domain as it was at a level: without the changes made above it, which backtracking
    * to that level undoes. The domain itself if it has not changed above the level. Rebuilt from the
-   * trail, as {@link #getPreviousDomain} is; a domain created above the level is returned as it was
-   * created.
+   * trail, as {@link #getPreviousDomain} is, with the model constraint lists of that level (a
+   * constraint imposed above the level is not in them); a domain created above the level is
+   * returned as it was created.
    *
    * @param level the level
    * @return the domain at that level
@@ -1501,7 +1508,28 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     while (trail.getInt(entry, 3) > level && trail.getInt(entry, 4) >= 0) {
       entry = trail.getInt(entry, 4);
     }
-    return domainBefore(entry);
+    IntDomain before = domainBefore(entry);
+    modelConstraintsAtLevel(before, level);
+    return before;
+  }
+
+  // gives a domain rebuilt for a level the model constraint lists of this domain at that level:
+  // each
+  // constraints entry saves the lists before its level, the stamp before it and the entry of that
+  // stamp
+  private void modelConstraintsAtLevel(IntDomain before, int level) {
+    Constraint[][] model = modelConstraints;
+    int[] toEvaluate = modelConstraintsToEvaluate;
+    int saved = constraintsStamp;
+    int entry = constraintsEntry;
+    while (saved > level && entry >= 0) {
+      model = (Constraint[][]) trail.getObject(entry, 1);
+      toEvaluate = (int[]) trail.getObject(entry, 2);
+      saved = trail.getInt(entry, 0);
+      entry = trail.getInt(entry, 3);
+    }
+    before.modelConstraints = model;
+    before.modelConstraintsToEvaluate = toEvaluate;
   }
 
   // this domain before the changes of the level whose level entry is given
