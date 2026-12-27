@@ -18687,6 +18687,47 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void geostLibraryReifiesTheKindsOfTheShapes() throws IOException {
+    // fzn_geost requires kind[o] in index_set(shape), the standard fzn_geost_reif did not:
+    // b <-> geost(1, [|1|], [|0|], [{1}, {1}], [|0|], [k]) with k in 1..3 had b = true for k = 3,
+    // and not geost(1, [|1|], [|0|], [{1}], [|0|5|], [1, k]) over 0..2, which read shape[k], had no
+    // solution instead of k = 0 and k = 2
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_geost_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("forall(o in index_set(kind))(kind[o] in index_set(shape))"), text);
+    assertTrue(
+        text.contains("jacop_geost_decomposition(k, rect_size, rect_offset, shape, x, kind)"),
+        text);
+    String bb =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_geost_bb_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(bb.contains("forall(o in index_set(kind))(kind[o] in index_set(shape))"), bb);
+    assertTrue(bb.contains("forall(s in dom(kind[o]) intersect index_set(shape))"), bb);
+    // the FlatZinc of that library for
+    // b <-> geost(1, [|2|], [|0|], [{1}, {1}], [|0|x|], [1, k]) with x in {0, 2} and k in 1..3
+    String model =
+        "predicate bool_clause_reif(array [int] of var bool: as, array [int] of var bool: bs,"
+            + " var bool: b);\n"
+            + "var {0, 2}: x :: output_var;\nvar 1..3: k :: output_var;\n"
+            + "var bool: b :: output_var;\n"
+            + "var bool: k12;\nvar bool: x2;\nvar bool: k1;\nvar bool: c1;\nvar bool: k2;\n"
+            + "var bool: c2;\n"
+            + "constraint array_bool_and([k12, c1, c2], b);\n"
+            + "constraint set_in_reif(k, 1..2, k12);\nconstraint int_le_reif(2, x, x2);\n"
+            + "constraint int_ne_reif(k, 1, k1);\nconstraint bool_clause_reif([x2, k1], [], c1);\n"
+            + "constraint int_ne_reif(k, 2, k2);\nconstraint bool_clause_reif([x2, k2], [], c2);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(6, out.split("----------", -1).length - 1, out);
+    assertEquals(2, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x = 2;\nk = 1;\nb = true;"), out);
+    assertTrue(out.contains("x = 2;\nk = 3;\nb = false;"), out);
+  }
+
+  @Test
   void allDifferentOptLibraryReifiesUnboundedValues() throws IOException {
     // the reified all_different of optional integers stood absent values in for lb_array(x) - 1,
     // which aborted flattening ("arithmetic operation on infinite value") for var opt int
