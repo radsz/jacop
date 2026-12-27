@@ -3309,6 +3309,56 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void builtInsEmptyingADomainWhilePostedAreProved() throws IOException {
+    // each model fails while the built-in is posted: a closed gcc whose x has no cover value, whose
+    // count of a value no x takes cannot be 0 (or with x empty), or with low above up; a unary
+    // negative table forbidding the whole domain; an element index outside the array, or a value
+    // outside an array of one repeated value. The domain was emptied before anything was posed,
+    // so --proof wrote no proof; under --proof a posed In fails now and the proof concludes UNSAT
+    // (VeriPbProofTest checks such proofs with RupChecker, which this module cannot reach)
+    String[] models = {
+      "var 5..6: x1;\nvar 1..2: x2;\nvar 0..2: c1;\nvar 0..2: c2;\n"
+          + "constraint jacop_global_cardinality_closed([x1,x2],[1,2],[c1,c2]);\n",
+      "var 1..2: x1;\nvar 1..2: x2;\nvar 1..2: c1;\nvar 0..2: c2;\nvar 0..2: c3;\n"
+          + "constraint jacop_global_cardinality_closed([x1,x2],[5,1,2],[c1,c2,c3]);\n",
+      "var 1..2: c1;\nconstraint jacop_global_cardinality_closed([],[5],[c1]);\n",
+      "var 1..2: x1;\nvar 1..2: x2;\nvar 0..2: c1;\nconstraint jacop_gcc([x1,x2],[c1],5);\n",
+      "var 1..2: x1;\nvar 1..2: x2;\n"
+          + "constraint jacop_global_cardinality_low_up_closed([x1,x2],[1,2],[3,0],[1,2]);\n",
+      "var 1..3: x1;\nconstraint jacop_negative_table_int([x1],[1,2,3]);\n",
+      "var 5..7: i;\nvar 1..9: y;\nconstraint array_int_element(i,[1,2,3],y);\n",
+      "var 1..3: i;\nvar 5..9: y;\nconstraint array_int_element(i,[4,4,4],y);\n",
+      "var 5..7: i;\nvar 1..9: y;\narray [1..3] of var 1..9: a;\n"
+          + "constraint array_var_int_element(i,a,y);\n",
+      "var 5..7: i;\nvar bool: y;\nconstraint array_bool_element(i,[true,false],y);\n",
+      "var 1..3: i;\nvar bool: y;\nconstraint array_bool_element(i,[],y);\n",
+      "var 1..2: i;\nvar bool: y;\nconstraint bool_eq(y,false);\n"
+          + "constraint array_bool_element(i,[true,true],y);\n"
+    };
+    String prefix = tmp.resolve("emptied").toString();
+    for (String model : models) {
+      Files.deleteIfExists(Path.of(prefix + ".pbp"));
+      String[] out = run(model + "solve satisfy;\n", "--proof", prefix);
+      assertTrue(
+          out[0].contains("=====UNSATISFIABLE=====") && !String.join("", out).contains("no proof"),
+          model + String.join("", out));
+      String proof = Files.readString(Path.of(prefix + ".pbp"), StandardCharsets.UTF_8);
+      assertTrue(proof.contains("conclusion UNSAT"), model + proof);
+    }
+    // without --proof nothing more is posed: the statistics of the failure stay those of the base
+    String[] plain = {models[8], models[4], models[10]};
+    String[] statistics = {
+      "variables=5\n%%%mzn-stat: propagators=1\n\n%%%mzn-stat: propagations=0",
+      "variables=2\n%%%mzn-stat: propagators=1\n\n%%%mzn-stat: propagations=0",
+      "variables=2\n%%%mzn-stat: propagators=2\n\n%%%mzn-stat: propagations=2"
+    };
+    for (int k = 0; k < plain.length; k++) {
+      String out = run(plain[k] + "solve satisfy;\n", "-s")[0];
+      assertTrue(out.contains("%%%mzn-stat: " + statistics[k]), plain[k] + out);
+    }
+  }
+
+  @Test
   void sameUnderProofCountsOnlyTheValuesOfBothSides() throws IOException {
     // Under --proof jacop_same counts every value of y one by one, and a y declared var int has
     // about 10^9 of them: the model ran out of memory before the search. Every y takes the value

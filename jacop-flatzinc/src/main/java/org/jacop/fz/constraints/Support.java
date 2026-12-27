@@ -61,6 +61,7 @@ import org.jacop.constraints.CountValues;
 import org.jacop.constraints.DecomposedConstraint;
 import org.jacop.constraints.Implies;
 import org.jacop.constraints.ImpliesNot;
+import org.jacop.constraints.In;
 import org.jacop.constraints.LinearInt;
 import org.jacop.constraints.Linearizations;
 import org.jacop.constraints.OverlappingAlldiff;
@@ -2568,6 +2569,19 @@ public class Support implements ParserTreeConstants {
     int[] ones = new int[counters.length];
     Arrays.fill(ones, 1);
     pose(new LinearInt(counters, ones, all ? "==" : "<=", list.length));
+  }
+
+  /**
+   * Narrows v to dom, or poses In(v, dom) when that empties v: the failure is then one of a posed
+   * constraint, which a proof derives, where a domain emptied before anything is posed leaves no
+   * proof.
+   */
+  void narrowOrPoseIn(IntVar v, IntDomain dom) {
+    if (v.domain.isIntersecting(dom)) {
+      v.domain.in(store.level, v, dom);
+    } else {
+      pose(new In(v, dom));
+    }
   }
 
   void pose(Constraint c) throws FailException {
