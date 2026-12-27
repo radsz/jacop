@@ -3114,6 +3114,24 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("p = 10;") && out.contains("=========="), out);
   }
 
+  // count_leq, count_lt, count_geq and count_gt with a variable count post jacop_count_var_ge or
+  // jacop_count_var_le: c + k <= count(x, y) puts c at most n - k, count(x, y) + k <= c puts it
+  // at least k; with c declared var int ClampedBounds did not read them and claimed no optimum
+  @Test
+  void countRelationsBoundTheirVarIntCount() throws IOException {
+    String vars =
+        """
+        var 1..3: x1 :: output_var;
+        var 1..3: x2 :: output_var;
+        var 1..3: y :: output_var;
+        var int: c :: output_var;
+        """;
+    String ge = run(vars + "constraint jacop_count_var_ge([x1,x2],y,c,1);\nsolve maximize c;\n")[0];
+    assertTrue(ge.contains("c = 1;") && ge.contains("=========="), ge);
+    String le = run(vars + "constraint jacop_count_var_le([x1,x2],y,c,1);\nsolve minimize c;\n")[0];
+    assertTrue(le.contains("c = 1;") && le.contains("=========="), le);
+  }
+
   // ClampedBounds bounded a product by its factors but not the factors by the product: x * x = 2,
   // a sum of two squares at most 100 and a product within 6..12 bound factors declared var int,
   // yet no search over them claimed unsatisfiability or every solution
