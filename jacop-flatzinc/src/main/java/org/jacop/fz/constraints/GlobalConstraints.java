@@ -3750,6 +3750,7 @@ class GlobalConstraints implements ParserTreeConstants {
     int[] to = support.getIntArray((SimpleNode) node.jjtGetChild(5));
     IntVar cost = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(6));
 
+    failOnEmptyWord(x);
     // the layered graph must not have duplicated variables, nor the cost among them
     IntVar[] xx = removeDuplicates(x);
     for (int i = 0; i < xx.length; i++) {
@@ -3999,6 +4000,14 @@ class GlobalConstraints implements ParserTreeConstants {
     return copy;
   }
 
+  // the root (node 1) of a diagram is not its terminal (node 0), so no diagram accepts the empty
+  // word, as the MiniZinc standard library reads mdd, mdd_nondet and cost_mdd on an empty x
+  private static void failOnEmptyWord(IntVar[] x) {
+    if (x.length == 0) {
+      throw Store.failException;
+    }
+  }
+
   void gen_jacop_mdd(SimpleNode node) {
     IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
     int[] level = support.getIntArray((SimpleNode) node.jjtGetChild(1));
@@ -4006,6 +4015,7 @@ class GlobalConstraints implements ParserTreeConstants {
     IntDomain[] label = support.getSetArray((SimpleNode) node.jjtGetChild(3));
     int[] to = support.getIntArray((SimpleNode) node.jjtGetChild(4));
 
+    failOnEmptyWord(x);
     // a diagram that is exactly a sum of its variables equal to a constant is posted as that sum
     // (XCSP MagicSquare-mdd); --proof keeps the diagram
     if (MddLinearSum.enabled() && support.options.proof() == null) {
