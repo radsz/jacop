@@ -58,6 +58,7 @@ import org.jacop.core.Store;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.IndomainMin;
 import org.jacop.search.InputOrderSelect;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -752,6 +753,75 @@ class SearchFixesFlatzincTest {
       assertFalse(out.contains("Stack overflow"), out);
       assertTrue(out.contains("last = 3;"), out);
     }
+  }
+
+  /**
+   * The command line solves on a stack of 100 MB and each thread of a portfolio on one of 32 MB, so
+   * a search 150,000 levels deep (int_ne over a chain of 1..3 variables) answered with one thread
+   * and printed "Stack overflow" and UNKNOWN with -p 2. A thread of a portfolio now takes its share
+   * of the stack of 17 threads of 32 MB, up to that of the command line. Scaled down here: 1 MB for
+   * a thread of a portfolio, 16 MB for the command line and 64 MB for all, and a dive of 8000
+   * levels.
+   */
+  @Test
+  void smallPortfolioThreadsTakeTheStackOfTheCommandLine() throws Exception {
+    int n = 8000;
+    StringBuilder model = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      model.append("var 0..3: x").append(i).append(";\n");
+      xs.append(i == 0 ? "" : ",").append('x').append(i);
+    }
+    model.append("var 0..3: last :: output_var;\n");
+    model.append("array [1..").append(n + 1).append("] of var int: xs = [").append(xs);
+    model.append(",last];\nconstraint int_lin_le([1,1],[x0,x1],5);\n");
+    model.append("solve :: int_search(xs,input_order,indomain_max,complete) satisfy;\n");
+    List<String> stacks =
+        List.of(
+            "-Dorg.jacop.fz.stackMB=16",
+            "-Dorg.jacop.fz.portfolioStackMB=1",
+            "-Dorg.jacop.fz.portfolioStacksMB=64");
+    List<String> portfolio = new ArrayList<>(PLAIN);
+    portfolio.addAll(List.of("-p", "2", "--free-config", "portfolio-dfs-split=2"));
+    for (List<String> options : List.of(PLAIN, portfolio)) {
+      String out = run(model.toString(), stacks, options);
+      assertFalse(out.contains("Stack overflow"), out);
+      assertTrue(out.contains("last = 3;"), out);
+    }
+  }
+
+  /**
+   * A small portfolio gives its threads more stack than 32 MB; under a limit of address space
+   * (ulimit -v 2200000, -p 2) the 100 MB stacks failed to start where 32 MB ones did, the JVM
+   * printed a warning on the output and the threads solved on the 1 MB stack of the caller. Under a
+   * limit the threads now take 32 MB (read from /proc/self/limits), and a thread that cannot start
+   * with its share starts with 32 MB.
+   */
+  @Test
+  void portfolioThreadsFallBackToThirtyTwoMegabytes(@TempDir Path dir) throws Exception {
+    Path unlimited = dir.resolve("unlimited");
+    Files.writeString(
+        unlimited,
+        "Max stack size  8388608  unlimited  bytes\nMax address space  unlimited  unlimited  bytes\n");
+    Path limited = dir.resolve("limited");
+    Files.writeString(limited, "Max address space  2252800000  2252800000  bytes\n");
+    assertTrue(SolverStack.addressSpaceUnlimited(unlimited));
+    assertFalse(SolverStack.addressSpaceUnlimited(limited));
+    assertTrue(SolverStack.addressSpaceUnlimited(dir.resolve("missing")));
+    Assumptions.assumeTrue(SolverStack.ADDRESS_SPACE_UNLIMITED);
+    int[] runs = new int[1];
+    // the share of 8 MB cannot start, the fallback of 2 MB can
+    SolverStack.maxStartBytesForTest = 4 << 20;
+    try {
+      Thread t = SolverStack.startWithFallback(() -> runs[0]++, "share", 8 << 20, 2 << 20);
+      assertNotNull(t);
+      t.join();
+      assertTrue(SolverStack.shareFailed);
+    } finally {
+      SolverStack.maxStartBytesForTest = Long.MAX_VALUE;
+      SolverStack.shareFailed = false;
+    }
+    assertEquals(1, runs[0]);
   }
 
   /**

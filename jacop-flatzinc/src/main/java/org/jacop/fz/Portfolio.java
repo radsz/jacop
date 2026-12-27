@@ -1124,10 +1124,8 @@ final class Portfolio {
     // the new one cannot start.
     private void run(String file, SimpleNode model) {
       Thread solver =
-          SolverStack.start(
-              () -> solve(file, model),
-              Thread.currentThread().getName(),
-              SolverStack.portfolioBytes());
+          SolverStack.startPortfolio(
+              () -> solve(file, model), Thread.currentThread().getName(), workers.size());
       if (solver == null) {
         solve(file, model);
       } else {
