@@ -21260,6 +21260,32 @@ class SingleConstraintTest extends TestHelper {
   }
 
   @Test
+  void valuesCliquesReadTheRootValuesOfADomainChangedInPlace() {
+    // z = x + y forces z != x only if y cannot be 0 at the root. y spans more than 64 values, so
+    // its LazyBitSetDomain is changed in place and has no previous domain: ValuesCliques took y
+    // as pruned by the decision y >= 5 for its root domain, linked x and z for the whole search
+    // and so failed x = z = 3 with y = 0 and one value after the backtrack
+    Store store = new Store();
+    IntVar y = new IntVar(store, "y", 0, 100);
+    IntVar x = new IntVar(store, "x", 0, 10);
+    IntVar z = new IntVar(store, "z", 0, 110);
+    IntVar n = new IntVar(store, "n", 1, 2);
+    store.impose(new XplusYeqZ(x, y, z));
+    store.impose(new Values(new IntVar[] {x, z}, n));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    y.domain.inMin(1, y, 5);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.setLevel(1);
+    y.domain.in(1, y, 0, 0);
+    x.domain.in(1, x, 3, 3);
+    assertThat(store.consistency()).isTrue();
+    assertThat(n.value()).isEqualTo(1);
+  }
+
+  @Test
   void disjointConditionalKeepsRectanglesApartBeyondTheIntegerRangeOfDomains() {
     // DisjointConditional started the end of the rectangles that block an origin at MAX_INT, so
     // beyond it it found no forbidden origins and accepted two overlapping fixed squares; it
