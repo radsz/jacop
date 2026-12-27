@@ -564,6 +564,38 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * Reified precedences with a variable lag, a &lt;-&gt; x + d &lt;= y and b &lt;-&gt; y + e &lt;=
+   * x, gave DifferenceCycles no arc, as only rows of three variables without a literal had offset
+   * arcs: once search set d = e = 5 and a = b = 1, bounds propagation moved x and y by 10 at a time
+   * across their domains, 0.5 s over 0..10^7 and 25 s over 0..5 * 10^8, and lazy clause generation,
+   * whose literals grow with the rounds, took 16 s and 485 MB over 0..3 * 10^6 and did not finish
+   * in 60 s over 0..10^7. The arcs of such rows hold under their literal, and the cycle fails at
+   * once.
+   */
+  @Test
+  void reifiedRowsWithAnOffsetAreConditionalDifferenceArcs() throws IOException {
+    String model =
+        """
+        var 0..500000000: x :: output_var;
+        var 0..500000000: y :: output_var;
+        var -5..5: d :: output_var;
+        var -5..5: e :: output_var;
+        var bool: a :: output_var;
+        var bool: b :: output_var;
+        constraint int_lin_le_reif([1,1,-1],[x,d,y],0,a);
+        constraint int_lin_le_reif([1,1,-1],[y,e,x],0,b);
+        solve :: seq_search([int_search([d,e],input_order,indomain_max,complete),
+            bool_search([a,b],input_order,indomain_max,complete)]) satisfy;
+        """;
+    for (String[] options : new String[][] {{"--lcg", "off"}, {}}) {
+      String out =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(5), () -> run(model, options), Arrays.toString(options))[0];
+      assertTrue(out.contains("d = 5;\ne = 5;\na = true;\nb = false;\n"), out);
+    }
+  }
+
+  /**
    * The work budget of the cancelling rows counts both rows of a pair whose sum is built: one long
    * row sum(e_i - s_i) &lt;= 10^5 * n followed by n short rows s_i - e_i &lt;= -5, each cancelling
    * two of its variables, built n sums of 2n terms (each left out as longer than the short row)
@@ -8558,20 +8590,20 @@ class FlatzincFrontEndTest {
 
   @Test
   void propagationUnderLazyClauseGenerationStopsAtTheTimeOut() throws IOException {
-    // b = true makes x < y < z < x, which fails only after the bounds have crept one unit per step
-    // across the wide domains, in one propagation of the store under lazy clause generation: it
-    // ran 14 s past -t 1000 in process and ran out of memory, since the trail records every step
-    // (a crawl of the propagation while the model is built stops at the time-out since 8004e83cc)
+    // b = true makes 2x < 3y < 2z < 2x, which fails only after the bounds have crept a few units
+    // per step across the wide domains, in one propagation of the store under lazy clause
+    // generation: it ran 14 s past -t 1000 in process and ran out of memory, since the trail
+    // records every step (a crawl of the propagation while the model is built stops at the time-out
+    // since 8004e83cc); the coefficients 2 and 3 keep the cycle from DifferenceCycles
     String model =
         "var -500000000..500000000: x :: output_var;\n"
             + "var -500000000..500000000: y :: output_var;\n"
             + "var -500000000..500000000: z :: output_var;\n"
             + "var 1..3: a :: output_var;\n"
-            + "var 1..3: c :: output_var;\n"
             + "var bool: b :: output_var;\n"
-            + "constraint int_lin_le_reif([1,-1,1],[x,y,a],0,b);\n"
-            + "constraint int_lin_le([1,-1,1],[y,z,c],0);\n"
-            + "constraint int_lin_le([1,-1],[z,x],-1);\n"
+            + "constraint int_lin_le_reif([2,-3],[x,y],-1,b);\n"
+            + "constraint int_lin_le([3,-2],[y,z],-1);\n"
+            + "constraint int_lin_le([1,-1,1],[z,x,a],-1);\n"
             + "solve :: bool_search([b],input_order,indomain_max,complete) satisfy;\n";
     long start = System.nanoTime();
     // a shorter time-out can pass while the model is built, before the search
