@@ -42,6 +42,7 @@ import org.jacop.core.Domain;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
+import org.jacop.core.LazyBitSetDomain;
 import org.jacop.core.Store;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.DomainCover;
@@ -270,7 +271,16 @@ final class ValuesCliques {
       return u % view.factor() == 0 && holds(view.base(), u / view.factor());
     }
     // a domain may hold any int, also beyond MIN_INT..MAX_INT
-    return v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE && root(t).contains((int) v);
+    return v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE && rootValues(t).contains((int) v);
+  }
+
+  // the values of t at the root level: a LazyBitSetDomain is changed in place and has no previous
+  // domain, so its root values are rebuilt from the domain trail
+  private static IntDomain rootValues(IntVar t) {
+    if (t.domain instanceof LazyBitSetDomain lazy) {
+      return lazy.domainAtLevel(0);
+    }
+    return root(t);
   }
 
   private static void clique(
