@@ -749,6 +749,36 @@ class VeriPbProofTest {
   // the capacity 241..243 is no multiple of the gcd 4 of the weights: Knapsack rounds the capacity
   // to the gcd after eight passes, which no rup step derives from its rows, so a Knapsack under a
   // proof does not round and fails by its bounds
+  // 2x - 2y = 1 has no integer solution, which the gcd of the free weights tells and no rup step
+  // over the row derives: under a proof b <=> 2x - 2y = 1 is not set to 0 (nor b <=> 2x - 2y != 1
+  // to 1) by the gcd, as the equality does not fail by it; the root set b and the proof had no
+  // derivation of it (RupChecker rejected the step, as for the reified rows of --proof --lcg on)
+  @Test
+  void linearGcdDisentailmentIsOffUnderProof() {
+    for (String rel : new String[] {"==", "!="}) {
+      model.reset();
+      proof.reset();
+      Store store = new Store();
+      store.setProofLogging(true);
+      IntVar x = new IntVar(store, "x", -100, 100);
+      IntVar y = new IntVar(store, "y", -100, 100);
+      IntVar b = new IntVar(store, "b", 0, 1);
+      IntVar cost = new IntVar(store, "cost", -1, 1);
+      AtomicTrail rootTrail = new AtomicTrail(store);
+      store.impose(new Reified(new LinearInt(new IntVar[] {x, y}, new int[] {2, -2}, rel, 1), b));
+      store.impose(rel.equals("==") ? new XplusYeqC(b, cost, 0) : new XeqY(b, cost));
+      assertThat(store.consistency()).isTrue();
+      LcgSolver lcg = withProof(store, rootTrail);
+      assertThat(lcg.minimize(cost)).isEqualTo(CdclSolver.SAT);
+      assertThat(lcg.value(b)).isEqualTo(rel.equals("==") ? 0 : 1);
+      RupChecker checker = new RupChecker();
+      assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).as(rel).isNull();
+      assertThat(checker.conclusion)
+          .as(rel)
+          .isEqualTo(rel.equals("==") ? "BOUNDS 0 0" : "BOUNDS 1 1");
+    }
+  }
+
   @Test
   void knapsackGcdRoundingIsOffUnderProof() {
     Store store = new Store();

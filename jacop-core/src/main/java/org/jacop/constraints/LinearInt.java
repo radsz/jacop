@@ -986,7 +986,8 @@ public class LinearInt extends PrimitiveConstraint implements Copyable<LinearInt
    */
   public boolean satisfiedNeq() {
     SumBounds bounds = computeSumBounds();
-    return bounds.sumMin > b || bounds.sumMax < b || freeTermsMissB();
+    // not by the gcd under a proof: no rup step over the row derives it (as for the gcd failure)
+    return bounds.sumMin > b || bounds.sumMax < b || !store.isProofLogging() && freeTermsMissB();
   }
 
   /**
