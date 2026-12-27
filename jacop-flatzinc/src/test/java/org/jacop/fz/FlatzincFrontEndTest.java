@@ -494,6 +494,46 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * Cycles of difference constraints that DifferenceBoundsDetector did not read crept while they
+   * were posted, the bounds moving by the weight of the cycle each time round: int_plus with a
+   * constant (the cycle x + 1 = y, x + 2 = y), rows k x - k y &lt;= c with k &gt; 1, the m &gt;= x
+   * of int_max and int_min, the x - y &lt;= c - min(z) of a row of three unit coefficients and of
+   * int_plus over variables, the |x| &gt;= x of int_abs and the x * y &gt;= x of int_times with y
+   * &gt;= 1. Over 0..5 * 10^8 each took 12 to 35 s to fail; the shortest paths find the cycle at
+   * once.
+   */
+  @Test
+  void differenceCyclesOfOtherConstraintsFailBeforePosting() throws IOException {
+    String vars =
+        """
+        var 0..500000000: x :: output_var;
+        var 0..500000000: y :: output_var;
+        var 0..500000000: z :: output_var;
+        var 0..500000000: w :: output_var;
+        var 1..500000000: v :: output_var;
+        """;
+    String[] cycles = {
+      "constraint int_plus(x,1,y);\nconstraint int_plus(x,2,y);\n",
+      "constraint int_lin_le([3,-3],[x,y],-1);\nconstraint int_lin_le([3,-3],[y,z],-1);\n"
+          + "constraint int_lin_le([3,-3],[z,x],-1);\n",
+      "constraint int_max(x,y,z);\nconstraint int_lt(z,w);\nconstraint int_lt(w,x);\n",
+      "constraint int_min(x,y,z);\nconstraint int_lin_le([1,-1],[x,z],-1);\n",
+      "constraint int_lin_eq([1,1,-1],[x,y,z],0);\nconstraint int_lt(z,w);\n"
+          + "constraint int_lt(w,x);\n",
+      "constraint int_lin_le([1,1,-1],[x,y,z],0);\nconstraint int_lin_le([1,-1],[z,w],-1);\n"
+          + "constraint int_lin_le([1,-1,1],[w,x,y],-1);\n",
+      "constraint int_plus(x,y,z);\nconstraint int_lt(z,x);\n",
+      "constraint int_abs(x,y);\nconstraint int_lt(y,x);\n",
+      "constraint int_times(x,v,z);\nconstraint int_lt(z,x);\n"
+    };
+    for (String cycle : cycles) {
+      String model = vars + cycle + "solve satisfy;\n";
+      String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(model), cycle)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), cycle + out);
+    }
+  }
+
+  /**
    * The work budget of the cancelling rows counts both rows of a pair whose sum is built: one long
    * row sum(e_i - s_i) &lt;= 10^5 * n followed by n short rows s_i - e_i &lt;= -5, each cancelling
    * two of its variables, built n sums of 2n terms (each left out as longer than the short row)
@@ -6497,13 +6537,15 @@ class FlatzincFrontEndTest {
   }
 
   /**
-   * Three difference constraints in a cycle over wide domains: posting them propagates until the
-   * bounds have crept across the whole domain, which took 27 s with -t 2000, as prop_stress (2009)
-   * never left the parser. A command-line run ends a second after its time-out, with UNKNOWN.
+   * Constraints whose bounds creep over wide domains while they are posted (here an element below
+   * both of its values; it was three difference constraints in a cycle, which took 27 s with -t
+   * 2000, as prop_stress (2009) never left the parser). A command-line run ends a second after its
+   * time-out, with UNKNOWN.
    */
   @Test
   void commandLineRunEndsAtItsTimeOutWhilePosting() throws IOException, InterruptedException {
-    // coefficients 2 and -2, so that DifferenceBoundsDetector leaves the creeping cycle alone
+    // z = x or z = y, below both: no difference constraint holds before the index is fixed, so
+    // DifferenceBoundsDetector leaves the creeping bounds alone
     Path fzn = tmp.resolve("creep.fzn");
     Files.writeString(
         fzn,
@@ -6511,9 +6553,10 @@ class FlatzincFrontEndTest {
         var -500000000..500000000: x:: output_var;
         var -500000000..500000000: y:: output_var;
         var -500000000..500000000: z:: output_var;
-        constraint int_lin_le([2,-2],[x,y],-1);
-        constraint int_lin_le([2,-2],[y,z],-1);
-        constraint int_lin_le([2,-2],[z,x],-1);
+        var 1..2: i:: output_var;
+        constraint array_var_int_element(i,[x,y],z);
+        constraint int_lt(z,x);
+        constraint int_lt(z,y);
         solve satisfy;
         """);
     Path java = Path.of(System.getProperty("java.home"), "bin", "java");
@@ -8185,20 +8228,20 @@ class FlatzincFrontEndTest {
 
   @Test
   void propagationWhileTheModelIsBuiltStopsAtTheTimeOut() throws IOException {
-    // x < y < z < x over wide domains fails only after the bounds have crept one unit per step
-    // across them, in the propagation of the constraints posted (or of the root, for rows posted
-    // late): minutes past -t when run in process, where no watchdog ends the run
+    // an element below both of its values, and a cycle x < y < z < x, over wide domains fail only
+    // after the bounds have crept one unit per step across them, in the propagation of the
+    // constraints posted (or of the root, for rows posted late): minutes past -t when run in
+    // process, where no watchdog ends the run
     String vars =
         "var -500000000..500000000: x :: output_var;\n"
             + "var -500000000..500000000: y :: output_var;\n"
             + "var -500000000..500000000: z :: output_var;\n";
     String[] models = {
       vars
-          + "var 1..3: a :: output_var;\n"
-          + "var 1..3: b :: output_var;\n"
-          + "constraint int_lin_le([1,-1,1],[x,y,a],0);\n"
-          + "constraint int_lin_le([1,-1,1],[y,z,b],0);\n"
-          + "constraint int_lin_le([1,-1],[z,x],-1);\n"
+          + "var 1..2: i :: output_var;\n"
+          + "constraint array_var_int_element(i,[x,y],z);\n"
+          + "constraint int_lt(z,x);\n"
+          + "constraint int_lt(z,y);\n"
           + "solve satisfy;\n",
       vars
           + "var -500000000..500000000: w :: output_var;\n"
@@ -14550,7 +14593,7 @@ class FlatzincFrontEndTest {
   }
 
   /**
-   * A time-out while a constraint was posted (here the propagation of three linear rows that creep
+   * A time-out while a constraint was posted (here the propagation of an element whose bounds creep
    * through domains of a billion values) printed "problem detected" for the constraint on stderr,
    * as for an error in it; a thread of a portfolio stopped there printed it too. The run answers as
    * at a time-out elsewhere: UNKNOWN and the time-out line, without it.
@@ -14561,8 +14604,8 @@ class FlatzincFrontEndTest {
         "var -500000000..500000000: x :: output_var;\n"
             + "var -500000000..500000000: y :: output_var;\n"
             + "var -500000000..500000000: z :: output_var;\n"
-            + "constraint int_lin_le([2,-2],[x,y],-1);\nconstraint int_lin_le([2,-2],[y,z],-1);\n"
-            + "constraint int_lin_le([2,-2],[z,x],-1);\nsolve satisfy;\n";
+            + "var 1..2: i :: output_var;\nconstraint array_var_int_element(i,[x,y],z);\n"
+            + "constraint int_lt(z,x);\nconstraint int_lt(z,y);\nsolve satisfy;\n";
     String[] out = run(model, "-t", "500");
     assertEquals("=====UNKNOWN=====\n%% =====TIME-OUT=====\n", out[0], out[0] + out[1]);
     assertFalse(out[1].contains("problem detected"), out[1]);
