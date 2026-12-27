@@ -39,11 +39,13 @@ import org.jacop.constraints.ElementInteger;
 import org.jacop.constraints.ElementIntegerFast;
 import org.jacop.constraints.ElementVariable;
 import org.jacop.constraints.ElementVariableFast;
+import org.jacop.constraints.In;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
 import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.floats.constraints.ElementFloat;
 import org.jacop.floats.constraints.ElementFloatVariable;
@@ -146,6 +148,8 @@ class ElementConstraints implements ParserTreeConstants {
 
   /** Poses p2[p1] = p3 where first is the index of p2[0]. */
   void poseElementInteger(IntVar p1, int[] p2, IntVar p3, int first) {
+    failOutsideIndexes(p1, first, p2.length);
+    failOutsideValue(p3, p2);
     p1.domain.in(store.level, p1, first, IntDomain.MAX_INT);
     // a constant beyond the range of domains is no value of p3, and XeqC rejects it
     for (int k = 0; k < p2.length; k++) {
@@ -180,6 +184,8 @@ class ElementConstraints implements ParserTreeConstants {
     int[] p2 = support.getIntArray((SimpleNode) node.jjtGetChild(1));
     IntVar p3 = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
 
+    failOutsideIndexes(p1, 1, p2.length);
+    failOutsideValue(p3, p2);
     p1.domain.in(store.level, p1, 1, IntDomain.MAX_INT);
 
     int[] newP2 = extractSubArray(p1, p2, 1);
@@ -194,6 +200,30 @@ class ElementConstraints implements ParserTreeConstants {
       support.pose(new XeqC(p3, newP2[0]));
     } else {
       support.pose(new ElementBool(p1, newP2, p3, p1.min() - 1));
+    }
+  }
+
+  // under --proof, an index with no value among the length indexes from first fails by a posed In,
+  // which the proof derives, where narrowing it to an empty domain left no proof
+  private void failOutsideIndexes(IntVar index, int first, int length) {
+    if (support.options.proof() == null) {
+      return;
+    }
+    IntervalDomain indexes =
+        length == 0 ? new IntervalDomain() : new IntervalDomain(first, first + length - 1);
+    if (!index.domain.isIntersecting(indexes)) {
+      support.pose(new In(index, indexes));
+    }
+  }
+
+  // under --proof, the value of an element over an array of one repeated value fails by a posed In
+  // when it cannot take that value, as the index outside the array
+  private void failOutsideValue(IntVar value, int[] list) {
+    if (support.options.proof() != null
+        && list.length > 1
+        && allEqual(list)
+        && !value.domain.contains(list[0])) {
+      support.pose(new In(value, new IntervalDomain(list[0], list[0])));
     }
   }
 
@@ -241,6 +271,7 @@ class ElementConstraints implements ParserTreeConstants {
 
       poseElementInteger(p1, p2int, p3, first);
     } else {
+      failOutsideIndexes(p1, first, p2var.length);
       p1.domain.in(store.level, p1, first, IntDomain.MAX_INT);
 
       int newP2Length = p1.max() - p1.min() + 1;
