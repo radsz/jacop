@@ -18632,6 +18632,36 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void mddNondetLibraryReifiesTheAcceptedPaths() throws IOException {
+    // the standard fzn_mdd_nondet_reif posts bn[0] and a used edge into the true node outside
+    // b <-> ..., so x stayed on an accepted path when b is false:
+    // b <-> mdd_nondet([x], 1, [1], 1, [1], [{1}], [0]) over 0..2 had the one solution x = 1
+    String text =
+        Files.readString(
+            Path.of("src/main/minizinc/org/jacop/minizinc/fzn_mdd_nondet_reif.mzn"),
+            StandardCharsets.UTF_8);
+    assertTrue(text.contains("b <-> exists (e in index_set(to) where to[e] = 0)"), text);
+    assertTrue(text.contains("reach[n] <-> exists (e in index_set(to) where to[e] = n)"), text);
+    // the FlatZinc of that library for
+    // b <-> mdd_nondet([x, y], 2, [1, 2], 3, [1, 1, 2], [{0}, {0, 1}, {1}], [2, 2, 0])
+    String model =
+        "predicate bool_clause_reif(array [int] of var bool: as, array [int] of var bool: bs,"
+            + " var bool: b);\n"
+            + "var 0..2: x :: output_var;\nvar 0..2: y :: output_var;\n"
+            + "var bool: r;\nvar bool: x0;\nvar bool: x01;\nvar bool: y1;\nvar bool: s;\n"
+            + "var bool: b :: output_var = s;\n"
+            + "constraint bool_clause_reif([x0, x01], [], r);\n"
+            + "constraint set_in_reif(x, 0..0, x0);\nconstraint set_in_reif(x, 0..1, x01);\n"
+            + "constraint set_in_reif(y, 1..1, y1);\nconstraint array_bool_and([r, y1], s);\n"
+            + "solve satisfy;\n";
+    String out = run(model, "-a")[0];
+    assertEquals(9, out.split("----------", -1).length - 1, out);
+    assertEquals(2, out.split("b = true;", -1).length - 1, out);
+    assertTrue(out.contains("x = 1;\ny = 1;\nb = true;"), out);
+    assertTrue(out.contains("x = 2;\ny = 1;\nb = false;"), out);
+  }
+
+  @Test
   void allDifferentOptLibraryReifiesUnboundedValues() throws IOException {
     // the reified all_different of optional integers stood absent values in for lb_array(x) - 1,
     // which aborted flattening ("arithmetic operation on infinite value") for var opt int
