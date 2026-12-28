@@ -219,6 +219,59 @@ class LinearIndexElementFlatzincTest {
     assertTrue(tabled > 50, "tabled " + tabled);
   }
 
+  /**
+   * The tables together stay within a budget of cells: the MiniZinc standard library flattens a
+   * regular constraint into one element over the transition table per position, and thousands of
+   * such tables (2021 pentominoes-zayenz) ran out of memory. Each group here makes a table of 16
+   * rows and 3 columns; a budget of 100 cells takes two of the three groups, and the third stays
+   * elements with the same solutions.
+   */
+  @Test
+  void tablesStayWithinTheBudgetOfCells() throws IOException {
+    StringBuilder fzn = new StringBuilder();
+    StringBuilder table = new StringBuilder("array [1..16] of int: t = [");
+    for (int k = 0; k < 16; k++) {
+      table.append(k > 0 ? "," : "").append((k * 5) % 7);
+    }
+    fzn.append(table).append("];\n");
+    List<String> output = new ArrayList<>();
+    StringBuilder constraints = new StringBuilder();
+    for (int g = 0; g < 3; g++) {
+      fzn.append("var 1..4: a").append(g).append(";\nvar 1..4: b").append(g).append(";\n");
+      fzn.append("var 1..16: i").append(g).append(";\nvar 0..6: v").append(g).append(";\n");
+      output.addAll(List.of("a" + g, "b" + g, "v" + g));
+      constraints
+          .append("constraint int_lin_eq([4,1,-1],[a")
+          .append(g)
+          .append(",b")
+          .append(g)
+          .append(",i")
+          .append(g)
+          .append("],4);\nconstraint array_int_element(i")
+          .append(g)
+          .append(",t,v")
+          .append(g)
+          .append(");\n");
+    }
+    constraints.append("constraint int_lin_le([1,1,1],[v0,v1,v2],5);\n");
+    fzn.append("array [1..9] of var int: x:: output_array([1..9]) = [")
+        .append(String.join(",", output))
+        .append("];\n")
+        .append(constraints)
+        .append("solve satisfy;\n");
+    String model = fzn.toString();
+    System.setProperty("org.jacop.fz.linearIndexElementCells", "100");
+    String out;
+    try {
+      out = run(model, true, "-a", "-debug");
+    } finally {
+      System.clearProperty("org.jacop.fz.linearIndexElementCells");
+    }
+    assertTrue(out.contains("linear index element detector: 2 tables of 2 elements"), out);
+    assertEquals(solutions(run(model, false, "-a")), solutions(out));
+    assertTrue(run(model, true, "-debug").contains("3 tables of 3 elements"));
+  }
+
   private String run(String model, boolean detection, String... options) throws IOException {
     Path fzn = tmp.resolve("model.fzn");
     Files.writeString(fzn, model, StandardCharsets.UTF_8);
