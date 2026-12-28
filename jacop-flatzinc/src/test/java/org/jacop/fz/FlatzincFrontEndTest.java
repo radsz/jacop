@@ -67,6 +67,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.TreeSet;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -14772,6 +14773,100 @@ class FlatzincFrontEndTest {
       assertFalse(out[1].contains("Exception in thread"), out[1]);
       assertEquals(0, lastStatus);
     }
+  }
+
+  /**
+   * When the threads of a portfolio fill the heap, the portfolio's own thread can run out of memory
+   * too, as it stops the threads or prints the answer. The error escaped the run, which ended with
+   * status 1 and a stack trace (its answer came from the shutdown hook of the command line, in
+   * process from nothing); the run now answers as one thread out of memory.
+   */
+  @Test
+  void aPortfolioWhoseOwnThreadRunsOutOfMemoryAnswersAsOneThread() throws IOException {
+    String model = "var 1..3: x :: output_var;\nconstraint int_ne(x, 2);\nsolve satisfy;\n";
+    Portfolio.workerErrorForTest = new OutOfMemoryError("test");
+    Portfolio.mainErrorForTest = new OutOfMemoryError("test");
+    String[] out;
+    try {
+      out = run(model, "-p", "2", "-t", "10000");
+    } finally {
+      Portfolio.workerErrorForTest = null;
+      Portfolio.mainErrorForTest = null;
+    }
+    assertEquals(
+        "%% Out of memory error; consider option -Xmx... for JVM\n=====UNKNOWN=====\n",
+        out[0], out[0] + out[1]);
+    assertFalse(out[1].contains("Exception in thread"), out[1]);
+    assertEquals(0, lastStatus);
+  }
+
+  /**
+   * As above, with threads that still run when the portfolio's own thread runs out of memory: the
+   * out of memory message comes from that thread alone. A thread that starts before the run has
+   * returned waits there until it has, so no thread has a solution; then they end, stopped.
+   */
+  @Test
+  void aPortfolioWhoseOwnThreadRunsOutOfMemoryStopsItsThreadsAndAnswers() throws Exception {
+    String model = "var 1..3: x :: output_var;\nconstraint int_ne(x, 2);\nsolve satisfy;\n";
+    CountDownLatch release = new CountDownLatch(1);
+    List<Thread> parked = new CopyOnWriteArrayList<>();
+    Portfolio.workerStartForTest =
+        () -> {
+          parked.add(Thread.currentThread());
+          try {
+            release.await(10, TimeUnit.SECONDS);
+          } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    Portfolio.mainErrorForTest = new OutOfMemoryError("test");
+    try {
+      String[] out;
+      try {
+        out = run(model, "-p", "2", "-t", "10000");
+      } finally {
+        release.countDown();
+        Portfolio.mainErrorForTest = null;
+      }
+      assertEquals(
+          "%% Out of memory error; consider option -Xmx... for JVM\n=====UNKNOWN=====\n",
+          out[0], out[0] + out[1]);
+      assertFalse(out[1].contains("Exception in thread"), out[1]);
+      assertEquals(0, lastStatus);
+      // a thread may reach the hook only after the run returned; both pass it and end, stopped
+      long deadline = System.currentTimeMillis() + 10_000;
+      while (parked.size() < 2 && System.currentTimeMillis() < deadline) {
+        Thread.sleep(5);
+      }
+      assertEquals(2, parked.size());
+      for (Thread t : parked) {
+        t.join(10_000);
+        assertFalse(t.isAlive(), t.getName() + " still running");
+      }
+    } finally {
+      Portfolio.workerStartForTest = null;
+    }
+  }
+
+  /**
+   * The portfolio's own thread ran out of memory while it built the text of its answer, which it
+   * had already marked as printed: the handler of the error found the answer out and printed
+   * nothing, so the run ended with no answer at all. The answer counts as printed only once its
+   * text is built, and the handler prints it.
+   */
+  @Test
+  void aPortfolioThatRunsOutOfMemoryBuildingItsAnswerPrintsIt() throws IOException {
+    String model = "var 1..3: x :: output_var;\nconstraint int_ne(x, 2);\nsolve satisfy;\n";
+    Portfolio.answerErrorForTest = new OutOfMemoryError("test");
+    String[] out;
+    try {
+      out = run(model, "-p", "2", "-t", "10000");
+    } finally {
+      Portfolio.answerErrorForTest = null;
+    }
+    assertTrue(out[0].matches("x = [13];\n----------\n"), out[0] + out[1]);
+    assertFalse(out[1].contains("Exception in thread"), out[1]);
+    assertEquals(0, lastStatus);
   }
 
   /**
