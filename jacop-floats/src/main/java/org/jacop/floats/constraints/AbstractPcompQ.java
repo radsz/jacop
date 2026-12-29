@@ -32,6 +32,7 @@ package org.jacop.floats.constraints;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jacop.constraints.PrimitiveConstraint;
+import org.jacop.core.Store;
 import org.jacop.floats.core.FloatDomain;
 import org.jacop.floats.core.FloatVar;
 
@@ -67,6 +68,36 @@ public abstract class AbstractPcompQ extends PrimitiveConstraint {
     this.q = q;
 
     setScope(p, q);
+  }
+
+  /** The call of {@link Store#consistency()} in which {@link #strictCalls} counts. */
+  private long strictRun = -1;
+
+  /** The propagations of the strict order in that call. */
+  private int strictCalls;
+
+  /**
+   * Fails a strict order {@code lower < upper} that keeps propagating in one call of {@link
+   * Store#consistency()} when imposed orders close a cycle through it ({@link FloatOrderCycle}):
+   * its bounds would move one ulp per pass for as many passes as there are floats in the domains.
+   * The cycle is looked for once per call, at the {@link FloatOrderCycle#CRAWL_CALLS}th
+   * propagation. Not under a proof, whose steps follow the rows of the constraints.
+   *
+   * @param store the constraint store.
+   * @param lower the smaller variable.
+   * @param upper the larger variable.
+   */
+  protected void failStrictCycle(Store store, FloatVar lower, FloatVar upper) {
+    long run = store.consistencyRuns();
+    if (run != strictRun) {
+      strictRun = run;
+      strictCalls = 0;
+    }
+    if (++strictCalls == FloatOrderCycle.CRAWL_CALLS
+        && !store.isProofLogging()
+        && FloatOrderCycle.closes(upper, lower)) {
+      throw Store.failException;
+    }
   }
 
   @Override

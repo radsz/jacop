@@ -247,6 +247,33 @@ public abstract class FloatDomain extends Domain {
     precision = p;
   }
 
+  /** The coarsest precision any later search or caller sets, NaN when none was declared. */
+  static double precisionBound = Double.NaN;
+
+  /**
+   * Declares the coarsest precision that any later search or caller of {@link #setPrecision} will
+   * set, before the propagation that relies on it: a precision raised during the search makes more
+   * floats equal and more domains singletons, and so accepts what a finer one refutes. Rules that
+   * only hold below a precision (the cycles of strict orders that a float_search of precision 1000
+   * accepts at 1e15) are off while none is declared. A front end that knows every precision of the
+   * model (the FlatZinc one, from --precision and its float_search annotations) declares it;
+   * Double.NaN takes it back.
+   *
+   * @param p the coarsest precision, or Double.NaN when it is not known
+   */
+  public static void declarePrecisionBound(double p) {
+    precisionBound = p;
+  }
+
+  /**
+   * Returns the declared coarsest precision, see {@link #declarePrecisionBound(double)}.
+   *
+   * @return the precision, or Double.NaN when none was declared
+   */
+  public static double precisionBound() {
+    return precisionBound;
+  }
+
   /**
    * It returns the epsilon value for the given floating-point number.
    *

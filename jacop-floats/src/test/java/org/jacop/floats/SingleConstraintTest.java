@@ -791,6 +791,92 @@ class SingleConstraintTest {
     checkNoPointAccepted(x -> new AtanPeqR(x, x), new double[] {-1.75, -1.5, -1, -0.5, 1.75});
   }
 
+  /**
+   * A cycle of float orders through a strict one over 1e15..2e15, where an ulp (0.125) is above the
+   * precision, moved each bound by one ulp per pass: the root stalled at a weak fixpoint and the
+   * search timed out (x {@literal <} y with y {@literal <=} x, two strict orders, a 3-cycle, the
+   * mirrored orders, a reified order fixed to 0 or 1). It fails at once. Within the precision (on
+   * 0..1) a strict order is decided as before, and an order without a cycle is kept. A precision
+   * equal to the ulp makes neighbours equal, so a reified equality closes no cycle there (the first
+   * version failed x = y reified true with x {@literal >} y, which has a solution). The rule needs
+   * the coarsest precision of later searches declared (FloatDomain.declarePrecisionBound): a
+   * float_search of precision 1000 accepts the cycle at 1e15, and an undeclared bound keeps the
+   * root as it was.
+   */
+  @Test
+  void testStrictFloatOrderCycleAboveThePrecisionFails() {
+    List<BiFunction<FloatVar[], IntVar[], List<Constraint>>> cycles =
+        List.of(
+            (v, b) -> List.of(new PltQ(v[0], v[1]), new PlteqQ(v[1], v[0])),
+            (v, b) -> List.of(new PltQ(v[0], v[1]), new PltQ(v[1], v[0])),
+            (v, b) -> List.of(new PltQ(v[0], v[1]), new PltQ(v[1], v[2]), new PltQ(v[2], v[0])),
+            (v, b) -> List.of(new PgtQ(v[0], v[1]), new PgteqQ(v[1], v[0])),
+            (v, b) -> List.of(new PltQ(v[0], v[1]), new PeqQ(v[1], v[2]), new PlteqQ(v[2], v[0])),
+            (v, b) ->
+                List.of(
+                    new Reified(new PlteqQ(v[0], v[1]), b[0]),
+                    new XeqC(b[0], 0),
+                    new Reified(new PltQ(v[0], v[1]), b[1]),
+                    new XeqC(b[1], 1)));
+    double precision = FloatDomain.precision();
+    try {
+      // the rule holds only below the coarsest precision a later search sets, which the caller
+      // declares: undeclared or 1000 (a float_search of precision 1000), the root is kept
+      for (double bound : new double[] {precision, Double.NaN, 1000}) {
+        FloatDomain.declarePrecisionBound(bound);
+        for (int k = 0; k < cycles.size(); k++) {
+          for (double[] range : new double[][] {{1e15, 2e15}, {-2e15, -1e15}, {0, 1}}) {
+            boolean fails = bound == precision && range[0] != 0;
+            assertThat(cycleConsistent(cycles.get(k), range))
+                .as("cycle %d over %s, bound %s", k, range[0], bound)
+                .isEqualTo(!fails);
+          }
+        }
+      }
+      FloatDomain.declarePrecisionBound(precision);
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 1e15, 2e15);
+      FloatVar y = new FloatVar(store, "y", 1e15, 2e15);
+      FloatVar z = new FloatVar(store, "z", 1e15, 2e15);
+      store.impose(new PltQ(x, y));
+      store.impose(new PltQ(y, z));
+      store.impose(new PlteqQ(x, z));
+      assertThat(store.consistency()).isTrue();
+
+      // a precision equal to the ulp (0.125 at 1e15) takes x one ulp above y as equal (PeqQ), so
+      // x = y reified true with x > y has a solution, which the cycle must not remove
+      FloatDomain.setPrecision(0.125);
+      FloatDomain.declarePrecisionBound(0.125);
+      Store eq = new Store();
+      FloatVar p = new FloatVar(eq, "p", 1e15, 1e15 + 100.125);
+      FloatVar q = new FloatVar(eq, "q", 1e15, 1e15 + 100.125);
+      eq.impose(new Reified(new PeqQ(p, q), new IntVar(eq, "b", 1, 1)));
+      eq.impose(new PgtQ(p, q));
+      assertThat(eq.consistency()).isTrue();
+      DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      assertThat(search.labeling(eq, new SplitSelectFloat<>(eq, new FloatVar[] {p, q}, null)))
+          .isTrue();
+      assertThat(p.min()).isEqualTo(Math.nextUp(q.min()));
+    } finally {
+      FloatDomain.setPrecision(precision);
+      FloatDomain.declarePrecisionBound(Double.NaN);
+    }
+  }
+
+  // the root propagation of a cycle over three variables in range (and two 0/1 variables)
+  private static boolean cycleConsistent(
+      BiFunction<FloatVar[], IntVar[], List<Constraint>> cycle, double[] range) {
+    Store store = new Store();
+    FloatVar[] v = new FloatVar[3];
+    for (int i = 0; i < 3; i++) {
+      v[i] = new FloatVar(store, "x" + i, range[0], range[1]);
+    }
+    IntVar[] b = {new IntVar(store, "b0", 0, 1), new IntVar(store, "b1", 0, 1)};
+    cycle.apply(v, b).forEach(store::impose);
+    return assertTimeoutPreemptively(Duration.ofSeconds(20), () -> store.consistency());
+  }
+
   private static void checkNoPointAccepted(Function<FloatVar, Constraint> f, double[] points) {
     for (double v : points) {
       Store store = new Store();

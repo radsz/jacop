@@ -1,0 +1,3 @@
+var 1.0e15..2.0e15: x :: output_var; var 1.0e15..2.0e15: y :: output_var;
+constraint float_lt(x,y); constraint float_le(y,x);
+solve satisfy;

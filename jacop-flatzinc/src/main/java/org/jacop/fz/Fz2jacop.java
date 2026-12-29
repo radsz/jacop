@@ -87,6 +87,7 @@ public class Fz2jacop {
 
   private static void resetFloatSettings() {
     FloatDomain.setPrecision(FloatDomain.DEFAULT_PRECISION);
+    FloatDomain.declarePrecisionBound(Double.NaN);
     FloatDomain.setFormat(FloatDomain.DEFAULT_FORMAT);
     FloatDomain.setStep(0.0d);
     FloatDomain.intervalPrint(false);
