@@ -1753,6 +1753,43 @@ class VeriPbProofTest {
         });
   }
 
+  // a set repeated in a relation (s != s, s not within s, r = p minus p): the encoding stated the
+  // violation on each element as the clauses s and not s under its literal, and r = p minus p as
+  // the clauses not r or p and not r or not p, which unit propagation does not refute or combine,
+  // so the failure of b = 0 or of the negation, and the learnt clauses over r, were no RUP steps
+  @Test
+  void repeatedSetsInRelationsAreProved() {
+    optimaAreProved(
+        20,
+        (store, random) -> {
+          SetVar p = new SetVar(store, "p", new BoundSetDomain(0, 1 + random.nextInt(3)));
+          SetVar q = new SetVar(store, "q", new BoundSetDomain(0, 1 + random.nextInt(3)));
+          SetVar other = random.nextBoolean() ? p : q;
+          IntVar[] b = new IntVar[3];
+          for (int i = 0; i < b.length; i++) {
+            b[i] = new IntVar(store, "b" + i, 0, 1);
+          }
+          store.impose(new Reified(new AinB(p, other), b[0]));
+          store.impose(new Reified(new AeqB(other, p), b[1]));
+          store.impose(new Reified(new AinB(other, p), b[2]));
+          if (random.nextInt(4) == 0) {
+            store.impose(new Not(new AeqB(p, p)));
+          }
+          SetVar r = new SetVar(store, "r", new BoundSetDomain(-1, 1));
+          store.impose(new AdiffBeqC(p, p, r));
+          store.impose(new CardAeqX(q, new IntVar(store, "k", 0, 4)));
+          store.impose(new CardAeqX(r, new IntVar(store, "kr", 0, 3)));
+          store.impose(new SetMirror(p));
+          store.impose(new SetMirror(q));
+          store.impose(new SetMirror(r));
+          IntVar[] terms =
+              Arrays.stream(store.vars, 0, store.size())
+                  .filter(IntVar.class::isInstance)
+                  .toArray(IntVar[]::new);
+          return weightedSum(store, random, terms);
+        });
+  }
+
   // the decomposition of a subcircuit that --proof poses, against Subcircuit itself, with an
   // objective over the successors and the nodes left out
   @Test

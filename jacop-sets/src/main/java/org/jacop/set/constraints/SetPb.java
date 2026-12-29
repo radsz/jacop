@@ -205,8 +205,14 @@ final class SetPb {
   static void elementwise(PbModel model, SetVar[] sets, SetExplanation.Relation relation) {
     for (ValueEnumeration en = lub(sets).valueEnumeration(); en.hasMoreElements(); ) {
       int e = en.nextElement();
-      String[] lits = memberships(model, sets, e);
-      for (int[] clause : primeImplicates(sets.length, in -> relation.holds(e, in))) {
+      String[] memberships = memberships(model, sets, e);
+      // over the distinct literals of a repeated set, so that a membership the repeat forces (c =
+      // a minus a) is a unit clause, as the reason LCG gives it, and not two clauses that unit
+      // propagation does not combine
+      int[] position = new int[memberships.length];
+      String[] lits = distinct(memberships, position);
+      for (int[] clause :
+          primeImplicates(lits.length, in -> relation.holds(e, spread(in, position)))) {
         model.clause(literals(lits, clause));
       }
     }
@@ -227,11 +233,17 @@ final class SetPb {
     List<String> some = new ArrayList<>();
     for (ValueEnumeration en = lub(sets).valueEnumeration(); en.hasMoreElements(); ) {
       int e = en.nextElement();
-      String[] lits = memberships(model, sets, e);
-      List<int[]> violation = primeImplicates(sets.length, in -> !relation.holds(e, in));
+      String[] memberships = memberships(model, sets, e);
+      // a set repeated among the sets has one membership literal: the relation is taken over the
+      // distinct literals, so that a violation the repeat rules out (s != s) is the empty clause
+      // under fails, which unit propagation refutes, and not clauses s and not s under fails
+      int[] position = new int[memberships.length];
+      String[] lits = distinct(memberships, position);
+      Predicate<boolean[]> holds = in -> relation.holds(e, spread(in, position));
+      List<int[]> violation = primeImplicates(lits.length, holds.negate());
       String fails = model.auxiliary();
       // fails is the violation itself, so a logged solution fixes it by unit propagation
-      for (int[] clause : primeImplicates(sets.length, in -> relation.holds(e, in))) {
+      for (int[] clause : primeImplicates(lits.length, holds)) {
         String[] c = literals(lits, clause);
         String[] withFails = Arrays.copyOf(c, c.length + 1);
         withFails[c.length] = fails;
@@ -253,6 +265,29 @@ final class SetPb {
           model.clause(some.toArray(new String[0]));
           return true;
         });
+  }
+
+  // the distinct literals of lits, with the position of each literal of lits among them
+  private static String[] distinct(String[] lits, int[] position) {
+    List<String> out = new ArrayList<>();
+    for (int i = 0; i < lits.length; i++) {
+      int at = out.indexOf(lits[i]);
+      if (at < 0) {
+        at = out.size();
+        out.add(lits[i]);
+      }
+      position[i] = at;
+    }
+    return out.toArray(new String[0]);
+  }
+
+  // the memberships of the sets from those of their distinct literals
+  private static boolean[] spread(boolean[] in, int[] position) {
+    boolean[] out = new boolean[position.length];
+    for (int i = 0; i < position.length; i++) {
+      out[i] = in[position[i]];
+    }
+    return out;
   }
 
   private static String[] memberships(PbModel model, SetVar[] sets, int e) {
