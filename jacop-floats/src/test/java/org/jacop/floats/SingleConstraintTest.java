@@ -43,7 +43,9 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.BiFunction;
@@ -3279,6 +3281,145 @@ class SingleConstraintTest {
       assertThat(z.singleton()).isTrue();
       assertThat(z.min()).isEqualTo(base);
       assertThat(z.max()).isEqualTo(top);
+    }
+  }
+
+  /**
+   * Two variables fixed within the precision of each other are equal, so w x - w y != 0 fails, as
+   * PneqQ does, and the reified equality is true, with the precision as tolerance for every w. The
+   * bounds of 2 x - 2 y spanned 2e-11, wider than the precision, so x - y != 0 was accepted on x
+   * and y fixed by x = y.
+   */
+  @Test
+  void floatsFixedEqualWithinThePrecisionFailALinearDisequality() {
+    double base = 1.0;
+    double top = base + 5e-12;
+    for (double weight : new double[] {1.0, 2.0, 0.1, 1e9}) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", base, top);
+      FloatVar y = new FloatVar(store, "y", base, top);
+      assertThat(x.singleton()).isTrue();
+      store.impose(new PeqQ(x, y));
+      store.impose(
+          new LinearFloat(new FloatVar[] {x, y}, new double[] {weight, -weight}, "!=", 0.0));
+      assertThat(store.consistency()).as("weight %s", weight).isFalse();
+
+      Store other = new Store();
+      FloatVar p = new FloatVar(other, "p", base, top);
+      FloatVar q = new FloatVar(other, "q", base, top);
+      IntVar b = new IntVar(other, "b", 0, 1);
+      other.impose(new PeqQ(p, q));
+      other.impose(
+          new Reified(
+              new LinearFloat(
+                  new FloatVar[] {p, q}, new double[] {weight, -weight}, "==", 0.0, true),
+              b));
+      assertThat(other.consistency()).isTrue();
+      assertThat(b.dom().toString()).as("weight %s", weight).isEqualTo("1");
+    }
+    // the tolerance is the precision, not scaled by the weights: a nonzero sum keeps its answer
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", base, top);
+    FloatVar y = new FloatVar(store, "y", base, top);
+    store.impose(new PeqQ(x, y));
+    store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {1e9, -1e9}, "!=", 0.001));
+    assertThat(store.consistency()).isTrue();
+
+    // the same answer whether the point x is fixed before the row (folded into its sum) or after
+    for (boolean before : new boolean[] {true, false}) {
+      Store s = new Store();
+      FloatVar p = new FloatVar(s, "p", 0.0, 2.0);
+      FloatVar q = new FloatVar(s, "q", base, top);
+      if (before) {
+        s.impose(new PeqC(p, base));
+      }
+      s.impose(new LinearFloat(new FloatVar[] {p, q}, new double[] {2.0, -2.0}, "!=", 0.0, true));
+      if (!before) {
+        s.impose(new PeqC(p, base));
+      }
+      assertThat(s.consistency()).as("fixed before %s", before).isFalse();
+    }
+
+    // apart within the precision (disjoint): the equality is false, the disequality true
+    Store apart = new Store();
+    FloatVar u = new FloatVar(apart, "u", base, base + 3e-12);
+    FloatVar v = new FloatVar(apart, "v", base + 5e-12, base + 8e-12);
+    IntVar b1 = new IntVar(apart, "b1", 0, 1);
+    IntVar b2 = new IntVar(apart, "b2", 0, 1);
+    FloatVar[] uv = {u, v};
+    apart.impose(new Reified(new LinearFloat(uv, new double[] {2.0, -2.0}, "==", 0.0, true), b1));
+    apart.impose(new Reified(new LinearFloat(uv, new double[] {2.0, -2.0}, "!=", 0.0, true), b2));
+    assertThat(apart.consistency()).isTrue();
+    assertThat(b1.dom().toString()).isEqualTo("0");
+    assertThat(b2.dom().toString()).isEqualTo("1");
+  }
+
+  /**
+   * A copy of a LinearFloat answers as the original: the copy is built from the variables left
+   * after the fixed ones were folded into the sum, and it took 2 x - 2 y + z == 0 with z fixed to 0
+   * for the pair 2 x - 2 y == 0 that the original was not, so --presolve on, which works on copies,
+   * changed the optimum of a model.
+   */
+  @Test
+  void aLinearFloatCopyAnswersAsTheOriginal() {
+    double base = 1.0;
+    double top = base + 5e-12;
+    List<BiFunction<Store, FloatVar[], FloatVar[]>> rows =
+        List.of(
+            (store, xy) -> new FloatVar[] {xy[0], xy[1]},
+            (store, xy) -> new FloatVar[] {xy[0], xy[1], new FloatVar(store, "z", 0.0, 0.0)},
+            (store, xy) -> new FloatVar[] {xy[0], xy[1], new FloatVar(store, "z", 3.0, 3.0)},
+            (store, xy) -> new FloatVar[] {xy[0], xy[1], xy[0]},
+            (store, xy) -> new FloatVar[] {xy[0], xy[1], new FloatVar(store, "z", 0.0, 5.0)});
+    double[][] weights = {{2, -2}, {2, -2, 1}, {2, -2, 1}, {1, -2, 1}, {2, -2, 0}};
+    double[] sums = {0.0, 0.0, 3.0, 0.0, 0.0};
+    double[][] boxes = {{base, top, base, top}, {base + 2e-12, base + 2e-12, base, top}};
+    for (int r = 0; r < rows.size(); r++) {
+      for (double[] box : boxes) {
+        for (String rel : new String[] {"!=", "=="}) {
+          String[] answers = new String[2];
+          for (int k = 0; k < 2; k++) {
+            Store store = new Store();
+            FloatVar[] xy = {
+              new FloatVar(store, "x", box[0], box[1]), new FloatVar(store, "y", box[2], box[3])
+            };
+            LinearFloat row =
+                new LinearFloat(rows.get(r).apply(store, xy), weights[r], rel, sums[r], true);
+            Store target = store;
+            if (k == 1) {
+              Store copyStore = new Store();
+              Map<Var, Var> copies = new IdentityHashMap<>();
+              row =
+                  row.copy(
+                      new VarMap() {
+                        @Override
+                        public Store target() {
+                          return copyStore;
+                        }
+
+                        @Override
+                        @SuppressWarnings("unchecked")
+                        public <V extends Var> V get(V v) {
+                          return (V)
+                              copies.computeIfAbsent(
+                                  v,
+                                  u ->
+                                      new FloatVar(
+                                          copyStore,
+                                          u.id(),
+                                          ((FloatVar) u).min(),
+                                          ((FloatVar) u).max()));
+                        }
+                      });
+              target = copyStore;
+            }
+            String answer = row.satisfied() + " " + row.notSatisfied();
+            target.impose(row);
+            answers[k] = answer + " " + target.consistency();
+          }
+          assertThat(answers[1]).as("row %d %s box %s", r, rel, box[0]).isEqualTo(answers[0]);
+        }
+      }
     }
   }
 }

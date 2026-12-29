@@ -3581,6 +3581,139 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void floatsFixedEqualWithinThePrecisionAreNoLinearDisequality() throws IOException {
+    // x = y and both are fixed within the precision (5e-12 wide), so 2 x - 2 y spans 2e-11, wider
+    // than the precision: float_lin_ne and the reification of float_lin_eq to false accepted x and
+    // y as different although float_ne fails on them, so b = false was a second solution. Only the
+    // form w x - w y == 0 takes this semantics, with the precision as tolerance whatever w: a row
+    // with a nonzero sum or more variables keeps its answers
+    String model =
+        """
+        var 1.0..1.000000000005: x :: output_var;
+        var 1.0..1.000000000005: y :: output_var;
+        var bool: b :: output_var;
+        constraint float_eq(x,y);
+        constraint %s;
+        solve satisfy;
+        """;
+    String reified = model.formatted("float_lin_eq_reif([2.0,-2.0],[x,y],0.0,b)");
+    String disequality = model.formatted("float_lin_ne([2.0,-2.0],[x,y],0.0)");
+    for (String option : new String[] {"-f", "-s"}) {
+      String out = run(reified, "-a", option)[0];
+      assertTrue(out.contains("b = true;") && !out.contains("b = false;"), out);
+      assertEquals(1, out.split("----------", -1).length - 1, out);
+      String none = run(disequality, "-a", option)[0];
+      assertTrue(none.contains("=====UNSATISFIABLE====="), none);
+    }
+    String scaled =
+        """
+        var 1.0..1.000000000005: x :: output_var;
+        var 1.0..1.000000000005: y :: output_var;
+        var bool: b :: output_var;
+        var 0..1: obj :: output_var;
+        constraint float_eq(x,y);
+        constraint float_lin_eq_reif([1000000000.0,-1000000000.0],[x,y],0.001,b);
+        constraint bool2int(b,obj);
+        solve minimize obj;
+        """;
+    String optimum = run(scaled, "-s")[0];
+    assertTrue(optimum.contains("==========") && optimum.contains("obj = 0;"), optimum);
+    StringBuilder pairs = new StringBuilder();
+    StringBuilder equalities = new StringBuilder();
+    StringBuilder weights = new StringBuilder();
+    StringBuilder terms = new StringBuilder();
+    for (int i = 1; i <= 10; i++) {
+      pairs.append(
+          "var 1.0..1.000000000005: x%d;%nvar 1.0..1.000000000005: y%d;%n".formatted(i, i));
+      equalities.append("constraint float_eq(x%d,y%d);%n".formatted(i, i));
+      weights.append(i == 1 ? "" : ",").append("1.0");
+      terms.append(i == 1 ? "" : ",").append("x").append(i);
+    }
+    for (int i = 1; i <= 10; i++) {
+      weights.append(",-1.0");
+      terms.append(",y").append(i);
+    }
+    String wide =
+        pairs
+            + equalities.toString()
+            + "constraint float_lin_ne([%s],[%s],5e-11);%nsolve satisfy;%n"
+                .formatted(weights, terms);
+    String some = run(wide, "-s")[0];
+    assertTrue(some.contains("----------") && !some.contains("UNSATISFIABLE"), some);
+  }
+
+  @Test
+  void aRowThatFoldsToAFloatPairAnswersTheSameUnderPresolve() throws IOException {
+    // 2 x - 2 y + z == 0 with z fixed to 0 is no pair as given, but its copy, which --presolve on
+    // works on, was built from x and y alone and took it for one: b was forced true there and the
+    // optimum became 1 instead of 0
+    String fzn =
+        """
+        var 1.0..1.000000000005: x :: output_var;
+        var 1.0..1.000000000005: y :: output_var;
+        var 0.0..0.0: z :: output_var;
+        var bool: b :: output_var;
+        var 0..1: o :: output_var;
+        constraint float_eq(x,y);
+        constraint float_lin_eq_reif([2.0,-2.0,1.0],[x,y,z],0.0,b);
+        constraint bool2int(b,o);
+        solve minimize o;
+        """;
+    String plain = run(fzn)[0];
+    String presolved = run(fzn, "--presolve", "on")[0];
+    assertTrue(plain.contains("o = 0;\n") && plain.contains("=========="), plain);
+    assertEquals(plain, presolved);
+  }
+
+  @Test
+  void aFloatPairWithinThePrecisionGetsOneAnswerWhateverTheOrder() throws IOException {
+    // x fixed to a point before float_lin_ne is posted is folded into its sum, and the pruning then
+    // cut the point off y: the answer depended on whether x was fixed before or after the row. Two
+    // points apart (1.0 and 1.000000000005) differ either way; a point inside the fixed y is equal
+    // to it either way, as for float_ne
+    String bounds =
+        """
+        constraint float_le(x,1.0);
+        constraint float_le(1.0,x);
+        constraint float_le(y,%s);
+        constraint float_le(%s,y);
+        """;
+    String row = "constraint float_lin_ne([2.0,-2.0],[x,y],0.0);\n";
+    String[][] cases = {{"1.000000000005", "SAT"}, {"1.0000000000025", "UNSAT"}};
+    for (String[] c : cases) {
+      String fixing =
+          c[1].equals("SAT") ? bounds.formatted(c[0], c[0]) : "constraint float_eq(x,1.0);\n";
+      String y =
+          c[1].equals("SAT")
+              ? "var 0.0..2.0: y :: output_var;\n"
+              : "var 1.0..1.000000000005: y :: output_var;\n";
+      String vars = "var 0.0..2.0: x :: output_var;\n" + y;
+      for (String model : new String[] {vars + fixing + row, vars + row + fixing}) {
+        String out = run(model + "solve satisfy;\n", "-a")[0];
+        boolean unsat = out.contains("=====UNSATISFIABLE=====");
+        assertEquals(c[1].equals("UNSAT"), unsat, model + out);
+      }
+    }
+    // satisfied() and notSatisfied() never both hold: on a pair apart within the precision the
+    // equality is false and the disequality true, on a pair that meets the equality true
+    String reified =
+        """
+        var 1.0..1.000000000003: x :: output_var;
+        var %s: y :: output_var;
+        var bool: b1 :: output_var;
+        var bool: b2 :: output_var;
+        constraint float_lin_eq_reif([2.0,-2.0],[x,y],0.0,b1);
+        constraint float_lin_ne_reif([2.0,-2.0],[x,y],0.0,b2);
+        solve satisfy;
+        """;
+    String apart = run(reified.formatted("1.000000000005..1.000000000008"), "-a")[0];
+    assertTrue(apart.contains("b1 = false;\nb2 = true;") && !apart.contains("b1 = true"), apart);
+    String meeting = run(reified.formatted("1.000000000002..1.000000000004"), "-a")[0];
+    assertTrue(
+        meeting.contains("b1 = true;\nb2 = false;") && !meeting.contains("b1 = false"), meeting);
+  }
+
+  @Test
   void setModelsFailingWhileTranslatedAnswerUnderProof() throws IOException {
     // the model fails as a set constraint is posted: the proof of the root failure built LcgSolver
     // over set variables Solve had not mirrored yet, which it refuses ("LcgSolver supports only
