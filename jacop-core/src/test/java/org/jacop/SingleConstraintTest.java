@@ -242,6 +242,7 @@ import org.jacop.constraints.graph.Reachable;
 import org.jacop.constraints.knapsack.Knapsack;
 import org.jacop.constraints.knapsack.KnapsackDP;
 import org.jacop.constraints.knapsack.KnapsackRowBounds;
+import org.jacop.constraints.lp.LinearRelaxation;
 import org.jacop.constraints.lp.TreeCuts;
 import org.jacop.constraints.netflow.Arithmetic;
 import org.jacop.constraints.netflow.NetworkBuilder;
@@ -11970,6 +11971,47 @@ class SingleConstraintTest extends TestHelper {
       v = parent[v];
     }
     return v;
+  }
+
+  /**
+   * Tree cuts take a node Boolean that is not a column of the relaxation as the constant of its
+   * bound: made at a first solve above the root under n0 <= 0, a cut kept that bound after the
+   * backtrack and the search ended at one edge of the triangle in place of two. The relaxation now
+   * stops solving once the bounds its tree cuts took no longer hold.
+   */
+  @Test
+  void treeCutsOfAFirstSolveUnderDecisionsDoNotOutliveIt() {
+    Store store = new Store();
+    IntVar[] n = new IntVar[3];
+    IntVar[] e = new IntVar[3];
+    for (int i = 0; i < 3; i++) {
+      n[i] = new IntVar(store, "n" + i, 0, 1);
+      e[i] = new IntVar(store, "e" + i, 0, 1);
+    }
+    IntVar cost = new IntVar(store, "cost", -3, 0);
+    store.impose(
+        new LinearInt(new IntVar[] {e[0], e[1], e[2], cost}, new int[] {1, 1, 1, 1}, "==", 0));
+    store.impose(new LinearInt(new IntVar[] {e[0], e[1], e[2]}, new int[] {2, 2, 3}, "<=", 6));
+    store.impose(new Forest(n, e, new int[] {0, 1, 0}, new int[] {1, 2, 2}));
+    store.setLevel(1);
+    assertThat(store.consistency()).isTrue();
+    LinearRelaxation r =
+        LinearRelaxation.of(
+            store, cost, false, List.of(), List.of(), Set.of(), LinearRelaxation.Simplex.DENSE);
+    store.impose(r);
+    store.setLevel(2);
+    n[0].domain.inMax(2, n[0], 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(r.treeCuts).isPositive();
+    store.removeLevel(2);
+    store.setLevel(1);
+    IntVar[] all = {e[0], e[1], e[2], n[0], n[1], n[2]};
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    assertThat(
+            search.labeling(store, new InputOrderSelect<>(store, all, new IndomainMax<>()), cost))
+        .isTrue();
+    assertThat(search.getCostValue()).isEqualTo(-2);
   }
 
   @Test

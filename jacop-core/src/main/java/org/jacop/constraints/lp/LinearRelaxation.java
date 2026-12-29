@@ -6169,13 +6169,12 @@ public class LinearRelaxation extends Constraint
   // the tree cut as a row sum w x <= rhs over the columns; a node that is not a column moves to
   // the right-hand side at its largest value, an edge at its least; null when no column is left
   private static MirCut row(TreeCuts.Cut cut, TreeCuts t, int[] column) {
-    IntVar[] list = t.literals();
     int nodes = t.nodeCount();
     Map<Integer, Long> weights = new java.util.TreeMap<>();
     long rhs = 0;
     for (int i : cut.nodes()) {
       if (column[i] < 0) {
-        rhs += list[i].max();
+        rhs += t.foldMax(i);
       } else {
         weights.merge(column[i], -1L, Long::sum);
       }
@@ -6183,7 +6182,7 @@ public class LinearRelaxation extends Constraint
     for (int e : cut.edges()) {
       int a = nodes + e;
       if (column[a] < 0) {
-        rhs -= list[a].min();
+        rhs -= t.foldMin(a);
       } else {
         weights.merge(column[a], 1L, Long::sum);
       }
@@ -7873,6 +7872,7 @@ public class LinearRelaxation extends Constraint
   private void rememberFirstSolve(Store store) {
     firstBoundsLevel = store.level;
     firstRows = rows();
+    takeSeparationRoots();
     if (firstBoundsLevel == 0) {
       return; // no level below it is ever removed
     }
@@ -7884,6 +7884,67 @@ public class LinearRelaxation extends Constraint
       firstHi[j] = x[j].max();
     }
     store.registerRemoveLevelLateListener(this);
+    if (!hall.isEmpty() || !capacity.isEmpty() || !trees.isEmpty()) {
+      if (separationGuard == null) {
+        separationGuard = new SeparationGuard();
+      }
+      separationGuard.guard(store, firstBoundsLevel);
+    }
+  }
+
+  // the domains of the Hall and capacity separations are those of the first solve, also when their
+  // first cut round comes later, in search (no rounds at the first solve)
+  private void takeSeparationRoots() {
+    for (AlldifferentCuts h : hall) {
+      h.takeRoot();
+    }
+    for (CapacityCuts c : capacity) {
+      c.takeRoot();
+    }
+  }
+
+  /**
+   * Stops the relaxation, as {@link #removeLevelLate} does when the bounds of the first solve no
+   * longer hold, when a level at or below the first solve is removed and the domains that the Hall
+   * and capacity cuts took at that solve, or the bounds at which the tree cuts folded the literals
+   * that are not columns, no longer bound the variables: a hole that a decision made there, or a
+   * literal it fixed, is not seen in the bounds of the columns, and the cuts made from it would cut
+   * solutions. The separations then forget those domains, so that a copy takes its own.
+   */
+  private final class SeparationGuard implements RemoveLevelLate {
+    private Store store;
+    // the lowest level whose domains the separations took
+    private int level;
+
+    // watches the levels up to level of a store
+    void guard(Store watched, int top) {
+      if (store != null) {
+        store.removeLevelLateListeners.remove(this);
+      }
+      store = watched;
+      level = top;
+      watched.registerRemoveLevelLateListener(this);
+    }
+
+    @Override
+    public void removeLevelLate(int removed) {
+      if (removed > level) {
+        return;
+      }
+      if (!firstSolveLost && separationsHold()) {
+        level = removed - 1;
+      } else {
+        // lost here or by the bounds of the columns (removeLevelLate of the relaxation, before or
+        // after this in the same pass): a copy separates again over its own domains, not over
+        // those of the lost first solve, which a level removed later may make hold again
+        firstSolveLost = true;
+        forgetSeparationRoots();
+      }
+      if (firstSolveLost || level <= 0) {
+        store.removeLevelLateListeners.remove(this);
+        store = null;
+      }
+    }
   }
 
   /**
@@ -7929,6 +7990,40 @@ public class LinearRelaxation extends Constraint
       firstLo = null;
       firstHi = null;
       firstSolveStore.removeLevelLateListeners.remove(this);
+    }
+  }
+
+  // the guard of the separations of a first solve above the root, made once
+  private SeparationGuard separationGuard;
+
+  // whether the domains that the Hall and capacity cuts took at the first solve, and the bounds at
+  // which the tree cuts took the literals that are not columns, still bound the variables: a hole
+  // that a decision made there, or a literal it fixed, is not seen in the bounds of the columns
+  private boolean separationsHold() {
+    for (AlldifferentCuts h : hall) {
+      if (!h.rootHolds()) {
+        return false;
+      }
+    }
+    for (CapacityCuts c : capacity) {
+      if (!c.rootHolds()) {
+        return false;
+      }
+    }
+    for (TreeCuts t : trees) {
+      if (!t.rootHolds()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private void forgetSeparationRoots() {
+    for (AlldifferentCuts h : hall) {
+      h.forgetRoot();
+    }
+    for (CapacityCuts c : capacity) {
+      c.forgetRoot();
     }
   }
 
@@ -8038,7 +8133,17 @@ public class LinearRelaxation extends Constraint
 
   @Override
   public LinearRelaxation copy(VarMap map) {
-    return copy(map, false);
+    return withoutLostRoots(copy(map, false));
+  }
+
+  // a copy of a relaxation whose first solve was lost takes the roots of its separators at its own
+  // first solve: the bounds of the columns may set firstSolveLost after the guard of the
+  // separations has seen their domains hold and left
+  private LinearRelaxation withoutLostRoots(LinearRelaxation c) {
+    if (firstSolveLost) {
+      c.forgetSeparationRoots();
+    }
+    return c;
   }
 
   /**
@@ -8049,13 +8154,15 @@ public class LinearRelaxation extends Constraint
    * relaxation, need not imply it. The rows of the other constraints that the relaxation kept are
    * rows of the copy too, which its search never drops. An assignment of the copy's variables also
    * fails on a row over the value columns that it breaks, which the relaxation leaves to its
-   * solves. A checker of explanations copies the constraint with this.
+   * solves. A checker of explanations copies the constraint with this. A relaxation first solved
+   * under decisions must not be copied into a store without those decisions while they hold: its
+   * cuts, and the domains its separators took, may hold only under them.
    *
    * @param map the copies of the variables
    * @return the copy, with the cuts as rows
    */
   public LinearRelaxation copyWithCuts(VarMap map) {
-    return copy(map, true);
+    return withoutLostRoots(copy(map, true));
   }
 
   private LinearRelaxation copy(VarMap map, boolean withCuts) {

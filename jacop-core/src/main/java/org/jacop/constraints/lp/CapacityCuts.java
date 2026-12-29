@@ -347,6 +347,51 @@ public final class CapacityCuts {
   }
 
   /**
+   * It takes the nodes that every route must visit, from the self loops now, as those of the root,
+   * unless they were taken before: the relaxation calls it at its first solve, so that cuts
+   * separated later in search use them.
+   */
+  public void takeRoot() {
+    if (mandatory == null) {
+      mandatory = new boolean[n];
+      Arrays.fill(mandatory, 1, n, true);
+      for (int k = 0; k < tails.length; k++) {
+        if (tails[k] == heads[k] && literals[k].max() > 0) {
+          mandatory[tails[k]] = false;
+        }
+      }
+      mandatory[0] = false;
+    }
+  }
+
+  /**
+   * It forgets the nodes of the root, when they turned out not to hold: the next separation, or
+   * that of a copy, takes them again.
+   */
+  public void forgetRoot() {
+    mandatory = null;
+  }
+
+  /**
+   * Whether the nodes that every route must visit at the first separation still must: a first
+   * separation made above the root takes a self loop fixed to 0 by a decision as such a node, and
+   * once that level is removed the cuts made then may cut the routes that skip it.
+   *
+   * @return true before the first separation or while its mandatory nodes hold
+   */
+  public boolean rootHolds() {
+    if (mandatory == null) {
+      return true;
+    }
+    for (int k = 0; k < tails.length; k++) {
+      if (tails[k] == heads[k] && mandatory[tails[k]] && literals[k].max() > 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * It returns the cuts violated by values of the arcs, the most effective first.
    *
    * @param value the value of each arc in the LP solution
