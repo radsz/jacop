@@ -3235,4 +3235,50 @@ class SingleConstraintTest {
     assertThat(x.min()).isEqualTo(-1.0);
     assertThat(x.max()).isEqualTo(2.0);
   }
+
+  /**
+   * A singleton float domain, one interval within the precision, is a value and stays one interval:
+   * the search takes its variable as fixed for good. float_ne removed a value from inside it at the
+   * level of its last change (a new level failed), and an intersection with a domain with a hole
+   * split it, which left two intervals that are no singleton: under -f a solution then had a float
+   * variable that SimpleSolutionListener found not grounded (float_times(x1, 0.5, x2), float_ne(x2,
+   * x1) at a float_search precision of 1e-6). Removing a value or a range inside it now fails, as
+   * it did at a new level, and an intersection keeps its hull.
+   */
+  @Test
+  void aSingletonFloatDomainStaysOneInterval() {
+    double base = 1.0;
+    double top = base + 1e-12;
+    double inside = base + 5e-13;
+
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0.0, 2.0);
+    store.setLevel(1);
+    x.domain.in(store.level, x, base, top);
+    assertThat(x.singleton()).isTrue();
+    assertThatThrownBy(() -> x.domain.inComplement(store.level, x, inside))
+        .isInstanceOf(FailException.class);
+    assertThat(x.singleton()).isTrue();
+
+    Store other = new Store();
+    FloatVar y = new FloatVar(other, "y", 0.0, 2.0);
+    other.setLevel(1);
+    y.domain.in(other.level, y, base, top);
+    assertThatThrownBy(() -> y.domain.inComplement(other.level, y, base + 2e-13, base + 8e-13))
+        .isInstanceOf(FailException.class);
+
+    Store third = new Store();
+    FloatVar z = new FloatVar(third, "z", 0.0, 2.0);
+    third.setLevel(1);
+    z.domain.in(third.level, z, base, top);
+    FloatIntervalDomain holed = new FloatIntervalDomain(0.0, base + 2e-13);
+    holed.unionAdapt(base + 8e-13, 2.0);
+    for (int level = 1; level <= 2; level++) {
+      third.setLevel(level);
+      z.domain.in(third.level, z, holed);
+      assertThat(z.singleton()).isTrue();
+      assertThat(z.min()).isEqualTo(base);
+      assertThat(z.max()).isEqualTo(top);
+    }
+  }
 }

@@ -3552,6 +3552,35 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void aFloatCutWithinThePrecisionIsNoUngroundedSolution() throws IOException {
+    // at a precision of 1e-6, float_ne(x_2, x_1) removed the value of x_1 from inside the domain
+    // of x_2, already within the precision, so -f found a solution whose x_2 was two intervals and
+    // ended with "Variable is not grounded in the solution"
+    String fzn =
+        """
+        var -0.5..0.5: x_1 :: output_var;
+        var -2.75..3.25: x_2 :: output_var;
+        var 1.0..2.0: x_4 :: output_var;
+        var float: obj :: output_var;
+        constraint float_times(x_1,0.5,x_2);
+        constraint float_ne(x_2,x_1);
+        constraint float_lin_eq([2.0,-0.5,-1.0],[x_4,x_1,obj],1.0);
+        solve :: float_search([x_2,x_1],1e-06,input_order,indomain_split,complete) minimize obj;
+        """;
+    for (String option : new String[] {"-f", "-s"}) {
+      String[] out = run(fzn, option);
+      assertTrue(out[0].contains("==========") && out[1].isEmpty(), String.join("", out));
+      Matcher best = Pattern.compile("(?m)^obj = (\\S+);$").matcher(out[0]);
+      double last = Double.NaN;
+      while (best.find()) {
+        last = Double.parseDouble(best.group(1));
+      }
+      // the optimum is 2 * 1 - 0.5 * 0.5 - 1
+      assertEquals(0.75, last, 1e-5, out[0]);
+    }
+  }
+
+  @Test
   void setModelsFailingWhileTranslatedAnswerUnderProof() throws IOException {
     // the model fails as a set constraint is posted: the proof of the root failure built LcgSolver
     // over set variables Solve had not mirrored yet, which it refuses ("LcgSolver supports only
