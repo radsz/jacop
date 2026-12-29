@@ -3421,12 +3421,34 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     for (int i = 0; i < store.size(); i++) {
       if (store.vars[i] instanceof SetVar s
           && !s.singleton()
+          && s.lcgMirror() == null
           && (!unused.contains(s) || s.sizeConstraints() > 0)) {
         sets.add(s);
       }
     }
     for (SetVar s : sets) {
       store.impose(new SetMirror(s));
+    }
+    dropProofOverChangedSets();
+  }
+
+  /**
+   * Under --proof, writes no proof when a set is not stated as declared ({@link
+   * Tables#setsNotStatedAsDeclared}); the search goes on as without --proof.
+   */
+  private void dropProofOverChangedSets() {
+    if (options.proof() == null) {
+      return;
+    }
+    String reason = dictionary.setsNotStatedAsDeclared(store);
+    if (reason == null) {
+      return;
+    }
+    IO.println("%% --proof: no proof written, " + reason);
+    options.dropProof();
+    if (dictionary.rootTrail != null) {
+      dictionary.rootTrail.detach();
+      dictionary.rootTrail = null;
     }
   }
 
@@ -3603,7 +3625,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   // the most elements of a set variable that LCG mirrors by 0/1 variables
-  private static final int MAX_MIRRORED_ELEMENTS = 1 << 20;
+  static final int MAX_MIRRORED_ELEMENTS = 1 << 20;
 
   // -Djacop.lcg.probe=share: root probing of the 0/1 variables and small domains before LCG
   // search, for at most this share of the time left; 0 is off, the default of model search

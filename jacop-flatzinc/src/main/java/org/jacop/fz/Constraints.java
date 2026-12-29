@@ -35,8 +35,11 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1318,6 +1321,80 @@ public class Constraints implements ParserTreeConstants {
   /** Helper record for IntVar and integer value pair. */
   private record IntVarAndValue(IntVar x, int v) {}
 
+  /**
+   * Under --proof with lazy clause generation, mirrors the sets that occur in the constraints by
+   * integer variables before any constraint is translated, so that the root trail, attached before
+   * the constraints are, records the declared domains of the mirrors, and each change of a set as
+   * the translation propagates it becomes a change of its mirror with the constraint that made it
+   * as reason. A mirror made after the translation states the set as the propagation left it, which
+   * the proof cannot derive (a set constraint that changed a set and failed left a proof that did
+   * not check, or one whose model already held the contradiction). When the sets have too many
+   * elements to mirror, none is, and the run writes no proof ({@link
+   * Tables#setsNotStatedAsDeclared}).
+   *
+   * @param astTree the model
+   */
+  void mirrorSetsForProof(SimpleNode astTree) {
+    Options options = support.options;
+    if (options.proof() == null || !options.lcg() || hasFloatVariables()) {
+      return;
+    }
+    Set<SetVar> sets = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (int i = 0; i < astTree.jjtGetNumChildren(); i++) {
+      SimpleNode items = (SimpleNode) astTree.jjtGetChild(i);
+      if (items.getId() == JJTCONSTRAINTITEMS) {
+        collectSets(items, sets);
+      }
+    }
+    long open = 0;
+    for (SetVar s : sets) {
+      open += (long) s.domain.lub().getSize() - s.domain.glb().getSize();
+    }
+    if (open > Solve.MAX_MIRRORED_ELEMENTS) {
+      dictionary.setsNotMirrored =
+          "the sets of the constraints have more than "
+              + Solve.MAX_MIRRORED_ELEMENTS
+              + " open elements to mirror";
+      return;
+    }
+    for (SetVar s : sets) {
+      if (!s.singleton() && s.lcgMirror() == null) {
+        store.impose(new SetMirror(s));
+      }
+      dictionary.setsStatedAsDeclared.add(s);
+    }
+    dictionary.mirroredElements = open;
+    dictionary.mirrorsSetsBeforeConstraints = true;
+  }
+
+  // the set variables a node of a constraint item names, as a variable, an array or an element
+  private void collectSets(Node node, Set<SetVar> sets) {
+    if (node instanceof ASTScalarFlatExpr e && (e.getType() == 2 || e.getType() == 3)) {
+      addSets(e, sets);
+    }
+    for (int i = 0; i < node.jjtGetNumChildren(); i++) {
+      collectSets(node.jjtGetChild(i), sets);
+    }
+  }
+
+  private void addSets(ASTScalarFlatExpr e, Set<SetVar> sets) {
+    SetVar v = e.getType() == 2 ? dictionary.getSetVariable(e.getIdent()) : null;
+    if (v != null) {
+      sets.add(v);
+      return;
+    }
+    SetVar[] a = dictionary.getSetVariableArrayOrNull(e.getIdent());
+    if (a == null) {
+      return;
+    }
+    // an element of the array, or all of them where the index is not one of its positions
+    if (e.getType() == 3 && e.getInt() >= 0 && e.getInt() < a.length) {
+      sets.add(a[e.getInt()]);
+    } else {
+      sets.addAll(Arrays.asList(a));
+    }
+  }
+
   private boolean hasFloatVariables() {
     for (int i = 0; i < store.size(); i++) {
       if (store.vars[i] instanceof FloatVar) {
@@ -1379,7 +1456,8 @@ public class Constraints implements ParserTreeConstants {
   // --proof: the model fails at the root, which the proof derives; without a proof when a set
   // cannot be mirrored
   private void proveRootFailure(String prefix) {
-    if (!mirrorSetVariables()) {
+    // a set the proof would state as the propagation left it: no proof
+    if (dictionary.setsNotStatedAsDeclared(store) != null || !mirrorSetVariables()) {
       return;
     }
     try (OutputStream model = new FileOutputStream(prefix + ".opb");

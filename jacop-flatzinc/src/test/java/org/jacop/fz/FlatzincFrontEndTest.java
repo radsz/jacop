@@ -3736,7 +3736,8 @@ class FlatzincFrontEndTest {
     String proof = Files.readString(Path.of(prefix + ".pbp"), StandardCharsets.UTF_8);
     assertTrue(proof.contains("conclusion UNSAT"), proof);
     // a set whose cardinality the failure emptied (it must hold 1 and 2, with at most one element)
-    // has no mirror: the model is unsatisfiable without a proof
+    // had no mirror and the model was unsatisfiable without a proof; the sets are now mirrored
+    // before the constraints are translated, and the proof derives the failure
     String emptied =
         """
         var set of 1..3: s;
@@ -3748,9 +3749,168 @@ class FlatzincFrontEndTest {
     out = run(emptied, "--proof", prefix);
     assertTrue(
         out[0].contains("=====UNSATISFIABLE=====")
-            && out[0].contains("no proof written")
+            && !out[0].contains("no proof written")
             && out[1].isEmpty(),
         String.join("", out));
+    proof = Files.readString(Path.of(prefix + ".pbp"), StandardCharsets.UTF_8);
+    assertTrue(proof.contains("conclusion UNSAT"), proof);
+  }
+
+  @Test
+  void setModelsAreProvedOverTheDeclaredSets() throws IOException {
+    // the sets were mirrored only once the translation had propagated, so the proof model stated
+    // them as the propagation left them. set_card(a,3), set_card(b,2), set_subset(a,b) fixed both
+    // sets and failed: no set was mirrored, the model held none, and "rup >= 1" did not check.
+    // Where k is fixed by int_lin_eq first, set_card(a,k) narrowed a to three elements without a
+    // reason, and the model held the constant row ">= 1" (a proof of nothing) or, with the
+    // constraints in the other order, no proof was written. Where set_subset(a,b) took 3 out of a
+    // before 2 k = 3 failed, a was stated without 3. The sets are now mirrored before any
+    // constraint is translated: each model states its sets as declared, takes no change into its
+    // domains and holds no constant row, whatever the order of the constraints
+    String prefix = tmp.resolve("declaredsets").toString();
+    String two = "var set of 1..3: a; var set of 1..3: b;\n";
+    String ks = "var set of 1..3: a; var 0..3: k; var 0..3: j;\n";
+    String lin = "constraint int_lin_eq([1,1],[k,j],6);";
+    String card = "constraint set_card(a,k);";
+    String sub = "var set of 1..3: a; var set of 1..2: b; var 1..2: k;\n";
+    String[][] cases = {
+      {
+        two + "constraint set_card(a,3); constraint set_card(b,2); constraint set_subset(a,b);",
+        "a_has_3",
+        "b_has_3"
+      },
+      {two + "constraint set_card(b,2); constraint set_subset({1,2,3},b);", "b_has_3"},
+      {
+        two + "constraint set_card(a,3); constraint set_card(b,2); constraint set_eq(a,b);",
+        "a_has_3",
+        "b_has_3"
+      },
+      {
+        two
+            + "var set of 1..3: c; constraint set_card(a,3); constraint set_card(c,1);"
+            + " constraint set_union(a,b,c);",
+        "a_has_3",
+        "c_has_3"
+      },
+      {
+        two + "var set of {1,3,5}: c; constraint set_union(a,c,b); constraint set_in(5,c);",
+        "c_has_5"
+      },
+      {ks + lin + card + " constraint set_subset(a,{1,2});", "a_has_3", "a_card"},
+      {ks + card + lin + " constraint set_subset(a,{1,2});", "a_has_3", "a_card"},
+      {sub + "constraint set_subset(a,b); constraint int_lin_eq([1,1],[k,k],3);", "a_has_3"},
+      {sub + "constraint int_lin_eq([1,1],[k,k],3); constraint set_subset(a,b);", "a_has_3"},
+      {
+        "var set of 1..3: a; var set of 1..3: b; var set of {1,3,5}: c; var bool: r; var bool: q;"
+            + " var 1..2: x; var 1..2: y;\nconstraint set_union(a,c,b); constraint"
+            + " set_in_reif(5,c,r); constraint int_ne_reif(x,y,q); constraint"
+            + " bool_clause([r,q],[]); constraint int_eq(x,y);",
+        "c_has_5"
+      }
+    };
+    for (String[] c : cases) {
+      String fzn = c[0] + "\nsolve satisfy;\n";
+      String[] out = run(fzn, "--proof", prefix);
+      assertTrue(
+          out[0].contains("=====UNSATISFIABLE=====") && !out[0].contains("no proof written"),
+          fzn + String.join("", out));
+      String opb = Files.readString(Path.of(prefix + ".opb"), StandardCharsets.UTF_8);
+      String proof = Files.readString(Path.of(prefix + ".pbp"), StandardCharsets.UTF_8);
+      assertTrue(proof.contains("conclusion UNSAT"), fzn + proof);
+      assertTrue(proof.contains(" 0 taken into the model's domains"), fzn + proof);
+      assertFalse(opb.lines().anyMatch(">= 1 ;"::equals), fzn + opb);
+      for (int i = 1; i < c.length; i++) {
+        assertTrue(opb.contains(" is " + c[i] + " "), fzn + opb);
+      }
+    }
+  }
+
+  @Test
+  void setModelsUnderProofStateTheSetsAsDeclaredOrWriteNoProof() throws IOException {
+    // the sets were mirrored before the translation only for one solution and when no set had too
+    // many elements; otherwise the mirrors made after the translation stated the sets as the
+    // propagation left them, and the proof that set_card(a,3), set_card(b,2), set_subset(a,b) fail
+    // checked over a model holding the contradiction. With -a or -n 2 the sets are mirrored first
+    // too, and the proof states them as declared
+    String prefix = tmp.resolve("declaredornone").toString();
+    String u1 =
+        "var set of 1..3: a; var set of 1..3: b;\nconstraint set_card(a,3);"
+            + " constraint set_card(b,2); constraint set_subset(a,b);\n";
+    String b3 =
+        "var set of 1..3: a; var set of 1..3: b; var set of {1,3,5}: c; var bool: r; var bool: q;"
+            + " var 1..2: x; var 1..2: y;\nconstraint set_union(a,c,b); constraint"
+            + " set_in_reif(5,c,r); constraint int_ne_reif(x,y,q); constraint"
+            + " bool_clause([r,q],[]); constraint int_eq(x,y);\n";
+    // sets of a million elements that no constraint names are not mirrored: the mirrors of all
+    // the sets ran out of memory
+    String unconstrained =
+        "var set of 1..1000000: s1 :: output_var; var set of 1..1000000: s2 :: output_var;\n";
+    String symdiff =
+        "var set of 1..4: a; var set of 1..3: b; var set of 1..4: c; var set of 1..3: d;\n"
+            + "constraint %s constraint %s constraint set_in(4,c);\nsolve satisfy;\n";
+    String helpers = "_1_has_1,_1_has_2,_1_has_3,_1_has_4,_1_card,_2_has_1,_2_has_2,_2_has_3";
+    String[][] proved = {
+      {u1 + "solve satisfy;\n", "-a", "a_has_3"},
+      {u1 + "solve satisfy;\n", "-n", "2", "a_has_3"},
+      {"var 0..3: z;\n" + u1 + "solve minimize z;\n", "-a", "a_has_3"},
+      {"var 0..3: z;\n" + b3 + "solve minimize z;\n", "-a", "c_has_5"},
+      {"var 0..3: z;\n" + b3 + "solve minimize z;\n", "c_has_5"},
+      {unconstrained + u1 + "solve satisfy;\n", "a_has_3"},
+      // set_symdiff makes two sets as it is translated: each is mirrored before its first
+      // constraint, where a check that every constrained set was mirrored first wrote no proof
+      {
+        "var set of 1..3: s0; var set of 1..3: s1; var set of 1..2: s2;\nconstraint"
+            + " set_symdiff(s0,s2,s2); constraint set_eq(s0,s1); constraint set_card(s1,1);\n"
+            + "solve satisfy;\n",
+        "s0_has_3"
+      },
+      // set_subset(a,d) took 4 out of a before set_symdiff(a,b,c) made a \ b over the bound of a
+      // then, so the proof model stated "4 is not in a \ b" as part of the helper set, and the
+      // proof still checked without the rows of set_subset (a model with solutions). The helpers
+      // are made over the bounds the proof states and their mirrors stated as made: each has a
+      // membership of every element its operand was declared with, in either order
+      {symdiff.formatted("set_subset(a,d);", "set_symdiff(a,b,c);"), helpers},
+      {symdiff.formatted("set_symdiff(a,b,c);", "set_subset(a,d);"), helpers},
+    };
+    for (String[] c : proved) {
+      Files.deleteIfExists(Path.of(prefix + ".opb"));
+      List<String> options = new ArrayList<>(List.of("--proof", prefix));
+      options.addAll(Arrays.asList(c).subList(1, c.length - 1));
+      String[] out = run(c[0], options.toArray(new String[0]));
+      assertTrue(
+          out[0].contains("=====UNSATISFIABLE=====") && !out[0].contains("no proof written"),
+          options + c[0] + String.join("", out));
+      String opb = Files.readString(Path.of(prefix + ".opb"), StandardCharsets.UTF_8);
+      String proof = Files.readString(Path.of(prefix + ".pbp"), StandardCharsets.UTF_8);
+      assertTrue(proof.contains(" 0 taken into the model's domains"), options + c[0] + proof);
+      assertFalse(opb.lines().anyMatch(">= 1 ;"::equals), options + c[0] + opb);
+      for (String name : c[c.length - 1].split(",")) {
+        assertTrue(opb.contains(" is " + name + " {"), options + name + c[0] + opb);
+      }
+    }
+    // a set of the constraints too large to mirror, or sets too large together: no set is
+    // mirrored first, and the run writes no proof rather than one over the propagated sets
+    String u1Vars = "var set of 1..3: a; var set of 1..3: b;\n";
+    String u1Constraints = u1.substring(u1Vars.length());
+    String[] declined = {
+      "var set of 1..1100000: s; var 0..3: k;\n" + u1Vars + "constraint set_card(s,k);\n",
+      "var set of 1..600000: s; var set of 1..600000: t; var 0..3: k;\n"
+          + u1Vars
+          + "constraint set_subset(s,t); constraint set_card(s,k);\n"
+    };
+    for (String big : declined) {
+      for (String[] options : new String[][] {{}, {"-a"}}) {
+        Files.deleteIfExists(Path.of(prefix + ".opb"));
+        List<String> args = new ArrayList<>(List.of("--proof", prefix));
+        args.addAll(List.of(options));
+        String[] out = run(big + u1Constraints + "solve satisfy;\n", args.toArray(new String[0]));
+        assertTrue(
+            out[0].contains("=====UNSATISFIABLE=====")
+                && out[0].contains("%% --proof: no proof written")
+                && !Files.exists(Path.of(prefix + ".opb")),
+            args + big + String.join("", out));
+      }
+    }
   }
 
   @Test

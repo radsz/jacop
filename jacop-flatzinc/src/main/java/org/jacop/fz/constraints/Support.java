@@ -2612,6 +2612,7 @@ public class Support implements ParserTreeConstants {
       }
     }
 
+    dictionary.mirrorNewSetsOf(store, c);
     Constraint posted = c;
     propagateUntilTimeOut(
         () -> {

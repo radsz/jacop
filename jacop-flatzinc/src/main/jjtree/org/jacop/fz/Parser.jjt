@@ -211,6 +211,8 @@ public class Parser {
 	// so is a search annotation over undeclared symbols or symbols of another type
 	SearchArguments.check(model, dict);
 	cc.removeEntailedDisequalities(model);
+	// under --proof the sets are mirrored before the constraints change them
+	cc.mirrorSetsForProof(model);
 	// generate constraints
 	cc.generateAllConstraints(model);
 	// search

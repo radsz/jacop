@@ -660,6 +660,11 @@ public class Options {
     return i + 1;
   }
 
+  /** Writes no proof for this run, which goes on as without --proof; the caller has said why. */
+  void dropProof() {
+    proof = null;
+  }
+
   private int handleProof(String[] args, int i) {
     proof = value(args, i++);
     lcg = true;
