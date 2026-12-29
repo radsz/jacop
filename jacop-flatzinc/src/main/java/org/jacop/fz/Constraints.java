@@ -128,6 +128,8 @@ import org.jacop.fz.constraints.ZeroSumDetector;
 import org.jacop.jasat.lcg.LcgSolver;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.satwrapper.SatTranslation;
+import org.jacop.set.constraints.SetMirror;
+import org.jacop.set.core.SetVar;
 
 /**
  * The part of the parser responsible for parsing constraints.
@@ -1374,8 +1376,12 @@ public class Constraints implements ParserTreeConstants {
     return false;
   }
 
-  // --proof: the model fails at the root, which the proof derives
+  // --proof: the model fails at the root, which the proof derives; without a proof when a set
+  // cannot be mirrored
   private void proveRootFailure(String prefix) {
+    if (!mirrorSetVariables()) {
+      return;
+    }
     try (OutputStream model = new FileOutputStream(prefix + ".opb");
         OutputStream proof = new FileOutputStream(prefix + ".pbp")) {
       LcgSolver.proveRootFailure(store, dictionary.rootTrail, model, proof);
@@ -1384,5 +1390,32 @@ public class Constraints implements ParserTreeConstants {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /**
+   * Mirrors the set variables that have constraints by integer variables, as Solve does before an
+   * LCG search: LcgSolver takes no other set variable, and the model can fail while it is
+   * translated, before Solve runs. A set whose domain the failure left empty (no cardinality, or a
+   * greatest lower bound outside the least upper bound) has no mirror.
+   *
+   * @return false if a set variable that LcgSolver needs mirrored cannot be
+   */
+  private boolean mirrorSetVariables() {
+    List<SetVar> sets = new ArrayList<>();
+    for (int i = 0; i < store.size(); i++) {
+      if (store.vars[i] instanceof SetVar s
+          && !s.singleton()
+          && s.sizeConstraints() > 0
+          && s.lcgMirror() == null) {
+        if (s.domain.card().isEmpty() || !s.domain.lub().contains(s.domain.glb())) {
+          return false;
+        }
+        sets.add(s);
+      }
+    }
+    for (SetVar s : sets) {
+      store.impose(new SetMirror(s));
+    }
+    return true;
   }
 }

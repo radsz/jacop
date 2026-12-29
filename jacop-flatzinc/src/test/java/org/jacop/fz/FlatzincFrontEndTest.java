@@ -3552,6 +3552,46 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void setModelsFailingWhileTranslatedAnswerUnderProof() throws IOException {
+    // the model fails as a set constraint is posted: the proof of the root failure built LcgSolver
+    // over set variables Solve had not mirrored yet, which it refuses ("LcgSolver supports only
+    // integer variables and mirrored set variables"), so the run ended with that error and no
+    // answer. The sets are mirrored first: b is true (bool2int to -1..1 without 0) and 3 is not
+    // in s, so the proof concludes UNSAT
+    String prefix = tmp.resolve("setfailure").toString();
+    String fzn =
+        """
+        var set of 1..2: s;
+        var {-1,1}: x;
+        var bool: b;
+        constraint set_in_imp(3,s,b);
+        constraint bool2int(b,x);
+        solve satisfy;
+        """;
+    String[] out = run(fzn, "--proof", prefix);
+    assertTrue(
+        out[0].contains("=====UNSATISFIABLE=====") && out[1].isEmpty(), String.join("", out));
+    String proof = Files.readString(Path.of(prefix + ".pbp"), StandardCharsets.UTF_8);
+    assertTrue(proof.contains("conclusion UNSAT"), proof);
+    // a set whose cardinality the failure emptied (it must hold 1 and 2, with at most one element)
+    // has no mirror: the model is unsatisfiable without a proof
+    String emptied =
+        """
+        var set of 1..3: s;
+        var 0..1: c;
+        constraint set_card(s,c);
+        constraint set_subset({1,2},s);
+        solve satisfy;
+        """;
+    out = run(emptied, "--proof", prefix);
+    assertTrue(
+        out[0].contains("=====UNSATISFIABLE=====")
+            && out[0].contains("no proof written")
+            && out[1].isEmpty(),
+        String.join("", out));
+  }
+
+  @Test
   void builtInsEmptyingADomainWhilePostedAreProved() throws IOException {
     // each model fails while the built-in is posted: a closed gcc whose x has no cover value, whose
     // count of a value no x takes cannot be 0 (or with x empty), or with low above up; a unary
