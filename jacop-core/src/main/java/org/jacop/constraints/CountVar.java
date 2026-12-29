@@ -63,6 +63,9 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
   /** The value to which is any variable is equal to makes the constraint count it. */
   private final IntVar value;
 
+  /** The positions of the list that hold the value variable itself, each always counted. */
+  private final int repeats;
+
   /**
    * It constructs a CountVar constraint.
    *
@@ -82,6 +85,7 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
 
     this.counter = counter;
     this.value = value;
+    this.repeats = (int) Arrays.stream(list).filter(v -> v == value).count();
 
     setScope(
         Stream.concat(
@@ -266,6 +270,7 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
   }
 
   private void countEqualAndMaybe() {
+    boundByRepeats();
     int numberEq = numberEqual();
     int numberMayBe = 0;
     int start = position();
@@ -287,6 +292,29 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
     countEq = numberEq;
     countMayBe = numberMayBe;
     countStart = start;
+  }
+
+  /**
+   * Bounds the counter by the positions that hold the value variable itself, which always equal it:
+   * until the value is fixed they are undecided, so the count of the decided ones misses them. When
+   * the counter allows no more than them, a fixed list variable cannot be the value. Not under a
+   * proof, whose steps follow the rows of the constraints.
+   */
+  private void boundByRepeats() {
+    Store store = value.store;
+    if (repeats == 0 || value.singleton() || store.isProofLogging()) {
+      return;
+    }
+    int least = numberEqual() + repeats;
+    counter.domain.inMin(store.level, counter, least);
+    if (counter.max() == least) {
+      for (int i = position(); i < list.length; i++) {
+        IntVar v = list[i];
+        if (v != value && v.singleton()) {
+          value.domain.inComplement(store.level, value, v.value());
+        }
+      }
+    }
   }
 
   @Override

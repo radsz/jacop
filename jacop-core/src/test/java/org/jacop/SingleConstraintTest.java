@@ -4273,6 +4273,56 @@ class SingleConstraintTest extends TestHelper {
     assertThat(value.singleton(0)).isTrue();
   }
 
+  /**
+   * A list position that holds the value variable itself always equals it, but it counted only once
+   * the value was fixed: count([x, y, z], x, k) with k != 1 kept k = 0 and the search took it first
+   * and enumerated y and z (a time-out over ±5·10^8). The counter is at least the number of such
+   * positions, and when it allows no more, a fixed list variable is not the value. Every solution
+   * of small models is kept (counted against the brute force).
+   */
+  @Test
+  void countVarCountsTheValueInTheList() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -500_000_000, 500_000_000);
+    IntVar y = new IntVar(store, "y", -500_000_000, 500_000_000);
+    IntVar z = new IntVar(store, "z", -500_000_000, 500_000_000);
+    IntVar k = new IntVar(store, "k", 0, 3);
+    store.impose(new CountVar(new IntVar[] {x, y, x, z}, k, x));
+    assertThat(store.consistency()).isTrue();
+    assertThat(k.min()).isEqualTo(2);
+
+    store = new Store();
+    x = new IntVar(store, "x", 0, 4);
+    y = new IntVar(store, "y", 3, 3);
+    k = new IntVar(store, "k", 0, 1);
+    store.impose(new CountVar(new IntVar[] {x, y}, k, x));
+    assertThat(store.consistency()).isTrue();
+    assertThat(k.singleton(1)).isTrue();
+    assertThat(x.domain.contains(3)).isFalse();
+
+    for (int[] shape : new int[][] {{0, 1, 0}, {0, 1, 2, 0}, {1, 0, 2}, {0, 0, 1}}) {
+      store = new Store();
+      IntVar[] v = new IntVar[3];
+      for (int i = 0; i < 3; i++) {
+        v[i] = new IntVar(store, "v" + i, 0, 2);
+      }
+      IntVar c = new IntVar(store, "c", 0, shape.length);
+      IntVar[] list = Arrays.stream(shape).mapToObj(i -> v[i]).toArray(IntVar[]::new);
+      store.impose(new CountVar(list, c, v[0]));
+      // each assignment of v0, v1, v2 has one count, within 0..length
+      long expected = 27;
+      IntVar[] all = {v[0], v[1], v[2], c};
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.getSolutionListener().searchAll(true);
+      search.getSolutionListener().recordSolutions(false);
+      search.setPrintInfo(false);
+      search.labeling(store, new SimpleSelect<>(all, null, new IndomainMin<>()));
+      assertThat((long) search.getSolutionListener().solutionsNo())
+          .as(Arrays.toString(shape))
+          .isEqualTo(expected);
+    }
+  }
+
   @Test
   void countKeepsSupportsAndReachesFixpoint() {
     Random random = new Random(17);
