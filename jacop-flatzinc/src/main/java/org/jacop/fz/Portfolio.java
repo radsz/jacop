@@ -31,6 +31,7 @@
 package org.jacop.fz;
 
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -1220,6 +1221,13 @@ final class Portfolio {
         if (started != null) {
           started.run();
         }
+        if (stopped) {
+          // the portfolio has its answer, and may have returned: its model file may be gone (the
+          // temporary directory of a test), and the thread has nothing to add. It did not reject
+          // the model
+          ran = true;
+          return;
+        }
         Options opt = new Options(a.toArray(new String[0]));
         opt.portfolioWorker = this;
         opt.joinSubRun(options);
@@ -1230,9 +1238,7 @@ final class Portfolio {
         if (model != null) {
           ran = Fz2jacop.solveInPortfolio(opt, model) == 0;
         } else {
-          try (FileInputStream in = opt.getFile()) {
-            ran = Fz2jacop.solveInPortfolio(opt, in) == 0;
-          }
+          ran = solve(opt);
         }
       } catch (IOException | RuntimeException e) {
         // the same error in every thread is reported by the first
@@ -1255,6 +1261,31 @@ final class Portfolio {
         CAPTURE.remove();
         ended = true;
         ended(ran, ran && !stopped && capture.complete);
+      }
+    }
+
+    /**
+     * Reads the model file and solves it, for a thread that reads the model itself
+     * (portfolio-one-parse=0). A file that cannot be opened ends the thread, not the JVM, and
+     * prints nothing once the thread is stopped: {@link Options#getFile()} exits on it, and a
+     * thread that read the file after its run had returned and its file was deleted ended the JVM
+     * of a test run (status 1), or turned the answer of a command-line run into exit status 1.
+     *
+     * @param opt the options of the thread
+     * @return true when the thread solved the model (or stopped before it read it)
+     */
+    private boolean solve(Options opt) throws IOException {
+      FileInputStream in;
+      try {
+        in = new FileInputStream(opt.getFileName());
+      } catch (FileNotFoundException e) {
+        if (stopped) {
+          return true;
+        }
+        throw e;
+      }
+      try (in) {
+        return Fz2jacop.solveInPortfolio(opt, in) == 0;
       }
     }
 

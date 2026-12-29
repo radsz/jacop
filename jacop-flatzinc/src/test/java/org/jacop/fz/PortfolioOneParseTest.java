@@ -41,6 +41,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -232,6 +234,36 @@ class PortfolioOneParseTest {
     String out = run(err, "-p", "2", fzn.toString());
     assertTrue(!out.contains("x = "), out);
     assertTrue(err.get().contains("Parser error"), err.get());
+  }
+
+  /**
+   * A thread that reads the model itself (portfolio-one-parse=0) can reach the file only after the
+   * run has returned: a thread that has not handed over to its solver thread yet is not waited for.
+   * When the file was gone by then (the temporary directory of a test), Options.getFile ended the
+   * JVM with status 1: the fork of the test run died after this class. A stopped thread now ends
+   * without reading the file. The scenario runs in a JVM of its own, which exited before.
+   */
+  @Test
+  void aThreadThatStartsAfterTheRunEndsLeavesTheJvmAlive() throws Exception {
+    Path fzn = write(MINIMISE);
+    List<String> line =
+        List.of(
+            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.PortfolioRemovedModel",
+            fzn.toString());
+    Process p = new ProcessBuilder(line).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    boolean ended = p.waitFor(50, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly();
+    }
+    assertTrue(ended, out);
+    assertEquals(
+        "=====UNKNOWN=====\n%% =====TIME-OUT=====\n%% status 0\n%% alive 2\n",
+        out.replace("\r\n", "\n"));
+    assertEquals(0, p.exitValue(), out);
   }
 
   private Path write(String model) throws IOException {
