@@ -175,6 +175,30 @@ class GraphAutomorphismsTest {
     }
   }
 
+  @Test
+  void cellScansCountAgainstTheBudget() {
+    // n interchangeable vertices without edges read no adjacency entry, but each search for an
+    // automorphism copies the cell at each of its levels, n^3 elements in all: the reads alone
+    // never reached the work limit nor looked at the clock, so the search ran to its end whatever
+    // the budget (value symmetries of int_ne between 4000 variables of 0..4000 ran 15 s, 8000 did
+    // not end)
+    int n = 1500;
+    int[][] adj = edges(n);
+    int[] colors = new int[n];
+    GraphAutomorphisms.Result r = new GraphAutomorphisms(colors, adj).generators(1000, NANOS);
+    assertFalse(r.complete());
+    for (int[] g : arrays(n, r)) {
+      assertTrue(isAutomorphism(colors, adj, g));
+    }
+    long start = System.nanoTime();
+    r = new GraphAutomorphisms(colors, adj).generators(WORK, 20_000_000L);
+    long elapsed = System.nanoTime() - start;
+    assertFalse(r.complete());
+    assertTrue(elapsed < 2_000_000_000L, "ran " + elapsed / 1_000_000 + " ms");
+    // within its budget the search is complete: the symmetric group on 6 vertices
+    assertEquals(720, order(new int[6], edges(6)));
+  }
+
   private static long order(int[] colors, int[][] adj) {
     GraphAutomorphisms.Result r = new GraphAutomorphisms(colors, adj).generators(WORK, NANOS);
     assertTrue(r.complete());
