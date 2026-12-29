@@ -186,6 +186,12 @@ public class CardAeqX extends Constraint
     if (getClass() != CardAeqX.class || !SetPb.stated(a)) {
       return false;
     }
+    if (a.lcgMirror() == null) {
+      // a fixed set: the literal that the variable takes its size, which unit propagation refutes
+      // on a hole of the variable's domain, as the line over its order literals does not
+      model.clause(model.equalTo(cardinality, a.domain.glb().getSize()));
+      return true;
+    }
     SetPb.cardinalities(
         model,
         new SetVar[] {a},

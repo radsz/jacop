@@ -2388,6 +2388,25 @@ class VeriPbProofTest {
   }
 
   @Test
+  void cardinalityOfAFixedSetOnAHoleIsRefuted() {
+    // the set {1, 4} has 2 elements, a hole of k: the line over the order literals of k that said
+    // k = 2 needs a case split to fail, so the proof of the root failure did not check
+    Store store = new Store();
+    IntVar k = new IntVar(store, "k", -1, 1);
+    k.addDom(3, 3);
+    IntervalDomain elements = new IntervalDomain(1, 1);
+    elements.unionAdapt(4, 4);
+    SetVar s = new SetVar(store, "s", new BoundSetDomain(elements, elements.cloneLight()));
+    AtomicTrail rootTrail = new AtomicTrail(store);
+    store.impose(new CardAeqX(s, k));
+    assertThat(store.consistency()).isFalse();
+    LcgSolver.proveRootFailure(store, rootTrail, model, proof);
+    RupChecker checker = new RupChecker();
+    assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
+    assertThat(checker.conclusion).isEqualTo("UNSAT");
+  }
+
+  @Test
   void linearRowWithNoIntegerSolutionIsRefuted() {
     // 2 x = 5 bounds x to [3, 2]: the row's bound pass must stop at the empty range (it crashed
     // intersecting with min above max), fuzz seed 2010107
