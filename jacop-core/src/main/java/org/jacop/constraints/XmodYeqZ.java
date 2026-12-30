@@ -75,6 +75,7 @@ public class XmodYeqZ extends AbstractXopYeqZ implements Copyable<XmodYeqZ>, Exp
   @Override
   public void consistency(final Store store) {
 
+    failWhenRemainderIsDivisor(store);
     y.domain.inComplement(store.level, y, 0);
 
     do {
@@ -91,6 +92,17 @@ public class XmodYeqZ extends AbstractXopYeqZ implements Copyable<XmodYeqZ>, Exp
         propagateWhenYsingleton(store);
       }
     } while (store.propagationHasOccurred);
+  }
+
+  /**
+   * Fails x mod y = y at once: the remainder is below the divisor in absolute value. The bounds of
+   * y and z, read as two variables, moved one value per pass. Not under a proof, whose steps follow
+   * the rows of the constraints.
+   */
+  private void failWhenRemainderIsDivisor(Store store) {
+    if (y == z && !store.isProofLogging()) {
+      throw Store.failException;
+    }
   }
 
   @Override

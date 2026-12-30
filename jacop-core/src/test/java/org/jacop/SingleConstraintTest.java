@@ -4274,6 +4274,26 @@ class SingleConstraintTest extends TestHelper {
   }
 
   /**
+   * x mod y = y has no solution, the remainder being below the divisor in absolute value, but the
+   * bounds of y and z, read as two variables, moved one value per pass: over ±5·10^8 the
+   * consistency did not end.
+   */
+  @Test
+  void modOfItselfFailsAtOnce() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -500_000_000, 500_000_000);
+    IntVar y = new IntVar(store, "y", -500_000_000, 500_000_000);
+    store.impose(new XmodYeqZ(x, y, y));
+    assertThat(assertTimeoutPreemptively(Duration.ofSeconds(5), store::consistency)).isFalse();
+
+    store = new Store();
+    x = new IntVar(store, "x", 7, 7);
+    y = new IntVar(store, "y", -3, 3);
+    store.impose(new XmodYeqZ(x, y, y));
+    assertThat(store.consistency()).isFalse();
+  }
+
+  /**
    * A list position that holds the value variable itself always equals it, but it counted only once
    * the value was fixed: count([x, y, z], x, k) with k != 1 kept k = 0 and the search took it first
    * and enumerated y and z (a time-out over ±5·10^8). The counter is at least the number of such
