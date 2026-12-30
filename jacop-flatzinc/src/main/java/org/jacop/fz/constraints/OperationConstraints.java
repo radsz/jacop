@@ -400,6 +400,24 @@ class OperationConstraints implements ParserTreeConstants {
     IntVar v2 = support.getVariable(p2);
     IntVar v3 = support.getVariable(p3);
 
-    support.pose(new XexpYeqZ(v1, v2, v3));
+    if (!powOfItself(v1, v2, v3)) {
+      support.pose(new XexpYeqZ(v1, v2, v3));
+    }
+  }
+
+  /**
+   * Makes x ^ x = x hold as x in {-1, 1}: 1 ^ 1 = 1 and (-1) ^ (-1) = -1, x ^ x is above x for x
+   * &gt;= 2, 0 ^ 0 = 1, and |x ^ x| is below 1 for x &lt;= -2. XexpYeqZ read x three times as three
+   * variables, and int_pow(x, x, x) timed out over &plusmn;5 * 10^8. Not under a proof, and not for
+   * a fixed x, which XexpYeqZ decides.
+   */
+  private boolean powOfItself(IntVar x, IntVar y, IntVar z) {
+    if (x != y || x != z || x.singleton() || support.options.proof() != null) {
+      return false;
+    }
+    IntervalDomain units = new IntervalDomain(-1, -1);
+    units.unionAdapt(1, 1);
+    x.domain.in(store.level, x, units);
+    return true;
   }
 }

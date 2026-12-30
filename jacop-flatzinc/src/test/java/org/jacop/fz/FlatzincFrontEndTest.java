@@ -750,6 +750,31 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * int_pow(x, x, x) read x three times as three variables and timed out over &plusmn;5 * 10^8,
+   * although x = 1 and x = -1 are solutions. It is now x in {-1, 1}.
+   */
+  @Test
+  void powOfItselfIsAUnit() throws IOException {
+    assertAnswersAtOnce("constraint int_pow(x,x,x);\n", "x = -1;");
+    assertAnswersAtOnce("constraint int_pow(x,x,x);\nconstraint int_le(0,x);\n", "x = 1;");
+    assertAnswersAtOnce(
+        "constraint int_pow(x,x,x);\nconstraint int_ne(x,1);\nconstraint int_ne(x,-1);\n",
+        "=====UNSATISFIABLE=====");
+    assertCountsOverSmallDomains("int_pow(x,x,x)", (x, y) -> truncatedPower(x, x) == x);
+  }
+
+  // x ^ y over the integers with x ^ -k = 1 / x ^ k truncated, Long.MIN_VALUE where undefined
+  private static long truncatedPower(int x, int y) {
+    if (y >= 0) {
+      return (long) Math.pow(x, y);
+    }
+    if (x == 0) {
+      return Long.MIN_VALUE;
+    }
+    return Math.abs(x) == 1 ? (long) Math.pow(x, -y) : 0;
+  }
+
+  /**
    * int_times(x, y, y) read y twice as two variables and moved the bounds one value per pass: with
    * y != 0 and x != 1 it timed out over &plusmn;5 * 10^8. It is now y = 0 or x = 1, and
    * int_times(x, y, x) x = 0 or y = 1.
