@@ -713,6 +713,20 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * int_mod(x, x, y) read x twice as two variables and moved the bounds one value per pass: it
+   * timed out over &plusmn;5 * 10^8, also alone, where x = 1, y = 0 is a solution. It is now x != 0
+   * and y = 0.
+   */
+  @Test
+  void modOfItselfIsZero() throws IOException {
+    assertAnswersAtOnce("constraint int_mod(x,x,y);\n", "y = 0;");
+    assertAnswersAtOnce(
+        "constraint int_mod(x,x,y);\nconstraint int_ne(y,0);\n", "=====UNSATISFIABLE=====");
+    assertCountsOverSmallDomains("int_mod(x,x,y)", (x, y) -> x != 0 && y == 0);
+    assertCountsOverSmallDomains("int_mod(x,x,x)", (x, y) -> false);
+  }
+
+  /**
    * The m &gt;= x of jacop_maximum and jacop_minimum and the x[0] &lt;= y[0] of the lexicographic
    * orders were not read by DifferenceBoundsDetector, while those of int_max and int_min were:
    * {@code m = max([y, z]), m < y} over &plusmn;5 * 10^8 crept round the cycle a value at a time

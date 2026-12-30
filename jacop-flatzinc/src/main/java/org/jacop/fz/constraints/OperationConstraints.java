@@ -132,7 +132,23 @@ class OperationConstraints implements ParserTreeConstants {
     IntVar v2 = support.getVariable(p2);
     IntVar v3 = support.getVariable(p3);
 
-    support.pose(new XmodYeqZ(v1, v2, v3));
+    if (!modOfItself(v1, v2, v3)) {
+      support.pose(new XmodYeqZ(v1, v2, v3));
+    }
+  }
+
+  /**
+   * Makes x mod x = z hold as x != 0 and z = 0: XmodYeqZ read x twice as two variables and moved
+   * the bounds one value per pass, and int_mod(x, x, y) timed out over &plusmn;5 * 10^8, also when
+   * satisfiable. Not under a proof, and not for a fixed x, which XmodYeqZ decides.
+   */
+  private boolean modOfItself(IntVar x, IntVar y, IntVar z) {
+    if (x != y || x.singleton() || support.options.proof() != null) {
+      return false;
+    }
+    x.domain.inComplement(store.level, x, 0);
+    z.domain.inValue(store.level, z, 0);
+    return true;
   }
 
   void gen_int_div(SimpleNode node) {
