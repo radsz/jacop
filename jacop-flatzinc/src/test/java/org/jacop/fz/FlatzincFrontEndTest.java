@@ -3591,7 +3591,8 @@ class FlatzincFrontEndTest {
   @Test
   void allSolutionsOptionPrintsImprovingSolutionsOfRestartSearch() throws IOException {
     // For optimization -a asks for the intermediate solutions; it was rejected together with
-    // restart search, where it is only meaningless for satisfaction problems.
+    // restart search. For satisfaction problems the restarts only change the order of the
+    // search, which -a enumerates without them.
     String model =
         """
         var 1..3: x :: output_var;
@@ -3605,8 +3606,32 @@ class FlatzincFrontEndTest {
         solveAllInOrder(model.formatted("maximize x")));
 
     String[] out = run(model.formatted("satisfy"), "-a");
-    assertEquals("", out[0]);
-    assertTrue(out[1].contains("cannot be used in restart search of a satisfaction problem"));
+    assertEquals(6, out[0].lines().filter("----------"::equals).count(), out[0] + out[1]);
+    assertTrue(out[0].contains("=========="), out[0] + out[1]);
+  }
+
+  /**
+   * -a with --restart on a satisfaction problem with a search annotation printed "%% Error: ...
+   * cannot be used in restart search", exited with status 1 and printed no status line, where -n 2
+   * and a model without annotation were solved. -a now enumerates without restarts, as -n N does.
+   */
+  @Test
+  void allSolutionsWithRestartOptionAreEnumerated() throws IOException {
+    String model =
+        """
+        var 1..3: x :: output_var;
+        var 1..3: y :: output_var;
+        constraint int_lt(x,y);
+        solve :: int_search([x,y],input_order,indomain_min,complete) satisfy;
+        """;
+    for (String restart : List.of("luby", "geometric")) {
+      String[] out = run(model, "-a", "--restart", restart);
+      String all = out[0] + out[1];
+      assertEquals(0, lastStatus, all);
+      assertEquals(3, out[0].lines().filter("----------"::equals).count(), all);
+      assertTrue(out[0].contains("=========="), all);
+      assertFalse(all.contains("Error"), all);
+    }
   }
 
   @Test
