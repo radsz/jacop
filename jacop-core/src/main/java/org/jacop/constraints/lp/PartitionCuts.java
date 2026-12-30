@@ -131,6 +131,11 @@ public final class PartitionCuts {
   private final int nodes;
   private final int classes;
 
+  // the bounds at which the rows of the cuts took the literals that are not columns, the greatest
+  // minimum and the least maximum, null before the first such row
+  private int[] foldedMin;
+  private int[] foldedMax;
+
   private PartitionCuts(IntVar[] literals, boolean[] negated, int[][] pair, int classes) {
     this.literals = literals;
     this.negated = negated;
@@ -169,6 +174,62 @@ public final class PartitionCuts {
    */
   public IntVar[] literals() {
     return literals;
+  }
+
+  private void startFolding() {
+    if (foldedMin == null) {
+      foldedMin = new int[literals.length];
+      foldedMax = new int[literals.length];
+      Arrays.fill(foldedMin, Integer.MIN_VALUE);
+      Arrays.fill(foldedMax, Integer.MAX_VALUE);
+    }
+  }
+
+  /**
+   * It returns the minimum of a literal now, for a row that takes it as a constant (it is not a
+   * column), and remembers it: the row holds while the literal stays at least that.
+   *
+   * @param i the index of the literal in {@link #literals}
+   * @return its minimum
+   */
+  public int foldMin(int i) {
+    startFolding();
+    int v = literals[i].min();
+    foldedMin[i] = Math.max(foldedMin[i], v);
+    return v;
+  }
+
+  /**
+   * It returns the maximum of a literal now, for a row that takes it as a constant (it is not a
+   * column), and remembers it: the row holds while the literal stays at most that.
+   *
+   * @param i the index of the literal in {@link #literals}
+   * @return its maximum
+   */
+  public int foldMax(int i) {
+    startFolding();
+    int v = literals[i].max();
+    foldedMax[i] = Math.min(foldedMax[i], v);
+    return v;
+  }
+
+  /**
+   * Whether the bounds that the rows took for the literals that are not columns ({@link #foldMin},
+   * {@link #foldMax}) still hold: rows made at a first solve above the root fold the literals as
+   * the decisions left them, and once that level is removed they may cut solutions.
+   *
+   * @return true before the first such row or while those bounds hold
+   */
+  public boolean rootHolds() {
+    if (foldedMin == null) {
+      return true;
+    }
+    for (int i = 0; i < literals.length; i++) {
+      if (literals[i].min() < foldedMin[i] || literals[i].max() > foldedMax[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

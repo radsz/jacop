@@ -36,18 +36,82 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import org.jacop.constraints.Constraint;
+import org.jacop.constraints.LinearInt;
 import org.jacop.constraints.Reified;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
 import org.jacop.constraints.XneqY;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
+import org.jacop.search.DepthFirstSearch;
+import org.jacop.search.IndomainMin;
+import org.jacop.search.InputOrderSelect;
 import org.junit.jupiter.api.Test;
 
 /** Checks the triangle, clique and 2-partition cuts of {@link PartitionCuts} by brute force. */
 class PartitionCutsTest {
 
   private static final int TRIALS = Integer.getInteger("partition.trials", 400);
+
+  /**
+   * A first solve above the root, under the decision b23 = 0, folded the indicator b23 into the
+   * triangle cut b12 + b13 - b23 <= 1 at its maximum 0, since b23 is no column (substituted by its
+   * definition b23 = d - c): b12 + b13 <= 1 stayed after the backtrack and cut the optimum b12 =
+   * b13 = 1 (x1 = x2 = x3), the search ended at -1 in place of -2. The guard of the first solve now
+   * sees that the folded bound no longer holds and stops the relaxation.
+   */
+  @Test
+  void partitionCutsOfAFirstSolveUnderDecisionsDoNotOutliveIt() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[4];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, 1, 3);
+    }
+    IntVar b01 = new IntVar(store, "b01", 0, 1);
+    IntVar b12 = new IntVar(store, "b12", 0, 1);
+    IntVar b13 = new IntVar(store, "b13", 0, 1);
+    IntVar b23 = new IntVar(store, "b23", 0, 1);
+    IntVar c = new IntVar(store, "c", 0, 1);
+    IntVar d = new IntVar(store, "d", 0, 1);
+    store.impose(new Reified(new XeqY(x[0], x[1]), b01));
+    store.impose(new Reified(new XeqY(x[1], x[2]), b12));
+    store.impose(new Reified(new XeqY(x[1], x[3]), b13));
+    store.impose(new Reified(new XeqY(x[2], x[3]), b23));
+    store.impose(new XneqY(x[0], x[2]));
+    store.impose(new XneqY(x[0], x[3]));
+    // b23 = d - c: a decision b23 = 0 leaves the bounds of c and d, the columns, as they are
+    store.impose(new LinearInt(new IntVar[] {b23, c, d}, new int[] {1, 1, -1}, "==", 0));
+    IntVar cost = new IntVar(store, "cost", -2, 0);
+    store.impose(new LinearInt(new IntVar[] {b12, b13, cost}, new int[] {1, 1, 1}, "==", 0));
+    assertThat(store.consistency()).isTrue();
+    LinearRelaxation r =
+        LinearRelaxation.of(
+            store,
+            cost,
+            false,
+            List.of(),
+            List.of(),
+            java.util.Set.of(b23),
+            LinearRelaxation.Simplex.DENSE);
+    assertThat(r).isNotNull();
+    assertThat(r.partitionConstraints()).isEqualTo(1);
+    store.impose(r);
+    store.setLevel(1);
+    b23.domain.inMax(1, b23, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(r.partitionCuts).isPositive();
+    assertThat(cost.min()).isEqualTo(-1);
+    store.removeLevel(1);
+    store.setLevel(0);
+    IntVar[] all = {x[0], x[1], x[2], x[3], b01, b12, b13, b23, c, d};
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    assertThat(
+            search.labeling(store, new InputOrderSelect<>(store, all, new IndomainMin<>()), cost))
+        .isTrue();
+    assertThat(search.getCostValue()).isEqualTo(-2);
+    assertThat(r.firstSolveLost()).isTrue();
+  }
 
   /** The fewest pairs inside the classes when s nodes are split into k classes. */
   @Test

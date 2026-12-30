@@ -6139,15 +6139,18 @@ public class LinearRelaxation extends Constraint
   }
 
   // the partition cut as a row over the columns; a literal that is not a column moves to the
-  // right-hand side at its least value for a positive weight and its largest for a negative one
-  private static MirCut row(PartitionCuts.Cut cut, IntVar[] list, int[] column) {
+  // right-hand side at its least value for a positive weight and its largest for a negative one,
+  // which the partition of the literals remembers (a first solve above the root folds them under
+  // its decisions)
+  private MirCut row(PartitionCuts.Cut cut, IntVar[] list, int[] column) {
+    PartitionCuts p = partitionOf(list);
     Map<Integer, Long> weights = new java.util.TreeMap<>();
     long rhs = cut.rhs();
     for (int i = 0; i < cut.literals().length; i++) {
       int a = cut.literals()[i];
       long w = cut.weights()[i];
       if (column[a] < 0) {
-        rhs -= w * (w > 0 ? list[a].min() : list[a].max());
+        rhs -= w * (w > 0 ? p.foldMin(a) : p.foldMax(a));
       } else {
         weights.merge(column[a], w, Long::sum);
       }
@@ -6164,6 +6167,16 @@ public class LinearRelaxation extends Constraint
       ws[k++] = e.getValue();
     }
     return MirCut.row(cs, ws, rhs, cut.efficacy());
+  }
+
+  // the partition whose literals are the given array
+  private PartitionCuts partitionOf(IntVar[] list) {
+    for (PartitionCuts p : partitions) {
+      if (p.literals() == list) {
+        return p;
+      }
+    }
+    throw new IllegalStateException("no partition of these literals");
   }
 
   // the tree cut as a row sum w x <= rhs over the columns; a node that is not a column moves to
@@ -7884,7 +7897,7 @@ public class LinearRelaxation extends Constraint
       firstHi[j] = x[j].max();
     }
     store.registerRemoveLevelLateListener(this);
-    if (!hall.isEmpty() || !capacity.isEmpty() || !trees.isEmpty()) {
+    if (!hall.isEmpty() || !capacity.isEmpty() || !trees.isEmpty() || !partitions.isEmpty()) {
       if (separationGuard == null) {
         separationGuard = new SeparationGuard();
       }
@@ -7906,10 +7919,11 @@ public class LinearRelaxation extends Constraint
   /**
    * Stops the relaxation, as {@link #removeLevelLate} does when the bounds of the first solve no
    * longer hold, when a level at or below the first solve is removed and the domains that the Hall
-   * and capacity cuts took at that solve, or the bounds at which the tree cuts folded the literals
-   * that are not columns, no longer bound the variables: a hole that a decision made there, or a
-   * literal it fixed, is not seen in the bounds of the columns, and the cuts made from it would cut
-   * solutions. The separations then forget those domains, so that a copy takes its own.
+   * and capacity cuts took at that solve, or the bounds at which the tree and partition cuts folded
+   * the literals that are not columns, no longer bound the variables: a hole that a decision made
+   * there, or a literal it fixed, is not seen in the bounds of the columns, and the cuts made from
+   * it would cut solutions. The separations then forget those domains, so that a copy takes its
+   * own.
    */
   private final class SeparationGuard implements RemoveLevelLate {
     private Store store;
@@ -7997,7 +8011,8 @@ public class LinearRelaxation extends Constraint
   private SeparationGuard separationGuard;
 
   // whether the domains that the Hall and capacity cuts took at the first solve, and the bounds at
-  // which the tree cuts took the literals that are not columns, still bound the variables: a hole
+  // which the tree and partition cuts took the literals that are not columns, still bound the
+  // variables: a hole
   // that a decision made there, or a literal it fixed, is not seen in the bounds of the columns
   private boolean separationsHold() {
     for (AlldifferentCuts h : hall) {
@@ -8012,6 +8027,11 @@ public class LinearRelaxation extends Constraint
     }
     for (TreeCuts t : trees) {
       if (!t.rootHolds()) {
+        return false;
+      }
+    }
+    for (PartitionCuts p : partitions) {
+      if (!p.rootHolds()) {
         return false;
       }
     }
