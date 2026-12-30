@@ -47,13 +47,14 @@ import org.jacop.fz.SimpleNode;
 
 /**
  * It tightens the bounds of the variables of the difference constraints x - y &lt;= c of a model
- * (int_lin_le and int_lin_eq on [k, -k], int_le, int_lt, int_plus with a constant) to their
- * shortest-path bounds, before any constraint is posted, and finds a negative cycle among them.
- * Bounds propagation reaches the same bounds, but on a cycle of negative weight it only moves them
- * by the weight of the cycle each time round, so with wide domains it may run for hours before the
- * model fails (2009 prop_stress: a cycle of weight -1 through 80,000 constraints over 0..160000).
- * Bellman-Ford with a queue (SPFA) finds the cycle after at most as many rounds as there are
- * variables, and in the other models it computes the bounds propagation would compute anyway.
+ * (int_lin_le and int_lin_eq on [k, -k], int_le, int_lt, int_eq and the equalities of declarations,
+ * int_plus with a constant) to their shortest-path bounds, before any constraint is posted, and
+ * finds a negative cycle among them. Bounds propagation reaches the same bounds, but on a cycle of
+ * negative weight it only moves them by the weight of the cycle each time round, so with wide
+ * domains it may run for hours before the model fails (2009 prop_stress: a cycle of weight -1
+ * through 80,000 constraints over 0..160000). Bellman-Ford with a queue (SPFA) finds the cycle
+ * after at most as many rounds as there are variables, and in the other models it computes the
+ * bounds propagation would compute anyway.
  *
  * <p>Some constraints over three variables imply difference constraints whose constant is a bound
  * of the third variable at set-up: x - y &lt;= c - min(s * z) for a row s x - s y + t z &lt;= c of
@@ -114,6 +115,7 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
    */
   public void detect(SimpleNode astTree) {
     support.forEachConstraint(astTree, this::collect);
+    collectDeclaredEqualities();
     if (edges == 0) {
       return;
     }
@@ -300,6 +302,7 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
     switch (node.getName()) {
       case "int_lin_le" -> linear(node, false);
       case "int_lin_eq" -> linear(node, true);
+      case "int_eq" -> equal(variable(node, 0), variable(node, 1));
       case "int_le" -> edge(variable(node, 0), variable(node, 1), 0);
       case "int_lt" -> edge(variable(node, 0), variable(node, 1), -1);
       case "int_plus" -> plus(variable(node, 0), variable(node, 1), variable(node, 2));
@@ -326,6 +329,19 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
         // not a difference constraint
       }
     }
+  }
+
+  // x = y of a declaration var ..: x = y, whose equality is no constraint item of the model
+  private void collectDeclaredEqualities() {
+    for (IntVar[] pair : support.dictionary.declaredEqualities()) {
+      equal(pair[0], pair[1]);
+    }
+  }
+
+  // x = y: x - y <= 0 and y - x <= 0
+  private void equal(IntVar x, IntVar y) {
+    edge(x, y, 0);
+    edge(y, x, 0);
   }
 
   // m >= x for every x of the list of a maximum, m <= x for a minimum, as for int_max and int_min

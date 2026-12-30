@@ -568,6 +568,108 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * DifferenceBoundsDetector did not read int_eq nor the equality of a declaration var ..: y = x,
+   * so int_eq(x, y) with int_lt(x, y) over &plusmn;5 * 10^8 crept round the cycle and timed out.
+   * Each equality is now the two edges x - y &lt;= 0 and y - x &lt;= 0.
+   */
+  @Test
+  void equalitiesAreDifferenceEdges() throws IOException {
+    String vars =
+        """
+        var -500000000..500000000: x :: output_var;
+        var -500000000..500000000: y :: output_var;
+        var -500000000..500000000: z :: output_var;
+        var 1..1: one;
+        """;
+    String[] cycles = {
+      "constraint int_eq(x,y);\nconstraint int_lt(x,y);\n",
+      "constraint int_eq(x,y);\nconstraint int_eq(y,z);\nconstraint int_lt(z,x);\n",
+      "constraint int_eq(x,y);\nconstraint int_plus(x,one,y);\n"
+    };
+    for (String cycle : cycles) {
+      String model = vars + cycle + "solve satisfy;\n";
+      String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(model), cycle)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), cycle + out);
+    }
+    String declared =
+        """
+        var -500000000..500000000: x :: output_var;
+        var -500000000..500000000: y :: output_var = x;
+        constraint int_lt(x,y);
+        solve satisfy;
+        """;
+    String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(declared))[0];
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+  }
+
+  /** The edges of equalities keep every solution: small models against brute force. */
+  @Test
+  void equalityEdgesKeepEverySolution() throws IOException {
+    Random r = new Random(20261230);
+    for (int run = 0; run < 100; run++) {
+      int n = 2 + r.nextInt(3);
+      int[] lo = new int[n];
+      int[] hi = new int[n];
+      StringBuilder model = new StringBuilder();
+      List<java.util.function.Predicate<int[]>> checks = new ArrayList<>();
+      for (int i = 0; i < n; i++) {
+        lo[i] = r.nextInt(9) - 4;
+        hi[i] = lo[i] + r.nextInt(6);
+        int j = i > 0 && r.nextInt(3) == 0 ? r.nextInt(i) : -1;
+        model.append(
+            "var %d..%d: x%d :: output_var%s;\n"
+                .formatted(lo[i], hi[i], i, j < 0 ? "" : " = x" + j));
+        if (j >= 0) {
+          int d = i;
+          checks.add(v -> v[d] == v[j]);
+        }
+      }
+      for (int k = 1 + r.nextInt(4); k > 0; k--) {
+        int p = r.nextInt(n);
+        int q = (p + 1 + r.nextInt(n - 1)) % n;
+        switch (r.nextInt(3)) {
+          case 0 -> {
+            model.append("constraint int_eq(x%d,x%d);\n".formatted(p, q));
+            checks.add(v -> v[p] == v[q]);
+          }
+          case 1 -> {
+            model.append("constraint int_le(x%d,x%d);\n".formatted(p, q));
+            checks.add(v -> v[p] <= v[q]);
+          }
+          default -> {
+            model.append("constraint int_lt(x%d,x%d);\n".formatted(p, q));
+            checks.add(v -> v[p] < v[q]);
+          }
+        }
+      }
+      model.append("solve satisfy;\n");
+      int solutions = 0;
+      int[] v = lo.clone();
+      while (true) {
+        int[] t = v;
+        if (checks.stream().allMatch(ch -> ch.test(t))) {
+          solutions++;
+        }
+        int i = 0;
+        while (i < n && v[i] == hi[i]) {
+          v[i] = lo[i];
+          i++;
+        }
+        if (i == n) {
+          break;
+        }
+        v[i]++;
+      }
+      String out = run(model.toString(), "-a")[0];
+      long found = out.lines().filter(l -> l.equals("----------")).count();
+      assertEquals(solutions, found, model + out);
+      if (solutions == 0) {
+        assertTrue(out.contains("=====UNSATISFIABLE====="), model + out);
+      }
+    }
+  }
+
+  /**
    * A position of the list of jacop_among_var that holds a variable of the value list is always
    * counted, but AmongVar, which got a copy of it, counted it only once both were fixed:
    * among_var([x, y, z], [x], k) with k = 0 timed out over &plusmn;5 * 10^8. Such positions are now
