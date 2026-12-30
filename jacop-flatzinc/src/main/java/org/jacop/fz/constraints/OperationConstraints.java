@@ -293,12 +293,46 @@ class OperationConstraints implements ParserTreeConstants {
       support.pose(
           new XplusCeqZ(support.getVariable(p1), support.getInt(p2), support.getVariable(p3)));
     } else if (p3.getType() == 0) { // p3 int
-      support.pose(
-          new XplusYeqC(support.getVariable(p1), support.getVariable(p2), support.getInt(p3)));
+      IntVar v1 = support.getVariable(p1);
+      IntVar v2 = support.getVariable(p2);
+      if (!doubleIsConstant(v1, v2, support.getInt(p3))) {
+        support.pose(new XplusYeqC(v1, v2, support.getInt(p3)));
+      }
     } else {
-      support.pose(
-          new XplusYeqZ(support.getVariable(p1), support.getVariable(p2), support.getVariable(p3)));
+      IntVar v1 = support.getVariable(p1);
+      IntVar v2 = support.getVariable(p2);
+      IntVar v3 = support.getVariable(p3);
+      if (!doubleIsVariable(v1, v2, v3)) {
+        support.pose(new XplusYeqZ(v1, v2, v3));
+      }
     }
+  }
+
+  /**
+   * Poses x + x = z as 2x = z, whose bounds keep z even and x its half: XplusYeqZ read x twice as
+   * two variables and moved the bounds one value per pass, and int_plus(x, x, y) with y = 6 timed
+   * out over &plusmn;5 * 10^8. Not under a proof, and not for x + x = x (y = 0 in XplusYeqZ).
+   */
+  private boolean doubleIsVariable(IntVar x, IntVar y, IntVar z) {
+    if (x != y || x == z || support.options.proof() != null) {
+      return false;
+    }
+    support.poseXmulCeqZ(x, 2, z);
+    return true;
+  }
+
+  /** Fixes x to c / 2 for x + x = c, or fails for an odd c, as {@link #doubleIsVariable}. */
+  private boolean doubleIsConstant(IntVar x, IntVar y, int c) {
+    if (x != y || support.options.proof() != null) {
+      return false;
+    }
+    if (c % 2 != 0) {
+      // whatever the domains, so the failure proves unsatisfiability also over JaCoP's range
+      support.dictionary.unsatisfiableByArguments();
+      throw Store.failException;
+    }
+    x.domain.inValue(store.level, x, c / 2);
+    return true;
   }
 
   void gen_int2float(SimpleNode node) {

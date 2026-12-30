@@ -70,6 +70,7 @@ import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -636,6 +637,79 @@ class FlatzincFrontEndTest {
         assertTrue(out.contains("=====UNSATISFIABLE====="), model + out);
       }
     }
+  }
+
+  /** The declarations of x and y over &plusmn;5 * 10^8 for {@link #assertAnswersAtOnce}. */
+  private static final String WIDE_XY =
+      """
+      var -500000000..500000000: x :: output_var;
+      var -500000000..500000000: y :: output_var;
+      """;
+
+  /**
+   * Solves the constraints over x and y in &plusmn;5 * 10^8 within 5 s, with an output of answer.
+   */
+  private void assertAnswersAtOnce(String constraints, String answer) throws IOException {
+    String model = WIDE_XY + constraints + "solve satisfy;\n";
+    String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(model), constraints)[0];
+    assertTrue(out.contains(answer), constraints + out);
+  }
+
+  /**
+   * Compares the -a count of the constraint over x and y in random small domains with holes with
+   * the brute force count of holds.
+   */
+  private void assertCountsOverSmallDomains(String constraint, BiPredicate<Integer, Integer> holds)
+      throws IOException {
+    Random r = new Random(constraint.hashCode());
+    for (int run = 0; run < 15; run++) {
+      List<List<Integer>> domains = new ArrayList<>();
+      StringBuilder model = new StringBuilder();
+      for (String name : new String[] {"x", "y"}) {
+        int lo = -4 + r.nextInt(5);
+        List<Integer> values = new ArrayList<>();
+        for (int v = lo; v <= lo + r.nextInt(7); v++) {
+          if (values.isEmpty() || r.nextInt(5) > 0) {
+            values.add(v);
+          }
+        }
+        domains.add(values);
+        StringJoiner set = new StringJoiner(",", "{", "}");
+        values.forEach(v -> set.add(Integer.toString(v)));
+        model.append("var %s: %s :: output_var;\n".formatted(set, name));
+      }
+      model.append("constraint ").append(constraint).append(";\nsolve satisfy;\n");
+      long solutions = 0;
+      for (int vx : domains.get(0)) {
+        for (int vy : domains.get(1)) {
+          solutions += holds.test(vx, vy) ? 1 : 0;
+        }
+      }
+      String out = run(model.toString(), "-a")[0];
+      assertEquals(solutions, out.lines().filter(l -> l.equals("----------")).count(), model + out);
+      if (solutions == 0) {
+        assertTrue(out.contains("=====UNSATISFIABLE====="), model + out);
+      }
+    }
+  }
+
+  /**
+   * int_plus(x, x, y) read x twice as two variables and moved the bounds one value per pass: with y
+   * = 6 (x = 3) or y = 5, and int_plus(x, x, 5), it timed out over &plusmn;5 * 10^8. It is now 2x =
+   * y, or x fixed to the half of the constant.
+   */
+  @Test
+  void plusOfItselfIsTwiceIt() throws IOException {
+    assertAnswersAtOnce("constraint int_plus(x,x,y);\nconstraint int_eq(y,6);\n", "x = 3;");
+    assertAnswersAtOnce("constraint int_plus(x,x,y);\nconstraint int_eq(y,-8);\n", "x = -4;");
+    assertAnswersAtOnce(
+        "constraint int_plus(x,x,y);\nconstraint int_eq(y,5);\n", "=====UNSATISFIABLE=====");
+    assertAnswersAtOnce("constraint int_plus(x,x,5);\n", "=====UNSATISFIABLE=====");
+    assertAnswersAtOnce("constraint int_plus(x,x,-6);\n", "x = -3;");
+    assertCountsOverSmallDomains("int_plus(x,x,y)", (x, y) -> 2 * x == y);
+    assertCountsOverSmallDomains("int_plus(x,x,2)", (x, y) -> 2 * x == 2);
+    assertCountsOverSmallDomains("int_plus(x,x,-3)", (x, y) -> false);
+    assertCountsOverSmallDomains("int_plus(x,x,x)", (x, y) -> x == 0);
   }
 
   /**
