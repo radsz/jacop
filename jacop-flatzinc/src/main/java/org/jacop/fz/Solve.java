@@ -38,6 +38,8 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryPoolMXBean;
 import java.lang.management.MemoryUsage;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.text.NumberFormat;
@@ -976,6 +978,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // and blocks-world lost on three paired rounds at 600 s (total 1.038). Set before any solver
     // (root probing, decomposition bounds) explains.
     ShiftExplanation.setSplitBounds(!options.freeSearch());
+    store.setProofRefusal(this::proofRefused);
     initProbe();
     dictionary = table;
     output = table;
@@ -3391,8 +3394,83 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       postCollectedClauses();
       return false;
     }
+    checkProofFiles();
     mirrorSetVariables();
     return true;
+  }
+
+  /**
+   * Under --proof, opens the two files the LCG search will write, before it: a file that cannot be
+   * opened (a missing directory, a name too long) is reported, and the search goes on as without
+   * --proof.
+   */
+  private void checkProofFiles() {
+    if (options.proof() == null) {
+      return;
+    }
+    String error = proofFileError(options.proof() + ".opb");
+    if (error == null) {
+      error = proofFileError(options.proof() + ".pbp");
+    }
+    if (error != null) {
+      IO.println("%% --proof: no proof written, " + error);
+      options.dropProof();
+      if (dictionary.rootTrail != null) {
+        dictionary.rootTrail.detach();
+        dictionary.rootTrail = null;
+      }
+    }
+  }
+
+  // why a file cannot be opened for writing, or null; it is opened without being changed: an
+  // existing file is opened for appending, a new one is deleted again, and what is no file (a
+  // device, a pipe) is left to the search
+  private static String proofFileError(String name) {
+    Path path;
+    try {
+      path = Path.of(name);
+    } catch (InvalidPathException e) {
+      return e.getMessage();
+    }
+    if (Files.exists(path) && !Files.isRegularFile(path)) {
+      return null;
+    }
+    boolean existed = Files.exists(path, LinkOption.NOFOLLOW_LINKS);
+    try {
+      new FileOutputStream(name, true).close();
+      if (!existed) {
+        Files.delete(path);
+      }
+    } catch (FileNotFoundException e) {
+      return e.getMessage();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return null;
+  }
+
+  /**
+   * Under --proof, the LCG solver of this search refuses a proof of a model with a constraint the
+   * OPB model cannot state ({@link Store#setProofRefusal}), once it has closed both files with
+   * nothing written to them: the files are deleted. Refused by {@link LcgSolver#setProof}, before
+   * the search, the run writes no proof and goes on as without --proof; refused once the search has
+   * started, the search ends with the solver's exception.
+   */
+  private void proofRefused(String reason) {
+    if (options.proof() == null) {
+      return;
+    }
+    Constraints.deleteProofFiles(options.proof());
+    if (lcg.proof() != null) {
+      // the search has started: the exception reports it
+      return;
+    }
+    IO.println("%% --proof: no proof written, " + reason);
+    options.dropProof();
+    if (dictionary.rootTrail != null) {
+      dictionary.rootTrail.detach();
+      dictionary.rootTrail = null;
+    }
   }
 
   private void reportLcgIgnored(String reason) {

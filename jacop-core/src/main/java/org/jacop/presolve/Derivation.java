@@ -544,6 +544,10 @@ public final class Derivation implements VarMap {
     public Derivation derive() {
       Derivation d = new Derivation(this);
       d.run();
+      if (d.child != null && d.child != d.parent) {
+        // the child is searched with the parent's settings
+        d.child.takeSettingsOf(d.parent);
+      }
       return d;
     }
   }

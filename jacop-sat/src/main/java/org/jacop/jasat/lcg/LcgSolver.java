@@ -54,6 +54,7 @@ import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.function.LongConsumer;
@@ -847,10 +848,23 @@ public final class LcgSolver implements ExternalPropagator {
    * that on the store before the solver is built too, or a root failure by a rule the proof cannot
    * derive concludes nothing.
    *
+   * <p>With a {@link Store#setProofRefusal} handler on the store, a model with a constraint the OPB
+   * model cannot state ({@link #proofUnsupported}) is refused here: both outputs are closed with
+   * nothing written to them, the handler is told why, and the solver logs no proof. A constraint
+   * without an encoding found only when the proof starts closes them too and tells the handler
+   * before {@link #solve} or {@link #minimize} throw.
+   *
    * @param model where the OPB model goes
    * @param out where the proof goes
    */
   public void setProof(OutputStream model, OutputStream out) {
+    Consumer<String> refusal = store.proofRefusal();
+    String unsupported = refusal == null ? null : proofUnsupported();
+    if (unsupported != null) {
+      closeProofOutputs(model, out);
+      refusal.accept(unsupported);
+      return;
+    }
     store.setProofLogging(true);
     proofModel = model;
     proof = new VeriPbProof(out, this::proofName);
@@ -1076,10 +1090,63 @@ public final class LcgSolver implements ExternalPropagator {
     proofChains = model.chainLines();
     proofModelDomains = domains;
     if (!model.unsupported().isEmpty()) {
-      throw new UnsupportedOperationException(
+      refuseStartedProof(
           "proof logging does not support " + String.join(", ", model.unsupported()));
     }
     return model;
+  }
+
+  // a constraint without an encoding found when the proof starts: the outputs are closed with
+  // nothing written to them, and the store's handler is told before the exception
+  private void refuseStartedProof(String reason) {
+    Consumer<String> refusal = store.proofRefusal();
+    if (refusal != null) {
+      closeProofOutputs(proofModel, null);
+      try {
+        // the proof keeps its steps until its header, which is not written
+        proof.drop();
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+      refusal.accept(reason);
+    }
+    throw new UnsupportedOperationException(reason);
+  }
+
+  private static void closeProofOutputs(OutputStream model, OutputStream out) {
+    try {
+      model.close();
+      if (out != null) {
+        out.close();
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /**
+   * Returns why a proof of the store's constraints, as they are now, cannot be written: the classes
+   * of the constraints the OPB model cannot state. Call it before {@link #setProof}, so that a
+   * model without a proof is solved as without one and no file is opened for it.
+   *
+   * @return the reason, as the exception of {@link #solve} gives it, or null when every constraint
+   *     can be stated
+   */
+  public String proofUnsupported() {
+    OpbEncoder probe = new OpbEncoder(vars, root, trail::id, PROOF_TERMS);
+    try {
+      probe.variables();
+      for (Constraint c : proofConstraints()) {
+        probe.constraint(c);
+      }
+    } catch (OpbEncoder.TooLarge e) {
+      // over the domains after the root propagation, where the proof states the model when the
+      // domains before it are too wide: the proof would be refused too
+      return e.getMessage();
+    }
+    return probe.unsupported().isEmpty()
+        ? null
+        : "proof logging does not support " + String.join(", ", probe.unsupported());
   }
 
   /**

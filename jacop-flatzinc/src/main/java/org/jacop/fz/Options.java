@@ -95,6 +95,9 @@ public class Options {
   boolean lp = true;
   // --proof: the path prefix of the VeriPB proof (.pbp) and its OPB model (.opb), or null
   String proof;
+
+  // whether --proof was given, whether or not the proof is written
+  private boolean proofGiven;
   LinearRelaxation.Simplex lpSimplex = LinearRelaxation.Simplex.DENSE;
   int threads = 1;
   // the portfolio thread this model is solved in, or null
@@ -500,6 +503,17 @@ public class Options {
       }
     }
     fileName = args[args.length - 1];
+    checkProof();
+  }
+
+  // --proof without LCG: the run goes on as without --proof
+  private void checkProof() {
+    if (proof != null && !lcg) {
+      proof = null;
+      if (!Portfolio.inThread()) {
+        IO.println("%% --proof ignored: it needs --lcg");
+      }
+    }
   }
 
   /**
@@ -667,6 +681,7 @@ public class Options {
 
   private int handleProof(String[] args, int i) {
     proof = value(args, i++);
+    proofGiven = true;
     lcg = true;
     lcgGiven = true;
     return i + 1;
@@ -1546,7 +1561,8 @@ public class Options {
    * @return the number of threads
    */
   public int threads() {
-    return proof == null ? threads : 1;
+    // --proof runs one thread, also when the proof is not written
+    return proofGiven ? 1 : threads;
   }
 
   /** The portfolio thread this model is solved in, or null outside a portfolio. */

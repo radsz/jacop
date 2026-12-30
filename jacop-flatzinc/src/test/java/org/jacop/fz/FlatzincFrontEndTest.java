@@ -42,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -74,6 +75,7 @@ import java.util.function.BiPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.jacop.constraints.XltY;
 import org.jacop.constraints.regular.Regular;
 import org.jacop.constraints.table.HybridTable;
 import org.jacop.core.BooleanVar;
@@ -90,8 +92,11 @@ import org.jacop.fz.constraints.CommonSubexpressions;
 import org.jacop.fz.constraints.LinearOverlapDetector;
 import org.jacop.fz.constraints.PartialCopyDetector;
 import org.jacop.fz.constraints.Support;
+import org.jacop.jasat.lcg.LcgSolver;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.restart.RestartHook;
+import org.jacop.set.constraints.AltB;
+import org.jacop.set.core.SetVar;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -4207,6 +4212,203 @@ class FlatzincFrontEndTest {
         String.join("", out));
     assertFalse(Files.exists(Path.of(prefix + ".opb")), String.join("", out));
     assertFalse(Files.exists(Path.of(prefix + ".pbp")), String.join("", out));
+  }
+
+  /**
+   * The search opened the .opb and .pbp files of --proof before the solver refused the model's
+   * encoding: a set_lt model, solved at once without --proof, answered UNKNOWN and left both files
+   * empty. A model whose encoding is refused is now solved as without --proof, with no proof
+   * written and no file.
+   */
+  @Test
+  void searchWithoutAnEncodingIsSolvedWithoutProofFiles() throws IOException {
+    String prefix = tmp.resolve("unencodedSearch").toString();
+    String[] out =
+        run(
+            """
+            var set of 1..3: a :: output_var;
+            var set of 1..3: b :: output_var;
+            constraint set_lt(a,b);
+            solve satisfy;
+            """,
+            "--proof",
+            prefix);
+    String all = String.join("", out);
+    assertTrue(
+        out[0].contains("%% --proof: no proof written, proof logging does not support"), all);
+    assertTrue(out[0].contains("----------") && !out[0].contains("UNKNOWN"), all);
+    assertFalse(Files.exists(Path.of(prefix + ".opb")), all);
+    assertFalse(Files.exists(Path.of(prefix + ".pbp")), all);
+    // the store presolve derives is searched with the handler of the loaded one
+    out =
+        run(
+            """
+            var 0..5: x :: output_var;
+            var 0..5: y :: output_var;
+            var 0..5: z :: output_var;
+            var 0..5: w :: output_var;
+            var 0..5: v :: output_var;
+            var bool: b :: output_var;
+            constraint int_mod(x,y,z);
+            constraint int_eq(w,v);
+            constraint int_lin_eq([1,1,-1],[x,w,v],2);
+            constraint int_le_reif(x,y,b);
+            constraint int_lin_le([1,1],[z,w],4);
+            solve satisfy;
+            """,
+            "--proof",
+            prefix,
+            "--presolve",
+            "on");
+    all = String.join("", out);
+    assertTrue(
+        out[0].contains("%% --proof: no proof written, proof logging does not support"), all);
+    assertTrue(out[0].contains("----------") && !out[0].contains("UNKNOWN"), all);
+    assertFalse(Files.exists(Path.of(prefix + ".opb")), all);
+    assertFalse(Files.exists(Path.of(prefix + ".pbp")), all);
+    // unsatisfiable, but not refuted at the root
+    out =
+        run(
+            """
+            var set of 1..3: a;
+            var set of 1..3: b;
+            var set of 1..3: c;
+            var 1..3: n;
+            var 1..3: m;
+            var 1..3: k;
+            constraint jacop_all_disjoint([a,b,c]);
+            constraint set_card(a,n);
+            constraint set_card(b,m);
+            constraint set_card(c,k);
+            constraint int_lin_le([-1,-1,-1],[n,m,k],-4);
+            solve satisfy;
+            """,
+            "--proof",
+            prefix);
+    all = String.join("", out);
+    assertTrue(
+        out[0].contains("=====UNSATISFIABLE=====") && out[0].contains("no proof written"), all);
+    assertFalse(Files.exists(Path.of(prefix + ".opb")), all);
+    assertFalse(Files.exists(Path.of(prefix + ".pbp")), all);
+  }
+
+  /**
+   * A constraint without an encoding found only when the proof starts, imposed after the files were
+   * given to the solver, left both files of 0 bytes. The solver now closes them and tells the
+   * store's handler, which deletes them, before it throws.
+   */
+  @Test
+  void proofRefusedWhenItStartsLeavesNoFiles() throws IOException {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 1, 3);
+    IntVar y = new IntVar(store, "y", 1, 3);
+    store.impose(new XltY(x, y));
+    String prefix = tmp.resolve("late").toString();
+    List<String> refused = new ArrayList<>();
+    store.setProofRefusal(
+        reason -> {
+          refused.add(reason);
+          Constraints.deleteProofFiles(prefix);
+        });
+    LcgSolver lcg = new LcgSolver(store);
+    lcg.setProof(new FileOutputStream(prefix + ".opb"), new FileOutputStream(prefix + ".pbp"));
+    assertTrue(refused.isEmpty(), refused.toString());
+    store.impose(new AltB(new SetVar(store, "a", 1, 3), new SetVar(store, "b", 1, 3)));
+    assertThrows(UnsupportedOperationException.class, lcg::solve);
+    assertEquals(1, refused.size(), refused.toString());
+    assertTrue(refused.get(0).contains("AltB"), refused.toString());
+    assertFalse(Files.exists(Path.of(prefix + ".opb")));
+    assertFalse(Files.exists(Path.of(prefix + ".pbp")));
+  }
+
+  /**
+   * A --proof prefix in a directory that does not exist (or too long a name, or a link to a missing
+   * directory) threw an uncaught UncheckedIOException, with no status line; --proof with --lcg off
+   * wrote nothing and said nothing. Both now say that no proof is written and solve the model; a
+   * prefix that can be written, such as links to /dev/null, is written as before, and --proof --lcg
+   * off -p 2 runs one thread, without a proof, as before.
+   */
+  @Test
+  void proofThatCannotBeWrittenIsReportedAndTheModelSolved() throws IOException {
+    String model =
+        """
+        var 1..3: x :: output_var;
+        var 1..3: y :: output_var;
+        var 1..3: z :: output_var;
+        constraint int_ne(x,y);
+        constraint int_ne(y,z);
+        constraint int_ne(x,z);
+        constraint int_lin_le([1,1,1],[x,y,z],5);
+        solve satisfy;
+        """;
+    String[] out = run(model, "--proof", tmp.resolve("missing").resolve("x").toString());
+    String all = String.join("", out);
+    assertTrue(out[0].contains("%% --proof: no proof written, "), all);
+    assertTrue(out[0].contains("=====UNSATISFIABLE====="), all);
+    assertEquals(0, lastStatus, all);
+    // a file name over 255 bytes and a link to a missing directory, in a search
+    String satisfiable =
+        """
+        var 1..3: x :: output_var;
+        var 1..3: y :: output_var;
+        constraint int_lt(x,y);
+        solve satisfy;
+        """;
+    Path dangling = tmp.resolve("dangling.opb");
+    Files.createSymbolicLink(dangling, tmp.resolve("missing").resolve("zz"));
+    for (String prefix :
+        List.of(tmp.resolve("a".repeat(252)).toString(), tmp.resolve("dangling").toString())) {
+      out = run(satisfiable, "--proof", prefix);
+      all = String.join("", out);
+      assertTrue(out[0].contains("%% --proof: no proof written, "), all);
+      assertTrue(out[0].contains("----------"), all);
+      assertEquals(0, lastStatus, all);
+    }
+    assertTrue(Files.isSymbolicLink(dangling));
+    // links to /dev/null are written to, and kept
+    Path opb = tmp.resolve("devnull.opb");
+    Path pbp = tmp.resolve("devnull.pbp");
+    Files.createSymbolicLink(opb, Path.of("/dev/null"));
+    Files.createSymbolicLink(pbp, Path.of("/dev/null"));
+    out = run(satisfiable, "--proof", tmp.resolve("devnull").toString());
+    all = String.join("", out);
+    assertTrue(out[0].contains("----------") && !out[0].contains("--proof"), all);
+    assertTrue(Files.isSymbolicLink(opb) && Files.isSymbolicLink(pbp), all);
+    // without LCG, also with -p: one thread, and no proof
+    String prefix = tmp.resolve("withoutLcg").toString();
+    for (String threads : List.of("1", "2")) {
+      out = run(model, "--proof", prefix, "--lcg", "off", "-p", threads);
+      all = String.join("", out);
+      assertTrue(out[0].contains("%% --proof ignored: it needs --lcg"), all);
+      assertTrue(out[0].contains("=====UNSATISFIABLE====="), all);
+      assertFalse(Files.exists(Path.of(prefix + ".opb")), all);
+      assertFalse(Files.exists(Path.of(prefix + ".pbp")), all);
+    }
+  }
+
+  /**
+   * A model whose OPB model would be too large answered UNKNOWN and left both files of 0 bytes,
+   * where without --proof it is solved at once. It is now solved without a proof, and without the
+   * files.
+   */
+  @Test
+  void modelTooLargeForAProofIsSolvedWithoutProofFiles() throws IOException {
+    String prefix = tmp.resolve("tooLarge").toString();
+    String[] out =
+        run(
+            """
+            array [1..60] of var 0..300000: x :: output_array([1..60]);
+            constraint int_lin_le([1,1],[x[1],x[2]],500000);
+            constraint int_ne(x[3],x[4]);
+            solve satisfy;
+            """,
+            "--proof",
+            prefix);
+    String all = String.join("", out);
+    assertTrue(out[0].contains("%% --proof: no proof written, the OPB model is over"), all);
+    assertTrue(out[0].contains("----------") && !out[0].contains("UNKNOWN"), all);
+    assertFalse(Files.exists(Path.of(prefix + ".opb")), all);
+    assertFalse(Files.exists(Path.of(prefix + ".pbp")), all);
   }
 
   @Test

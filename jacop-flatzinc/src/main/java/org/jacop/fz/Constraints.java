@@ -30,11 +30,13 @@
 
 package org.jacop.fz;
 
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1470,15 +1472,25 @@ public class Constraints implements ParserTreeConstants {
       dictionary.rootFailureProved = true;
     } catch (UnsupportedOperationException e) {
       deleteProofFiles(prefix);
+    } catch (FileNotFoundException e) {
+      // a file that cannot be opened: the model still fails, without a proof
+      deleteProofFiles(prefix);
+      IO.println("%% --proof: no proof written, " + e.getMessage());
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
   }
 
-  private static void deleteProofFiles(String prefix) {
+  // the two files of a proof that is not written, where they are files: a link (to /dev/null) or
+  // a device stays
+  static void deleteProofFiles(String prefix) {
     try {
-      Files.deleteIfExists(Path.of(prefix + ".opb"));
-      Files.deleteIfExists(Path.of(prefix + ".pbp"));
+      for (String suffix : new String[] {".opb", ".pbp"}) {
+        Path file = Path.of(prefix + suffix);
+        if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+          Files.delete(file);
+        }
+      }
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
