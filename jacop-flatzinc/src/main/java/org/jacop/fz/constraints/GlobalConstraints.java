@@ -1350,6 +1350,15 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] s = support.getVarArray((SimpleNode) node.jjtGetChild(1));
     IntVar v = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
 
+    IntVar[] rest = notAmong(x, s);
+    if (rest.length < x.length && support.options.proof() == null) {
+      v = countBeyond(v, x.length - rest.length, rest.length);
+      x = rest;
+      if (x.length == 0) {
+        return;
+      }
+    }
+
     // we do not not pose AmongVar directly because of possible inconsistency with its
     // initialization; we collect all constraints and pose them at the end when all other
     // constraints are posed
@@ -1362,6 +1371,25 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar vv = distinctCopies(new IntVar[] {v}, seen)[0];
 
     support.delayedConstraints.add(new AmongVar(xx, ss, vv));
+  }
+
+  // the variables of x that are no variable of s: a position of x that holds a variable of s is
+  // always among s, and AmongVar, which gets a copy of it, counted it only once both were fixed
+  private static IntVar[] notAmong(IntVar[] x, IntVar[] s) {
+    Set<IntVar> values = Collections.newSetFromMap(new IdentityHashMap<>());
+    values.addAll(Arrays.asList(s));
+    return Arrays.stream(x).filter(xi -> !values.contains(xi)).toArray(IntVar[]::new);
+  }
+
+  // the count of the other positions, n - always over 0..others; n itself when there are none
+  private IntVar countBeyond(IntVar n, int always, int others) {
+    if (others == 0) {
+      n.domain.inValue(store.level, n, always);
+      return n;
+    }
+    IntVar rest = new IntVar(store, 0, others);
+    support.pose(new XplusCeqZ(rest, always, n));
+    return rest;
   }
 
   void gen_jacop_among(SimpleNode node) {

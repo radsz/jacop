@@ -559,6 +559,86 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * A position of the list of jacop_among_var that holds a variable of the value list is always
+   * counted, but AmongVar, which got a copy of it, counted it only once both were fixed:
+   * among_var([x, y, z], [x], k) with k = 0 timed out over &plusmn;5 * 10^8. Such positions are now
+   * counted before AmongVar is posted on the others.
+   */
+  @Test
+  void amongVarCountsTheListVariablesOfItsValues() throws IOException {
+    String vars =
+        """
+        var -500000000..500000000: x :: output_var;
+        var -500000000..500000000: y :: output_var;
+        var -500000000..500000000: z :: output_var;
+        var 0..3: k :: output_var;
+        """;
+    String[] models = {
+      "constraint jacop_among_var([x,y,z],[x],k);\nconstraint int_eq(k,0);\n",
+      "constraint jacop_among_var([x,y,z],[x],k);\nconstraint int_ne(k,1);\n"
+          + "constraint int_ne(k,2);\nconstraint int_ne(k,3);\n",
+      "constraint jacop_among_var([x,y],[x,y],k);\nconstraint int_le(k,1);\n"
+    };
+    for (String m : models) {
+      String model = vars + m + "solve satisfy;\n";
+      String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(model), m)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), m + out);
+    }
+    Random r = new Random(20261231);
+    for (int run = 0; run < 100; run++) {
+      int n = 2 + r.nextInt(3);
+      int[] lo = new int[n + 1];
+      int[] hi = new int[n + 1];
+      StringBuilder model = new StringBuilder();
+      for (int i = 0; i < n; i++) {
+        lo[i] = r.nextInt(3);
+        hi[i] = lo[i] + r.nextInt(3);
+        model.append("var %d..%d: x%d:: output_var;\n".formatted(lo[i], hi[i], i));
+      }
+      int[] xs = r.ints(1 + r.nextInt(4), 0, n).toArray();
+      int[] ys = r.ints(1 + r.nextInt(3), 0, n).toArray();
+      lo[n] = r.nextInt(2);
+      hi[n] = lo[n] + r.nextInt(4);
+      model.append("var %d..%d: k:: output_var;\n".formatted(lo[n], hi[n]));
+      StringJoiner xList = new StringJoiner(",", "[", "]");
+      Arrays.stream(xs).forEach(i -> xList.add("x" + i));
+      StringJoiner yList = new StringJoiner(",", "[", "]");
+      Arrays.stream(ys).forEach(i -> yList.add("x" + i));
+      model.append("constraint jacop_among_var(%s,%s,k);\n".formatted(xList, yList));
+      model.append("solve satisfy;\n");
+      int solutions = 0;
+      int[] v = lo.clone();
+      while (true) {
+        int count = 0;
+        for (int i : xs) {
+          int value = v[i];
+          if (Arrays.stream(ys).anyMatch(j -> v[j] == value)) {
+            count++;
+          }
+        }
+        if (count == v[n]) {
+          solutions++;
+        }
+        int i = 0;
+        while (i <= n && v[i] == hi[i]) {
+          v[i] = lo[i];
+          i++;
+        }
+        if (i > n) {
+          break;
+        }
+        v[i]++;
+      }
+      String out = run(model.toString(), "-a")[0];
+      long found = out.lines().filter(l -> l.equals("----------")).count();
+      assertEquals(solutions, found, model + out);
+      if (solutions == 0) {
+        assertTrue(out.contains("=====UNSATISFIABLE====="), model + out);
+      }
+    }
+  }
+
+  /**
    * The m &gt;= x of jacop_maximum and jacop_minimum and the x[0] &lt;= y[0] of the lexicographic
    * orders were not read by DifferenceBoundsDetector, while those of int_max and int_min were:
    * {@code m = max([y, z]), m < y} over &plusmn;5 * 10^8 crept round the cycle a value at a time
