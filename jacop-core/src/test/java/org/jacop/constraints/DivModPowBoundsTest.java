@@ -141,6 +141,42 @@ class DivModPowBoundsTest {
     }
   }
 
+  /** The bounds of y are those of the hull after one narrowing, however few divisors are tested. */
+  @Test
+  void divNarrowsTheDivisorToItsHullAtOnce() {
+    Random rnd = new Random(5);
+    for (int i = 0; i < 20_000; i++) {
+      long[] b = box(rnd, 1 + rnd.nextInt(40), 1 + rnd.nextInt(60), 1 + rnd.nextInt(20));
+      long[] expected = hull(b, DivModPowBoundsTest::div);
+      long[] narrowed = b.clone();
+      boolean any = DivModPowBounds.div(narrowed, rnd.nextInt(4));
+      String what = java.util.Arrays.toString(b);
+      if (expected == null) {
+        assertThat(any).as(what).isFalse();
+      } else {
+        assertThat(any).as(what).isTrue();
+        assertThat(narrowed[2]).as(what).isEqualTo(expected[2]);
+        assertThat(narrowed[3]).as(what).isEqualTo(expected[3]);
+      }
+    }
+  }
+
+  /**
+   * A wide y with a quotient that may be 0: the divisors 1..18 give quotients below -50000 and the
+   * negative ones down to -270575915 quotients of 1 or more, which the search from the ends of y
+   * passed 128 per narrowing, so one propagation of int_div took most of a second.
+   */
+  @Test
+  void divJumpsOverAWideRunOfUnsupportedDivisors() {
+    long[] b = {-281808205, -270575915, -500000000, 18, -50000, 0};
+    long[] once = b.clone();
+    assertThat(DivModPowBounds.div(once)).isTrue();
+    assertThat(once[3]).isEqualTo(-270575916);
+    long[] fixpoint = once.clone();
+    assertThat(DivModPowBounds.fixpoint(DivModPowBounds::div, fixpoint)).isTrue();
+    assertThat(fixpoint).containsExactly(once);
+  }
+
   @Test
   void modIsTheHullOfItsSolutions() {
     Random rnd = new Random(2);

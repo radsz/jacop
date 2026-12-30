@@ -46,7 +46,8 @@ import java.util.Arrays;
  * enumerated. Divisors larger in magnitude than every x behave alike (quotient 0, remainder x) and
  * are one class, and exponents below -2 or above 31 behave as -1, -2, 30 or 31 of their parity.
  * When more than {@link #ENUMERATION_LIMIT} divisors remain, a weaker interval rule is used for x
- * and z, and the bounds of y are searched from both ends for a supported value.
+ * and z, and the bounds of y are searched from both ends for a supported value; for div they are
+ * computed directly from the intervals of x and z.
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -155,7 +156,7 @@ final class DivModPowBounds {
 
   // with at most limit divisors enumerated
   static boolean div(long[] b, int limit) {
-    if ((b[4] > 0 || b[5] < 0) && !divisorMagnitudes(b)) {
+    if (!divisorBounds(b)) {
       return false;
     }
     Hull h = new Hull(b);
@@ -177,33 +178,53 @@ final class DivModPowBounds {
     return h.store();
   }
 
-  // with a quotient q != 0, |y| * |q| <= |x| < |y| * (|q| + 1) and x has the sign of y * q: bounds
-  // y
-  // on each sign by the x of that sign and the least |q|, and from below by the least |x| and the
-  // largest |q|, so that a wide y does not reach its bounds by the search from its ends,
-  // ENUMERATION_LIMIT divisors per call; false when no divisor is left
-  private static boolean divisorMagnitudes(long[] b) {
-    long positiveQ = Math.max(1, b[4]);
-    long negativeQ = Math.max(1, -b[5]);
-    boolean canPositiveQ = b[5] >= 1;
-    boolean canNegativeQ = b[4] <= -1;
-    long posX = b[1] >= 1 ? b[1] : 0;
-    long negX = b[0] <= -1 ? -b[0] : 0;
-    // y > 0: q > 0 with x > 0, or q < 0 with x < 0; y < 0 the other way round
-    long positiveY =
-        Math.max(canPositiveQ ? posX / positiveQ : 0, canNegativeQ ? negX / negativeQ : 0);
-    long negativeY =
-        Math.max(canPositiveQ ? negX / positiveQ : 0, canNegativeQ ? posX / negativeQ : 0);
-    long leastX = b[0] > 0 ? b[0] : b[1] < 0 ? -b[1] : 0;
-    long least = leastX / (Math.max(Math.abs(b[4]), Math.abs(b[5])) + 1) + 1;
-    long low = negativeY >= least ? -negativeY : least;
-    long high = positiveY >= least ? positiveY : -least;
-    if (low > high) {
-      return false;
+  /**
+   * Narrows y to its least and largest supported divisors. With x and y of given signs, |q| =
+   * trunc(|x| / |y|) takes every value from al / |y| to ah / |y| when |x| ranges over [al, ah], so
+   * |y| has a support with |q| in [ql, qh] exactly when al / (qh + 1) &lt; |y| &lt;= ah / ql (no
+   * upper end for ql = 0), and x = 0 supports every divisor when the quotient can be 0. A wide y so
+   * reaches its bounds at once, where the search from its ends moved them {@link
+   * #ENUMERATION_LIMIT} divisors per narrowing.
+   *
+   * @param b the box {xl, xh, yl, yh, zl, zh}, narrowed in place
+   * @return false when no divisor is left
+   */
+  private static boolean divisorBounds(long[] b) {
+    long[] y = {NONE_LOW, NONE_HIGH};
+    for (int s = -1; s <= 1; s += 2) {
+      // x > 0 and x < 0, with y of sign s: q has the sign of x * s
+      addDivisors(y, b, s, Math.max(b[0], 1), b[1], quotientMagnitudes(b, s));
+      addDivisors(y, b, s, Math.max(-b[1], 1), -b[0], quotientMagnitudes(b, -s));
+      if (b[0] <= 0 && b[1] >= 0 && b[4] <= 0 && b[5] >= 0) {
+        addDivisors(y, b, s, 1, Long.MAX_VALUE / 4);
+      }
     }
-    b[2] = Math.max(b[2], low);
-    b[3] = Math.min(b[3], high);
+    b[2] = Math.max(b[2], y[0]);
+    b[3] = Math.min(b[3], y[1]);
     return b[2] <= b[3];
+  }
+
+  // the range of |q| for a quotient of sign s or 0
+  private static long[] quotientMagnitudes(long[] b, int s) {
+    return s > 0 ? new long[] {Math.max(b[4], 0), b[5]} : new long[] {Math.max(-b[5], 0), -b[4]};
+  }
+
+  // adds the divisors of sign s with a quotient of magnitude in q and a dividend of magnitude in
+  // [al, ah]
+  private static void addDivisors(long[] y, long[] b, int s, long al, long ah, long[] q) {
+    if (al <= ah && q[0] <= q[1]) {
+      addDivisors(y, b, s, al / (q[1] + 1) + 1, q[0] == 0 ? Long.MAX_VALUE / 4 : ah / q[0]);
+    }
+  }
+
+  // adds the divisors of sign s and magnitude in [lo, hi] that are in the box
+  private static void addDivisors(long[] y, long[] b, int s, long lo, long hi) {
+    long l = Math.max(b[2], s > 0 ? lo : -hi);
+    long h = Math.min(b[3], s > 0 ? hi : -lo);
+    if (l <= h) {
+      y[0] = Math.min(y[0], l);
+      y[1] = Math.max(y[1], h);
+    }
   }
 
   // the solutions with y = v (v != 0): the quotient is monotone in x
