@@ -160,7 +160,23 @@ class OperationConstraints implements ParserTreeConstants {
     IntVar v2 = support.getVariable(p2);
     IntVar v3 = support.getVariable(p3);
 
-    support.pose(new XdivYeqZ(v1, v2, v3));
+    if (!divOfItself(v1, v2, v3)) {
+      support.pose(new XdivYeqZ(v1, v2, v3));
+    }
+  }
+
+  /**
+   * Makes x div x = z hold as x != 0 and z = 1: XdivYeqZ read x twice as two variables, and
+   * int_div(x, x, y) with y != 1 timed out over &plusmn;5 * 10^8. Not under a proof, and not for a
+   * fixed x, which XdivYeqZ decides.
+   */
+  private boolean divOfItself(IntVar x, IntVar y, IntVar z) {
+    if (x != y || x.singleton() || support.options.proof() != null) {
+      return false;
+    }
+    x.domain.inComplement(store.level, x, 0);
+    z.domain.inValue(store.level, z, 1);
+    return true;
   }
 
   void gen_int_abs(SimpleNode node) {

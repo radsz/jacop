@@ -727,6 +727,21 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * int_div(x, x, y) read x twice as two variables and moved the bounds one value per pass: with y
+   * != 1 or y &lt;= 0 it timed out over &plusmn;5 * 10^8. It is now x != 0 and y = 1.
+   */
+  @Test
+  void divOfItselfIsOne() throws IOException {
+    assertAnswersAtOnce(
+        "constraint int_div(x,x,y);\nconstraint int_ne(y,1);\n", "=====UNSATISFIABLE=====");
+    assertAnswersAtOnce(
+        "constraint int_div(x,x,y);\nconstraint int_le(y,0);\n", "=====UNSATISFIABLE=====");
+    assertAnswersAtOnce("constraint int_div(x,x,y);\nconstraint int_le(7,x);\n", "y = 1;");
+    assertCountsOverSmallDomains("int_div(x,x,y)", (x, y) -> x != 0 && y == 1);
+    assertCountsOverSmallDomains("int_div(x,x,x)", (x, y) -> x == 1);
+  }
+
+  /**
    * The m &gt;= x of jacop_maximum and jacop_minimum and the x[0] &lt;= y[0] of the lexicographic
    * orders were not read by DifferenceBoundsDetector, while those of int_max and int_min were:
    * {@code m = max([y, z]), m < y} over &plusmn;5 * 10^8 crept round the cycle a value at a time
