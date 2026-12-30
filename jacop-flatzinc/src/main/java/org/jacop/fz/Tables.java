@@ -1761,7 +1761,7 @@ public class Tables {
     mapValues(constantTable, t.constantTable, map);
     mapValues(constantTableBoolean, t.constantTableBoolean, map);
     mapValues(constantFloatTable, t.constantFloatTable, map);
-    aliasTable.forEach((k, v) -> t.putAlias(map.get(k), map.get(v)));
+    aliasTable.forEach((k, v) -> t.mapAlias(map.get(k), map.get(v)));
     aliasTargets.forEach(v -> t.aliasTargets.add(map.get(v)));
     t.intTable.putAll(intTable);
     t.floatTable.putAll(floatTable);
@@ -1856,6 +1856,18 @@ public class Tables {
     t.numberFloatVariables = numberFloatVariables;
     t.numberSetVariables = numberSetVariables;
     return t;
+  }
+
+  /**
+   * Copies an alias into tables mapped by presolve. Presolve may merge an alias and its variable
+   * into one variable of the child store (int_eq(y, x) with y an alias of x), and that variable is
+   * no alias of itself: kept, it was a search variable listed as an alias, which the default search
+   * took for a Boolean.
+   */
+  private void mapAlias(IntVar alias, IntVar to) {
+    if (alias != to) {
+      putAlias(alias, to);
+    }
   }
 
   private static <K, V extends Var> void mapValues(Map<K, V> from, Map<K, V> to, VarMap map) {

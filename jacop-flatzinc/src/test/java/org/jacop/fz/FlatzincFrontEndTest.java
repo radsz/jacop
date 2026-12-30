@@ -4101,6 +4101,30 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void anAliasThatPresolveMergesWithItsVariableIsNoBooleanOfTheSearch() throws IOException {
+    // int_eq(y, x) makes x an alias of y, and presolve merges both into one variable of its store.
+    // The copied alias table kept that variable as an alias of itself, a search variable that the
+    // objective narrowed to 0..1, and the default search cast it to BooleanVar
+    String fzn =
+        """
+        var 0..2: x :: output_var;
+        var 0..3: y;
+        var 0..9: z :: output_var;
+        var 0..9: o :: output_var;
+        constraint int_eq(y,x);
+        constraint int_lin_eq([1,1,-1],[x,z,o],0);
+        solve minimize o;
+        """;
+    String expected = "x = 0;\nz = 0;\no = 0;\n----------\n==========\n";
+    assertEquals(expected, run(fzn)[0]);
+    for (String[] options :
+        new String[][] {{"--presolve", "on"}, {"--presolve", "on", "--lcg", "on"}}) {
+      String[] result = run(fzn, options);
+      assertEquals(expected, result[0], result[1]);
+    }
+  }
+
+  @Test
   void aRowThatFoldsToAFloatPairAnswersTheSameUnderPresolve() throws IOException {
     // 2 x - 2 y + z == 0 with z fixed to 0 is no pair as given, but its copy, which --presolve on
     // works on, was built from x and y alone and took it for one: b was forced true there and the
