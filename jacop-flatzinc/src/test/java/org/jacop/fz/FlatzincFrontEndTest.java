@@ -75,6 +75,7 @@ import java.util.function.BiPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.jacop.constraints.ElementVariable;
 import org.jacop.constraints.XltY;
 import org.jacop.constraints.regular.Regular;
 import org.jacop.constraints.table.HybridTable;
@@ -93,6 +94,8 @@ import org.jacop.fz.constraints.LinearOverlapDetector;
 import org.jacop.fz.constraints.PartialCopyDetector;
 import org.jacop.fz.constraints.Support;
 import org.jacop.jasat.lcg.LcgSolver;
+import org.jacop.lcg.AtomicTrail;
+import org.jacop.lcg.EntryList;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.restart.RestartHook;
 import org.jacop.set.constraints.AltB;
@@ -4409,6 +4412,57 @@ class FlatzincFrontEndTest {
     assertTrue(out[0].contains("----------") && !out[0].contains("UNKNOWN"), all);
     assertFalse(Files.exists(Path.of(prefix + ".opb")), all);
     assertFalse(Files.exists(Path.of(prefix + ".pbp")), all);
+  }
+
+  /**
+   * The split-bounds reasons of the shift explanations were one static that every search set from
+   * its own -f, so a run under -f (a free-search thread of a portfolio) turned them off for every
+   * other solver of the JVM. They are now a setting of each store: after a run under -f, the
+   * element of another store still explains a position by the bounds that separate it.
+   */
+  @Test
+  void freeSearchRunKeepsTheSplitReasonsOfOtherStores() throws IOException {
+    String[] out =
+        run(
+            """
+            var 1..3: x :: output_var;
+            var 1..3: y :: output_var;
+            constraint int_plus(x,1,y);
+            solve satisfy;
+            """,
+            "-f");
+    assertTrue(out[0].contains("----------"), out[0] + out[1]);
+    Store store = new Store();
+    IntVar index = new IntVar(store, "index", 1, 2);
+    IntVar a = new IntVar(store, "a", 0, 40);
+    IntVar b = new IntVar(store, "b", 0, 40);
+    IntVar value = new IntVar(store, "value", 0, 40);
+    AtomicTrail trail = new AtomicTrail(store);
+    try {
+      store.impose(new ElementVariable(index, new IntVar[] {a, b}, value, 0));
+      assertTrue(store.consistency());
+      store.setLevel(store.level + 1);
+      a.domain.inMax(store.level, a, 20);
+      store.setLevel(store.level + 1);
+      a.domain.in(store.level, a, 16, 16);
+      store.setLevel(store.level + 1);
+      value.domain.in(store.level, value, 31, 31);
+      assertTrue(store.consistency());
+      assertEquals(2, index.value());
+      EntryList reason = new EntryList();
+      assertTrue(trail.explain(trail.lastEntry(index, trail.size()), reason));
+      List<String> atoms = new ArrayList<>();
+      for (int k = 0; k < reason.size(); k++) {
+        int e = reason.get(k);
+        if (trail.variable(e) != index) {
+          atoms.add(trail.variable(e).id() + (trail.kind(e) == AtomicTrail.GE ? ">=" : "<="));
+        }
+      }
+      // without the split reasons, both bounds of a and of value
+      assertEquals(List.of("a<=", "value>="), atoms.stream().sorted().toList());
+    } finally {
+      trail.detach();
+    }
   }
 
   @Test

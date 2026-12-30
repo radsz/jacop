@@ -32,6 +32,7 @@ package org.jacop.lcg;
 
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
+import org.jacop.core.Store;
 
 /**
  * Explanations of {@code target = source + k} propagated on domains: an atom of the target holds
@@ -54,8 +55,8 @@ public final class ShiftExplanation {
    */
   public static final String SPLIT_BOUNDS_PROPERTY = "jacop.lcg.shiftSplitBounds";
 
-  // disjointness explained by the bounds that make it, not by both bounds of both variables
-  private static boolean splitBounds = !"false".equals(System.getProperty(SPLIT_BOUNDS_PROPERTY));
+  // the property, or null when each store decides
+  private static final String SPLIT_BOUNDS_FORCED = System.getProperty(SPLIT_BOUNDS_PROPERTY);
 
   /**
    * Sets whether disjoint ranges are explained by the bounds that separate them (one bound of each
@@ -63,13 +64,22 @@ public final class ShiftExplanation {
    * both bounds of both variables. With both variables fixed the old reason named their values, so
    * a learnt clause pinned the value of every variable it went through (an element over variables
    * choosing a bin named the bin of every earlier item). The system property {@value
-   * #SPLIT_BOUNDS_PROPERTY} overrides it.
+   * #SPLIT_BOUNDS_PROPERTY} overrides it. It is a setting of the store whose trail is explained
+   * ({@link Store#setShiftSplitBounds}), on by default, so that solvers of other stores (the
+   * threads of a portfolio) keep their own.
    *
+   * @param store the store
    * @param on whether the split reasons are used
    */
-  public static void setSplitBounds(boolean on) {
-    String p = System.getProperty(SPLIT_BOUNDS_PROPERTY);
-    splitBounds = p == null ? on : Boolean.parseBoolean(p);
+  public static void setSplitBounds(Store store, boolean on) {
+    store.setShiftSplitBounds(on);
+  }
+
+  // disjointness explained by the bounds that make it, not by both bounds of both variables
+  private static boolean splitBounds(AtomicTrail trail) {
+    return SPLIT_BOUNDS_FORCED == null
+        ? trail.store().shiftSplitBounds()
+        : Boolean.parseBoolean(SPLIT_BOUNDS_FORCED);
   }
 
   private ShiftExplanation() {}
@@ -182,7 +192,7 @@ public final class ShiftExplanation {
     // the source's range seen in the target's values
     long imageMin = sign > 0 ? sourceMin + k : k - sourceMax;
     long imageMax = sign > 0 ? sourceMax + k : k - sourceMin;
-    if (splitBounds && (targetMin > imageMax || targetMax < imageMin)) {
+    if (splitBounds(trail) && (targetMin > imageMax || targetMax < imageMin)) {
       separated(trail, position, target, source, k, sign, targetMin > imageMax, out);
       return true;
     }
@@ -197,30 +207,44 @@ public final class ShiftExplanation {
         return false;
       }
     }
-    if (!splitBounds) {
+    if (!splitBounds(trail)) {
       trail.addLowerBound(target, position, out);
       trail.addUpperBound(target, position, out);
       trail.addLowerBound(source, position, out);
       trail.addUpperBound(source, position, out);
       return true;
     }
-    // only the bounds that make the common range [lo, hi]: the values outside it are out of the
-    // target's domain or have no counterpart in the source's
-    if (targetMin >= imageMin) {
+    commonRangeBounds(
+        trail, position, target, source, sign, targetMin >= imageMin, targetMax <= imageMax, out);
+    return true;
+  }
+
+  // only the bounds that make the common range [lo, hi]: the values outside it are out of the
+  // target's domain or have no counterpart in the source's; the target's bound where it is the
+  // common range's, the source's bound giving the image's otherwise
+  private static void commonRangeBounds(
+      AtomicTrail trail,
+      int position,
+      IntVar target,
+      IntVar source,
+      int sign,
+      boolean targetGivesLow,
+      boolean targetGivesHigh,
+      EntryList out) {
+    if (targetGivesLow) {
       trail.addLowerBound(target, position, out);
     } else if (sign > 0) {
       trail.addLowerBound(source, position, out);
     } else {
       trail.addUpperBound(source, position, out);
     }
-    if (targetMax <= imageMax) {
+    if (targetGivesHigh) {
       trail.addUpperBound(target, position, out);
     } else if (sign > 0) {
       trail.addUpperBound(source, position, out);
     } else {
       trail.addLowerBound(source, position, out);
     }
-    return true;
   }
 
   /**

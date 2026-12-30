@@ -353,6 +353,9 @@ public class Store {
   /** What is told that a proof of this store is refused, see {@link #setProofRefusal}. */
   private Consumer<String> proofRefusal;
 
+  /** Whether LCG explains disjoint ranges of shifted variables by the bounds that separate them. */
+  private boolean shiftSplitBounds = true;
+
   /** The level at which the last propagation failed: only removing it clears the failure. */
   private int lastFailureLevel;
 
@@ -1992,13 +1995,35 @@ public class Store {
   }
 
   /**
+   * Sets whether the LCG explanations of this store's shift constraints give disjoint ranges by the
+   * bounds that separate them, see {@link org.jacop.lcg.ShiftExplanation#setSplitBounds}: a setting
+   * of each store, so that the solvers of a portfolio, each with its store, keep their own.
+   *
+   * @param on true for the split reasons (the default).
+   */
+  public void setShiftSplitBounds(boolean on) {
+    shiftSplitBounds = on;
+  }
+
+  /**
+   * Tells whether the LCG explanations of shift constraints use the split reasons, see {@link
+   * #setShiftSplitBounds(boolean)}.
+   *
+   * @return true for the split reasons.
+   */
+  public boolean shiftSplitBounds() {
+    return shiftSplitBounds;
+  }
+
+  /**
    * Takes the settings a front end gives a store before its search from the store this one is
-   * derived from (by presolve), which the search then searches instead: the handler of {@link
-   * #setProofRefusal(Consumer)}.
+   * derived from (by presolve), which the search then searches instead: {@link
+   * #setShiftSplitBounds(boolean)} and the handler of {@link #setProofRefusal(Consumer)}.
    *
    * @param parent the store this one is derived from.
    */
   public void takeSettingsOf(Store parent) {
+    shiftSplitBounds = parent.shiftSplitBounds;
     proofRefusal = parent.proofRefusal;
   }
 

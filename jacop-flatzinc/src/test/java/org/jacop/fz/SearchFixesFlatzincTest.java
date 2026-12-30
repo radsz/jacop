@@ -57,6 +57,7 @@ import java.util.stream.Collectors;
 import org.jacop.constraints.LinearInt;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
+import org.jacop.lcg.ShiftExplanation;
 import org.jacop.search.DepthFirstSearch;
 import org.jacop.search.IndomainMin;
 import org.jacop.search.InputOrderSelect;
@@ -331,6 +332,32 @@ class SearchFixesFlatzincTest {
     assertTrue(first.contains("=====TIME-OUT====="), first);
     assertTrue(statistic(first, "propagations") < 50_000, first);
     assertEquals(withoutTimes(first), withoutTimes(second));
+  }
+
+  /**
+   * The split-bounds reasons of the shift explanations are a setting of the store, off under -f;
+   * the store presolve derives kept the default, on, so that -f --presolve on explained
+   * hakank_two_cube_calendar with them (282 nodes against 374). The derived store takes the setting
+   * of the loaded one: the run is the same as with the reasons turned off by the property.
+   */
+  @Test
+  void presolvedStoreKeepsTheSplitReasonsOfFreeSearch() throws Exception {
+    String model =
+        Files.readString(
+            Path.of(
+                "../jacop-benchmarks/src/test/fz/upTo5sec/hakank_two_cube_calendar/"
+                    + "hakank_two_cube_calendar.fzn"));
+    List<String> options = List.of("-s", "-f", "--presolve", "on");
+    String byStore = run(model, List.of("-Djacop.virtualClock=true"), options);
+    String off =
+        run(
+            model,
+            List.of(
+                "-Djacop.virtualClock=true",
+                "-D" + ShiftExplanation.SPLIT_BOUNDS_PROPERTY + "=false"),
+            options);
+    assertTrue(byStore.contains("%%%mzn-stat: nodes="), byStore);
+    assertEquals(withoutTimes(off), withoutTimes(byStore));
   }
 
   /**

@@ -1960,6 +1960,8 @@ final class DecompositionBound {
 
   // a copy of a variable in another store: an integer or a Boolean variable with its domain
   private static Var copyOf(Store target, Var v) {
+    // the copy explains as the store of the model
+    target.setShiftSplitBounds(v.store.shiftSplitBounds());
     if (v.getClass() == IntVar.class) {
       IntVar x = (IntVar) v;
       return new IntVar(target, x.id(), x.dom().cloneLight());

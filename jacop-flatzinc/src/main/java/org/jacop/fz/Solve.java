@@ -976,8 +976,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // split-bounds disjointness reasons: on for fixed search, where binpack_11 goes from 293k to
     // 7.5k failures and wide-quick at 240 s takes 0.944 of the time; off under -f, where costas
     // and blocks-world lost on three paired rounds at 600 s (total 1.038). Set before any solver
-    // (root probing, decomposition bounds) explains.
-    ShiftExplanation.setSplitBounds(!options.freeSearch());
+    // (root probing, decomposition bounds) explains; the copies of the decomposition bounds and
+    // the store presolve derives take it from the store.
+    ShiftExplanation.setSplitBounds(store, !options.freeSearch());
     store.setProofRefusal(this::proofRefused);
     initProbe();
     dictionary = table;
