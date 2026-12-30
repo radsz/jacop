@@ -761,6 +761,100 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * The counting constraints take each variable once, so a variable repeated in the list was two
+   * positions (or a copy x' = x) that counted 0, 1 or 2: count([x, x, y], 5, k) with k = 1 and y !=
+   * 5 took the values of x one by one over &plusmn;5 * 10^8, as did among_var, count_var and a pair
+   * of atleast and atmost. A repeated variable is now counted alone, times its number of positions.
+   */
+  @Test
+  void repeatedVariableCountsWithItsPositions() throws IOException {
+    String vars =
+        """
+        var -500000000..500000000: x :: output_var;
+        var -500000000..500000000: y :: output_var;
+        var -500000000..500000000: z :: output_var;
+        var 0..3: k :: output_var;
+        """;
+    String[] models = {
+      "constraint jacop_count([x,y,x],5,k);\nconstraint int_eq(k,1);\nconstraint int_ne(y,5);\n",
+      "constraint jacop_atleast([x,x],5,1);\nconstraint jacop_atmost([x,x],5,1);\n",
+      "constraint jacop_atleast([x,x,y],5,1);\nconstraint jacop_atmost([x,x,y],5,1);\n"
+          + "constraint int_ne(y,5);\n",
+      "constraint jacop_among_var([x,x],[z],k);\nconstraint int_eq(k,1);\n",
+      "constraint jacop_among_var([x,x,y],[z],k);\nconstraint int_eq(k,1);\n"
+          + "constraint int_le(y,-1);\nconstraint int_le(0,z);\n",
+      "constraint jacop_count_var([x,x],z,k);\nconstraint int_eq(k,1);\n",
+      "constraint jacop_count_var([x,x,y],z,k);\nconstraint int_eq(k,1);\n"
+          + "constraint int_le(y,-1);\nconstraint int_le(0,z);\n"
+    };
+    for (String m : models) {
+      String model = vars + m + "solve satisfy;\n";
+      String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(model), m)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), m + out);
+    }
+    String[] kinds = {"count", "count_var", "among_var", "atleast", "atmost"};
+    Random r = new Random(20261230);
+    for (int run = 0; run < 100; run++) {
+      int n = 2 + r.nextInt(2);
+      int[] lo = new int[n + 1];
+      int[] hi = new int[n + 1];
+      StringBuilder model = new StringBuilder();
+      for (int i = 0; i < n; i++) {
+        lo[i] = r.nextInt(3);
+        hi[i] = lo[i] + r.nextInt(3);
+        model.append("var %d..%d: x%d:: output_var;\n".formatted(lo[i], hi[i], i));
+      }
+      // a list with a repeated variable
+      int[] xs = r.ints(2 + r.nextInt(3), 0, n).toArray();
+      xs[1] = xs[0];
+      lo[n] = r.nextInt(2);
+      hi[n] = lo[n] + r.nextInt(4);
+      model.append("var %d..%d: k:: output_var;\n".formatted(lo[n], hi[n]));
+      StringJoiner list = new StringJoiner(",", "[", "]");
+      Arrays.stream(xs).forEach(i -> list.add("x" + i));
+      String kind = kinds[run % kinds.length];
+      int value = r.nextInt(4);
+      int bound = r.nextInt(xs.length + 1);
+      int other = r.nextInt(n);
+      model.append(
+          switch (kind) {
+            case "count" -> "constraint jacop_count(%s,%d,k);\n".formatted(list, value);
+            case "count_var" -> "constraint jacop_count_var(%s,x%d,k);\n".formatted(list, other);
+            case "among_var" -> "constraint jacop_among_var(%s,[x%d],k);\n".formatted(list, other);
+            default -> "constraint jacop_%s(%s,%d,%d);\n".formatted(kind, list, value, bound);
+          });
+      model.append("solve satisfy;\n");
+      int solutions = 0;
+      int[] v = lo.clone();
+      while (true) {
+        int target = kind.endsWith("_var") ? v[other] : value;
+        long count = Arrays.stream(xs).filter(i -> v[i] == target).count();
+        boolean holds =
+            switch (kind) {
+              case "atleast" -> count >= bound;
+              case "atmost" -> count <= bound;
+              default -> count == v[n];
+            };
+        if (holds) {
+          solutions++;
+        }
+        int i = 0;
+        while (i <= n && v[i] == hi[i]) {
+          v[i] = lo[i];
+          i++;
+        }
+        if (i > n) {
+          break;
+        }
+        v[i]++;
+      }
+      String out = run(model.toString(), "-a")[0];
+      long found = out.lines().filter(l -> l.equals("----------")).count();
+      assertEquals(solutions, found, model + out);
+    }
+  }
+
+  /**
    * The m &gt;= x of jacop_maximum and jacop_minimum and the x[0] &lt;= y[0] of the lexicographic
    * orders were not read by DifferenceBoundsDetector, while those of int_max and int_min were:
    * {@code m = max([y, z]), m < y} over &plusmn;5 * 10^8 crept round the cycle a value at a time

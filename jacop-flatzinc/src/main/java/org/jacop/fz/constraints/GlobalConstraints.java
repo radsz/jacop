@@ -1358,7 +1358,14 @@ class GlobalConstraints implements ParserTreeConstants {
         return;
       }
     }
+    if (countWithRepeats(x, v, (list, n) -> delayAmongVar(list, s, n))) {
+      return;
+    }
+    delayAmongVar(x, s, v);
+  }
 
+  // AmongVar(x, s, v) posted with the other delayed constraints
+  private void delayAmongVar(IntVar[] x, IntVar[] s, IntVar v) {
     // we do not not pose AmongVar directly because of possible inconsistency with its
     // initialization; we collect all constraints and pose them at the end when all other
     // constraints are posed
@@ -1980,6 +1987,9 @@ class GlobalConstraints implements ParserTreeConstants {
     if ((y == 0 || y == 1) && zeroOneCount(x, y == 0, y == 1, c)) {
       return;
     }
+    if (countWithRepeats(x, c, (list, n) -> poseCount(list, n, y))) {
+      return;
+    }
 
     ArrayList<IntVar> xs = new ArrayList<>();
     for (IntVar v : x) {
@@ -2176,6 +2186,9 @@ class GlobalConstraints implements ParserTreeConstants {
       }
       return;
     }
+    if (countWithRepeats(x, c, (list, n) -> poseCountVar(list, n, y))) {
+      return;
+    }
 
     ArrayList<IntVar> xs = new ArrayList<>();
     for (IntVar v : x) {
@@ -2241,6 +2254,74 @@ class GlobalConstraints implements ParserTreeConstants {
     return counter;
   }
 
+  /**
+   * Poses the count of a list in which a variable is repeated as the count of the variables that
+   * occur once plus, for each repeated variable, the count of it alone times its number of
+   * positions, so that count([x, x, y], 5, k) is 2 * [x = 5] + [y = 5] = k. The counting
+   * constraints take each variable once, so the second x was another position (or a copy x' = x)
+   * and the pair counted 0, 1 or 2: with k = 1 and y != 5 the search took the values of x one by
+   * one. Not under a proof, and nothing is posted when no variable that is not fixed is repeated.
+   *
+   * @param x the counted list
+   * @param n the count
+   * @param count poses the count of a list of distinct variables as a variable
+   * @return whether the count was posted
+   */
+  private boolean countWithRepeats(IntVar[] x, IntVar n, BiConsumer<IntVar[], IntVar> count) {
+    if (!repeatsOutsideProof(x)) {
+      return false;
+    }
+    Map<IntVar, Integer> positions = new LinkedHashMap<>();
+    for (IntVar v : x) {
+      positions.merge(v, 1, Integer::sum);
+    }
+    List<IntVar> once = new ArrayList<>();
+    List<IntVar> terms = new ArrayList<>();
+    List<Integer> weights = new ArrayList<>();
+    for (Map.Entry<IntVar, Integer> e : positions.entrySet()) {
+      if (e.getValue() == 1 || e.getKey().singleton()) {
+        // a fixed variable counts at each of its positions
+        once.addAll(Collections.nCopies(e.getValue(), e.getKey()));
+      } else {
+        IntVar alone = new IntVar(store, 0, 1);
+        count.accept(new IntVar[] {e.getKey()}, alone);
+        terms.add(alone);
+        weights.add(e.getValue());
+      }
+    }
+    if (!once.isEmpty()) {
+      IntVar rest = new IntVar(store, 0, once.size());
+      count.accept(once.toArray(new IntVar[0]), rest);
+      terms.add(rest);
+      weights.add(1);
+    }
+    terms.add(n);
+    weights.add(-1);
+    support.pose(new LinearInt(terms, weights, "==", 0));
+    return true;
+  }
+
+  // whether a variable of x that is not fixed is repeated, when not under a proof
+  private boolean repeatsOutsideProof(IntVar[] x) {
+    Set<IntVar> seen = new HashSet<>();
+    return support.options.proof() == null
+        && Arrays.stream(x).anyMatch(v -> !v.singleton() && !seen.add(v));
+  }
+
+  // the count of value in x between lo and hi, as countWithRepeats (atleast, atmost)
+  private boolean boundedCountWithRepeats(IntVar[] x, int lo, int hi, int value) {
+    return repeatsOutsideProof(x)
+        && countWithRepeats(x, new IntVar(store, lo, hi), (list, n) -> poseCount(list, n, value));
+  }
+
+  private void poseCount(IntVar[] x, IntVar n, int value) {
+    support.pose(new Count(x, n, value));
+  }
+
+  private void poseCountVar(IntVar[] x, IntVar n, IntVar value) {
+    support.pose(value.singleton() ? new Count(x, n, value.value()) : new CountVar(x, n, value));
+  }
+
   // a count of n variables is in 0..n whatever their domains, so the failure the constraint
   // raises proves unsatisfiability even when a domain was narrowed to JaCoP's range
   private void unsatisfiableByArguments() {
@@ -2261,6 +2342,9 @@ class GlobalConstraints implements ParserTreeConstants {
     if (c > x.length) {
       unsatisfiableByArguments();
     }
+    if (c > 0 && c <= x.length && boundedCountWithRepeats(x, c, x.length, y)) {
+      return;
+    }
     support.pose(new AtLeast(x, c, y));
   }
 
@@ -2280,6 +2364,9 @@ class GlobalConstraints implements ParserTreeConstants {
 
     if (c < 0) {
       unsatisfiableByArguments();
+    }
+    if (c >= 0 && c < x.length && boundedCountWithRepeats(x, 0, c, y)) {
+      return;
     }
     support.pose(new AtMost(x, c, y));
   }
