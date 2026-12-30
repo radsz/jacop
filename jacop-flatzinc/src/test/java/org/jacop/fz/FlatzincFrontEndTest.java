@@ -742,6 +742,25 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * int_times(x, y, y) read y twice as two variables and moved the bounds one value per pass: with
+   * y != 0 and x != 1 it timed out over &plusmn;5 * 10^8. It is now y = 0 or x = 1, and
+   * int_times(x, y, x) x = 0 or y = 1.
+   */
+  @Test
+  void productOfItselfHasAUnitOrZero() throws IOException {
+    assertAnswersAtOnce(
+        "constraint int_times(x,y,y);\nconstraint int_ne(y,0);\nconstraint int_ne(x,1);\n",
+        "=====UNSATISFIABLE=====");
+    assertAnswersAtOnce(
+        "constraint int_times(x,y,x);\nconstraint int_ne(x,0);\nconstraint int_ne(y,1);\n",
+        "=====UNSATISFIABLE=====");
+    assertAnswersAtOnce("constraint int_times(x,y,y);\nconstraint int_le(2,x);\n", "y = 0;");
+    assertAnswersAtOnce("constraint int_times(x,y,y);\nconstraint int_le(2,y);\n", "x = 1;");
+    assertCountsOverSmallDomains("int_times(x,y,y)", (x, y) -> x * y == y);
+    assertCountsOverSmallDomains("int_times(x,y,x)", (x, y) -> x * y == x);
+  }
+
+  /**
    * The m &gt;= x of jacop_maximum and jacop_minimum and the x[0] &lt;= y[0] of the lexicographic
    * orders were not read by DifferenceBoundsDetector, while those of int_max and int_min were:
    * {@code m = max([y, z]), m < y} over &plusmn;5 * 10^8 crept round the cycle a value at a time

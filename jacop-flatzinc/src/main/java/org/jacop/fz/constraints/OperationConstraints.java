@@ -30,7 +30,9 @@ import org.jacop.constraints.AbsXeqY;
 import org.jacop.constraints.AndBoolSimple;
 import org.jacop.constraints.MaxSimple;
 import org.jacop.constraints.MinSimple;
+import org.jacop.constraints.Or;
 import org.jacop.constraints.XdivYeqZ;
+import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
 import org.jacop.constraints.XexpYeqZ;
 import org.jacop.constraints.XmodYeqZ;
@@ -253,12 +255,27 @@ class OperationConstraints implements ParserTreeConstants {
     } else if (support.dictionary.postSaturated(v3)) {
       // v3 only meets values inside the range, which cannot tell a product beyond it from the end
       support.pose(new XmulYeqZSaturated(v1, v2, v3));
-    } else {
+    } else if (!productOfItself(v1, v2, v3)) {
       if (PRODUCT_DOMAINS) {
         restrictToProducts(v1, v2, v3);
       }
       support.pose(new XmulYeqZ(v1, v2, v3));
     }
+  }
+
+  /**
+   * Poses x * y = y as y = 0 or x = 1 (and x * y = x as x = 0 or y = 1), which keeps every value
+   * that has a support: XmulYeqZ read y twice as two variables and moved the bounds one value per
+   * pass, and int_times(x, y, y) with y != 0 and x != 1 timed out over &plusmn;5 * 10^8. Not under
+   * a proof, and not for a square.
+   */
+  private boolean productOfItself(IntVar x, IntVar y, IntVar z) {
+    if (x == y || x != z && y != z || support.options.proof() != null) {
+      return false;
+    }
+    IntVar factor = y == z ? x : y;
+    support.pose(new Or(new XeqC(z, 0), new XeqC(factor, 1)));
+    return true;
   }
 
   /** Whether int_times restricts its result to the products of the factors' domains. */
