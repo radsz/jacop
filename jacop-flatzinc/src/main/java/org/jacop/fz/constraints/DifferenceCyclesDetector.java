@@ -217,6 +217,9 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
           difference(aVar(node, 2), aVar(node, 1), 0, null, 1);
         }
       }
+      case "jacop_maximum" -> extremum(node, true);
+      case "jacop_minimum" -> extremum(node, false);
+      case "jacop_lex_less_int", "jacop_lex_lesseq_int" -> lexFirst(node);
       case "array_var_int_element" -> {
         if (ELEMENTS) {
           element(node, 1);
@@ -435,6 +438,31 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
       return;
     }
     add(x, y, (int) c, b, holds, z, s);
+  }
+
+  // m >= x for every x of the list of a maximum, m <= x for a minimum, as for int_max and int_min
+  private void extremum(ASTConstElem node, boolean maximum) {
+    IntVar m = aVar(node, 0);
+    IntVar[] list = vars((SimpleNode) node.jjtGetChild(1), -1);
+    if (!OFFSETS || list == null) {
+      return;
+    }
+    for (IntVar x : list) {
+      if (maximum) {
+        difference(x, m, 0, null, 1);
+      } else {
+        difference(m, x, 0, null, 1);
+      }
+    }
+  }
+
+  // x[0] <= y[0] for x lexicographically below y, when neither is empty
+  private void lexFirst(ASTConstElem node) {
+    IntVar[] x = vars((SimpleNode) node.jjtGetChild(0), -1);
+    IntVar[] y = vars((SimpleNode) node.jjtGetChild(1), -1);
+    if (x != null && y != null && x.length > 0 && y.length > 0) {
+      difference(x[0], y[0], 0, null, 1);
+    }
   }
 
   // y = a[index - first]: for each value j of the index, y - a[j] <= 0 and a[j] - y <= 0 hold

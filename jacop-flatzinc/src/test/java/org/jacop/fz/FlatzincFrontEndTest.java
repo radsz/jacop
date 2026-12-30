@@ -559,6 +559,110 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * The m &gt;= x of jacop_maximum and jacop_minimum and the x[0] &lt;= y[0] of the lexicographic
+   * orders were not read by DifferenceBoundsDetector, while those of int_max and int_min were:
+   * {@code m = max([y, z]), m < y} over &plusmn;5 * 10^8 crept round the cycle a value at a time
+   * while it was posted, and timed out where it is unsatisfiable.
+   */
+  @Test
+  void differenceCyclesThroughExtremaAndLexFailBeforePosting() throws IOException {
+    String vars =
+        """
+        var -500000000..500000000: x :: output_var;
+        var -500000000..500000000: y :: output_var;
+        var -500000000..500000000: z :: output_var;
+        """;
+    String[] cycles = {
+      "constraint jacop_maximum(x,[y,z]);\nconstraint int_lt(x,y);\n",
+      "constraint jacop_maximum(x,[y,z]);\nconstraint int_lin_le([1,-1],[x,y],-1);\n",
+      "constraint jacop_maximum(x,[x,y,z]);\nconstraint int_lt(x,y);\n",
+      "constraint jacop_minimum(x,[x,y,z]);\nconstraint int_lt(y,x);\n",
+      "constraint jacop_lex_lesseq_int([x,y],[y,x]);\nconstraint int_lt(y,x);\n",
+      "constraint jacop_lex_less_int([x,y],[z,x]);\nconstraint int_lt(z,x);\n"
+    };
+    for (String cycle : cycles) {
+      String model = vars + cycle + "solve satisfy;\n";
+      String out = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> run(model), cycle)[0];
+      assertTrue(out.contains("=====UNSATISFIABLE====="), cycle + out);
+    }
+  }
+
+  @Test
+  void extremaAndLexDifferencesKeepEverySolution() throws IOException {
+    Random r = new Random(20261230);
+    for (int run = 0; run < 100; run++) {
+      int n = 3 + r.nextInt(2);
+      int[] lo = new int[n];
+      int[] hi = new int[n];
+      StringBuilder model = new StringBuilder();
+      for (int i = 0; i < n; i++) {
+        lo[i] = r.nextInt(7) - 3;
+        hi[i] = lo[i] + r.nextInt(5);
+        model.append("var %d..%d: x%d:: output_var;\n".formatted(lo[i], hi[i], i));
+      }
+      List<java.util.function.Predicate<int[]>> checks = new ArrayList<>();
+      for (int k = 1 + r.nextInt(4); k > 0; k--) {
+        int p = r.nextInt(n);
+        int q = r.nextInt(n);
+        int s = r.nextInt(n);
+        int t = r.nextInt(n);
+        switch (r.nextInt(6)) {
+          case 0 -> {
+            model.append("constraint jacop_maximum(x%d,[x%d,x%d]);\n".formatted(p, q, s));
+            checks.add(v -> v[p] == Math.max(v[q], v[s]));
+          }
+          case 1 -> {
+            model.append("constraint jacop_minimum(x%d,[x%d,x%d]);\n".formatted(p, q, s));
+            checks.add(v -> v[p] == Math.min(v[q], v[s]));
+          }
+          case 2 -> {
+            model.append(
+                "constraint jacop_lex_lesseq_int([x%d,x%d],[x%d,x%d]);\n".formatted(p, q, s, t));
+            checks.add(v -> v[p] < v[s] || v[p] == v[s] && v[q] <= v[t]);
+          }
+          case 3 -> {
+            model.append(
+                "constraint jacop_lex_less_int([x%d,x%d],[x%d,x%d]);\n".formatted(p, q, s, t));
+            checks.add(v -> v[p] < v[s] || v[p] == v[s] && v[q] < v[t]);
+          }
+          case 4 -> {
+            model.append("constraint int_lt(x%d,x%d);\n".formatted(p, q));
+            checks.add(v -> v[p] < v[q]);
+          }
+          default -> {
+            model.append("constraint int_le(x%d,x%d);\n".formatted(p, q));
+            checks.add(v -> v[p] <= v[q]);
+          }
+        }
+      }
+      model.append("solve satisfy;\n");
+      int solutions = 0;
+      int[] v = lo.clone();
+      while (true) {
+        int[] t = v;
+        if (checks.stream().allMatch(ch -> ch.test(t))) {
+          solutions++;
+        }
+        int i = 0;
+        while (i < n && v[i] == hi[i]) {
+          v[i] = lo[i];
+          i++;
+        }
+        if (i == n) {
+          break;
+        }
+        v[i]++;
+      }
+      String out = run(model.toString(), "-a")[0];
+      long found = out.lines().filter(l -> l.equals("----------")).count();
+      assertEquals(solutions, found, model + out);
+      if (solutions == 0) {
+        assertTrue(out.contains("=====UNSATISFIABLE====="), model + out);
+      }
+    }
+  }
+
+  /**
    * A cycle z = x + y, u &gt;= z, x &gt;= u + v + 1 holds no difference constraint before search
    * fixes the offsets y and v; at each node where y + v &gt;= 0 bounds propagation then moved the
    * bounds of x, z and u by y + v + 1 at a time across their domains: 6 s over 0..10^7 for the 40

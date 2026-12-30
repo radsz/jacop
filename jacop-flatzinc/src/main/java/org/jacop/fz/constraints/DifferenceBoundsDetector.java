@@ -62,6 +62,10 @@ import org.jacop.fz.SimpleNode;
  * creeps round their cycles too, while the third variable keeps its bounds: {@code z = x + y, z <
  * x} over 0..4 * 10^8 with y &gt;= 0 took 22 s to fail.
  *
+ * <p>The globals jacop_maximum and jacop_minimum give m - x &gt;= 0 for every x of their list as
+ * well, and jacop_lex_less_int and jacop_lex_lesseq_int give x[0] &lt;= y[0]: {@code m = max([y,
+ * z]), m < y} over &plusmn;5 * 10^8 crept round a cycle of weight -1 a value at a time.
+ *
  * <p>The work is bounded; the bounds found when the budget runs out are still sound, so they are
  * kept. Setting the system property {@code org.jacop.fz.differenceBounds} to false turns it off.
  *
@@ -248,6 +252,9 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
         edge(variable(node, 2), variable(node, 0), 0);
         edge(variable(node, 2), variable(node, 1), 0);
       }
+      case "jacop_maximum" -> extremum(node, true);
+      case "jacop_minimum" -> extremum(node, false);
+      case "jacop_lex_less_int", "jacop_lex_lesseq_int" -> lexFirst(node);
       // |x| >= x
       case "int_abs" -> edge(variable(node, 0), variable(node, 1), 0);
       case "int_times" -> {
@@ -257,6 +264,27 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
       default -> {
         // not a difference constraint
       }
+    }
+  }
+
+  // m >= x for every x of the list of a maximum, m <= x for a minimum, as for int_max and int_min
+  private void extremum(ASTConstElem node, boolean maximum) {
+    IntVar m = variable(node, 0);
+    for (IntVar x : support.getVarArray((SimpleNode) node.jjtGetChild(1))) {
+      if (maximum) {
+        edge(x, m, 0);
+      } else {
+        edge(m, x, 0);
+      }
+    }
+  }
+
+  // x[0] <= y[0] for x lexicographically below y, when neither is empty
+  private void lexFirst(ASTConstElem node) {
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    IntVar[] y = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+    if (x.length > 0 && y.length > 0) {
+      edge(x[0], y[0], 0);
     }
   }
 
