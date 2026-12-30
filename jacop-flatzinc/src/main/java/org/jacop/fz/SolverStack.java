@@ -118,13 +118,36 @@ public final class SolverStack {
   // test hook: when set, a solver thread fails to start, as under a limit of memory or threads
   static volatile boolean failStartForTest;
 
-  // set once a solver thread could not start: the later ones are not tried, since each try takes
-  // address space the threads already running may need and prints a warning of the JVM
-  private static volatile boolean startFailed;
+  /**
+   * The thread starts of one run, the run of the command line or one in process ({@link
+   * Fz2jacop#callMain}) with its portfolio: once a solver thread of the run could not start, its
+   * later threads are not tried, since each try takes address space the threads already running may
+   * need and prints a warning of the JVM. A later run of the same JVM tries again: its threads are
+   * not those of the run before, which have ended, and a failure of a start (out of memory for the
+   * moment) once disabled the solver threads of every later model of the JVM.
+   */
+  static final class Starts {
+    // set once a solver thread of the run could not start
+    volatile boolean startFailed;
 
-  // set once a thread of a portfolio could not start with more than PORTFOLIO_STACK_MB MB: the
-  // later ones start with PORTFOLIO_STACK_MB MB at once, for the same reasons
-  static volatile boolean shareFailed;
+    // set once a thread of a portfolio of the run could not start with more than
+    // PORTFOLIO_STACK_MB MB: the later ones start with PORTFOLIO_STACK_MB MB at once
+    volatile boolean shareFailed;
+  }
+
+  // the starts of the run whose task the current thread runs (call), unset outside such a task
+  private static final ThreadLocal<Starts> RUN = new ThreadLocal<>();
+
+  /**
+   * Returns the starts of the run of the current thread: those of the task of {@link #call} it
+   * runs, or new ones for a run that starts here.
+   *
+   * @return the starts of the run
+   */
+  static Starts runStarts() {
+    Starts run = RUN.get();
+    return run == null ? new Starts() : run;
+  }
 
   // test hook: a thread with a larger stack than this fails to start, as under a limit of memory
   static volatile long maxStartBytesForTest = Long.MAX_VALUE;
@@ -153,9 +176,12 @@ public final class SolverStack {
   static int call(IntSupplier task, String name, long stackBytes) {
     int[] result = new int[1];
     Throwable[] thrown = new Throwable[1];
+    Starts run = runStarts();
     Thread solver =
         start(
+            run,
             () -> {
+              RUN.set(run);
               try {
                 result[0] = task.getAsInt();
               } catch (RuntimeException | Error e) {
@@ -166,25 +192,41 @@ public final class SolverStack {
             stackBytes);
     if (solver == null) {
       // the task has not run: an error of the task itself is caught in the thread above
-      return task.getAsInt();
+      return runIn(run, task);
     }
     joinPassingInterrupts(solver);
     rethrow(thrown[0]);
     return result[0];
   }
 
+  // runs the task in the calling thread as a task of the run
+  private static int runIn(Starts run, IntSupplier task) {
+    Starts outer = RUN.get();
+    RUN.set(run);
+    try {
+      return task.getAsInt();
+    } finally {
+      if (outer == null) {
+        RUN.remove();
+      } else {
+        RUN.set(outer);
+      }
+    }
+  }
+
   /**
-   * Starts a thread with the given stack.
+   * Starts a thread of a run with the given stack.
    *
+   * @param run the starts of the run
    * @param body what the thread runs
    * @param name the name of the thread
    * @param stackBytes the stack size of the thread
    * @return the started thread, or null when it could not be made or started ("unable to create
    *     native thread" under ulimit -v, or a heap too full for the thread object), and after such a
-   *     failure
+   *     failure in the run
    */
-  static Thread start(Runnable body, String name, long stackBytes) {
-    if (failStartForTest || startFailed) {
+  static Thread start(Starts run, Runnable body, String name, long stackBytes) {
+    if (failStartForTest || run.startFailed) {
       return null;
     }
     try {
@@ -192,7 +234,7 @@ public final class SolverStack {
       solver.start();
       return solver;
     } catch (OutOfMemoryError _) {
-      startFailed = true;
+      run.startFailed = true;
       return null;
     }
   }
@@ -203,32 +245,34 @@ public final class SolverStack {
    * address space, ulimit -v), it is started with {@link #PORTFOLIO_STACK_MB} MB, the stack it had
    * before the share, as {@link #start}.
    *
+   * @param run the starts of the run of the portfolio
    * @param body the task of the thread
    * @param name the name of the thread
    * @param threads the number of threads of the portfolio
    * @return the thread, or null when it could not start
    */
-  static Thread startPortfolio(Runnable body, String name, int threads) {
-    return startWithFallback(body, name, portfolioBytes(threads), bytes(PORTFOLIO_STACK_MB));
+  static Thread startPortfolio(Starts run, Runnable body, String name, int threads) {
+    return startWithFallback(run, body, name, portfolioBytes(threads), bytes(PORTFOLIO_STACK_MB));
   }
 
-  // starts a thread with share bytes of stack, or with fallback bytes under a limit of address
-  // space or once a thread could not start with more than fallback
-  static Thread startWithFallback(Runnable body, String name, long share, long fallback) {
+  // starts a thread of a run with share bytes of stack, or with fallback bytes under a limit of
+  // address space or once a thread of the run could not start with more than fallback
+  static Thread startWithFallback(
+      Starts run, Runnable body, String name, long share, long fallback) {
     if (share > fallback
-        && !shareFailed
+        && !run.shareFailed
         && !failStartForTest
-        && !startFailed
+        && !run.startFailed
         && ADDRESS_SPACE_UNLIMITED) {
       try {
         Thread solver = newThread(body, name, share);
         solver.start();
         return solver;
       } catch (OutOfMemoryError _) {
-        shareFailed = true;
+        run.shareFailed = true;
       }
     }
-    return start(body, name, fallback);
+    return start(run, body, name, fallback);
   }
 
   // whether the address space of the process is unlimited (no ulimit -v), as Linux tells in

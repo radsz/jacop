@@ -895,16 +895,70 @@ class SearchFixesFlatzincTest {
     int[] runs = new int[1];
     // the share of 8 MB cannot start, the fallback of 2 MB can
     SolverStack.maxStartBytesForTest = 4 << 20;
+    SolverStack.Starts run = new SolverStack.Starts();
     try {
-      Thread t = SolverStack.startWithFallback(() -> runs[0]++, "share", 8 << 20, 2 << 20);
+      Thread t = SolverStack.startWithFallback(run, () -> runs[0]++, "share", 8 << 20, 2 << 20);
       assertNotNull(t);
       t.join();
-      assertTrue(SolverStack.shareFailed);
+      assertTrue(run.shareFailed);
     } finally {
       SolverStack.maxStartBytesForTest = Long.MAX_VALUE;
-      SolverStack.shareFailed = false;
     }
     assertEquals(1, runs[0]);
+    // the share is tried again in another run
+    Thread t =
+        SolverStack.startWithFallback(
+            new SolverStack.Starts(), () -> runs[0]++, "share", 8 << 20, 2 << 20);
+    assertNotNull(t);
+    t.join();
+    assertEquals(2, runs[0]);
+  }
+
+  /**
+   * One solver thread that could not start (out of memory for the moment) disabled the solver
+   * threads for the rest of the JVM: every later model run in process (callMain, a test, the next
+   * Fz2jacop.main) solved on the calling thread with its stack, 1 MB without -Xss, and the
+   * portfolios took the small stack. A failed start now holds for its run: within the run no later
+   * start is tried, and the next run starts its threads again.
+   */
+  @Test
+  void aSolverThreadThatCannotStartDisablesThreadsForItsRunOnly() {
+    Thread caller = Thread.currentThread();
+    Thread[] ranIn = new Thread[3];
+    SolverStack.maxStartBytesForTest = 4 << 20;
+    try {
+      int status =
+          SolverStack.call(
+              () -> {
+                ranIn[0] = Thread.currentThread();
+                // within the run a start is not tried again, even one that would succeed
+                SolverStack.maxStartBytesForTest = Long.MAX_VALUE;
+                return SolverStack.call(
+                    () -> {
+                      ranIn[1] = Thread.currentThread();
+                      return 7;
+                    },
+                    "inner",
+                    1 << 20);
+              },
+              "solver",
+              8 << 20);
+      assertEquals(7, status);
+    } finally {
+      SolverStack.maxStartBytesForTest = Long.MAX_VALUE;
+    }
+    assertSame(caller, ranIn[0]);
+    assertSame(caller, ranIn[1]);
+    int status =
+        SolverStack.call(
+            () -> {
+              ranIn[2] = Thread.currentThread();
+              return 7;
+            },
+            "solver",
+            1 << 20);
+    assertEquals(7, status);
+    assertNotSame(caller, ranIn[2]);
   }
 
   /**

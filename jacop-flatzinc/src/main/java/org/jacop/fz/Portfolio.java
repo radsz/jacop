@@ -191,6 +191,9 @@ final class Portfolio {
 
   private final Options options;
   private final List<Worker> workers = new ArrayList<>();
+  // the thread starts of the run of the portfolio, taken in the thread that makes it: a solver
+  // thread that could not start (that of the run, or one of a worker) holds for this run only
+  private final SolverStack.Starts starts = SolverStack.runStarts();
   // learnt clauses and root bounds of the LCG threads
   private final SharedClauses sharedClauses = new SharedClauses();
   // the search tree the threads of SPLIT_SETTING divide among themselves
@@ -1200,7 +1203,7 @@ final class Portfolio {
     private void run(String file, SimpleNode model) {
       Thread solver =
           SolverStack.startPortfolio(
-              () -> solve(file, model), Thread.currentThread().getName(), workers.size());
+              starts, () -> solve(file, model), Thread.currentThread().getName(), workers.size());
       if (solver == null) {
         solve(file, model);
       } else {
