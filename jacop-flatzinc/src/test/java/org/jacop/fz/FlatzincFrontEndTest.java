@@ -3940,6 +3940,34 @@ class FlatzincFrontEndTest {
     assertTrue(proof.contains("conclusion UNSAT"), proof);
   }
 
+  /**
+   * A model refuted while it is translated whose proof model holds a constraint without an encoding
+   * (AllDisjoint) answered UNKNOWN and left the .opb and .pbp files empty, where one refuted
+   * without a proof for another reason answered UNSATISFIABLE with no proof written. Both now
+   * answer the latter, and leave no file.
+   */
+  @Test
+  void rootFailureWithoutAnEncodingIsUnsatisfiableWithoutProofFiles() throws IOException {
+    String prefix = tmp.resolve("unencoded").toString();
+    String fzn =
+        """
+        var set of 1..3: a;
+        var set of 1..3: b;
+        var set of 1..3: c;
+        constraint jacop_all_disjoint([a,b,c]);
+        constraint set_card(a,2);
+        constraint set_card(b,1);
+        constraint set_card(c,1);
+        solve satisfy;
+        """;
+    String[] out = run(fzn, "--proof", prefix);
+    assertTrue(
+        out[0].contains("=====UNSATISFIABLE=====") && out[0].contains("no proof written"),
+        String.join("", out));
+    assertFalse(Files.exists(Path.of(prefix + ".opb")), String.join("", out));
+    assertFalse(Files.exists(Path.of(prefix + ".pbp")), String.join("", out));
+  }
+
   @Test
   void setModelsAreProvedOverTheDeclaredSets() throws IOException {
     // the sets were mirrored only once the translation had propagated, so the proof model stated

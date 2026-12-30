@@ -34,6 +34,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -1454,7 +1456,8 @@ public class Constraints implements ParserTreeConstants {
   }
 
   // --proof: the model fails at the root, which the proof derives; without a proof when a set
-  // cannot be mirrored
+  // cannot be mirrored or a constraint has no encoding, and then without the files: the model
+  // still fails, and is unsatisfiable
   private void proveRootFailure(String prefix) {
     // a set the proof would state as the propagation left it: no proof
     if (dictionary.setsNotStatedAsDeclared(store) != null || !mirrorSetVariables()) {
@@ -1465,6 +1468,17 @@ public class Constraints implements ParserTreeConstants {
       LcgSolver.proveRootFailure(store, dictionary.rootTrail, model, proof);
       dictionary.rootTrail = null;
       dictionary.rootFailureProved = true;
+    } catch (UnsupportedOperationException e) {
+      deleteProofFiles(prefix);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  private static void deleteProofFiles(String prefix) {
+    try {
+      Files.deleteIfExists(Path.of(prefix + ".opb"));
+      Files.deleteIfExists(Path.of(prefix + ".pbp"));
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
