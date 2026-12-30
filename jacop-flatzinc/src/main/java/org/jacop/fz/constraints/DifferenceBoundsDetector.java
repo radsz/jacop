@@ -150,39 +150,74 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
    * @throws FailException on a cycle of negative weight
    */
   private boolean shortestPaths(long[] d, int[] head, int[] tail, int sign) {
-    int n = d.length;
-    // the edges leaving each tail node
-    int[] start = new int[n + 1];
-    for (int k = 0; k < edges; k++) {
-      start[tail[k] + 1]++;
-    }
-    for (int i = 0; i < n; i++) {
-      start[i + 1] += start[i];
-    }
-    int[] out = new int[edges];
-    int[] fill = start.clone();
-    for (int k = 0; k < edges; k++) {
-      out[fill[tail[k]]++] = k;
-    }
+    return new ShortestPaths(d, head, tail, sign).run();
+  }
 
+  /** The state of one pass of {@link #shortestPaths}. */
+  private final class ShortestPaths {
+    private final long[] d;
+    private final int[] head;
+    private final int sign;
+    private final int n;
+    // the edges leaving node v are out[start[v]] .. out[start[v + 1] - 1]
+    private final int[] start;
+    private final int[] out;
     // number of edges of the path that gave d[i]: more than n means a cycle of negative weight
-    int[] length = new int[n];
+    private final int[] length;
     // the node whose bound gave d[i], or -1: a cycle of these has negative weight (Tarjan), and it
     // shows up long before a path gets n edges
-    int[] parent = new int[n];
-    Arrays.fill(parent, -1);
-    boolean[] queued = new boolean[n];
-    ArrayDeque<Integer> queue = new ArrayDeque<>();
-    for (int i = 0; i < n; i++) {
-      queue.add(i);
-      queued[i] = true;
+    private final int[] parent;
+    private final boolean[] queued;
+    private final ArrayDeque<Integer> queue = new ArrayDeque<>();
+    private boolean changed;
+
+    ShortestPaths(long[] d, int[] head, int[] tail, int sign) {
+      this.d = d;
+      this.head = head;
+      this.sign = sign;
+      this.n = d.length;
+      start = new int[n + 1];
+      for (int k = 0; k < edges; k++) {
+        start[tail[k] + 1]++;
+      }
+      for (int i = 0; i < n; i++) {
+        start[i + 1] += start[i];
+      }
+      out = new int[edges];
+      int[] fill = start.clone();
+      for (int k = 0; k < edges; k++) {
+        out[fill[tail[k]]++] = k;
+      }
+      length = new int[n];
+      parent = new int[n];
+      Arrays.fill(parent, -1);
+      queued = new boolean[n];
     }
-    boolean changed = false;
-    long work = 0;
-    int polls = 0;
-    while (!queue.isEmpty()) {
-      int v = queue.poll();
-      queued[v] = false;
+
+    boolean run() {
+      for (int v : initialOrder()) {
+        queue.add(v);
+        queued[v] = true;
+      }
+      long work = 0;
+      int polls = 0;
+      while (!queue.isEmpty()) {
+        int v = queue.poll();
+        queued[v] = false;
+        relaxEdgesOf(v);
+        work += start[v + 1] - start[v];
+        if (++polls % n == 0 && hasCycle(parent)) {
+          throw Store.failException;
+        }
+        if (work > BUDGET || (polls & 0xFFFF) == 0 && support.options.timeOutPassed()) {
+          // every bound found so far follows from the constraints
+          return changed;
+        }
+      }
+      return changed;
+    }
+
+    private void relaxEdgesOf(int v) {
       for (int e = start[v]; e < start[v + 1]; e++) {
         int k = out[e];
         int u = head[k];
@@ -202,16 +237,42 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
           }
         }
       }
-      work += start[v + 1] - start[v];
-      if (++polls % n == 0 && hasCycle(parent)) {
-        throw Store.failException;
-      }
-      if (work > BUDGET || (polls & 0xFFFF) == 0 && support.options.timeOutPassed()) {
-        // every bound found so far follows from the constraints
-        return changed;
-      }
     }
-    return changed;
+
+    /**
+     * The nodes in a topological order of the edges (Kahn), then the nodes on or after a cycle in
+     * their index order. Taken in this order, a node is first relaxed after every node before it on
+     * an acyclic path, so a chain of n edges takes n relaxations instead of n^2 / 2 (100,000 int_lt
+     * in a row hit the budget, and the propagation of the rest was quadratic too).
+     */
+    private int[] initialOrder() {
+      int[] inDegree = new int[n];
+      for (int e = 0; e < out.length; e++) {
+        inDegree[head[out[e]]]++;
+      }
+      int[] order = new int[n];
+      int size = 0;
+      for (int i = 0; i < n; i++) {
+        if (inDegree[i] == 0) {
+          order[size++] = i;
+        }
+      }
+      for (int next = 0; next < size; next++) {
+        int v = order[next];
+        for (int e = start[v]; e < start[v + 1]; e++) {
+          int u = head[out[e]];
+          if (--inDegree[u] == 0) {
+            order[size++] = u;
+          }
+        }
+      }
+      for (int i = 0; i < n && size < n; i++) {
+        if (inDegree[i] > 0) {
+          order[size++] = i;
+        }
+      }
+      return order;
+    }
   }
 
   // whether the parent pointers make a cycle, in O(n)

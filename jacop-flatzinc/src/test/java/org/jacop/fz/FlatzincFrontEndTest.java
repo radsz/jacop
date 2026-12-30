@@ -8776,6 +8776,31 @@ class FlatzincFrontEndTest {
     assertTrue(solutions > 1, out);
   }
 
+  /**
+   * DifferenceBoundsDetector took the nodes in index order, so on a chain x0 &lt; x1 &lt; ... the
+   * upper bound of each variable came down one step per round: n^2 / 2 relaxations, which hit the
+   * budget at about 20,000 variables and left the rest to the propagation of the posted
+   * constraints, which is quadratic as well (40,000 took 38 s to set up, 100,000 timed out). The
+   * nodes are now taken in a topological order, which relaxes a chain once.
+   */
+  @Test
+  void differenceBoundsOfALongChainAreLinear() throws IOException {
+    int n = 40_000;
+    StringBuilder model = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      boolean output = i == 0 || i == n - 1;
+      model.append("var 1..%d: x%d%s;\n".formatted(n, i, output ? " :: output_var" : ""));
+    }
+    for (int i = 0; i + 1 < n; i++) {
+      model.append("constraint int_lt(x%d,x%d);\n".formatted(i, i + 1));
+    }
+    model.append("solve satisfy;\n");
+    String out =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(15), () -> run(model.toString(), "-t", "20000"))[0];
+    assertTrue(out.contains("x0 = 1;") && out.contains("x" + (n - 1) + " = " + n + ";"), out);
+  }
+
   @Test
   void differenceBoundsKeepEverySolution() throws IOException {
     Random r = new Random(20261031);
