@@ -12964,6 +12964,131 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void zeroSumReadsNoTermOfCoefficientZero() throws IOException {
+    // s = p + 0 q with b -> s <= 0: a term of weight 0 counts neither as positive nor as
+    // negative, and the zero-sum detection gave it b -> q = max(q), although the sum does not
+    // depend on q; with q != 3 and b true the model was reported unsatisfiable. The terms of
+    // coefficient 0 are now removed before the detectors read the rows
+    String model =
+        "var 0..3: p :: output_var;\n"
+            + "var 0..3: q :: output_var;\n"
+            + "var 0..3: s;\n"
+            + "var bool: b :: output_var;\n"
+            + "constraint int_lin_eq([1,0,-1],[p,q,s],0);\n"
+            + "constraint int_le_imp(s,0,b);\n"
+            + "constraint int_ne(q,3);\n"
+            + "constraint bool_clause([b],[]);\n"
+            + "solve satisfy;\n";
+    Set<String> expected = new HashSet<>();
+    for (int p = 0; p <= 3; p++) {
+      for (int q = 0; q <= 3; q++) {
+        // s = p, b -> s <= 0 with b true, q != 3
+        if (p <= 0 && q != 3) {
+          expected.add("p = " + p + ";\nq = " + q + ";\nb = true;\n");
+        }
+      }
+    }
+    assertEquals(3, expected.size(), expected.toString());
+    assertSolutions(expected, model);
+    // without the last two constraints -a missed b0 = true, b2 = false: b0 -> b2 = 1
+    String booleans =
+        "var bool: b0 :: output_var;\n"
+            + "var bool: b1 :: output_var;\n"
+            + "var bool: b2 :: output_var;\n"
+            + "var 0..1: s1;\n"
+            + "constraint int_lin_eq([0,0,1,-1],[b0,b2,b1,s1],0);\n"
+            + "constraint int_le_imp(s1,0,b0);\n"
+            + "solve satisfy;\n";
+    expected.clear();
+    for (int b0 = 0; b0 <= 1; b0++) {
+      for (int b1 = 0; b1 <= 1; b1++) {
+        for (int b2 = 0; b2 <= 1; b2++) {
+          if (b0 == 0 || b1 <= 0) {
+            expected.add(
+                "b0 = " + (b0 == 1) + ";\nb1 = " + (b1 == 1) + ";\nb2 = " + (b2 == 1) + ";\n");
+          }
+        }
+      }
+    }
+    assertEquals(6, expected.size(), expected.toString());
+    assertSolutions(expected, booleans);
+    // the kept constant beyond JaCoP's range is still read as a constant of the model: its warning
+    // is printed and the search is not claimed complete, as without the 0 * y term
+    String wide =
+        "var 0..5: x :: output_var;\n"
+            + "var 0..5: y :: output_var;\n"
+            + "constraint int_lin_eq([1,0,1],[x,y,2000000000],2000000003);\n"
+            + "solve satisfy;\n";
+    int solutions = 0;
+    for (long x = 0; x <= 5; x++) {
+      for (long y = 0; y <= 5; y++) {
+        solutions += x + 2000000000L == 2000000003L ? 1 : 0;
+      }
+    }
+    assertEquals(6, solutions);
+    String[] out = run(wide, "-a");
+    assertEquals(solutions, printedSolutions(out[0]).size(), out[0]);
+    assertTrue(String.join("", out).contains("lies beyond JaCoP's integer range"), out[1]);
+    assertFalse(out[0].contains("=========="), out[0]);
+  }
+
+  @Test
+  void circuitCostReadsTheZeroTermsOfARowScaledSince() throws IOException {
+    // c3 has weight 0 in the cost row; the objective z beyond JaCoP's range is divided by 6 in
+    // the row after the zero terms were removed, and the circuit cost detection read a copy of the
+    // row taken before: costs 6 * K against the scaled z, and every mode answered UNSAT
+    String model =
+        "array [1..3] of int: K1 = [0,3,5];\n"
+            + "array [1..3] of int: K2 = [4,0,7];\n"
+            + "array [1..3] of int: K3 = [6,2,0];\n"
+            + "var 1..3: x1;\n"
+            + "var 1..3: x2;\n"
+            + "var 1..3: x3;\n"
+            + "array [1..3] of var int: x :: output_array([1..3]) = [x1,x2,x3];\n"
+            + "var 0..7: c1;\n"
+            + "var 0..7: c2;\n"
+            + "var 0..7: c3;\n"
+            + "var 0..2147483646: z :: output_var;\n"
+            + "constraint jacop_circuit(x);\n"
+            + "constraint array_int_element(x1,K1,c1);\n"
+            + "constraint array_int_element(x2,K2,c2);\n"
+            + "constraint array_int_element(x3,K3,c3);\n"
+            + "constraint int_lin_eq([6,6,0,-1],[c1,c2,c3,z],0);\n"
+            + "solve minimize z;\n";
+    int[][] k = {{0, 3, 5}, {4, 0, 7}, {6, 2, 0}};
+    int best = Integer.MAX_VALUE;
+    for (int[] next :
+        new int[][] {{2, 3, 1}, {3, 1, 2}, {1, 2, 3}, {1, 3, 2}, {2, 1, 3}, {3, 2, 1}}) {
+      // a circuit visits the three nodes from node 1
+      boolean circuit = next[next[next[0] - 1] - 1] == 1 && next[0] != 1 && next[next[0] - 1] != 1;
+      if (circuit) {
+        best = Math.min(best, 6 * k[0][next[0] - 1] + 6 * k[1][next[1] - 1]);
+      }
+    }
+    assertEquals(54, best);
+    for (String[] options : new String[][] {{}, {"--lcg", "off"}, {"-f"}, {"--presolve", "on"}}) {
+      String out = run(model, options)[0];
+      assertTrue(out.contains("z = " + best + ";\n") && out.contains("=========="), out);
+    }
+  }
+
+  // all solutions of the model under -a and -a --presolve on, and one of them under the others
+  private void assertSolutions(Set<String> expected, String model) throws IOException {
+    for (String[] options : new String[][] {{"-a"}, {"-a", "--presolve", "on"}, {"-a", "-f"}}) {
+      String out = run(model, options)[0];
+      List<String> printed = printedSolutions(out);
+      assertEquals(expected, new HashSet<>(printed), out);
+      assertEquals(expected.size(), printed.size(), out);
+    }
+    for (String[] options : new String[][] {{}, {"--lcg", "off"}, {"-f"}, {"--presolve", "on"}}) {
+      String out = run(model, options)[0];
+      List<String> printed = printedSolutions(out);
+      assertEquals(1, printed.size(), out);
+      assertTrue(expected.containsAll(printed), out);
+    }
+  }
+
+  @Test
   void minOfSumsTakesNoSumThatTheLinearIndexElementDetectionReplaced() throws IOException {
     // z = x + k also defines the index k = z - x of an element, which the linear index element
     // detection replaced by a table over x, z and v, dropping k; the merge of sums into minimums

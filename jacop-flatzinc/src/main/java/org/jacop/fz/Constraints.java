@@ -131,6 +131,7 @@ import org.jacop.fz.constraints.TokenAggregationDetector;
 import org.jacop.fz.constraints.TranslationTilingDetector;
 import org.jacop.fz.constraints.WeightedCompletionDetector;
 import org.jacop.fz.constraints.XorSystemDetector;
+import org.jacop.fz.constraints.ZeroCoefficientTerms;
 import org.jacop.fz.constraints.ZeroSumDetector;
 import org.jacop.jasat.lcg.LcgSolver;
 import org.jacop.lcg.AtomicTrail;
@@ -195,6 +196,19 @@ public class Constraints implements ParserTreeConstants {
     debug = options.debug();
     // before any constraint is imposed: the proof derives the propagation while the model is read
     store.setProofLogging(options.proof() != null);
+  }
+
+  /**
+   * Removes the terms of coefficient 0 from the linear rows, before {@link #generateAllConstraints}
+   * and its detectors read them; see {@link ZeroCoefficientTerms}. Off under --proof, which encodes
+   * the rows as given.
+   *
+   * @param astTree the model
+   */
+  void removeZeroCoefficientTerms(SimpleNode astTree) {
+    if (ZeroCoefficientTerms.enabled() && support.options.proof() == null) {
+      new ZeroCoefficientTerms(support).remove(astTree);
+    }
   }
 
   /**

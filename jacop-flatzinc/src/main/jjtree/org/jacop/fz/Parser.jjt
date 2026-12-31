@@ -210,6 +210,8 @@ public class Parser {
 	Solve.checkObjective(model, dict);
 	// so is a search annotation over undeclared symbols or symbols of another type
 	SearchArguments.check(model, dict);
+	// the detectors read rows without terms of coefficient 0, as MiniZinc writes them
+	cc.removeZeroCoefficientTerms(model);
 	cc.removeEntailedDisequalities(model);
 	// under --proof the sets are mirrored before the constraints change them
 	cc.mirrorSetsForProof(model);

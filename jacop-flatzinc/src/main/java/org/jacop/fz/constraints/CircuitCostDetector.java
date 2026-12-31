@@ -346,7 +346,8 @@ public class CircuitCostDetector implements ParserTreeConstants {
               support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3)));
       case "int_eq_reif" -> test(node, true);
       case "int_ne_reif" -> test(node, false);
-      case "int_lin_eq", "int_lin_le" -> linears.add(node);
+      // a cost of weight 0 is a successor's cost that adds nothing: the sum still names it
+      case "int_lin_eq", "int_lin_le" -> linears.add(support.asWritten(node));
       default -> {
         // not part of a circuit cost
       }

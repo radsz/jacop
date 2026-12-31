@@ -196,6 +196,28 @@ public class Support implements ParserTreeConstants {
   final Map<SimpleNode, int[]> mergedTables = new IdentityHashMap<>();
 
   /**
+   * The variables of the terms of coefficient 0 that {@link ZeroCoefficientTerms} removed, by the
+   * equation's constraint node.
+   */
+  final Map<SimpleNode, IntVar[]> droppedZeroTerms = new IdentityHashMap<>();
+
+  /** The variable arrays {@link ZeroCoefficientTerms} added to the dictionary, for their names. */
+  int zeroTermArrays;
+
+  /**
+   * The constraint with the terms of coefficient 0 the model writes: for an equation that {@link
+   * ZeroCoefficientTerms} rewrote, a copy of its terms as they are now (after the rewrites in place
+   * since) with the dropped variables at coefficient 0; the node itself otherwise.
+   *
+   * @param node the constraint node
+   * @return the node with its zero terms
+   */
+  SimpleNode asWritten(SimpleNode node) {
+    IntVar[] dropped = droppedZeroTerms.get(node);
+    return dropped == null ? node : ZeroCoefficientTerms.withZeroTerms(this, node, dropped);
+  }
+
+  /**
    * The linear constraints that {@link LinearOverlapDetector} rewrote, by their constraint node.
    */
   final Map<SimpleNode, LinearOverlapDetector.Rewrite> linearRewrites = new IdentityHashMap<>();
