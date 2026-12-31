@@ -63,6 +63,7 @@ import org.jacop.constraints.cumulative.Cumulative;
 import org.jacop.constraints.lp.LinearRelaxation;
 import org.jacop.constraints.regular.Regular;
 import org.jacop.constraints.table.HybridTable;
+import org.jacop.core.AffineView;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
@@ -76,6 +77,28 @@ import org.junit.jupiter.api.Test;
 class LocalSearchTest {
 
   private static final Duration LIMIT = Duration.ofSeconds(10);
+
+  /**
+   * An affine view has no value of its own; local search moved it apart from its base, and the
+   * store rejected every assignment it took for a solution (#1054).
+   */
+  @Test
+  void affineViewsFollowTheirBase() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 10);
+    IntVar y = new IntVar(store, "y", 0, 20);
+    IntVar v = new AffineView(store, "v", x, 2, 1);
+    store.impose(new LinearInt(new IntVar[] {v, y}, new int[] {1, 1}, "==", 15));
+    store.impose(new XltY(x, y));
+    store.impose(new XltY(y, new IntVar(store, 11, 11)));
+    assertTrue(store.consistency());
+    LocalSearch ls = LocalSearch.builder(store).order(x, y).timeLimit(LIMIT).seed(3).build();
+    assertEquals(LocalSearch.Status.SATISFIED, ls.solve());
+    int[] s = ls.getSolution(new IntVar[] {x, y, v});
+    assertEquals(2 * s[0] + 1, s[2]);
+    assertEquals(15, s[1] + s[2]);
+    assertEquals(0, ls.getRejected());
+  }
 
   /** n queens with all-distinct diagonals, through views made by x + c = z. */
   @Test
