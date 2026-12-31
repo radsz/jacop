@@ -1,9 +1,9 @@
 [![CI](https://github.com/radsz/jacop/actions/workflows/ci.yml/badge.svg)](https://github.com/radsz/jacop/actions/workflows/ci.yml)
 
-https://maven-badges.herokuapp.com/maven-central/org.jacop/jacop/badge.svg
+https://img.shields.io/maven-central/v/org.jacop/jacop
 
-[![Maven Central](https://maven-badges.herokuapp.com/maven-central/org.jacop/jacop/badge.svg)]
-(https://maven-badges.herokuapp.com/maven-central/org.jacop/jacop/)
+[![Maven Central](https://img.shields.io/maven-central/v/org.jacop/jacop)]
+(https://central.sonatype.com/artifact/org.jacop/jacop)
 
 JaCoP
 =====
