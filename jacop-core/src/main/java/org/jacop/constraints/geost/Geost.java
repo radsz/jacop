@@ -1104,6 +1104,95 @@ public class Geost extends Constraint
     return null;
   }
 
+  /** Whether a box of some shape has a side of length 0; null until first asked. */
+  private Boolean zeroSides;
+
+  private boolean hasZeroSides() {
+    if (zeroSides == null) {
+      boolean found = false;
+      for (Shape shape : shapeRegister) {
+        if (shape != null) {
+          for (Dbox box : shape.boxes) {
+            for (int l : box.length) {
+              found |= l == 0;
+            }
+          }
+        }
+      }
+      zeroSides = found;
+    }
+    return zeroSides;
+  }
+
+  /**
+   * The sweep builds forbidden regions from the sizes of the other boxes, so a box with a side of
+   * length 0 strictly inside another box forbids nothing there and its placement is kept or lost
+   * depending on the domains. When some box has such a side, the placements of grounded objects are
+   * therefore checked pair by pair: two boxes overlap when neither ends before the other starts in
+   * any selected dimension (the decomposition of MiniZinc's geost_nonoverlap).
+   */
+  private void checkZeroSides() {
+    if (!hasZeroSides()) {
+      return;
+    }
+    for (ExternalConstraint ec : externalConstraints) {
+      if (ec instanceof NonOverlapping no) {
+        for (int i = 0; i < no.objects.length; i++) {
+          GeostObject a = no.objects[i];
+          if (a.isGrounded()) {
+            for (int j = i + 1; j < no.objects.length; j++) {
+              GeostObject b = no.objects[j];
+              if (b.isGrounded() && groundOverlap(a, b, no.selectedDimensions)) {
+                throw Store.failException;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private boolean groundOverlap(GeostObject a, GeostObject b, int[] dimensions) {
+    for (int d : dimensions) {
+      if (d == dimension
+          && (a.end.value() <= b.start.value() || b.end.value() <= a.start.value())) {
+        return false;
+      }
+    }
+    for (Dbox boxA : getShape(a.shapeId.value()).boxes) {
+      for (Dbox boxB : getShape(b.shapeId.value()).boxes) {
+        if (zeroSide(boxA, dimensions) || zeroSide(boxB, dimensions)) {
+          if (boxesOverlap(a, boxA, b, boxB, dimensions)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  private boolean zeroSide(Dbox box, int[] dimensions) {
+    for (int d : dimensions) {
+      if (d < dimension && box.length[d] == 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private boolean boxesOverlap(GeostObject a, Dbox boxA, GeostObject b, Dbox boxB, int[] dims) {
+    for (int d : dims) {
+      if (d < dimension) {
+        long startA = (long) a.coords[d].value() + boxA.origin[d];
+        long startB = (long) b.coords[d].value() + boxB.origin[d];
+        if (startA + boxA.length[d] <= startB || startB + boxB.length[d] <= startA) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   @Override
   @SuppressWarnings("all")
   public void consistency(Store store) {
@@ -1420,6 +1509,8 @@ public class Geost extends Constraint
       for (VolumeCheck check : volumeChecks) {
         check.check();
       }
+
+      checkZeroSides();
 
       // backtracking data storage
       if (!updatedObjectSet.isEmpty()) {
