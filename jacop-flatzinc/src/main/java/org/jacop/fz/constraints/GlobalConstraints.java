@@ -206,6 +206,9 @@ class GlobalConstraints implements ParserTreeConstants {
   // smallest circuit or subcircuit that gets the implied Alldistinct without ::domain
   static final int CIRCUIT_ALLDISTINCT_MIN_SIZE = 30;
 
+  // the most values that jacop_same and jacop_used_by count one by one under --proof
+  private static final int SAME_PROOF_VALUES = 1 << 16;
+
   final Store store;
   final Support support;
 
@@ -1121,11 +1124,27 @@ class GlobalConstraints implements ParserTreeConstants {
     if (!usedBy && x.length != y.length) {
       throw Store.failException;
     }
-    TreeSet<Integer> values = new java.util.TreeSet<>();
+    poseCountsOfCommonValues(x, y, usedBy);
+  }
+
+  // every y takes the value of some x (and under same every x that of some y), so the values
+  // counted are the common ones: y declared var int then counts only the values of x
+  // a y without a value of x is not narrowed to an empty domain here, which would fail before
+  // anything is posed and leave no proof: a posed In fails instead
+  private void poseCountsOfCommonValues(IntVar[] x, IntVar[] y, boolean usedBy) {
+    IntDomain xs = unionOf(x);
     for (IntVar v : y) {
-      for (ValueEnumeration e = v.domain.valueEnumeration(); e.hasMoreElements(); ) {
-        values.add(e.nextElement());
-      }
+      narrowOrPoseIn(v, xs);
+    }
+    IntDomain ys = unionOf(y).intersect(xs);
+    if (ys.getSize() > SAME_PROOF_VALUES) {
+      // both sides unbounded: a count per value cannot be stated
+      support.pose(usedBy ? new UsedBy(x, y) : new Same(x, y));
+      return;
+    }
+    TreeSet<Integer> values = new java.util.TreeSet<>();
+    for (ValueEnumeration e = ys.valueEnumeration(); e.hasMoreElements(); ) {
+      values.add(e.nextElement());
     }
     for (int value : values) {
       IntVar cx = new IntVar(store, 0, x.length);
@@ -1135,10 +1154,29 @@ class GlobalConstraints implements ParserTreeConstants {
       support.pose(usedBy ? new XgteqY(cx, cy) : new XeqY(cx, cy));
     }
     if (!usedBy) {
+      IntDomain counted = setOf(values);
       for (IntVar v : x) {
-        v.domain.in(store.level, v, setOf(values));
+        narrowOrPoseIn(v, counted);
       }
     }
+  }
+
+  // narrows v to dom, or poses In(v, dom) when that empties v, so the failure is one of a posed
+  // constraint, which a proof derives
+  private void narrowOrPoseIn(IntVar v, IntDomain dom) {
+    if (v.domain.isIntersecting(dom)) {
+      v.domain.in(store.level, v, dom);
+    } else {
+      support.pose(new In(v, dom));
+    }
+  }
+
+  private static IntDomain unionOf(IntVar[] vars) {
+    IntDomain union = new IntervalDomain();
+    for (IntVar v : vars) {
+      union = union.union(v.dom());
+    }
+    return union;
   }
 
   private static IntDomain setOf(Set<Integer> values) {
@@ -4143,17 +4181,25 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar P = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
     IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(4));
 
-    if (x.length == 0
-        || Arrays.stream(x).anyMatch(v -> !v.singleton() && (v == W || v == P))
-        || mergedBeyondInt(x, weights)
-        || mergedBeyondInt(x, profits)) {
-      // Knapsack rejects a quantity that is also the capacity or the profit, and it merges the
-      // items of one variable into an item with an int weight and profit; it needs an item
+    // Knapsack rejects a quantity that is also the capacity or the profit, and it merges the
+    // items of one variable into an item with an int weight and profit; it needs an item and
+    // weights and profits times quantities whose sums fit a long
+    boolean rows =
+        x.length == 0
+            || Arrays.stream(x).anyMatch(v -> !v.singleton() && (v == W || v == P))
+            || mergedBeyondInt(x, weights)
+            || mergedBeyondInt(x, profits)
+            || Knapsack.magnitude(weights, profits, x) > Knapsack.MAGNITUDE_LIMIT;
+    if (support.knapsackRows != null) {
+      // every knapsack is counted, so that the rows are released after the last one; the bounds
+      // go before the knapsack, which would otherwise narrow the bounds with each row in turns
+      support.knapsackRows.post(weights, profits, x, W, P, !rows && !support.underControl());
+    }
+    if (rows) {
       support.pose(new LinearInt(x, weights, "==", W));
       support.pose(new LinearInt(x, profits, "==", P));
       return;
     }
-
     support.pose(
         Knapsack.builder()
             .profits(profits)

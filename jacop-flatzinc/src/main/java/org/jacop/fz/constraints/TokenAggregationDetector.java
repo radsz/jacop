@@ -39,6 +39,7 @@ import java.util.Set;
 import org.jacop.constraints.CountValues;
 import org.jacop.constraints.LinearInt;
 import org.jacop.core.IntVar;
+import org.jacop.core.ValueEnumeration;
 import org.jacop.fz.ASTConstElem;
 import org.jacop.fz.ASTScalarFlatExpr;
 import org.jacop.fz.FzConsole;
@@ -405,11 +406,12 @@ public class TokenAggregationDetector {
     counters += ys.length;
   }
 
-  // whether V holds every value of the tokens
+  // whether V holds every value of the tokens; the values are listed from the domain, since the
+  // interval of a domain such as {1, 500000000} spans a hole of half a billion values
   private static boolean covers(int[] values, List<IntVar> tokens) {
     for (IntVar t : tokens) {
-      for (int v = t.min(); v <= t.max(); v++) {
-        if (t.dom().contains(v) && indexOf(values, v) < 0) {
+      for (ValueEnumeration e = t.dom().valueEnumeration(); e.hasMoreElements(); ) {
+        if (indexOf(values, e.nextElement()) < 0) {
           return false;
         }
       }

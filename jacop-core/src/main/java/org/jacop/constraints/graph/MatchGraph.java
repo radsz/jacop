@@ -105,21 +105,24 @@ final class MatchGraph {
   }
 
   /**
-   * The directed graph of the out-neighbour sets of its nodes.
+   * The directed graph of the out-neighbour sets of its nodes. A value of a set that is no node is
+   * no edge, as in MiniZinc's decomposition of {@code graph_isomorphism}, which only asks whether
+   * the image of a node is in a set.
    *
-   * @param name the constraint, for the error messages.
-   * @param what the graph, for the error messages.
    * @param out the out-neighbours of each node, node numbers from base.
    * @param base the number of the first node.
    * @return the graph.
    */
-  static MatchGraph ofSets(String name, String what, IntDomain[] out, int base) {
+  static MatchGraph ofSets(IntDomain[] out, int base) {
     int n = out.length;
     Map<Long, Integer> relation = new HashMap<>();
+    // only the values that are nodes: a set may hold billions of values
+    int last = (int) Math.min(Integer.MAX_VALUE, (long) base + n - 1);
     for (int u = 0; u < n; u++) {
-      for (ValueEnumeration e = out[u].valueEnumeration(); e.hasMoreElements(); ) {
-        int v = node(name, what, e.nextElement(), base, n);
-        if (u == v) {
+      IntDomain nodes = out[u].intersect(base, last);
+      for (ValueEnumeration e = nodes.valueEnumeration(); e.hasMoreElements(); ) {
+        int v = e.nextElement() - base;
+        if (v == u) {
           continue;
         }
         relation.merge(key(u, v), 1, (a, b) -> a | b);

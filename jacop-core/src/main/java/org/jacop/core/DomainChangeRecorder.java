@@ -81,7 +81,10 @@ public interface DomainChangeRecorder {
   /**
    * The store's level is about to rise from the root with nothing propagated yet. A recorder that
    * needs the root domains of variables created since the last change keeps them now; the default
-   * ignores it.
+   * ignores it. No recorder implements it now: {@code AtomicTrail} rebuilds the root domain of a
+   * variable changed in place from the store's domain trail ({@link
+   * LazyBitSetDomain#domainAtLevel}), and {@link Store#consistency} calls it only when it raises
+   * the level itself, not when a search sets it.
    */
   default void leavingRoot() {}
 }

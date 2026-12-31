@@ -2571,15 +2571,11 @@ final class SymmetryBreaking implements ParserTreeConstants {
    * x2)} and {@code x1 != x2} the relabelled solutions have z = 2).
    */
   private static boolean takesEveryMaximum(IntVar objective, List<IntVar> xs) {
+    // compared interval by interval: a variable declared var int has 2^30 values
     for (IntVar x : xs) {
-      for (ValueEnumeration e = x.dom().valueEnumeration(); e.hasMoreElements(); ) {
-        int v = e.nextElement();
-        if (v > objective.max()) {
-          break;
-        }
-        if (!objective.dom().contains(v)) {
-          return false;
-        }
+      if (x.min() <= objective.max()
+          && !objective.dom().contains(x.dom().intersect(x.min(), objective.max()))) {
+        return false;
       }
     }
     return true;

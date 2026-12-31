@@ -42,6 +42,7 @@ import org.jacop.constraints.XplusYeqC;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Compares variables with a lazy domain (a lazy bit set or a lazy interval domain) against the same
@@ -792,5 +793,57 @@ class LazyBitSetDomainTest {
     store.setLevel(0);
     assertThat(x.min()).isZero();
     assertThat(x.domain.getSize()).isEqualTo(1_000_001);
+  }
+
+  /**
+   * domainAtLevel walks back over every level entry above the level asked for: the domain at each
+   * level, with holes kept as intervals or as bits, after changes at several levels above it (one
+   * level skipped), equals the domain the variable had at the end of that level.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void domainAtLevelIsTheDomainAtTheEndOfThatLevel(boolean rangeHoles) {
+    Random random = new Random(rangeHoles ? 11 : 12);
+    for (int run = 0; run < 50; run++) {
+      Store store = new Store();
+      LazyBitSetDomain d = new LazyBitSetDomain(0, 299, rangeHoles);
+      IntVar x = new IntVar(store, "x", d);
+      List<String> atLevel = new ArrayList<>();
+      for (int level = 0; level <= 6; level++) {
+        store.setLevel(level);
+        // level 3 changes nothing, so the entry of level 4 saves stamp 2
+        if (level != 3) {
+          for (int k = 0; k < 1 + random.nextInt(12); k++) {
+            int v = x.min() + random.nextInt(x.max() - x.min() + 1);
+            if (v != x.min() && v != x.max()) {
+              x.domain.inComplement(level, x, v);
+            }
+          }
+          x.domain.in(level, x, x.min() + random.nextInt(3), x.max() - random.nextInt(3));
+        }
+        atLevel.add(runs(d.domainAtLevel(level)));
+      }
+      for (int level = 0; level <= 6; level++) {
+        assertThat(runs(d.domainAtLevel(level)))
+            .as("run %d, level %d", run, level)
+            .isEqualTo(atLevel.get(level));
+      }
+      assertThat(d.domainAtLevel(6)).isSameAs(d);
+      // backtracking to a level restores the domain domainAtLevel gave for it
+      for (int level = 5; level >= 0; level--) {
+        store.removeLevel(level + 1);
+        store.setLevel(level);
+        assertThat(runs(x.dom())).as("run %d, level %d", run, level).isEqualTo(atLevel.get(level));
+      }
+    }
+  }
+
+  // the intervals of a domain, whatever its class
+  private static String runs(IntDomain d) {
+    StringBuilder b = new StringBuilder();
+    for (int i = 0; i < d.noIntervals(); i++) {
+      b.append(d.leftElement(i)).append("..").append(d.rightElement(i)).append(' ');
+    }
+    return b.toString();
   }
 }

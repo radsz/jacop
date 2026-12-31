@@ -1480,6 +1480,32 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     if (entry < 0) {
       return null;
     }
+    return domainBefore(entry);
+  }
+
+  /**
+   * Returns this domain as it was at a level: without the changes made above it, which backtracking
+   * to that level undoes. The domain itself if it has not changed above the level. Rebuilt from the
+   * trail, as {@link #getPreviousDomain} is; a domain created above the level is returned as it was
+   * created.
+   *
+   * @param level the level
+   * @return the domain at that level
+   */
+  public IntDomain domainAtLevel(int level) {
+    int entry = levelEntry;
+    if (stamp <= level || entry < 0) {
+      return this;
+    }
+    // the entry of each level saves the stamp before it and the entry of that stamp
+    while (trail.getInt(entry, 3) > level && trail.getInt(entry, 4) >= 0) {
+      entry = trail.getInt(entry, 4);
+    }
+    return domainBefore(entry);
+  }
+
+  // this domain before the changes of the level whose level entry is given
+  private IntDomain domainBefore(int entry) {
     int oldMin = trail.getInt(entry, 0);
     int oldMax = trail.getInt(entry, 1);
     int[] oldRanges = (int[]) trail.getObject(entry, 1);

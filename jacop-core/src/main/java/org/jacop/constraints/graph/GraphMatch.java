@@ -170,8 +170,22 @@ public class GraphMatch extends DecomposedConstraint<Constraint> {
   @Override
   public List<Constraint> decompose(Store store) {
     List<Constraint> result = new ArrayList<>();
+    boolean noImage = false;
     for (int i = 0; i < source.n; i++) {
-      result.add(new In(match[i], candidates(i)));
+      IntervalDomain d = candidates(i);
+      result.add(new In(match[i], d));
+      // the Alldistinct below makes tables over every value of the domains, so a match declared
+      // var int would fill the memory: the images are narrowed to the candidates first
+      IntVar x = match[i];
+      if (!x.domain.isIntersecting(d)) {
+        noImage = true;
+      } else if (!d.contains(x.domain)) {
+        x.domain.in(store.level, x, d);
+      }
+    }
+    if (noImage) {
+      // a node without an image: the In fails when it is first called
+      return result;
     }
     if (distinctVariables()) {
       result.add(new Alldistinct(match));

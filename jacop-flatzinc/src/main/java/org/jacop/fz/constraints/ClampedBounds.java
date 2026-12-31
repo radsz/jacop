@@ -274,7 +274,10 @@ public final class ClampedBounds {
     int row = coefficients.size();
     boolean linear = row(support, node);
     if (!linear) {
+      functionBefore(support, node);
       function(support, node);
+      functionAfter(support, node);
+      graphMatchFunction(support, node);
     }
     List<IntVar> occurring = new ArrayList<>();
     occurrences(support, node, occurring);
@@ -765,6 +768,32 @@ public final class ClampedBounds {
     }
   }
 
+  // the images of a graph match are nodes of the graph mapped to: those of the pattern for
+  // graph_match, numbered from the min index, and those of the target otherwise, numbered from
+  // the first target node, as the successors of a circuit are
+  private void graphMatchFunction(Support support, ASTConstElem node) {
+    String name = node.getName();
+    boolean match = name.equals("jacop_graph_match") || name.equals("jacop_digraph_match");
+    boolean isomorphism = name.equals("jacop_graph_isomorphism");
+    if (!match
+        && !isomorphism
+        && !name.equals("jacop_sub_graph_match")
+        && !name.equals("jacop_sub_digraph_match")) {
+      return;
+    }
+    try {
+      int[] types = support.getIntArray((SimpleNode) node.jjtGetChild(match ? 3 : 2));
+      IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(4));
+      int first = isomorphism || match ? 5 : 6;
+      long low = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(first));
+      for (IntVar v : x) {
+        functions.add(new long[] {ELEMENT_CONST, id(v), low, low + types.length - 1});
+      }
+    } catch (RuntimeException _) {
+      // a form this reading does not cover: no bound is taken from it
+    }
+  }
+
   // notes a constraint that bounds a result by its arguments (interval arithmetic, forwards only)
   private void function(Support support, ASTConstElem node) {
     String name = node.getName();
@@ -1107,6 +1136,520 @@ public final class ClampedBounds {
     }
   }
 
+  // the readings of the constraints whose bounds come before those of function(), which reads the
+  // rest of them
+  private void functionBefore(Support support, ASTConstElem node) {
+    String name = node.getName();
+    try {
+      switch (name) {
+        case "jacop_bin_packing" -> binPackingBins(support, node);
+        case "jacop_subcircuit_cost" -> subcircuitSuccessors(support, node);
+        default -> {
+          // read by function() alone, or no bound
+        }
+      }
+    } catch (RuntimeException _) {
+      // a form this reading does not cover: no bound is taken from it
+    }
+  }
+
+  // the readings of the constraints that function() does not read, and the bounds that follow
+  // those it reads
+  private void functionAfter(Support support, ASTConstElem node) {
+    String name = node.getName();
+    try {
+      switch (name) {
+        case "array_int_element",
+            "array_var_int_element",
+            "array_bool_element",
+            "array_var_bool_element",
+            "jacop_array_var_int_element_nonshifted",
+            "jacop_array_var_bool_element_nonshifted" ->
+            elementFunction(support, node, name);
+        case "jacop_path",
+            "jacop_dpath",
+            "jacop_bounded_path",
+            "jacop_bounded_dpath",
+            "jacop_reachable",
+            "jacop_dreachable",
+            "jacop_tree",
+            "jacop_dtree",
+            "jacop_steiner",
+            "jacop_dsteiner",
+            "jacop_wst",
+            "jacop_dwst" ->
+            graphBounds(support, node, name);
+        case "jacop_regular",
+            "jacop_regular_set",
+            "jacop_regular_nfa",
+            "jacop_cost_regular",
+            "jacop_mdd",
+            "jacop_cost_mdd",
+            "jacop_stretch" ->
+            symbolBounds(support, node, name);
+        case "jacop_knapsack" -> knapsackRows(support, node);
+        case "jacop_same", "jacop_used_by", "jacop_sort_permutation" ->
+            permutationFunction(support, node, name);
+        case "jacop_member_bool" -> memberBoolFunction(support, node);
+        case "jacop_assignment" -> assignmentFunction(support, node);
+        case "jacop_int_set_channel" -> intSetChannelFunction(support, node);
+        case "jacop_cumulatives", "jacop_cumulatives_optional" -> machineFunction(support, node);
+        case "jacop_short_table_int" -> shortTableFunction(support, node);
+        case "jacop_increasing",
+            "jacop_strictly_increasing",
+            "jacop_decreasing",
+            "jacop_strictly_decreasing" ->
+            monotoneRows(support, node, name);
+        case "jacop_among_var" -> amongVarFunction(support, node);
+        case "jacop_softalldiff" -> softAlldiffFunction(support, node);
+        case "jacop_cardinality_matrix", "jacop_symmetric_gcc" ->
+            cardinalityMatrixFunction(support, node, name);
+        case "jacop_sum_set" -> sumSetFunction(support, node);
+        case "jacop_gcc" -> gccValues(support, node);
+        case "jacop_bin_packing_capacity" -> binPackingCapacityFunction(support, node);
+        case "jacop_weighted_subcircuits" -> weightedSubcircuitsFunction(support, node);
+        default -> {
+          // read by function() alone, or no bound
+        }
+      }
+    } catch (RuntimeException _) {
+      // a form this reading does not cover: no bound is taken from it
+    }
+  }
+
+  // an element's index is an index of its array, which starts at 1 (at the fourth argument for
+  // the nonshifted forms); the result of a nonshifted element of variables is one of them
+  private void elementFunction(Support support, ASTConstElem node, String name) {
+    switch (name) {
+      case "array_int_element", "array_bool_element" -> {
+        int[] a = support.getIntArray((SimpleNode) node.jjtGetChild(1));
+        elementIndex(support, node, a == null ? -1 : a.length, 1);
+      }
+      case "array_var_int_element", "array_var_bool_element" ->
+          elementIndex(
+              support, node, support.getVarArray((SimpleNode) node.jjtGetChild(1)).length, 1);
+      default -> {
+        // the array starts at the index given as the fourth argument
+        IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+        long first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+        if (name.startsWith("jacop_array_var_int") && x.length > 0) {
+          IntVar z = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+          functions.add(withArgs(HULL, z, x));
+        }
+        elementIndex(support, node, x.length, first);
+      }
+    }
+  }
+
+  // W = sum(w * x) and P = sum(p * x): rows for the bounds, while the constraint still counts as
+  // an occurrence of its variables (Knapsack may demand more of x)
+  private void knapsackRows(Support support, ASTConstElem node) {
+    int[] w = support.getIntArray((SimpleNode) node.jjtGetChild(0));
+    int[] p = support.getIntArray((SimpleNode) node.jjtGetChild(1));
+    IntVar capacity = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+    IntVar profit = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(4));
+    if (w != null && p != null && w.length == x.length && p.length == x.length) {
+      IntVar[] terms = Arrays.copyOf(x, x.length + 1);
+      long[] a = new long[x.length + 1];
+      long[] b = new long[x.length + 1];
+      for (int i = 0; i < x.length; i++) {
+        a[i] = w[i];
+        b[i] = p[i];
+      }
+      a[x.length] = -1;
+      b[x.length] = -1;
+      terms[x.length] = capacity;
+      add(a, terms, 0, true);
+      terms = Arrays.copyOf(terms, terms.length);
+      terms[x.length] = profit;
+      add(b, terms, 0, true);
+    }
+  }
+
+  // y holds values of x (a permutation of them for same and sort_permutation, which also gives x
+  // values of y); z of sort_permutation is a permutation of the indices of x
+  private void permutationFunction(Support support, ASTConstElem node, String name) {
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    IntVar[] y = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+    boolean permutation = !name.equals("jacop_used_by");
+    if (x.length > 0 && y.length > 0) {
+      for (IntVar v : y) {
+        functions.add(withArgs(HULL, v, x));
+      }
+      for (int i = 0; i < x.length && permutation; i++) {
+        functions.add(withArgs(HULL, x[i], y));
+      }
+    }
+    if (name.equals("jacop_sort_permutation")) {
+      IntVar[] z = support.getVarArray((SimpleNode) node.jjtGetChild(2));
+      long offset = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+      for (IntVar v : z) {
+        functions.add(new long[] {ELEMENT_CONST, id(v), offset, offset + x.length - 1});
+      }
+    }
+  }
+
+  // y is one of the Booleans of x
+  private void memberBoolFunction(Support support, ASTConstElem node) {
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    IntVar y = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+    if (x.length > 0) {
+      functions.add(withArgs(HULL, y, x));
+    }
+  }
+
+  // f maps the indices of f to those of invf and invf back: f[i] = j <-> invf[j] = i
+  private void assignmentFunction(Support support, ASTConstElem node) {
+    IntVar[] f = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    IntVar[] inverse = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+    long indexF = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
+    long indexInverse = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+    for (IntVar v : f) {
+      functions.add(
+          new long[] {ELEMENT_CONST, id(v), indexInverse, indexInverse + inverse.length - 1});
+    }
+    for (IntVar v : inverse) {
+      functions.add(new long[] {ELEMENT_CONST, id(v), indexF, indexF + f.length - 1});
+    }
+  }
+
+  // x[i] = j <-> i in y[j]: x takes indices of y
+  private void intSetChannelFunction(Support support, ASTConstElem node) {
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    int sets = support.getSetVarArray((SimpleNode) node.jjtGetChild(1)).length;
+    long offset = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+    for (IntVar v : x) {
+      functions.add(new long[] {ELEMENT_CONST, id(v), offset, offset + sets - 1});
+    }
+  }
+
+  // the machines of cumulatives are those of the bounds, numbered from the min machine
+  private void machineFunction(Support support, ASTConstElem node) {
+    IntVar[] machine = support.getVarArray((SimpleNode) node.jjtGetChild(3));
+    int machines = support.getVarArray((SimpleNode) node.jjtGetChild(4)).length;
+    long first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(6));
+    for (IntVar v : machine) {
+      functions.add(new long[] {ELEMENT_CONST, id(v), first, first + machines - 1});
+    }
+  }
+
+  // a variable takes a value of its column of the tuples, unless the column has a star
+  private void shortTableFunction(Support support, ASTConstElem node) {
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    int[] t = support.getIntArray((SimpleNode) node.jjtGetChild(1));
+    long star = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
+    if (t != null && x.length > 0 && t.length > 0 && t.length % x.length == 0) {
+      for (int i = 0; i < x.length; i++) {
+        long low = Long.MAX_VALUE;
+        long high = Long.MIN_VALUE;
+        boolean starred = false;
+        for (int j = i; j < t.length; j += x.length) {
+          starred |= t[j] == star;
+          low = Math.min(low, t[j]);
+          high = Math.max(high, t[j]);
+        }
+        if (!starred) {
+          functions.add(new long[] {ELEMENT_CONST, id(x[i]), low, high});
+        }
+      }
+    }
+  }
+
+  // the rows x[i] - x[i+1] <= 0 (or -1), reversed when decreasing; the constraint still counts as
+  // an occurrence of its variables
+  private void monotoneRows(Support support, ASTConstElem node, String name) {
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    boolean increasing = name.endsWith("increasing");
+    long b = name.contains("strictly") ? -1 : 0;
+    for (int i = 0; i + 1 < x.length; i++) {
+      add(
+          new long[] {1, -1},
+          increasing ? new IntVar[] {x[i], x[i + 1]} : new IntVar[] {x[i + 1], x[i]},
+          b,
+          false);
+    }
+  }
+
+  // the number of positions of x that hold one of the values of v: 0..n
+  private void amongVarFunction(Support support, ASTConstElem node) {
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    IntVar n = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+    functions.add(new long[] {ELEMENT_CONST, id(n), 0, x.length});
+  }
+
+  // the violation counts the equal pairs (decomposition based, 0..n(n-1)/2), or the variables to
+  // change (variable based, 0..n-1)
+  private void softAlldiffFunction(Support support, ASTConstElem node) {
+    long n = support.getVarArray((SimpleNode) node.jjtGetChild(0)).length;
+    IntVar d = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
+    boolean pairs = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2)) != 0;
+    functions.add(
+        new long[] {ELEMENT_CONST, id(d), 0, pairs ? n * (n - 1) / 2 : Math.max(0, n - 1)});
+  }
+
+  // counts over the rows and the columns of the matrix x with the given columns: a row count is
+  // within 0..columns, a column count within 0..rows
+  private void cardinalityMatrixFunction(Support support, ASTConstElem node, String name) {
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    long columns = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(1));
+    int first = name.equals("jacop_cardinality_matrix") ? 3 : 2;
+    if (columns > 0 && x.length % columns == 0) {
+      for (IntVar c : support.getVarArray((SimpleNode) node.jjtGetChild(first))) {
+        functions.add(new long[] {ELEMENT_CONST, id(c), 0, columns});
+      }
+      for (IntVar c : support.getVarArray((SimpleNode) node.jjtGetChild(first + 1))) {
+        functions.add(new long[] {ELEMENT_CONST, id(c), 0, x.length / columns});
+      }
+    }
+  }
+
+  // the sum of the weights of some of the values: within the sums of the negative and of the
+  // positive weights
+  private void sumSetFunction(Support support, ASTConstElem node) {
+    int[] w = support.getIntArray((SimpleNode) node.jjtGetChild(1));
+    IntVar total = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
+    if (w != null) {
+      long[] sums = signedSums(w);
+      functions.add(new long[] {ELEMENT_CONST, id(total), sums[0], sums[1]});
+    }
+  }
+
+  // the gcc is closed, so x takes the counted values index..index+m-1 (function() bounds the
+  // counters)
+  private void gccValues(Support support, ASTConstElem node) {
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    IntVar[] counter = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+    long index = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
+    for (IntVar v : x) {
+      functions.add(new long[] {ELEMENT_CONST, id(v), index, index + counter.length - 1});
+    }
+  }
+
+  // the bins of the items are those of the capacities, from the min bin
+  private void binPackingCapacityFunction(Support support, ASTConstElem node) {
+    IntVar[] bin = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    int[] capacity = support.getIntArray((SimpleNode) node.jjtGetChild(1));
+    long first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+    if (capacity != null) {
+      for (IntVar b : bin) {
+        functions.add(new long[] {ELEMENT_CONST, id(b), first, first + capacity.length - 1});
+      }
+    }
+  }
+
+  // the bins of the items are those of the loads, from the min bin (function() bounds the loads)
+  private void binPackingBins(Support support, ASTConstElem node) {
+    IntVar[] load = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+    long first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+    for (IntVar b : support.getVarArray((SimpleNode) node.jjtGetChild(0))) {
+      functions.add(new long[] {ELEMENT_CONST, id(b), first, first + load.length - 1});
+    }
+  }
+
+  // the successors of subcircuit_cost are nodes 1..n (function() bounds the cost)
+  private void subcircuitSuccessors(Support support, ASTConstElem node) {
+    IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    for (IntVar v : x) {
+      functions.add(new long[] {ELEMENT_CONST, id(v), 1, x.length});
+    }
+  }
+
+  // next: nodes offset..offset+n-1; tour: 0 for a node left out or one of the tours; cost: the
+  // cost of the arc of each node (its loop when left out), so within the sums of the least and the
+  // largest costs of the rows; a tour's cost: some of those terms
+  private void weightedSubcircuitsFunction(Support support, ASTConstElem node) {
+    IntVar[] next = support.getVarArray((SimpleNode) node.jjtGetChild(0));
+    IntVar[] tour = support.getVarArray((SimpleNode) node.jjtGetChild(1));
+    int[] d = support.getIntArray((SimpleNode) node.jjtGetChild(2));
+    IntVar[] tourCost = support.getVarArray((SimpleNode) node.jjtGetChild(3));
+    IntVar cost = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(4));
+    long offset = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(5));
+    int n = next.length;
+    for (IntVar v : next) {
+      functions.add(new long[] {ELEMENT_CONST, id(v), offset, offset + n - 1});
+    }
+    for (IntVar v : tour) {
+      functions.add(new long[] {ELEMENT_CONST, id(v), 0, tourCost.length});
+    }
+    long[] all = rowSums(d, n, false);
+    long[] some = rowSums(d, n, true);
+    if (all != null && n > 0) {
+      functions.add(new long[] {ELEMENT_CONST, id(cost), all[0], all[1]});
+      for (IntVar c : tourCost) {
+        functions.add(new long[] {ELEMENT_CONST, id(c), some[0], some[1]});
+      }
+    }
+  }
+
+  // the nodes (source, target, root) of the graph built-ins are nodes of the graph, numbered from
+  // the base (1..N for the spanning trees), and a weight is the sum of the weights of some edges
+  private void graphBounds(Support support, ASTConstElem node, String name) {
+    boolean spanning = name.endsWith("wst");
+    boolean weighted = spanning || name.contains("bounded") || name.contains("steiner");
+    int edgeStart = spanning ? 1 : 0;
+    // the arguments after from, to (and w)
+    int next = edgeStart + (weighted ? 3 : 2);
+    int nodeVars =
+        switch (name) {
+          case "jacop_path", "jacop_dpath", "jacop_bounded_path", "jacop_bounded_dpath" -> 2;
+          case "jacop_steiner", "jacop_wst" -> 0;
+          default -> 1;
+        };
+    long first;
+    long nodes;
+    if (spanning) {
+      first = 1;
+      nodes = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(0));
+    } else {
+      first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(node.jjtGetNumChildren() - 1));
+      nodes = support.getVarArray((SimpleNode) node.jjtGetChild(next + nodeVars)).length;
+    }
+    for (int i = 0; i < nodeVars; i++) {
+      IntVar v = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(next + i));
+      functions.add(new long[] {ELEMENT_CONST, id(v), first, first + nodes - 1});
+    }
+    if (weighted) {
+      int[] w = support.getIntArray((SimpleNode) node.jjtGetChild(edgeStart + 2));
+      // K follows the node and edge arrays (only the edge array for the spanning trees)
+      int k = next + nodeVars + (spanning ? 1 : 2);
+      IntVar weight = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(k));
+      if (w != null) {
+        long[] sums = signedSums(w);
+        functions.add(new long[] {ELEMENT_CONST, id(weight), sums[0], sums[1]});
+      }
+    }
+  }
+
+  // the variables of an automaton, a decision diagram or a stretch take its symbols (the labels
+  // of the diagram, the values of the stretch); a cost of a word is the sum of one cost per letter
+  private void symbolBounds(Support support, ASTConstElem node, String name) {
+    IntVar[] x =
+        support.getVarArray((SimpleNode) node.jjtGetChild(name.equals("jacop_stretch") ? 3 : 0));
+    long[] symbols = symbolRange(support, node, name);
+    if (symbols == null || x.length == 0) {
+      return; // no values of a stretch, or the empty word: no letter, and the cost is 0 or none
+    }
+    for (IntVar v : x) {
+      functions.add(new long[] {ELEMENT_CONST, id(v), symbols[0], symbols[1]});
+    }
+    if (name.startsWith("jacop_cost_")) {
+      boolean regular = name.equals("jacop_cost_regular");
+      int[] c = support.getIntArray((SimpleNode) node.jjtGetChild(regular ? 6 : 4));
+      IntVar cost = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(regular ? 7 : 6));
+      if (c != null && c.length > 0) {
+        long n = x.length;
+        functions.add(
+            new long[] {
+              ELEMENT_CONST,
+              id(cost),
+              n * Arrays.stream(c).min().getAsInt(),
+              n * Arrays.stream(c).max().getAsInt()
+            });
+      }
+    }
+  }
+
+  // the least and the largest symbol of an automaton, a decision diagram or a stretch; null for a
+  // stretch without values
+  private static long[] symbolRange(Support support, ASTConstElem node, String name) {
+    return switch (name) {
+      case "jacop_regular" -> {
+        long low = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(6));
+        yield new long[] {low, low + support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2)) - 1};
+      }
+      case "jacop_cost_regular" ->
+          new long[] {1, support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2))};
+      case "jacop_regular_set" -> regularSetRange(support.getSetLiteral(node, 2));
+      case "jacop_regular_nfa" -> regularNfaRange(support, node);
+      case "jacop_stretch" -> stretchRange(support.getIntArray((SimpleNode) node.jjtGetChild(0)));
+      default -> diagramRange(support.getSetArray((SimpleNode) node.jjtGetChild(3)));
+    };
+  }
+
+  private static long[] regularSetRange(IntDomain symbols) {
+    return symbols.isEmpty() ? new long[] {1, 0} : new long[] {symbols.min(), symbols.max()};
+  }
+
+  private static long[] regularNfaRange(Support support, ASTConstElem node) {
+    IntDomain symbols = support.getSetLiteral(node, 2);
+    long first = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(7));
+    long columns = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(8));
+    if (symbols.isEmpty()) {
+      return new long[] {first, first - 1};
+    }
+    return new long[] {
+      Math.max(first, symbols.min()), Math.min(first + columns - 1, symbols.max())
+    };
+  }
+
+  private static long[] stretchRange(int[] values) {
+    if (values == null || values.length == 0) {
+      return null;
+    }
+    return new long[] {
+      Arrays.stream(values).min().getAsInt(), Arrays.stream(values).max().getAsInt()
+    };
+  }
+
+  // the diagrams: the hull of the labels of the edges
+  private static long[] diagramRange(IntDomain[] labels) {
+    long low = Long.MAX_VALUE;
+    long high = Long.MIN_VALUE;
+    for (IntDomain label : labels) {
+      if (!label.isEmpty()) {
+        low = Math.min(low, label.min());
+        high = Math.max(high, label.max());
+      }
+    }
+    return low > high ? new long[] {1, 0} : new long[] {low, high};
+  }
+
+  // the sums over the rows of an n x n matrix of their least and of their largest entries, each
+  // taken with 0 when zero is set (a row that may add nothing); null when d is no such matrix
+  private static long[] rowSums(int[] d, int n, boolean zero) {
+    if (d == null || (long) n * n != d.length) {
+      return null;
+    }
+    long low = 0;
+    long high = 0;
+    for (int i = 0; i < n; i++) {
+      long rowLow = zero || n == 0 ? 0 : Long.MAX_VALUE;
+      long rowHigh = zero || n == 0 ? 0 : Long.MIN_VALUE;
+      for (int j = 0; j < n; j++) {
+        rowLow = Math.min(rowLow, d[i * n + j]);
+        rowHigh = Math.max(rowHigh, d[i * n + j]);
+      }
+      low += rowLow;
+      high += rowHigh;
+    }
+    return new long[] {low, high};
+  }
+
+  // the sums of the negative and of the positive weights, which bound a sum of some of them
+  private static long[] signedSums(int[] w) {
+    long negative = 0;
+    long positive = 0;
+    for (int wi : w) {
+      negative += Math.min(0, wi);
+      positive += Math.max(0, wi);
+    }
+    return new long[] {negative, positive};
+  }
+
+  // an element's index (the first argument) is an index of its array of n entries, which starts at
+  // first: an index beyond it makes the element false
+  private void elementIndex(Support support, ASTConstElem node, int n, long first) {
+    if (n < 0) {
+      return;
+    }
+    IntVar index = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(0));
+    functions.add(
+        n == 0
+            ? new long[] {ELEMENT_CONST, id(index), 1, 0}
+            : new long[] {ELEMENT_CONST, id(index), first, first + n - 1});
+  }
+
   // the elements a set argument may hold: a constant set, or the upper bound of a set variable as
   // declared (read before any constraint is posted; a set declared over elements beyond JaCoP's
   // range disables every claim); null for a form not read here
@@ -1277,89 +1820,139 @@ public final class ClampedBounds {
   private boolean propagateFunctions(long[] lo, long[] hi, boolean[] changed) {
     for (long[] f : functions) {
       int z = (int) f[1];
-      long low;
-      long high;
-      switch ((int) f[0]) {
-        case TIMES -> {
-          int x = (int) f[2];
-          int y = (int) f[3];
-          long[] p = {
-            multiply(lo[x], lo[y]),
-            multiply(lo[x], hi[y]),
-            multiply(hi[x], lo[y]),
-            multiply(hi[x], hi[y])
-          };
-          low = Arrays.stream(p).min().getAsLong();
-          high = Arrays.stream(p).max().getAsLong();
-        }
-        case MEET -> {
-          low = -INF;
-          high = INF;
-          for (int i = 2; i < f.length; i++) {
-            low = Math.max(low, lo[(int) f[i]]);
-            high = Math.min(high, hi[(int) f[i]]);
-          }
-        }
-        case MAX, MIN, HULL -> {
-          boolean max = f[0] == MAX;
-          boolean min = f[0] == MIN;
-          low = max ? -INF : INF;
-          high = min ? INF : -INF;
-          for (int i = 2; i < f.length; i++) {
-            int x = (int) f[i];
-            if (max) {
-              low = Math.max(low, lo[x]);
-              high = Math.max(high, hi[x]);
-            } else if (min) {
-              low = Math.min(low, lo[x]);
-              high = Math.min(high, hi[x]);
-            } else {
-              low = Math.min(low, lo[x]);
-              high = Math.max(high, hi[x]);
-            }
-          }
-        }
-        case ABS -> {
-          int x = (int) f[2];
-          long m = Math.max(Math.abs(lo[x]), Math.abs(hi[x]));
-          low = lo[x] > 0 ? lo[x] : hi[x] < 0 ? -hi[x] : 0;
-          high = m;
-        }
-        case DIV -> {
-          // |x div y| <= |x|
-          int x = (int) f[2];
-          long m = Math.max(Math.abs(lo[x]), Math.abs(hi[x]));
-          low = -m;
-          high = m;
-        }
-        case MOD -> {
-          // |x mod y| <= |x| and < |y|
-          int x = (int) f[2];
-          int y = (int) f[3];
-          long m =
-              Math.min(
-                  Math.max(Math.abs(lo[x]), Math.abs(hi[x])),
-                  Math.max(Math.abs(lo[y]), Math.abs(hi[y])));
-          low = -m;
-          high = m;
-        }
-        case POW -> {
-          long[] b = power(lo[(int) f[2]], hi[(int) f[2]], lo[(int) f[3]], hi[(int) f[3]]);
-          low = b[0];
-          high = b[1];
-        }
-        default -> {
-          low = f[2];
-          high = f[3];
-        }
-      }
-      changed[0] |= raise(lo, z, Math.max(-INF, low));
-      changed[0] |= lower(hi, z, Math.min(INF, high));
-      if (lo[z] > hi[z] || !backwards(f, lo, hi, changed)) {
+      long[] bounds = forwards(f, lo, hi);
+      changed[0] |= raise(lo, z, Math.max(-INF, bounds[0]));
+      changed[0] |= lower(hi, z, Math.min(INF, bounds[1]));
+      if (lo[z] > hi[z]
+          || !backwards(f, lo, hi, changed)
+          || !productBackwards(f, lo, hi, changed)) {
         return false;
       }
     }
     return true;
+  }
+
+  // the bounds of the result of a functional constraint by those of its arguments
+  private static long[] forwards(long[] f, long[] lo, long[] hi) {
+    return switch ((int) f[0]) {
+      case TIMES -> productBounds(f, lo, hi);
+      case MEET -> meetBounds(f, lo, hi);
+      case MAX, MIN, HULL -> extremeBounds(f, lo, hi);
+      case ABS -> absBounds(lo[(int) f[2]], hi[(int) f[2]]);
+      case DIV -> {
+        // |x div y| <= |x|
+        int x = (int) f[2];
+        long m = Math.max(Math.abs(lo[x]), Math.abs(hi[x]));
+        yield new long[] {-m, m};
+      }
+      case MOD -> {
+        // |x mod y| <= |x| and < |y|
+        int x = (int) f[2];
+        int y = (int) f[3];
+        long m =
+            Math.min(
+                Math.max(Math.abs(lo[x]), Math.abs(hi[x])),
+                Math.max(Math.abs(lo[y]), Math.abs(hi[y])));
+        yield new long[] {-m, m};
+      }
+      case POW -> power(lo[(int) f[2]], hi[(int) f[2]], lo[(int) f[3]], hi[(int) f[3]]);
+      default -> new long[] {f[2], f[3]};
+    };
+  }
+
+  private static long[] productBounds(long[] f, long[] lo, long[] hi) {
+    int x = (int) f[2];
+    int y = (int) f[3];
+    long[] p = {
+      multiply(lo[x], lo[y]), multiply(lo[x], hi[y]), multiply(hi[x], lo[y]), multiply(hi[x], hi[y])
+    };
+    long low = Arrays.stream(p).min().getAsLong();
+    long high = Arrays.stream(p).max().getAsLong();
+    if (x == y && lo[x] <= 0 && hi[x] >= 0) {
+      low = 0; // a square
+    }
+    return new long[] {low, high};
+  }
+
+  private static long[] meetBounds(long[] f, long[] lo, long[] hi) {
+    long low = -INF;
+    long high = INF;
+    for (int i = 2; i < f.length; i++) {
+      low = Math.max(low, lo[(int) f[i]]);
+      high = Math.min(high, hi[(int) f[i]]);
+    }
+    return new long[] {low, high};
+  }
+
+  private static long[] extremeBounds(long[] f, long[] lo, long[] hi) {
+    boolean max = f[0] == MAX;
+    boolean min = f[0] == MIN;
+    long low = max ? -INF : INF;
+    long high = min ? INF : -INF;
+    for (int i = 2; i < f.length; i++) {
+      int x = (int) f[i];
+      if (max) {
+        low = Math.max(low, lo[x]);
+        high = Math.max(high, hi[x]);
+      } else if (min) {
+        low = Math.min(low, lo[x]);
+        high = Math.min(high, hi[x]);
+      } else {
+        low = Math.min(low, lo[x]);
+        high = Math.max(high, hi[x]);
+      }
+    }
+    return new long[] {low, high};
+  }
+
+  private static long[] absBounds(long low, long high) {
+    long m = Math.max(Math.abs(low), Math.abs(high));
+    if (low > 0) {
+      return new long[] {low, m};
+    }
+    return new long[] {high < 0 ? -high : 0, m};
+  }
+
+  // narrows the factors of a product by its result (backwards reads the other functions): x * x =
+  // z puts x within -r..r for r = floor(sqrt(max z)) when max z is finite (below INF); x * y = z
+  // with z != 0 makes both factors nonzero, so each is at most |z| in magnitude (INF when z is
+  // unbounded, which bounds nothing); false when some bounds cross
+  private static boolean productBackwards(long[] f, long[] lo, long[] hi, boolean[] changed) {
+    if (f[0] != TIMES) {
+      return true;
+    }
+    int z = (int) f[1];
+    int x = (int) f[2];
+    int y = (int) f[3];
+    if (x == y) {
+      return squareBackwards(x, z, lo, hi, changed);
+    }
+    if (lo[z] > 0 || hi[z] < 0) {
+      long m = Math.max(Math.abs(lo[z]), Math.abs(hi[z]));
+      changed[0] |= lower(hi, x, m) | lower(hi, y, m);
+      changed[0] |= raise(lo, x, -m) | raise(lo, y, -m);
+      return lo[x] <= hi[x] && lo[y] <= hi[y];
+    }
+    return true;
+  }
+
+  private static boolean squareBackwards(int x, int z, long[] lo, long[] hi, boolean[] changed) {
+    if (hi[z] < 0) {
+      return false;
+    }
+    if (hi[z] >= INF) {
+      return true; // an unbounded square bounds no factor
+    }
+    long r = (long) Math.sqrt((double) hi[z]);
+    while (r * r > hi[z]) {
+      r--;
+    }
+    while ((r + 1) * (r + 1) <= hi[z]) {
+      r++;
+    }
+    changed[0] |= lower(hi, x, r);
+    changed[0] |= raise(lo, x, -r);
+    return lo[x] <= hi[x];
   }
 
   // narrows the arguments of a functional constraint by its result: each argument of a maximum

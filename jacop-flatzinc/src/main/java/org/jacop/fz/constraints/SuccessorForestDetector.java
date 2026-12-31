@@ -111,6 +111,9 @@ public class SuccessorForestDetector implements ParserTreeConstants {
   // the most arcs probed for one pair of arrays
   private static final int MAX_ARCS = 20_000;
 
+  // the most values of the domains of a successor array
+  private static final long MAX_VALUES = 50L * MAX_ARCS;
+
   // the arcs probed before a pair with none proved is given up
   private static final int SCREEN = 8;
 
@@ -320,15 +323,19 @@ public class SuccessorForestDetector implements ParserTreeConstants {
     firsts.add(first);
   }
 
+  // the integer variables of an array, null when it has another variable or when its domains are
+  // too wide to enumerate (the probes enumerate every value; an unbounded var int has 2^30 of them)
   private static IntVar[] intVars(Var[] array) {
     IntVar[] x = new IntVar[array.length];
+    long values = 0;
     for (int i = 0; i < x.length; i++) {
       if (!(array[i] instanceof IntVar v)) {
         return null;
       }
       x[i] = v;
+      values += v.getSize();
     }
-    return x;
+    return values > MAX_VALUES ? null : x;
   }
 
   // the arcs of x over the nodes of pos, proved by probing, and their forest when there are any

@@ -394,16 +394,32 @@ public class LinearInt extends PrimitiveConstraint implements Copyable<LinearInt
     }
   }
 
+  /*
+   * The rounds of an equality after which it checks that the gcd of the weights of its free terms
+   * divides b minus the fixed terms. When it does not, as in 2 * x - 2 * y = 1, each round rounds
+   * the bounds by a unit towards each other, up to a billion rounds before the failure. Not under a
+   * proof, whose rup steps over the row cannot derive the failure; it still fails once the bounds
+   * meet.
+   */
+  private static final int GCD_ROUNDS = 3;
+
   /**
    * Prunes the maximal and the minimal values in turn until the minimum of the sum stops growing:
    * pruning maximal values reads only that minimum, and the pruning of minimal values has just run.
    */
   private void propagateEq() {
     long lastSumMin;
+    int rounds = 0;
     do {
       pruneLtEq(b);
       lastSumMin = sumMin;
       pruneGtEq(b);
+      if (++rounds == GCD_ROUNDS
+          && !store.isProofLogging()
+          && sumMin != lastSumMin
+          && freeTermsMissB()) {
+        throw Store.failException;
+      }
     } while (sumMin != lastSumMin);
   }
 
@@ -1207,7 +1223,9 @@ public class LinearInt extends PrimitiveConstraint implements Copyable<LinearInt
     if (getClass() != LinearInt.class) {
       return false;
     }
-    boolean explained = explanationForm().explainFailure(trail, out);
+    LinearForm f = explanationForm();
+    boolean explained =
+        f.explainFailure(trail, out) || !store.isProofLogging() && f.explainGcdFailure(trail, out);
     if (explained) {
       addFolded(trail, trail.size(), out);
     }

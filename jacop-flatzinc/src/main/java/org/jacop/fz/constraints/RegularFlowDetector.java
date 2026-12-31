@@ -94,6 +94,9 @@ public class RegularFlowDetector {
   // the most flow variables the detector creates for one regular constraint
   static final int MAX_ARCS = 50_000;
 
+  // the most values of the domains of the variables of one regular constraint
+  static final long MAX_VALUES = 1L << 22;
+
   // the least number of positions of a class
   static final int MIN_REPEATS = 3;
 
@@ -176,12 +179,24 @@ public class RegularFlowDetector {
       return;
     }
     for (Regular r : regulars) {
-      flow(r);
+      if (enumerable(r.x)) {
+        flow(r);
+      }
     }
     if (support.options.debug() && posted > 0) {
       FzConsole.println(
           "% regular flow: " + posted + " regular constraints, " + variables + " flow variables");
     }
+  }
+
+  // whether the domains of x are small enough for the flow, which enumerates every value of each
+  // position; an unbounded var int has 2^30 of them
+  private static boolean enumerable(IntVar[] x) {
+    long values = 0;
+    for (IntVar v : x) {
+      values += v.getSize();
+    }
+    return values <= MAX_VALUES;
   }
 
   private void collect(ASTConstElem node) {

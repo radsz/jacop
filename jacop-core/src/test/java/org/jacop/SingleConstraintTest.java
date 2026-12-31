@@ -241,6 +241,7 @@ import org.jacop.constraints.graph.Forest;
 import org.jacop.constraints.graph.Reachable;
 import org.jacop.constraints.knapsack.Knapsack;
 import org.jacop.constraints.knapsack.KnapsackDP;
+import org.jacop.constraints.knapsack.KnapsackRowBounds;
 import org.jacop.constraints.lp.TreeCuts;
 import org.jacop.constraints.netflow.Arithmetic;
 import org.jacop.constraints.netflow.NetworkBuilder;
@@ -4957,6 +4958,583 @@ class SingleConstraintTest extends TestHelper {
   }
 
   @Test
+  void knapsackMinimalCapacityAndProfitJumpToTheirFixpoint() {
+    // The minimal capacity is raised to the least weight of the minimal profit (the most efficient
+    // item first) and the minimal profit to the least profit of the minimal capacity (the least
+    // efficient item first). With efficiencies (2^29 - 1) / 2^29 and (2^29 - 3) / 2^29 each
+    // rounding up gained one unit, so the two rules raised both minimums by one per pass, about
+    // 1.8 * 10^8 passes, and the FlatZinc model ran out of memory. Both minimums now jump to the
+    // least fixpoint of the two rules, which has to be exact: the rules stop at the first profit
+    // whose rounding
+    // reaches an integer weight, and a bound past it may remove a solution. The random instances
+    // compare solution counts with a brute force.
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          int big = 1 << 29;
+          int[] weights0 = {big, big};
+          int[] profits0 = {big - 1, big - 3};
+          int[] low0 = {1, -2};
+          assertThat(countKnapsackSolutions(weights0, profits0, low0, 1, 0))
+              .isEqualTo(knapsackBruteForce(weights0, profits0, low0, 1))
+              .isEqualTo(2);
+          Random random = new Random(20261225);
+          for (int run = 0; run < 300; run++) {
+            int n = 2 + random.nextInt(2);
+            int base = (1 << (26 + random.nextInt(4))) + random.nextInt(1000);
+            int[] weights = new int[n];
+            int[] profits = new int[n];
+            int[] low = new int[n];
+            for (int i = 0; i < n; i++) {
+              weights[i] = base + random.nextInt(4);
+              profits[i] = base - random.nextInt(4);
+              low[i] = random.nextInt(7) - 3;
+            }
+            String instance =
+                "run "
+                    + run
+                    + " weights "
+                    + Arrays.toString(weights)
+                    + " profits "
+                    + Arrays.toString(profits)
+                    + " low "
+                    + Arrays.toString(low);
+            int width = random.nextInt(4);
+            long expected = knapsackBruteForce(weights, profits, low, width);
+            long found = countKnapsackSolutions(weights, profits, low, width, run);
+            assertThat(found).as(instance).isEqualTo(expected);
+          }
+        });
+  }
+
+  /**
+   * An equality whose free weights have a gcd that does not divide b minus its fixed terms has no
+   * solution, but bounds propagation rounded the bounds by a unit per round towards each other: 2 *
+   * x - 2 * y = 1 over -10^9..10^9 took about 2 * 10^9 rounds, and so did the profit row of a
+   * knapsack decomposition with the profit fixed to a value the gcd of the profits does not divide.
+   * After a few rounds the equality now checks the gcd. Random rows with common factors compare
+   * their solution counts with a brute force.
+   */
+  @Test
+  void linearIntEqualityFailsWhenTheGcdOfItsFreeWeightsDoesNotDivideTheRest() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          Store store = new Store();
+          IntVar x = new IntVar(store, "x", -1_000_000_000, 1_000_000_000);
+          IntVar y = new IntVar(store, "y", -1_000_000_000, 1_000_000_000);
+          store.impose(new LinearInt(new IntVar[] {x, y}, new int[] {2, -2}, "==", 1));
+          assertThat(store.consistency()).isFalse();
+
+          // the profit row of a knapsack decomposition, with the profits' gcd 3 and the profit 1
+          store = new Store();
+          IntVar[] q = {
+            new IntVar(store, "q0", 0, 300_000_000),
+            new IntVar(store, "q1", 0, 300_000_000),
+            new IntVar(store, "z", 1, 1)
+          };
+          store.impose(new LinearInt(q, new int[] {9, 12, 1}, "==", 2));
+          assertThat(store.consistency()).isFalse();
+
+          Random random = new Random(20261225);
+          for (int run = 0; run < 300; run++) {
+            int n = 2 + random.nextInt(3);
+            int g = 1 + random.nextInt(4);
+            IntVar[] v = new IntVar[n];
+            int[] a = new int[n];
+            store = new Store();
+            for (int i = 0; i < n; i++) {
+              int low = random.nextInt(9) - 4;
+              v[i] = new IntVar(store, "v" + i, low, low + random.nextInt(5));
+              a[i] = (random.nextInt(7) - 3) * (i == 0 && random.nextBoolean() ? 1 : g);
+              a[i] = a[i] == 0 ? g : a[i];
+            }
+            int b = random.nextInt(21) - 10;
+            long expected =
+                bruteForce(
+                        v,
+                        t -> {
+                          long sum = 0;
+                          for (int i = 0; i < t.length; i++) {
+                            sum += (long) a[i] * t[i];
+                          }
+                          return sum == b;
+                        })
+                    .size();
+            store.impose(new LinearInt(v, a, "==", b));
+            long found = store.consistency() ? countSolutions(store, v, random) : 0;
+            assertThat(found)
+                .as("run " + run + " " + Arrays.toString(a) + " = " + b)
+                .isEqualTo(expected);
+          }
+        });
+  }
+
+  /**
+   * The profits 9 and 12 of the two quantities that are not fixed have the gcd 3, so the profit
+   * minus the profit of the minimal quantities is a multiple of 3. A profit fixed to another value
+   * has no solution, but the item bounds (the most profit of an item, its least weight) crept by
+   * one per pass across the domains of about 5 * 10^8 values, 20 s for KNear seed 41. Knapsack now
+   * rounds the capacity and the profit to the gcd once a call takes several passes. Random
+   * instances whose weights and profits share factors compare the solution counts with a brute
+   * force.
+   */
+  @Test
+  void knapsackRoundsTheCapacityAndTheProfitToTheGcdOfTheItems() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(10),
+        () -> {
+          for (int profit = 25725925; profit <= 25725930; profit++) {
+            Store store = new Store();
+            IntVar[] q = {
+              new IntVar(store, "x0", 4, 392739522),
+              new IntVar(store, "x1", -534727077, 2143837),
+              new IntVar(store, "x2", -3, -3)
+            };
+            IntVar capacity = new IntVar(store, "C", 4268984, 536870909);
+            IntVar p = new IntVar(store, "P", profit, profit);
+            store.impose(
+                new Knapsack(new int[] {9, 12, 5}, new int[] {10, 2, 851}, q, capacity, p));
+            // 9 * 4 + 12 * (-534727077) + 5 * (-3) = -6416724903 is 0 modulo 3, so only profits
+            // divisible by 3 have solutions
+            boolean consistent = store.consistency();
+            if (profit % 3 != 0) {
+              assertThat(consistent).as("profit " + profit).isFalse();
+            }
+          }
+
+          Random random = new Random(20261225);
+          for (int run = 0; run < 300; run++) {
+            int n = 2 + random.nextInt(2);
+            int g = 2 + random.nextInt(3);
+            int[] weights = new int[n];
+            int[] profits = new int[n];
+            IntVar[] vars = new IntVar[n + 2];
+            Store store = new Store();
+            for (int i = 0; i < n; i++) {
+              weights[i] = g * (1 + random.nextInt(5));
+              profits[i] = (1 + random.nextInt(5)) * (random.nextBoolean() ? g : 1);
+              int low = random.nextInt(7) - 3;
+              vars[i] = new IntVar(store, "q" + i, low, low + random.nextInt(4));
+            }
+            vars[n] = new IntVar(store, "C", -40 + random.nextInt(40), random.nextInt(40));
+            vars[n + 1] = new IntVar(store, "P", -40 + random.nextInt(40), random.nextInt(40));
+            long expected =
+                bruteForce(
+                        Arrays.copyOf(vars, n),
+                        t -> {
+                          long c = 0;
+                          long pr = 0;
+                          for (int i = 0; i < n; i++) {
+                            c += (long) weights[i] * t[i];
+                            pr += (long) profits[i] * t[i];
+                          }
+                          return vars[n].domain.contains((int) c)
+                              && vars[n + 1].domain.contains((int) pr);
+                        })
+                    .size();
+            store.impose(
+                new Knapsack(profits, weights, Arrays.copyOf(vars, n), vars[n], vars[n + 1]));
+            long found = store.consistency() ? countSolutions(store, vars, random) : 0;
+            assertThat(found)
+                .as("run " + run + " " + Arrays.toString(weights) + " " + Arrays.toString(profits))
+                .isEqualTo(expected);
+          }
+        });
+  }
+
+  /**
+   * A knapsack and a row over both of its sums, here an objective profit - capacity with a bound,
+   * narrowed each other in turns: the relaxation's profit of the maximal capacity is about the
+   * capacity plus 7, the row wants the profit 9 above the capacity, so each turn lowered the
+   * maximal capacity by 2 (and raised its minimum by 1), about 3 * 10^7 turns, and the FlatZinc
+   * model ran out of memory under LCG. KnapsackRowBounds cuts the polygon of the relaxation by the
+   * rows and fails at once. Random instances with items of nearly equal efficiency compare the
+   * solution counts with a brute force, with and without the knapsack and the rows, and every
+   * solution must survive KnapsackRowBounds alone when some of its variables are fixed.
+   */
+  @Test
+  void knapsackRowBoundsCutTheRelaxationByTheRowsOverBothSums() {
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(20),
+        () -> {
+          int[] weights = {134217823, 134217820, 134217822, 134217821};
+          int[] profits = {134217820, 134217819, 134217819, 134217819};
+          Store store = new Store();
+          IntVar[] q = {
+            new IntVar(store, "x0", -3, 2),
+            new IntVar(store, "x1", -1, 0),
+            new IntVar(store, "x2", -1, 0),
+            new IntVar(store, "x3", 1, 2)
+          };
+          q[3].addDom(4, 6);
+          IntVar w = new IntVar(store, "w", -322357812, -220443694);
+          IntVar p = new IntVar(store, "p", -536870910, 406080000);
+          IntVar objective = new IntVar(store, "obj", 9, 536870909);
+          store.impose(new Knapsack(profits, weights, q, w, p));
+          store.impose(new LinearInt(new IntVar[] {w, p}, new int[] {-1, 1}, "<=", 18));
+          store.impose(
+              new LinearInt(new IntVar[] {w, p, objective}, new int[] {-1, 1, -1}, "==", 0));
+          store.impose(
+              new KnapsackRowBounds(
+                  profits,
+                  weights,
+                  q,
+                  w,
+                  p,
+                  new KnapsackRowBounds.Row[] {
+                    new KnapsackRowBounds.Row(-1, 1, new IntVar[0], new int[0], false, 18),
+                    new KnapsackRowBounds.Row(
+                        -1, 1, new IntVar[] {objective}, new int[] {-1}, true, 0)
+                  }));
+          assertThat(store.consistency()).isFalse();
+
+          Random random = new Random(20261225);
+          for (int run = 0; run < 400; run++) {
+            checkKnapsackRowBounds(random, run);
+          }
+        });
+  }
+
+  private static void checkKnapsackRowBounds(Random random, int run) {
+    int n = 1 + random.nextInt(3);
+    int base = (1 << (10 + random.nextInt(16))) + random.nextInt(100);
+    boolean near = random.nextBoolean();
+    int[] weights = new int[n];
+    int[] profits = new int[n];
+    int[] low = new int[n + 1];
+    int[] width = new int[n + 1];
+    for (int i = 0; i < n; i++) {
+      weights[i] = near ? base + random.nextInt(7) : 1 + random.nextInt(20);
+      profits[i] = near ? base + random.nextInt(7) : 1 + random.nextInt(20);
+    }
+    for (int i = 0; i <= n; i++) {
+      low[i] = random.nextInt(7) - 3;
+      width[i] = random.nextInt(4);
+    }
+    // rows capacityCoefficient * w + profitCoefficient * p + otherCoefficient * o (<= or =) rhs
+    int rowCount = 1 + random.nextInt(2);
+    int[][] rows = new int[rowCount][];
+    for (int k = 0; k < rowCount; k++) {
+      int a = random.nextBoolean() ? 1 : -1;
+      int b = random.nextBoolean() ? -a : random.nextInt(5) - 2;
+      rows[k] =
+          new int[] {
+            a, b == 0 ? 1 : b, random.nextInt(5) - 2, random.nextInt(3), random.nextInt(41) - 20
+          };
+    }
+    long[] sums = knapsackRowSums(weights, profits, low, width);
+    long wLow = sums[0] + (sums[1] - sums[0]) / 4 - random.nextInt(3);
+    long wHigh = sums[1] - (sums[1] - sums[0]) / 4 + random.nextInt(3);
+    long pLow = sums[2] + (sums[3] - sums[2]) / 4 - random.nextInt(3);
+    long pHigh = sums[3] - (sums[3] - sums[2]) / 4 + random.nextInt(3);
+    List<int[]> solutions = new ArrayList<>();
+    int[] value = low.clone();
+    while (true) {
+      long cw = 0;
+      long cp = 0;
+      for (int i = 0; i < n; i++) {
+        cw += (long) weights[i] * value[i];
+        cp += (long) profits[i] * value[i];
+      }
+      if (cw >= wLow
+          && cw <= wHigh
+          && cp >= pLow
+          && cp <= pHigh
+          && knapsackRowsHold(rows, cw, cp, value[n])) {
+        int[] solution = Arrays.copyOf(value, n + 3);
+        solution[n + 1] = (int) cw;
+        solution[n + 2] = (int) cp;
+        solutions.add(solution);
+      }
+      int i = 0;
+      while (i <= n && value[i] == low[i] + width[i]) {
+        value[i] = low[i];
+        i++;
+      }
+      if (i > n) {
+        break;
+      }
+      value[i]++;
+    }
+    String instance =
+        "run "
+            + run
+            + " weights "
+            + Arrays.toString(weights)
+            + " profits "
+            + Arrays.toString(profits)
+            + " low "
+            + Arrays.toString(low)
+            + " width "
+            + Arrays.toString(width)
+            + " rows "
+            + Arrays.deepToString(rows)
+            + " w "
+            + wLow
+            + ".."
+            + wHigh
+            + " p "
+            + pLow
+            + ".."
+            + pHigh;
+    for (int mode = 0; mode < 2; mode++) {
+      Store store = new Store();
+      IntVar[] vars = new IntVar[n + 3];
+      for (int i = 0; i <= n; i++) {
+        vars[i] = new IntVar(store, "v" + i, low[i], low[i] + width[i]);
+      }
+      IntVar w = new IntVar(store, "w", (int) wLow, (int) wHigh);
+      IntVar p = new IntVar(store, "p", (int) pLow, (int) pHigh);
+      vars[n + 1] = w;
+      vars[n + 2] = p;
+      IntVar[] q = Arrays.copyOf(vars, n);
+      KnapsackRowBounds.Row[] cut = new KnapsackRowBounds.Row[rowCount];
+      for (int k = 0; k < rowCount; k++) {
+        int[] r = rows[k];
+        cut[k] =
+            new KnapsackRowBounds.Row(
+                r[0], r[1], new IntVar[] {vars[n]}, new int[] {r[2]}, r[3] == 0, r[4]);
+        if (mode == 0) {
+          store.impose(
+              new LinearInt(
+                  new IntVar[] {w, p, vars[n]},
+                  new int[] {r[0], r[1], r[2]},
+                  r[3] == 0 ? "==" : "<=",
+                  r[4]));
+        }
+      }
+      if (mode == 0) {
+        store.impose(new Knapsack(profits, weights, q, w, p));
+      }
+      store.impose(new KnapsackRowBounds(profits, weights, q, w, p, cut));
+      if (mode == 0) {
+        long found = store.consistency() ? countSolutions(store, vars, random) : 0;
+        assertThat(found).as(instance).isEqualTo(solutions.size());
+      } else {
+        for (int[] solution : solutions) {
+          assertThat(survivesPartly(store, vars, solution, random)).as(instance).isTrue();
+        }
+      }
+    }
+  }
+
+  // the least and the largest capacity and profit of the quantities
+  private static long[] knapsackRowSums(int[] weights, int[] profits, int[] low, int[] width) {
+    long[] sums = new long[4];
+    for (int i = 0; i < weights.length; i++) {
+      sums[0] += (long) weights[i] * low[i];
+      sums[1] += (long) weights[i] * (low[i] + width[i]);
+      sums[2] += (long) profits[i] * low[i];
+      sums[3] += (long) profits[i] * (low[i] + width[i]);
+    }
+    return sums;
+  }
+
+  private static boolean knapsackRowsHold(int[][] rows, long w, long p, int other) {
+    for (int[] r : rows) {
+      long sum = r[0] * w + r[1] * p + (long) r[2] * other;
+      if (r[3] == 0 ? sum != r[4] : sum > r[4]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // fixes a random part of the solution (all of it once in four) and propagates
+  private static boolean survivesPartly(Store store, IntVar[] vars, int[] solution, Random random) {
+    boolean all = random.nextInt(4) == 0;
+    store.setLevel(store.level + 1);
+    try {
+      for (int v = 0; v < vars.length; v++) {
+        if (all || random.nextBoolean()) {
+          vars[v].domain.in(store.level, vars[v], solution[v], solution[v]);
+        }
+      }
+      return store.consistency();
+    } catch (FailException e) {
+      return false;
+    } finally {
+      store.removeLevel(store.level);
+      store.setLevel(store.level - 1);
+    }
+  }
+
+  // the capacity and the profit range over -536870910..536870909, so their minimums start far below
+  // the weight and the profit that the quantities reach
+  private static final int CREEP_LOW = -536870910;
+  private static final int CREEP_HIGH = 536870909;
+
+  /**
+   * Counts the solutions of Knapsack with quantities in low[i]..low[i] + width and the capacity and
+   * the profit in CREEP_LOW..CREEP_HIGH, labelled in a random order of values from the seed.
+   */
+  private static long countKnapsackSolutions(
+      int[] weights, int[] profits, int[] low, int width, int seed) {
+    int n = weights.length;
+    Store store = new Store();
+    IntVar[] vars = new IntVar[n + 2];
+    for (int i = 0; i < n; i++) {
+      vars[i] = new IntVar(store, "q" + i, low[i], low[i] + width);
+    }
+    vars[n] = new IntVar(store, "capacity", CREEP_LOW, CREEP_HIGH);
+    vars[n + 1] = new IntVar(store, "profit", CREEP_LOW, CREEP_HIGH);
+    store.impose(new Knapsack(profits, weights, Arrays.copyOf(vars, n), vars[n], vars[n + 1]));
+    if (!store.consistency()) {
+      return 0;
+    }
+    return countSolutions(store, vars, new Random(seed));
+  }
+
+  private static long knapsackBruteForce(int[] weights, int[] profits, int[] low, int width) {
+    int n = weights.length;
+    long count = 0;
+    int[] q = low.clone();
+    while (true) {
+      long weight = 0;
+      long profit = 0;
+      for (int i = 0; i < n; i++) {
+        weight += (long) weights[i] * q[i];
+        profit += (long) profits[i] * q[i];
+      }
+      if (weight >= CREEP_LOW
+          && weight <= CREEP_HIGH
+          && profit >= CREEP_LOW
+          && profit <= CREEP_HIGH) {
+        count++;
+      }
+      int i = 0;
+      while (i < n && q[i] == low[i] + width) {
+        q[i] = low[i];
+        i++;
+      }
+      if (i == n) {
+        return count;
+      }
+      q[i]++;
+    }
+  }
+
+  // Knapsack slices each quantity at its minimum, so with x2 from about -5 * 10^8 the relaxation's
+  // profit was about 2^31 while the profit slack was 66.67; the safety margin was relative to the
+  // slack alone, the replaceable weight 50 came out as 49.99999 and was rounded down, and x2 = -30
+  // (x1 = 40, w = -10, p = 0) was lost: the FlatZinc minimum of x2 came out as -29
+  @Test
+  void knapsackKeepsSolutionsOfQuantitiesFromAFarNegativeMinimum() {
+    Random random = new Random(20261225);
+    for (int run = 0; run < 200; run++) {
+      int low =
+          switch (run) {
+            case 0 -> IntDomain.MIN_INT;
+            case 1 -> IntDomain.MIN_INT + 1;
+            default -> -1 - random.nextInt(-IntDomain.MIN_INT);
+          };
+      boolean dynamicProgramming = run % 2 == 1;
+      Store store = new Store();
+      IntVar w = new IntVar(store, "w", -40, 40);
+      IntVar p = new IntVar(store, "p", 0, 9);
+      IntVar x1 = new IntVar(store, "x1", -40, 40);
+      IntVar x2 = new IntVar(store, "x2", low, 100);
+      store.impose(
+          Knapsack.builder()
+              .profits(new int[] {3, 4})
+              .weights(new int[] {2, 3})
+              .quantity(new IntVar[] {x1, x2})
+              .knapsackCapacity(w)
+              .knapsackProfit(p)
+              .build()
+              .dynamicProgramming(dynamicProgramming));
+      // 3 * x2 = w - 2 * x1 puts x2 within -40..40, so the brute force needs no larger box
+      int expected = 0;
+      for (int a = -40; a <= 40; a++) {
+        for (int b = Math.max(low, -40); b <= 40; b++) {
+          int weight = 2 * a + 3 * b;
+          int profit = 3 * a + 4 * b;
+          if (weight >= -40 && weight <= 40 && profit >= 0 && profit <= 9) {
+            expected++;
+          }
+        }
+      }
+      String instance = "x2 from " + low + (dynamicProgramming ? " with" : " without") + " DP";
+      assertThat(store.consistency()).as(instance).isTrue();
+      assertThat(x2.min()).as(instance).isEqualTo(-30);
+      assertThat(countAllSolutions(store, new IntVar[] {x1, x2})).as(instance).isEqualTo(expected);
+    }
+  }
+
+  // The tree multiplied a weight of about 5 * 10^13 by a profit of about 7 * 10^5 in long before
+  // dividing in floating point; the product passed 2^63, wrapped around, and Knapsack failed at the
+  // root although x0 = -5, x1 = -10 (w = -3607435, p = -9209595) is a solution
+  @Test
+  void knapsackKeepsSolutionsWhoseWeightTimesProfitPassesALong() {
+    int[] weights = {334883, 193302};
+    int[] profits = {701511, 570204};
+    for (int k : new int[] {0, 100_000, 3_000_000}) {
+      for (boolean dynamicProgramming : new boolean[] {false, true}) {
+        Store store = new Store();
+        IntVar x0 = new IntVar(store, "x0", IntDomain.MIN_INT, -4);
+        IntVar x1 = new IntVar(store, "x1", IntDomain.MIN_INT, 367_700_014);
+        IntVar w = new IntVar(store, "w", -3_607_435 - k, -3_607_434);
+        IntVar p = new IntVar(store, "p", -9_209_596, -9_209_595 + k);
+        store.impose(
+            Knapsack.builder()
+                .profits(profits)
+                .weights(weights)
+                .quantity(new IntVar[] {x0, x1})
+                .knapsackCapacity(w)
+                .knapsackProfit(p)
+                .build()
+                .dynamicProgramming(dynamicProgramming));
+        // by Cramer's rule |x0| <= (|w| * 570204 + |p| * 193302) / 55350488070 < 200
+        int expected = knapsackSolutionsOfTwoItems(weights, profits, -200, -4, w, p);
+        String instance = "k = " + k + (dynamicProgramming ? " with" : " without") + " DP";
+        assertThat(expected).as(instance).isPositive();
+        assertThat(store.consistency()).as(instance).isTrue();
+        assertThat(countAllSolutions(store, new IntVar[] {x0, x1}))
+            .as(instance)
+            .isEqualTo(expected);
+      }
+    }
+  }
+
+  // the solutions of w = weights * x, p = profits * x with x0 in from..to and x1 free
+  private static int knapsackSolutionsOfTwoItems(
+      int[] weights, int[] profits, long from, long to, IntVar w, IntVar p) {
+    int solutions = 0;
+    for (long a = from; a <= to; a++) {
+      long low = Math.ceilDiv(w.min() - weights[0] * a, weights[1]);
+      long high = Math.floorDiv(w.max() - weights[0] * a, weights[1]);
+      for (long b = low; b <= high; b++) {
+        long profit = profits[0] * a + profits[1] * b;
+        if (profit >= p.min() && profit <= p.max()) {
+          solutions++;
+        }
+      }
+    }
+    return solutions;
+  }
+
+  // The sums of the tree are longs: weights or profits times quantities whose sum could pass 2^63
+  // are rejected (FlatZinc then posts the linear sums), one below the limit is accepted
+  @Test
+  void knapsackRejectsWeightsTimesQuantitiesBeyondALong() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[4];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, IntDomain.MIN_INT, IntDomain.MAX_INT);
+    }
+    IntVar w = new IntVar(store, "w", IntDomain.MIN_INT, IntDomain.MAX_INT);
+    IntVar p = new IntVar(store, "p", IntDomain.MIN_INT, IntDomain.MAX_INT);
+    int big = 1 << 30;
+    assertThatThrownBy(
+            () -> new Knapsack(new int[] {1, 1, 1, 1}, new int[] {big, big, big, big}, x, w, p))
+        .isInstanceOf(IllegalArgumentException.class);
+    Knapsack accepted = new Knapsack(new int[] {1, 1, 1, 1}, new int[] {big, 1, 1, 1}, x, w, p);
+    store.impose(accepted);
+    assertThat(store.consistency()).isTrue();
+  }
+
+  @Test
   void knapsackUpdatesItemsChangedAfterBacktrack() {
     // The position up to which the changed items of a level were applied to the tree was shared
     // by all levels. After backtracking from a level with more changes, items changed again at the
@@ -9445,6 +10023,30 @@ class SingleConstraintTest extends TestHelper {
 
     // label 0 from the initial state costs 2
     assertThat(noOfAllSolutions(store, x, new IntVar[] {cost})).isZero();
+  }
+
+  // CostRegular unfolded its automaton by enumerating every value of each domain to keep those of
+  // the alphabet: over MIN_INT..MAX_INT (var int in FlatZinc) that is about 4 * 10^9 values per
+  // variable, seconds for each variable before anything was pruned.
+  @Test
+  void costRegularOverUnboundedVariablesUnfoldsOnlyItsAlphabet() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = new IntVar(store, "x" + i, IntDomain.MIN_INT, IntDomain.MAX_INT);
+    }
+    IntVar cost = new IntVar(store, "cost", 0, 100);
+    // symbols 1 and 2; the words with an odd number of 2s; costs by state and symbol
+    int[][] transition = {{0, 1}, {1, 0}};
+    int[][] costs = {{1, 3}, {2, 5}};
+    long solutions =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(2),
+            () -> {
+              store.impose(new CostRegular(x, transition, 1, 0, new int[] {1}, costs, cost));
+              return noOfAllSolutions(store, x, new IntVar[] {cost});
+            });
+    assertThat(solutions).isEqualTo(4);
   }
 
   // Knapsack found the ground instance inconsistent at impose but still registered for

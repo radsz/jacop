@@ -50,8 +50,10 @@ public class GraphIsomorphism extends GraphMatch {
   /**
    * It constructs a graph isomorphism.
    *
-   * @param target the out-neighbours of each target node; target[k] is node targetBase + k.
-   * @param pattern the out-neighbours of each pattern node; pattern[i] is node patternBase + i.
+   * @param target the out-neighbours of each target node; target[k] is node targetBase + k. A value
+   *     that is no target node is ignored.
+   * @param pattern the out-neighbours of each pattern node; pattern[i] is node patternBase + i. A
+   *     value that is no pattern node is ignored.
    * @param targetType the type of each target node.
    * @param patternType the type of each pattern node.
    * @param map the target node of each pattern node.
@@ -68,9 +70,9 @@ public class GraphIsomorphism extends GraphMatch {
       int patternBase) {
     super(
         "GraphIsomorphism",
-        MatchGraph.ofSets("GraphIsomorphism", "pattern", pattern, patternBase),
+        MatchGraph.ofSets(pattern, patternBase),
         patternType,
-        MatchGraph.ofSets("GraphIsomorphism", "target", target, targetBase),
+        MatchGraph.ofSets(target, targetBase),
         targetType,
         map,
         targetBase);

@@ -123,6 +123,7 @@ import org.jacop.core.BooleanVar;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
+import org.jacop.core.LazyBitSetDomain;
 import org.jacop.core.Store;
 import org.jacop.jasat.cdcl.CdclSolver;
 import org.jacop.lcg.AtomicTrail;
@@ -710,6 +711,82 @@ class VeriPbProofTest {
     assertThat(new RupChecker().check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
   }
 
+  // an equality fails once the gcd of its free weights (3) does not divide the rest (here once v0
+  // = 8 and z = 1), which no rup step derives from its row: a LinearInt under a proof does not use
+  // the rule (RupChecker rejected the step of that failure)
+  @Test
+  void linearGcdFailureIsOffUnderProof() {
+    Store store = new Store();
+    IntVar v0 = new IntVar(store, "v0", 7, 110);
+    IntVar v1 = new IntVar(store, "v1", 4, 107);
+    IntVar v2 = new IntVar(store, "v2", -8, 95);
+    IntVar z = new IntVar(store, "z", 0, 2);
+    store.impose(new XneqY(v0, v1));
+    store.impose(new LinearInt(new IntVar[] {v0, v2, v1, z}, new int[] {9, 6, -6, -1}, "==", -2));
+    store.impose(new XneqC(z, 0));
+    assertThat(withProof(store).solve()).isEqualTo(CdclSolver.SAT);
+    assertThat(new RupChecker().check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
+  }
+
+  // in the order of FlatZinc's --proof: the store logs a proof before the constraints are imposed,
+  // and the proof derives their root propagation; 6a - 6b = 1 does not fail by the gcd of the free
+  // weights, which no rup step derives, but once the bounds have crept to meet
+  @Test
+  void linearGcdFailureAtRootIsDerived() {
+    Store store = new Store();
+    store.setProofLogging(true);
+    IntVar a = new IntVar(store, "a", 0, 100);
+    IntVar b = new IntVar(store, "b", 0, 100);
+    AtomicTrail rootTrail = new AtomicTrail(store);
+    store.impose(new LinearInt(new IntVar[] {a, b}, new int[] {6, -6}, "==", 1));
+    assertThat(store.consistency()).isFalse();
+    LcgSolver.proveRootFailure(store, rootTrail, model, proof);
+    RupChecker checker = new RupChecker();
+    assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
+    assertThat(checker.conclusion).isEqualTo("UNSAT");
+  }
+
+  // the capacity 241..243 is no multiple of the gcd 4 of the weights: Knapsack rounds the capacity
+  // to the gcd after eight passes, which no rup step derives from its rows, so a Knapsack under a
+  // proof does not round and fails by its bounds
+  @Test
+  void knapsackGcdRoundingIsOffUnderProof() {
+    Store store = new Store();
+    IntVar[] q = new IntVar[3];
+    for (int i = 0; i < q.length; i++) {
+      q[i] = new IntVar(store, "q" + i, 0, 30);
+    }
+    IntVar capacity = new IntVar(store, "W", 241, 243);
+    IntVar profit = new IntVar(store, "P", 0, 100);
+    store.impose(
+        new Knapsack(new int[] {4, 1, 4}, new int[] {8, 4, 4}, q, capacity, profit)
+            .dynamicProgramming(false));
+    assertThat(withProof(store).solve()).isEqualTo(CdclSolver.UNSAT);
+    RupChecker checker = new RupChecker();
+    assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
+    assertThat(checker.conclusion).isEqualTo("UNSAT");
+  }
+
+  // as linearGcdFailureAtRootIsDerived for a Knapsack whose profit 41 the gcd 2 of the profits does
+  // not divide: it does not round the profit at the root, which no rup step derives from its rows
+  @Test
+  void knapsackGcdFailureAtRootIsDerived() {
+    Store store = new Store();
+    store.setProofLogging(true);
+    IntVar[] q = {new IntVar(store, "q0", 0, 20), new IntVar(store, "q1", 0, 20)};
+    IntVar capacity = new IntVar(store, "w", 0, 60);
+    IntVar profit = new IntVar(store, "p", 41, 41);
+    AtomicTrail rootTrail = new AtomicTrail(store);
+    store.impose(
+        new Knapsack(new int[] {2, 2}, new int[] {1, 2}, q, capacity, profit)
+            .dynamicProgramming(false));
+    assertThat(store.consistency()).isFalse();
+    LcgSolver.proveRootFailure(store, rootTrail, model, proof);
+    RupChecker checker = new RupChecker();
+    assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
+    assertThat(checker.conclusion).isEqualTo("UNSAT");
+  }
+
   // random fixed tasks under Cumulative (edge finding and energy rules): every reason is a rup
   // step once its overloaded window is summed, and the optimum is the brute-force one
   @Test
@@ -869,6 +946,34 @@ class VeriPbProofTest {
     String pbp = proof.toString(StandardCharsets.US_ASCII);
     assertThat(pbp).contains("root changes derived, 0 taken into");
     assertThat(new RupChecker().check(opb(), pbp)).isNull();
+  }
+
+  @Test
+  void lateVariableFirstChangedInADiveKeepsItsRootDomain() {
+    // FlatZinc's --proof attaches the root trail before the constraints are imposed, and a probe
+    // such as Solve.checkSchedule (from maxSatHint) dives at the root level + 1 while it records:
+    // a variable created after the trail, whose LazyBitSetDomain the dive changed first, was
+    // stated with the dive's domain y >= 88, which the logged optimum y = 0 violates
+    // (pattern_set_mining_k1 hepatitis under --proof --lcg on -f)
+    Store store = new Store();
+    IntVar a = new IntVar(store, "a", 0, 200);
+    AtomicTrail rootTrail = new AtomicTrail(store);
+    IntVar y = new IntVar(store, "y", 0, 200);
+    assertThat(y.dom()).isInstanceOf(LazyBitSetDomain.class);
+    store.imposeWithConsistency(new LinearInt(new IntVar[] {y, a}, new int[] {1, 1}, ">=", 91));
+    int root = store.level;
+    store.setLevel(root + 1);
+    a.domain.inMax(store.level, a, 3);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.min()).isEqualTo(88);
+    store.removeLevel(root + 1);
+    store.setLevel(root);
+    LcgSolver lcg = withProof(store, rootTrail);
+    assertThat(lcg.minimize(y)).isEqualTo(CdclSolver.SAT);
+    assertThat(lcg.value(y)).isZero();
+    RupChecker checker = new RupChecker();
+    assertThat(checker.check(opb(), proof.toString(StandardCharsets.US_ASCII))).isNull();
+    assertThat(checker.conclusion).isEqualTo("BOUNDS 0 0");
   }
 
   @Test
