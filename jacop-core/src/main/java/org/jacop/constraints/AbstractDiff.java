@@ -225,7 +225,8 @@ abstract class AbstractDiff extends Constraint
     if (notFit(i, r, consideredRect, start)) {
       return new Pair(start, start + minPosition);
     } else {
-      return new Pair(-1, -1);
+      // nothing forbidden; a sentinel pair could be a real interval ending at -1
+      return null;
     }
   }
 
@@ -313,7 +314,7 @@ abstract class AbstractDiff extends Constraint
       return;
     }
     Pair exclude = minForbiddenInterval(s, i, r, consideredRect);
-    if (exclude.max == -1) {
+    if (exclude == null) {
       return;
     }
     if (traceNarrOn) {
