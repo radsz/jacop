@@ -72,9 +72,10 @@ public class FlatzincSgmpcs {
     validateSearchType(fl);
     validateSolveKind(fl);
 
-    int timeOut = fl.getOptions().getTimeOut();
+    // -t is in milliseconds
+    long timeOut = fl.getOptions().getTimeOut();
     if (timeOut == 0) {
-      timeOut = 900; // default time-out 900s=15min
+      timeOut = 900_000; // default time-out 900s=15min
     }
     IntVar[] vars = (IntVar[]) fl.getSearch().vars();
     IntVar cost = (IntVar) fl.getCost();
@@ -83,7 +84,7 @@ public class FlatzincSgmpcs {
     label.setFailStrategy(SgmpcsSearch.LUBY); // luby or poly
     label.setProbability(0.25); // limit for probability of selecting search from empty
     label.setEliteSize(4); // size of the set of reference solutions
-    label.setTimeOut(timeOut); // time-out in seconds
+    label.setTimeOutMilliseconds(timeOut);
     label.setInitialSolutionsSize(10); // size of the random initial solutions
 
     label.setPrintInfo(true);
