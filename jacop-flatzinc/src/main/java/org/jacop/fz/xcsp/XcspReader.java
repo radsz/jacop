@@ -201,7 +201,12 @@ public final class XcspReader {
   private final Map<String, FznVar> singles = new HashMap<>();
   private final Map<String, ArrayOfVars> arrays = new HashMap<>();
   final List<Declared> declared = new ArrayList<>();
-  private final Map<String, Table> tableKeys = new HashMap<>();
+
+  // the table and the parameter name written for a content and star; the name is kept here, as
+  // the table's own param changes when it is posted again with another star
+  private record TableParam(Table table, String name) {}
+
+  private final Map<String, TableParam> tableKeys = new HashMap<>();
 
   // symbolic values, numbered in order of appearance
   private final Map<String, Integer> symbols = new LinkedHashMap<>();
@@ -1217,9 +1222,9 @@ public final class XcspReader {
       return t.param;
     }
     String key = t.key() + ":" + star;
-    Table same = tableKeys.get(key);
-    if (same != null && same.sameCells(t)) {
-      t.param = same.param;
+    TableParam same = tableKeys.get(key);
+    if (same != null && same.table().sameCells(t)) {
+      t.param = same.name();
       t.paramStar = star;
       return t.param;
     }
@@ -1245,7 +1250,7 @@ public final class XcspReader {
     }
     t.param = name;
     t.paramStar = star;
-    tableKeys.put(key, t);
+    tableKeys.put(key, new TableParam(t, name));
     return name;
   }
 
