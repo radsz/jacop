@@ -1501,11 +1501,14 @@ public final class XcspReader {
     // the built-in takes the vectors as the columns of a matrix listed row by row
     List<Expr> flat = new ArrayList<>();
     int length = lists.get(0).size();
+    // checked before the loop, which does not run when the first list is empty
+    for (List<Expr> l : lists) {
+      if (l.size() != length) {
+        throw new XcspException("lex over lists of different lengths");
+      }
+    }
     for (int i = 0; i < length; i++) {
       for (List<Expr> l : lists) {
-        if (l.size() != length) {
-          throw new XcspException("lex over lists of different lengths");
-        }
         flat.add(l.get(i));
       }
     }
