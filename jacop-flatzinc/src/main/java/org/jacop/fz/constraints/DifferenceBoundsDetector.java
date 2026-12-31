@@ -42,6 +42,7 @@ import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.fz.ASTConstElem;
 import org.jacop.fz.ASTScalarFlatExpr;
+import org.jacop.fz.ModelTimeOut;
 import org.jacop.fz.ParserTreeConstants;
 import org.jacop.fz.SimpleNode;
 
@@ -110,8 +111,14 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
   /**
    * It reads the difference constraints of the model and tightens the bounds of their variables.
    *
+   * <p>When it tightens a bound, it leaves the store at a fixpoint: the bounds set here wake the
+   * constraints posted before (the tables of LinearIndexElementDetector), and a detector after it
+   * that reads bounds twice (ZeroSumDetector) would otherwise read them before and after that
+   * propagation.
+   *
    * @param astTree the root of the parsed model.
-   * @throws FailException when the difference constraints have no solution in the domains.
+   * @throws FailException when the difference constraints have no solution in the domains, or the
+   *     constraints posted so far fail with the bounds.
    */
   public void detect(SimpleNode astTree) {
     support.forEachConstraint(astTree, this::collect);
@@ -141,6 +148,25 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
       if (lower[i] > x.min() || upper[i] < x.max()) {
         x.domain.in(store.level, x, (int) lower[i], (int) upper[i]);
       }
+    }
+    propagate(store);
+  }
+
+  // the constraints the bounds set above woke run to a fixpoint
+  private void propagate(Store store) {
+    try {
+      support.propagateUntilTimeOut(
+          () -> {
+            if (!store.consistency()) {
+              throw Store.failException;
+            }
+          });
+    } catch (FailException e) {
+      if (store.isInterrupted()) {
+        // a stopped thread of a portfolio fails at once: no proof of unsatisfiability
+        throw new ModelTimeOut();
+      }
+      throw e;
     }
   }
 

@@ -12894,6 +12894,76 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void zeroSumReadsBoundsThatTheDifferenceBoundsLeftAtAFixpoint() throws IOException {
+    // the difference bounds set x1 <= 0 from x1 < x2 without propagating; the zero-sum detection
+    // read x2 >= 0 for the least sum 0 of s1 = 3 b0 + x2, and its first clause ran the table of
+    // the element, which fixes x2 = 1: c2 -> s1 = 0 became c2 -> b0 = 0 /\ x2 = 1, so c2 = true
+    // was printed with s1 = 1
+    String model =
+        "var -1..2: x1 :: output_var;\n"
+            + "var 0..4: x2 :: output_var;\n"
+            + "var bool: b0 :: output_var;\n"
+            + "var 0..8: s1;\n"
+            + "var bool: c2 :: output_var;\n"
+            + "var -1..17: i3;\n"
+            + "var 0..4: e4;\n"
+            + "constraint int_lin_eq([3,1,-1],[b0,x2,s1],0);\n"
+            + "constraint int_eq_imp(s1,0,c2);\n"
+            + "constraint int_lin_eq([1,4,-1],[x1,x2,i3],1);\n"
+            + "constraint array_int_element(i3,[4,0,3],e4);\n"
+            + "constraint int_lt(x1,x2);\n"
+            + "constraint bool_clause([c2,b0],[]);\n"
+            + "solve satisfy;\n";
+    int[] array = {4, 0, 3};
+    Set<String> expected = new HashSet<>();
+    for (int x1 = -1; x1 <= 2; x1++) {
+      for (int x2 = 0; x2 <= 4; x2++) {
+        for (int b0 = 0; b0 <= 1; b0++) {
+          for (int c2 = 0; c2 <= 1; c2++) {
+            int s1 = 3 * b0 + x2;
+            int i3 = x1 + 4 * x2 - 1;
+            if (s1 <= 8 && i3 >= 1 && i3 <= 3 && array[i3 - 1] <= 4) {
+              if ((c2 == 0 || s1 == 0) && x1 < x2 && (c2 == 1 || b0 == 1)) {
+                expected.add(
+                    "x1 = "
+                        + x1
+                        + ";\nx2 = "
+                        + x2
+                        + ";\nb0 = "
+                        + (b0 == 1)
+                        + ";\nc2 = "
+                        + (c2 == 1)
+                        + ";\n");
+              }
+            }
+          }
+        }
+      }
+    }
+    assertEquals(2, expected.size(), expected.toString());
+    for (String[] options : new String[][] {{"-a", "--presolve", "on"}, {"-a"}}) {
+      String out = run(model, options)[0];
+      List<String> printed = printedSolutions(out);
+      assertEquals(expected, new HashSet<>(printed), out);
+      assertEquals(expected.size(), printed.size(), out);
+    }
+    for (String[] options : new String[][] {{"--lcg", "off"}, {"-f", "--lcg", "off"}, {}}) {
+      String out = run(model, options)[0];
+      List<String> printed = printedSolutions(out);
+      assertEquals(1, printed.size(), out);
+      assertTrue(expected.containsAll(printed), out);
+    }
+    // maximising c2: no solution has it, but c2 = 1 was claimed optimal
+    String optimisation =
+        model
+            .replace("constraint bool_clause([c2,b0],[]);\n", "constraint bool2int(c2,o);\n")
+            .replace("solve satisfy;", "solve maximize o;")
+            .replace("var 0..4: e4;\n", "var 0..4: e4;\nvar 0..1: o :: output_var;\n");
+    String out = run(optimisation, "--lcg", "off")[0];
+    assertTrue(out.contains("o = 0;\n----------\n=========="), out);
+  }
+
+  @Test
   void minOfSumsTakesNoSumThatTheLinearIndexElementDetectionReplaced() throws IOException {
     // z = x + k also defines the index k = z - x of an element, which the linear index element
     // detection replaced by a table over x, z and v, dropping k; the merge of sums into minimums
