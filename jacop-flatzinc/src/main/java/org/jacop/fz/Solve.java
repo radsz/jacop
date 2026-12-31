@@ -9666,7 +9666,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
                     + "\n%%%mzn-stat: pumpDistance="
                     + String.format(Locale.ROOT, "%.2f", pumpResult.distance())
                     + "\n%%%mzn-stat: pumpPivots="
-                    + pump.pivots()));
+                    + (pump == null ? 0 : pump.pivots())));
   }
 
   /**

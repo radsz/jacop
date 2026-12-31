@@ -580,7 +580,7 @@ public final class GraphAutomorphisms {
   }
 
   private int smallest(int cell) {
-    spendCells(cellEnd[cell] - cell);
+    spendCells((long) cellEnd[cell] - cell);
     int best = Integer.MAX_VALUE;
     for (int i = cell; i < cellEnd[cell]; i++) {
       best = Math.min(best, elems[i]);

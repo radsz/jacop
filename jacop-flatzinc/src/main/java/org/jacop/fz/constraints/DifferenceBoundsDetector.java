@@ -328,7 +328,7 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
     switch (node.getName()) {
       case "int_lin_le" -> linear(node, false);
       case "int_lin_eq" -> linear(node, true);
-      case "int_eq" -> equal(variable(node, 0), variable(node, 1));
+      case "int_eq" -> equality(variable(node, 0), variable(node, 1));
       case "int_le" -> edge(variable(node, 0), variable(node, 1), 0);
       case "int_lt" -> edge(variable(node, 0), variable(node, 1), -1);
       case "int_plus" -> plus(variable(node, 0), variable(node, 1), variable(node, 2));
@@ -360,12 +360,12 @@ public class DifferenceBoundsDetector implements ParserTreeConstants {
   // x = y of a declaration var ..: x = y, whose equality is no constraint item of the model
   private void collectDeclaredEqualities() {
     for (IntVar[] pair : support.dictionary.declaredEqualities()) {
-      equal(pair[0], pair[1]);
+      equality(pair[0], pair[1]);
     }
   }
 
   // x = y: x - y <= 0 and y - x <= 0
-  private void equal(IntVar x, IntVar y) {
+  private void equality(IntVar x, IntVar y) {
     edge(x, y, 0);
     edge(y, x, 0);
   }
