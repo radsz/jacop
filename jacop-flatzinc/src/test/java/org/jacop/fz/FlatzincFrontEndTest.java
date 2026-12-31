@@ -12964,6 +12964,190 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void zeroSumImpliesTheBoundsItReadForTheLeastSum() throws IOException {
+    // the zero-sum detection read the least sum 0 of s2 = 3 b0 + x2 with x2 >= 0, but a clause it
+    // posted before (c1 -> x = 0 with the literal of x = 0 false, or b -> b = 0) fixed a control
+    // and the table of the element raised x2 to 1: it posted c2 -> x2 = 1 for c2 -> s2 = 0, so
+    // c2 = true was printed with s2 = 1. The implications now use the bounds of the least sum
+    String model =
+        "var 0..2: x :: output_var;\n"
+            + "var 0..2: y :: output_var;\n"
+            + "var 0..4: s1;\n"
+            + "var bool: c1 :: output_var;\n"
+            + "var bool: k :: output_var;\n"
+            + "var 0..2: w :: output_var;\n"
+            + "var 1..6: i1;\n"
+            + "var 0..4: e1;\n"
+            + "var 0..2: x2 :: output_var;\n"
+            + "var bool: b0 :: output_var;\n"
+            + "var 0..5: s2;\n"
+            + "var bool: c2 :: output_var;\n"
+            + "var 1..6: i3;\n"
+            + "var 0..4: e4;\n"
+            + "constraint int_lin_eq([1,1,-1],[x,y,s1],0);\n"
+            + "constraint int_eq_imp(s1,0,c1);\n"
+            + "constraint int_eq_reif(x,0,k);\n"
+            + "constraint int_lin_eq([1,2,-1],[k,w,i1],-1);\n"
+            + "constraint array_int_element(i1,[0,9,0,9,0,9],e1);\n"
+            + "constraint int_lin_eq([3,1,-1],[b0,x2,s2],0);\n"
+            + "constraint int_eq_imp(s2,0,c2);\n"
+            + "constraint int_lin_eq([1,2,-1],[c1,x2,i3],-1);\n"
+            + "constraint array_int_element(i3,[9,0,0,9,0,0],e4);\n";
+    Set<String> expected = leastSumSolutions();
+    assertEquals(72, expected.size(), expected.toString());
+    assertFalse(expected.toString().contains("c2 = true"), expected.toString());
+    assertZeroSumSolutions(expected, model + "solve satisfy;\n");
+    assertMaximum0(
+        model.replace("var 1..6: i3;", "var 0..1: o :: output_var;\nvar 1..6: i3;")
+            + "constraint bool2int(c2,o);\nsolve maximize o;\n");
+
+    // the control b is a term of its own sum: b -> bool2int(b) + y = 0 posts the unit clause not b
+    String self =
+        "var bool: b :: output_var;\n"
+            + "var 0..1: bi;\n"
+            + "var 0..2: y :: output_var;\n"
+            + "var 0..3: s1;\n"
+            + "var 0..2: x2 :: output_var;\n"
+            + "var bool: b0 :: output_var;\n"
+            + "var 0..1: b0i;\n"
+            + "var 0..5: s2;\n"
+            + "var bool: c2 :: output_var;\n"
+            + "var 1..6: i3;\n"
+            + "var 0..4: e4;\n"
+            + "constraint bool2int(b,bi);\n"
+            + "constraint bool2int(b0,b0i);\n"
+            + "constraint int_lin_eq([1,1,-1],[bi,y,s1],0);\n"
+            + "constraint int_eq_imp(s1,0,b);\n"
+            + "constraint int_lin_eq([3,1,-1],[b0i,x2,s2],0);\n"
+            + "constraint int_eq_imp(s2,0,c2);\n"
+            + "constraint int_lin_eq([1,2,-1],[bi,x2,i3],-1);\n"
+            + "constraint array_int_element(i3,[9,0,0,9,0,0],e4);\n";
+    expected = selfControlSolutions();
+    assertEquals(12, expected.size(), expected.toString());
+    assertFalse(expected.toString().contains("c2 = true"), expected.toString());
+    assertZeroSumSolutions(expected, self + "solve satisfy;\n");
+    assertMaximum0(
+        self.replace("var 1..6: i3;", "var 0..1: o :: output_var;\nvar 1..6: i3;")
+            + "constraint bool2int(c2,o);\nsolve maximize o;\n");
+  }
+
+  // the values of a tuple numbered code, position i ranging over 0..sizes[i] - 1
+  private static int[] tuple(int code, int... sizes) {
+    int[] t = new int[sizes.length];
+    int rest = code;
+    for (int i = sizes.length - 1; i >= 0; i--) {
+      t[i] = rest % sizes[i];
+      rest /= sizes[i];
+    }
+    return t;
+  }
+
+  private static final int[] LEAST_SUM_TABLE = {9, 0, 0, 9, 0, 0};
+
+  // brute force of the satisfaction model of zeroSumImpliesTheBoundsItReadForTheLeastSum
+  private static Set<String> leastSumSolutions() {
+    Set<String> solutions = new HashSet<>();
+    int[] first = {0, 9, 0, 9, 0, 9};
+    for (int code = 0; code < 3 * 3 * 2 * 3 * 3 * 2 * 2; code++) {
+      // x, y, c1, w, x2, b0, c2
+      int[] t = tuple(code, 3, 3, 2, 3, 3, 2, 2);
+      int k = t[0] == 0 ? 1 : 0;
+      int i1 = k + 2 * t[3] + 1;
+      int i3 = t[2] + 2 * t[4] + 1;
+      boolean holds =
+          (t[2] == 0 || t[0] + t[1] == 0)
+              && first[i1 - 1] <= 4
+              && (t[6] == 0 || 3 * t[5] + t[4] == 0)
+              && LEAST_SUM_TABLE[i3 - 1] <= 4;
+      if (holds) {
+        solutions.add(
+            String.format(
+                "x = %d;\ny = %d;\nc1 = %b;\nk = %b;\nw = %d;\nx2 = %d;\nb0 = %b;\nc2 = %b;\n",
+                t[0], t[1], t[2] == 1, k == 1, t[3], t[4], t[5] == 1, t[6] == 1));
+      }
+    }
+    return solutions;
+  }
+
+  // brute force of the model of zeroSumImpliesTheBoundsItReadForTheLeastSum whose control b is a
+  // term of its own sum
+  private static Set<String> selfControlSolutions() {
+    Set<String> solutions = new HashSet<>();
+    for (int code = 0; code < 2 * 3 * 3 * 2 * 2; code++) {
+      // b, y, x2, b0, c2
+      int[] t = tuple(code, 2, 3, 3, 2, 2);
+      boolean holds =
+          (t[0] == 0 || t[0] + t[1] == 0)
+              && (t[4] == 0 || 3 * t[3] + t[2] == 0)
+              && LEAST_SUM_TABLE[t[0] + 2 * t[2]] <= 4;
+      if (holds) {
+        solutions.add(
+            String.format(
+                "b = %b;\ny = %d;\nx2 = %d;\nb0 = %b;\nc2 = %b;\n",
+                t[0] == 1, t[1], t[2], t[3] == 1, t[4] == 1));
+      }
+    }
+    return solutions;
+  }
+
+  private void assertZeroSumSolutions(Set<String> expected, String model) throws IOException {
+    for (String[] options :
+        new String[][] {{"-a"}, {"-a", "--presolve", "on"}, {"-a", "--lcg", "off"}}) {
+      String out = run(model, options)[0];
+      List<String> printed = printedSolutions(out);
+      assertEquals(expected, new HashSet<>(printed), out);
+      assertEquals(expected.size(), printed.size(), out);
+    }
+    for (String[] options : new String[][] {{}, {"--lcg", "off"}, {"-f", "--lcg", "off"}}) {
+      String out = run(model, options)[0];
+      List<String> printed = printedSolutions(out);
+      assertEquals(1, printed.size(), out);
+      assertTrue(expected.containsAll(printed), out);
+    }
+  }
+
+  // c2 holds in no solution, so the optimum of maximising o = bool2int(c2) is 0
+  private void assertMaximum0(String model) throws IOException {
+    for (String[] options : new String[][] {{}, {"--lcg", "off"}, {"-f", "--lcg", "off"}}) {
+      String out = run(model, options)[0];
+      assertTrue(out.contains("o = 0;\n----------\n=========="), out);
+      assertFalse(out.contains("o = 1;"), out);
+    }
+  }
+
+  @Test
+  void zeroSumGivesNoImplicationToATermOfWeightZero() throws IOException {
+    // with the terms of coefficient 0 left in the rows, the zero-sum detection gave the term 0 q
+    // of s = p + 0 q the implication b -> q = max(q): b -> s <= 0, q != 3 and b was unsatisfiable
+    String model =
+        "var 0..3: p :: output_var;\n"
+            + "var 0..3: q :: output_var;\n"
+            + "var 0..3: s;\n"
+            + "var bool: b :: output_var;\n"
+            + "constraint int_lin_eq([1,0,-1],[p,q,s],0);\n"
+            + "constraint int_le_imp(s,0,b);\n"
+            + "constraint int_ne(q,3);\n"
+            + "constraint bool_clause([b],[]);\n"
+            + "solve satisfy;\n";
+    Set<String> expected = new HashSet<>();
+    for (int p = 0; p <= 3; p++) {
+      for (int q = 0; q <= 3; q++) {
+        if (p <= 0 && q != 3) {
+          expected.add("p = " + p + ";\nq = " + q + ";\nb = true;\n");
+        }
+      }
+    }
+    assertEquals(3, expected.size(), expected.toString());
+    String zero = System.getProperty("org.jacop.fz.zeroCoefficients");
+    System.setProperty("org.jacop.fz.zeroCoefficients", "false");
+    try {
+      assertSolutions(expected, model);
+    } finally {
+      restoreProperty("org.jacop.fz.zeroCoefficients", zero);
+    }
+  }
+
+  @Test
   void zeroSumReadsNoTermOfCoefficientZero() throws IOException {
     // s = p + 0 q with b -> s <= 0: a term of weight 0 counts neither as positive nor as
     // negative, and the zero-sum detection gave it b -> q = max(q), although the sum does not
