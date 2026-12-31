@@ -459,6 +459,9 @@ public abstract class AbstractAleqB extends PrimitiveConstraint implements Expla
       }
       int aGlbSize = aGlb.getSize();
       int bGlbSize = bGlb.getSize();
+      // as numbers: the pruning below may narrow aLub and bLub in place
+      int aLubSize = aLub.getSize();
+      int bLubSize = bLub.getSize();
       Order order =
           order(
               canA,
@@ -490,9 +493,9 @@ public abstract class AbstractAleqB extends PrimitiveConstraint implements Expla
       again =
           (!order.countA || !order.countB)
               && (a.domain.glb().getSize() != aGlbSize
-                  || a.domain.lub().getSize() != aLub.getSize()
+                  || a.domain.lub().getSize() != aLubSize
                   || b.domain.glb().getSize() != bGlbSize
-                  || b.domain.lub().getSize() != bLub.getSize());
+                  || b.domain.lub().getSize() != bLubSize);
     } while (again);
   }
 
