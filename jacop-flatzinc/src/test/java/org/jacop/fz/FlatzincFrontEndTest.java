@@ -22707,6 +22707,40 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * ExactCover watches the values of its options and is in no constraint list of their domains, so
+   * the pure clause model took the store for clauses alone. Here the cover is not implied by the
+   * clauses: o1, folded out of the model by its definition o1 + o3 = 1, is in the cover and only in
+   * the lex-leader clause o1 <= o4, and JaSAT's model o1 = 0, o3 = 0 was rejected by the store
+   * (IllegalStateException: the store rejects the model of the clauses).
+   */
+  @Test
+  void pureClauseModelSeesValueWatchingConstraints() throws IOException, InterruptedException {
+    String model =
+        """
+        var 0..1: o1;
+        var 0..1: o2;
+        var 0..1: o3 :: output_var;
+        var 0..1: o4 :: output_var;
+        constraint int_lin_eq([1,1],[o2,o1],1);
+        constraint int_lin_eq([1,1],[o1,o3],1);
+        constraint int_lin_eq([1,1],[o3,o4],1);
+        solve satisfy;
+        """;
+    Path dir = Files.createTempDirectory("exactcover");
+    String out =
+        FlatzincJvm.run(
+            dir,
+            model,
+            List.of("-Dorg.jacop.fz.exactCover=true", "-Dorg.jacop.fz.exactCoverRows=2"),
+            List.of());
+    assertFalse(out.contains("Exception"), out);
+    assertTrue(
+        out.contains("o3 = 0;\no4 = 1;\n----------")
+            || out.contains("o3 = 1;\no4 = 0;\n----------"),
+        out);
+  }
+
+  /**
    * A pure clause model whose sum s is left out with bound rows that always hold leaves the terms
    * of s in no clause; fixStore fixed them and s to their least values without propagating, and
    * printed b1 = 0, b2 = 0, s = 0, which breaks s + b1 + 2 b2 = 3.
