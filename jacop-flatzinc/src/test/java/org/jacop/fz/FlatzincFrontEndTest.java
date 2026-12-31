@@ -2516,6 +2516,182 @@ class FlatzincFrontEndTest {
     }
   }
 
+  /**
+   * The objective inside an exactly-one row that the model states twice: the common subexpressions
+   * post one of the two rows, the objective presolve read both and shifted the objective by the
+   * second row's exactly-one set, which made the objective equal to itself, and then replaced the
+   * posted row by that equation. Nothing stated the row any more: obj = 0 with b1 and b2 false was
+   * printed as optimal (F117 review of clue 2). A disjunction over the row's Booleans was taken as
+   * exclusive because of the row itself, read before the row was known as the definition, and the
+   * objective contracted to 1 - r replaced the row (obj = 0 with b1 and b2 true). Random rows of
+   * that shape, stated once or twice, with a disjunction and clauses over the Booleans, the last
+   * solution and the optimum against brute force.
+   */
+  @Test
+  void objectiveInARowStatedTwiceKeepsTheRow() throws IOException {
+    String[] out =
+        run(
+            """
+            var 0..1: obj :: output_var;
+            var bool: b1 :: output_var;
+            var bool: b2 :: output_var;
+            var bool: y :: output_var;
+            constraint int_lin_eq([1,1,1],[obj,b1,b2],1) :: defines_var(obj);
+            constraint int_lin_eq([1,1,1],[b2,b1,obj],1);
+            constraint bool_clause([y],[b1]);
+            constraint bool_clause([],[b1,y]);
+            constraint bool_clause([y],[b2]);
+            constraint bool_clause([],[b2,y]);
+            solve minimize obj;
+            """);
+    assertTrue(
+        out[0].endsWith("obj = 1;\nb1 = false;\nb2 = false;\ny = false;\n----------\n==========\n"),
+        out[0]);
+    out =
+        run(
+            """
+            var 0..1: obj :: output_var;
+            var bool: b1 :: output_var;
+            var bool: b2 :: output_var;
+            var bool: r :: output_var;
+            constraint int_lin_eq([1,1,1],[obj,b1,b2],1) :: defines_var(obj);
+            constraint array_bool_or([b1,b2],r);
+            constraint bool_clause([b1],[b2]);
+            constraint bool_clause([b2],[b1]);
+            solve minimize obj;
+            """);
+    assertTrue(
+        out[0].endsWith("obj = 1;\nb1 = false;\nb2 = false;\nr = false;\n----------\n==========\n"),
+        out[0]);
+    Random rnd = new Random(365);
+    for (int t = 0; t < 300; t++) {
+      RowStatedTwice row = RowStatedTwice.random(rnd);
+      checkRowStatedTwice(row, run(row.model())[0]);
+    }
+  }
+
+  /**
+   * A model of {@link #objectiveInARowStatedTwiceKeepsTheRow}: Booleans b0..b(n-1), the 0/1
+   * objective with {@code obj + sum(b) = 1}, stated a second time (permuted, scaled by factor)
+   * unless factor is 0, {@code r <-> or(b_i)} for the bits i of disjunction if it has two, and
+   * clauses {@code clauses[i][0] or not clauses[i][1]} over the Booleans, -1 standing for none.
+   */
+  private record RowStatedTwice(
+      int n, int factor, int disjunction, List<int[]> clauses, boolean maximize, long seed) {
+
+    static RowStatedTwice random(Random rnd) {
+      int n = 1 + rnd.nextInt(3);
+      int[] factors = {0, 0, 1, 1, 1, -1, 2};
+      int disjunction = rnd.nextInt(1 << n);
+      List<int[]> clauses = new ArrayList<>();
+      if (Integer.bitCount(disjunction) >= 2 && rnd.nextBoolean()) {
+        // two literals of the disjunction equal
+        int i = Integer.numberOfTrailingZeros(disjunction);
+        int j = 31 - Integer.numberOfLeadingZeros(disjunction);
+        clauses.add(new int[] {i, j});
+        clauses.add(new int[] {j, i});
+      }
+      for (int c = rnd.nextInt(4); c > 0; c--) {
+        clauses.add(new int[] {rnd.nextInt(n + 1) - 1, rnd.nextInt(n + 1) - 1});
+      }
+      int factor = factors[rnd.nextInt(factors.length)];
+      return new RowStatedTwice(n, factor, disjunction, clauses, rnd.nextBoolean(), rnd.nextLong());
+    }
+
+    String model() {
+      StringBuilder model = new StringBuilder("var 0..1: obj :: output_var;\n");
+      List<String> vars = new ArrayList<>(List.of("obj"));
+      for (int i = 0; i < n; i++) {
+        model.append("var bool: b").append(i).append(" :: output_var;\n");
+        vars.add("b" + i);
+      }
+      if (Integer.bitCount(disjunction) >= 2) {
+        model.append("var bool: r :: output_var;\n");
+      }
+      model.append(row(vars, 1)).append(" :: defines_var(obj);\n");
+      if (factor != 0) {
+        Collections.shuffle(vars, new Random(seed));
+        model.append(row(vars, factor)).append(";\n");
+      }
+      if (Integer.bitCount(disjunction) >= 2) {
+        StringJoiner literals = new StringJoiner(",", "[", "]");
+        for (int i = 0; i < n; i++) {
+          if ((disjunction >> i & 1) == 1) {
+            literals.add("b" + i);
+          }
+        }
+        model.append("constraint array_bool_or(").append(literals).append(",r);\n");
+      }
+      for (int[] c : clauses) {
+        String positive = c[0] < 0 ? "" : "b" + c[0];
+        String negative = c[1] < 0 ? "" : "b" + c[1];
+        model.append("constraint bool_clause([").append(positive).append("],[").append(negative);
+        model.append("]);\n");
+      }
+      return model.append(maximize ? "solve maximize obj;\n" : "solve minimize obj;\n").toString();
+    }
+
+    private static String row(List<String> vars, int factor) {
+      StringJoiner coefs = new StringJoiner(",", "[", "]");
+      for (int i = 0; i < vars.size(); i++) {
+        coefs.add(Integer.toString(factor));
+      }
+      return "constraint int_lin_eq(" + coefs + ",[" + String.join(",", vars) + "]," + factor + ")";
+    }
+
+    /** True if the Booleans of the bits and the objective they define satisfy the clauses. */
+    boolean holds(int bits) {
+      if (Integer.bitCount(bits) > 1) {
+        return false;
+      }
+      for (int[] c : clauses) {
+        boolean positive = c[0] >= 0 && (bits >> c[0] & 1) == 1;
+        boolean negative = c[1] >= 0 && (bits >> c[1] & 1) == 0;
+        if (!positive && !negative) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /** The optimum by brute force, or null if the model has no solution. */
+    Integer optimum() {
+      Integer best = null;
+      for (int bits = 0; bits < 1 << n; bits++) {
+        int obj = 1 - Integer.bitCount(bits);
+        if (holds(bits) && (best == null || (maximize ? obj > best : obj < best))) {
+          best = obj;
+        }
+      }
+      return best;
+    }
+  }
+
+  /** Checks the optimum and the last solution printed for a model stating its row twice. */
+  private static void checkRowStatedTwice(RowStatedTwice row, String printed) {
+    String model = row.model();
+    Integer best = row.optimum();
+    if (best == null) {
+      assertTrue(printed.endsWith("=====UNSATISFIABLE=====\n"), model + printed);
+      return;
+    }
+    String end = "----------\n==========\n";
+    assertTrue(printed.endsWith(end), model + printed);
+    String last = printed.substring(0, printed.length() - end.length());
+    int cut = last.lastIndexOf("----------\n");
+    last = cut < 0 ? last : last.substring(cut + "----------\n".length());
+    int bits = 0;
+    for (int i = 0; i < row.n(); i++) {
+      bits |= last.contains("b" + i + " = true;") ? 1 << i : 0;
+    }
+    assertTrue(last.contains("obj = " + best + ";"), model + printed);
+    assertEquals(best.intValue(), 1 - Integer.bitCount(bits), model + printed);
+    assertTrue(row.holds(bits), model + printed);
+    if (Integer.bitCount(row.disjunction()) >= 2) {
+      assertTrue(last.contains("r = " + ((bits & row.disjunction()) != 0) + ";"), model + printed);
+    }
+  }
+
   @Test
   void objectiveNarrowedOnItsWorseSideKeepsOptimality() throws IOException {
     // 2020 code-generator: "var 0..2014326920: objective" is minimised; the values cut off are
