@@ -2381,6 +2381,141 @@ class FlatzincFrontEndTest {
     assertEquals("", out[1]);
   }
 
+  /**
+   * Objective presolve replaces the constraint that posts the objective's defining row by the
+   * reformulated equation. It took the one constraint of the objective whose variables were those
+   * of the row, but a term of coefficient 0, a repeated term or a constant left the posted row with
+   * fewer variables, and the channel of the objective's value literals had exactly the row's: the
+   * channel was removed and a non-solution printed as optimal (F117 clue 2). Random rows of that
+   * shape over the value literals, the last solution checked and the optimum against brute force.
+   */
+  @Test
+  void objectivePresolveReplacesOnlyTheDefiningRow() throws IOException {
+    String[] out =
+        run(
+            """
+            var 0..4: x2 :: output_var;
+            var bool: k1 :: output_var;
+            var bool: k2 :: output_var;
+            var bool: k3 :: output_var;
+            var bool: k4 :: output_var;
+            constraint int_eq_reif(x2,0,k1);
+            constraint int_eq_reif(x2,1,k2);
+            constraint int_eq_reif(x2,2,k3);
+            constraint int_eq_reif(x2,3,k4);
+            constraint int_lin_eq([-1,0,2,1,-1],[k3,k1,k4,k2,x2],0);
+            solve maximize x2;
+            """);
+    assertEquals(
+        "x2 = 1;\nk1 = false;\nk2 = true;\nk3 = false;\nk4 = false;\n----------\n==========\n",
+        out[0]);
+    Random rnd = new Random(117);
+    for (int t = 0; t < 300; t++) {
+      ValueLiteralRow row = ValueLiteralRow.random(rnd);
+      checkValueLiteralRow(row, run(row.model())[0]);
+    }
+  }
+
+  /**
+   * A model of {@link #objectivePresolveReplacesOnlyTheDefiningRow}: x in lo..hi, literals {@code
+   * k_i <-> x = lo + i} for i below m, and a row over them, x and the constant 1 whose terms are
+   * {coefficient, i}, with -1 for x and -2 for 1; x is the objective.
+   */
+  private record ValueLiteralRow(
+      int lo, int hi, int m, List<int[]> terms, int rhs, boolean maximize) {
+
+    static ValueLiteralRow random(Random rnd) {
+      int lo = rnd.nextInt(3) - 1;
+      int m = 2 + rnd.nextInt(3);
+      int hi = lo + m - 1 + rnd.nextInt(2);
+      int[] choices = {0, 0, 1, -1, 2, -2, 3};
+      List<int[]> terms = new ArrayList<>();
+      for (int i = 0; i < m; i++) {
+        terms.add(new int[] {choices[rnd.nextInt(choices.length)], i});
+      }
+      if (rnd.nextBoolean()) {
+        terms.add(new int[] {rnd.nextInt(3) - 1, rnd.nextInt(m)});
+      }
+      if (rnd.nextInt(3) == 0) {
+        terms.add(new int[] {1 + rnd.nextInt(2), -2});
+      }
+      terms.add(new int[] {rnd.nextBoolean() ? 1 : -1, -1});
+      Collections.shuffle(terms, rnd);
+      return new ValueLiteralRow(lo, hi, m, terms, rnd.nextInt(5) - 2, rnd.nextBoolean());
+    }
+
+    String model() {
+      StringBuilder model = new StringBuilder("var " + lo + ".." + hi + ": x :: output_var;\n");
+      for (int i = 0; i < m; i++) {
+        model.append("var bool: k").append(i).append(" :: output_var;\n");
+      }
+      for (int i = 0; i < m; i++) {
+        model.append("constraint int_eq_reif(x,").append(lo + i).append(",k").append(i);
+        model.append(");\n");
+      }
+      StringJoiner coefs = new StringJoiner(",", "[", "]");
+      StringJoiner vars = new StringJoiner(",", "[", "]");
+      for (int[] term : terms) {
+        coefs.add(Integer.toString(term[0]));
+        vars.add(term[1] == -1 ? "x" : term[1] == -2 ? "1" : "k" + term[1]);
+      }
+      model.append("constraint int_lin_eq(").append(coefs).append(',').append(vars).append(',');
+      model.append(rhs).append(");\n");
+      return model.append(maximize ? "solve maximize x;\n" : "solve minimize x;\n").toString();
+    }
+
+    /** The optimum by brute force, or null if the model has no solution. */
+    Integer optimum() {
+      Integer best = null;
+      for (int x = lo; x <= hi; x++) {
+        if (rowValue(x) == rhs && (best == null || (maximize ? x > best : x < best))) {
+          best = x;
+        }
+      }
+      return best;
+    }
+
+    private int rowValue(int x) {
+      int sum = 0;
+      for (int[] term : terms) {
+        int v;
+        if (term[1] == -1) {
+          v = x;
+        } else if (term[1] == -2) {
+          v = 1;
+        } else {
+          v = x == lo + term[1] ? 1 : 0;
+        }
+        sum += term[0] * v;
+      }
+      return sum;
+    }
+  }
+
+  /** Checks the optimum and the literals of the last solution printed for a row's model. */
+  private static void checkValueLiteralRow(ValueLiteralRow row, String printed) {
+    String model = row.model();
+    Integer best = row.optimum();
+    if (best == null) {
+      // a row found unsatisfiable while posted is reported before the answer
+      assertTrue(printed.endsWith("=====UNSATISFIABLE=====\n"), model + printed);
+      return;
+    }
+    String end = "----------\n==========\n";
+    assertTrue(printed.endsWith(end), model + printed);
+    String last = printed.substring(0, printed.length() - end.length());
+    int cut = last.lastIndexOf("----------\n");
+    last = cut < 0 ? last : last.substring(cut + "----------\n".length());
+    Matcher xm = Pattern.compile("(?m)^x = (-?\\d+);").matcher(last);
+    assertTrue(xm.find(), model + printed);
+    int x = Integer.parseInt(xm.group(1));
+    assertEquals(best.intValue(), x, model + printed);
+    for (int i = 0; i < row.m(); i++) {
+      String literal = "k" + i + " = " + (x == row.lo() + i) + ";";
+      assertTrue(last.contains(literal), model + printed);
+    }
+  }
+
   @Test
   void objectiveNarrowedOnItsWorseSideKeepsOptimality() throws IOException {
     // 2020 code-generator: "var 0..2014326920: objective" is minimised; the values cut off are

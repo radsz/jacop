@@ -37,12 +37,14 @@ import java.util.List;
 import java.util.Map;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.ElementInteger;
+import org.jacop.constraints.LinearForms;
 import org.jacop.constraints.LinearInt;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
+import org.jacop.lcg.LinearForm;
 
 /**
  * Objective presolve: a linear objective is rewritten so that its bounds see the exactly-one
@@ -434,6 +436,75 @@ public final class ObjectivePresolve implements Rule {
    */
   public IntVar[] definitionVariables() {
     return definitionVariables == null ? null : definitionVariables.clone();
+  }
+
+  /**
+   * Returns true when a constraint states the equation that defines the objective, as used by the
+   * last {@link #reformulate()}: an equality whose terms, with repeated variables merged, zero
+   * coefficients dropped and fixed variables moved to the right-hand side, are those of the
+   * defining equation up to a nonzero factor. Only such a constraint may be replaced by the
+   * reformulated equation. Its variables are no proof: a constraint over the same variables may
+   * state another relation (the channel of the objective's value literals when the defining
+   * equation has a term of coefficient 0), and the posted equation may have fewer variables than
+   * the defining one (terms merged, cancelled or fixed).
+   *
+   * @param c a constraint.
+   * @return true if c states the defining equation.
+   */
+  public boolean statesDefinition(Constraint c) {
+    if (definitionVariables == null || definition == null) {
+      return false;
+    }
+    LinearForm f = LinearForms.of(c);
+    if (f == null || f.relation() != LinearForm.EQ) {
+      return false;
+    }
+    long[] coefs = new long[definition.coefs().length];
+    for (int i = 0; i < coefs.length; i++) {
+      coefs[i] = definition.coefs()[i];
+    }
+    long[] rhs = {definition.rhs(), f.c()};
+    try {
+      Map<IntVar, Long> d = terms(definition.vars(), coefs, rhs, 0);
+      Map<IntVar, Long> e = terms(f.vars(), f.weights(), rhs, 1);
+      return proportional(d, rhs[0], e, rhs[1]);
+    } catch (ArithmeticException _) {
+      return false;
+    }
+  }
+
+  /**
+   * The terms of {@code sum(weights * vars) = rhs[at]} over the variables not fixed, with repeated
+   * variables merged and zero coefficients dropped; the fixed variables go to {@code rhs[at]}.
+   */
+  private static Map<IntVar, Long> terms(IntVar[] vars, long[] weights, long[] rhs, int at) {
+    Map<IntVar, Long> terms = new IdentityHashMap<>();
+    for (int i = 0; i < vars.length; i++) {
+      if (vars[i].singleton()) {
+        rhs[at] =
+            Math.subtractExact(rhs[at], Math.multiplyExact(weights[i], (long) vars[i].value()));
+      } else {
+        terms.merge(vars[i], weights[i], Math::addExact);
+      }
+    }
+    terms.values().removeIf(w -> w == 0L);
+    return terms;
+  }
+
+  /** True if {@code e = c} is a nonzero multiple of {@code d = b}, both nonempty. */
+  private static boolean proportional(Map<IntVar, Long> d, long b, Map<IntVar, Long> e, long c) {
+    if (d.isEmpty() || !d.keySet().equals(e.keySet())) {
+      return false;
+    }
+    IntVar first = d.keySet().iterator().next();
+    long p = e.get(first);
+    long q = d.get(first);
+    for (Map.Entry<IntVar, Long> t : d.entrySet()) {
+      if (Math.multiplyExact(e.get(t.getKey()), q) != Math.multiplyExact(t.getValue(), p)) {
+        return false;
+      }
+    }
+    return Math.multiplyExact(c, q) == Math.multiplyExact(b, p);
   }
 
   /**

@@ -1969,13 +1969,16 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   /**
-   * The constraint of the objective whose variables are those of the objective's defining equation,
-   * if exactly one constraint has them and the reformulated equation has no more variables. The
-   * reformulated equation implies it, so it is replaced instead of kept next to the reformulated
-   * equation: on vrp under lazy clause generation the two equations of 1,800 terms halve the node
-   * rate. A longer reformulated equation, expanded through intermediate variables, is only added:
-   * on routing-flexible it propagates less than the chain of definitions it expands, and replacing
-   * the definition lost a proof.
+   * The constraint of the objective that states the objective's defining equation, if exactly one
+   * constraint states it and the reformulated equation has no more variables. The reformulated
+   * equation implies it, so it is replaced instead of kept next to the reformulated equation: on
+   * vrp under lazy clause generation the two equations of 1,800 terms halve the node rate. A longer
+   * reformulated equation, expanded through intermediate variables, is only added: on
+   * routing-flexible it propagates less than the chain of definitions it expands, and replacing the
+   * definition lost a proof. The constraint is matched by its relation, not by its variables: a
+   * term of coefficient 0, a repeated or fixed variable makes the posted equation's variables
+   * differ from the defining equation's, and the channel of the objective's value literals then had
+   * those variables and was removed.
    */
   private static Constraint objectiveDefinition(
       IntVar objective, ObjectivePresolve presolve, Constraint equation) {
@@ -1983,31 +1986,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (vars == null || equation.arguments().size() > vars.length) {
       return null;
     }
-    Set<Var> definition = Collections.newSetFromMap(new IdentityHashMap<>());
-    for (IntVar v : vars) {
-      if (!v.singleton()) {
-        definition.add(v);
-      }
-    }
-    Set<Constraint> candidates = Collections.newSetFromMap(new IdentityHashMap<>());
-    for (Constraint[] cs : objective.dom().modelConstraints) {
-      if (cs != null) {
-        for (Constraint c : cs) {
-          if (c != null) {
-            candidates.add(c);
-          }
-        }
-      }
-    }
     Constraint found = null;
-    for (Constraint c : candidates) {
-      Set<Var> scope = Collections.newSetFromMap(new IdentityHashMap<>());
-      for (Var v : c.arguments()) {
-        if (!v.singleton()) {
-          scope.add(v);
-        }
-      }
-      if (scope.equals(definition)) {
+    for (Constraint c : modelConstraints(objective)) {
+      if (presolve.statesDefinition(c)) {
         if (found != null) {
           return null;
         }
@@ -2015,6 +1996,21 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       }
     }
     return found;
+  }
+
+  /** The constraints of the model over a variable, each once. */
+  private static Set<Constraint> modelConstraints(IntVar v) {
+    Set<Constraint> constraints = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (Constraint[] cs : v.dom().modelConstraints) {
+      if (cs != null) {
+        for (Constraint c : cs) {
+          if (c != null) {
+            constraints.add(c);
+          }
+        }
+      }
+    }
+    return constraints;
   }
 
   /**
