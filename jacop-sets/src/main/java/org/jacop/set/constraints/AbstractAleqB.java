@@ -217,7 +217,8 @@ public abstract class AbstractAleqB extends PrimitiveConstraint implements Expla
       mask = (mask & belowMaxB) << 1;
     }
     if (dx == 1) {
-      mask = (mask << nb) & full;
+      // nb can be 64, and Java takes a shift distance modulo 64
+      mask = nb == 64 ? 0L : (mask << nb) & full;
     }
     return mask;
   }
@@ -225,7 +226,7 @@ public abstract class AbstractAleqB extends PrimitiveConstraint implements Expla
   /** The counts before reading an element: the inverse of shift. */
   private static long unshift(long mask, int dx, int dy, int nb, long belowMaxB) {
     if (dx == 1) {
-      mask >>>= nb;
+      mask = nb == 64 ? 0L : mask >>> nb;
     }
     if (dy == 1) {
       mask = (mask >>> 1) & belowMaxB;
