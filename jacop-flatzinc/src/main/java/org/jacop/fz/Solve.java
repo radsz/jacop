@@ -13134,7 +13134,11 @@ public class Solve<T extends Var> implements ParserTreeConstants {
         throw new TrivialSolution();
       }
     }
-    printSolution();
+    try {
+      printSolution();
+    } catch (NumberSolutionsReached _) {
+      // -n reached with the only solution there is: the searches catch it, so here too
+    }
 
     // as the end of a search, the answer is printed once, by this or by the shutdown hook
     printAnswer(
