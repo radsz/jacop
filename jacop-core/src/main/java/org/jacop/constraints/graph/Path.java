@@ -124,6 +124,9 @@ public class Path extends DecomposedConstraint<Constraint> {
 
   @Override
   public List<Constraint> decompose(Store store) {
+    if (ns.length == 0) {
+      return Tree.noNode(store);
+    }
     List<Constraint> result = new ArrayList<>();
     result.add(new Reachable(from, to, s, ns, es, base, directed, true));
     if (directed) {

@@ -37,6 +37,7 @@ import org.jacop.constraints.ChannelReif;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.DecomposedConstraint;
 import org.jacop.constraints.LinearInt;
+import org.jacop.constraints.XeqC;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
@@ -116,6 +117,9 @@ public class Tree extends DecomposedConstraint<Constraint> {
 
   @Override
   public List<Constraint> decompose(Store store) {
+    if (ns.length == 0) {
+      return noNode(store);
+    }
     List<Constraint> result = new ArrayList<>();
     result.add(new Reachable(from, to, root, ns, es, base, directed, true));
     result.add(edgeCount(ns, es));
@@ -132,6 +136,14 @@ public class Tree extends DecomposedConstraint<Constraint> {
   @Override
   public List<Var> auxiliaryVariables() {
     return Collections.unmodifiableList(auxiliary);
+  }
+
+  /**
+   * The decomposition of a tree or path over a graph without nodes: it has no node to be its root,
+   * so it fails (the edge count would be a linear row without variables).
+   */
+  static List<Constraint> noNode(Store store) {
+    return List.of(new XeqC(new IntVar(store, 0, 0), 1));
   }
 
   /** The tree count: sum(es) - sum(ns) = -1. */
