@@ -607,7 +607,8 @@ public class Fsm {
         }
       }
       int pos = positions[level * stateNumber + fromState] + indexOfValue;
-      result.ensureSize(pos + 1);
+      // reduce() and describeMdd() read every cell of a node, also those beyond pos
+      result.ensureSize(result.freePosition);
       result.diagram[pos] =
           level + 1 < vars.length ? positions[(level + 1) * stateNumber + toState] : Mdd.TERMINAL;
     }
