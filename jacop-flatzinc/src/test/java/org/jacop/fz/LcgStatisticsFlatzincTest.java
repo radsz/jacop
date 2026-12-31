@@ -115,6 +115,45 @@ class LcgStatisticsFlatzincTest {
     assertEquals(stat(out, "lcgRestarts"), stat(out, "restarts"), out);
   }
 
+  /**
+   * indomain_median over w6 = 2500 * wa4 + wb5, whose interior values the row w3 = 5000 * wa1 + wb2
+   * + 3 = w6 + 2 refutes one at a time (10,000 nodes). Each refuted [w6 = v] was linked to [w6 >=
+   * v] and [w6 >= v + 1], and kept short reasons linked more bound literals of w6 and w3 at each
+   * conflict: the chains grew with the search, every decision ran down them (12.6 million
+   * propagations, 4 s; the same model with 5000 and 10000 timed out at 20 s instead of 2 s).
+   */
+  @Test
+  void refutedMedianValuesKeepTheBoundChainsShort() throws IOException {
+    String model =
+        """
+        var {-2,0,1,2}: x2 :: output_var;
+        var bool: b0 :: output_var = true;
+        var bool: b1 :: output_var;
+        var 0..2: wa1 :: output_var;
+        var 0..2: wb2 :: output_var;
+        var 3..10005: w3;
+        var 0..2: wa4 :: output_var;
+        var 0..2: wb5 :: output_var;
+        var -3..5002: w6;
+        var -30000..30000: o7;
+        var -30000..30000: o8 :: output_var;
+        constraint int_lin_eq([1,-5000,-1],[w3,wa1,wb2],3);
+        constraint int_lin_eq([1,-2500,-1],[w6,wa4,wb5],0);
+        constraint int_lin_le([-1,-2,-2,1],[w6,x2,b0,w3],-4);
+        constraint int_lin_le([3,-3,1],[w6,w3,b0],-3);
+        constraint int_lin_eq([3,-3,-1,-1],[w3,w6,b1,o7],0);
+        constraint int_lin_eq([2,-2,-1],[w3,w6,o8],0);
+        solve :: seq_search([int_search([o7,w6,x2,wb2], smallest, indomain_median, complete), \
+        bool_search([b0,b1], input_order, indomain_max, complete)]) satisfy;
+        """;
+    String out = solve(model, "--lcg", "-s", "-v", "-t", "30000");
+    assertTrue(out.contains("o8 = 4;"), out);
+    // base 5000 of each: one [w6 = v] and one more bound literal per conflict
+    assertTrue(stat(out, "lcgEqualityLiterals") <= 10, out);
+    assertTrue(stat(out, "lcgBoundLiterals") <= 1100, out);
+    assertTrue(stat(out, "propagations") < 6_000_000, out);
+  }
+
   private static long stat(String out, String name) {
     // the last one: with -v, phases before the search print statistics of the same names
     Matcher m = Pattern.compile("%%%mzn-stat: " + name + "=(\\d+)").matcher(out);

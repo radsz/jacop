@@ -183,6 +183,12 @@ public final class LcgSolver implements ExternalPropagator {
 
   // per DIMACS variable: true while a transient literal, in no clause and not linked
   private boolean[] transientLit = new boolean[16];
+  // per DIMACS variable: a kept [x = v] not linked to the bounds (see keep)
+  private boolean[] unlinkedEq = new boolean[16];
+  private int[] unlinked = new int[16];
+  private int numUnlinked;
+  // per DIMACS variable: a transient [x = v] made for a decision, which short reasons do not keep
+  private boolean[] decisionEq = new boolean[16];
   // the transient literals by the decision level they were created at
   private int[] transients = new int[64];
   private int[] transientLevel = new int[64];
@@ -3059,6 +3065,12 @@ public final class LcgSolver implements ExternalPropagator {
     if (d >= transientLit.length) {
       transientLit = Arrays.copyOf(transientLit, 2 * d);
     }
+    if (d < unlinkedEq.length) {
+      unlinkedEq[d] = false;
+    }
+    if (d < decisionEq.length) {
+      decisionEq[d] = false;
+    }
     if (d < atomUse.length) {
       atomUse[d] = 0;
     }
@@ -3194,16 +3206,52 @@ public final class LcgSolver implements ExternalPropagator {
     transientLevel[numTransients++] = sat.decisionLevel();
   }
 
-  /** Links a transient literal that now occurs in a clause. */
+  /**
+   * Links a transient literal that now occurs in a clause. A transient [x = v] is linked at the
+   * next {@link #externalClause}, and not at all once it is fixed at level 0, where its links to [x
+   * >= v] and [x >= v + 1] hold and the domain has lost or kept v anyway: a refuted decision on an
+   * interior value is a learnt unit, and linking it made two bound literals for each one. The chain
+   * of a variable then grew by one at every conflict, and each later decision on the variable ran
+   * down all of it (indomain_median on w = 5000 * a + b: quadratic).
+   */
   private void keep(int lit) {
     int d = Math.abs(lit);
-    if (d < transientLit.length && transientLit[d]) {
+    if (d >= transientLit.length) {
+      return;
+    }
+    if (transientLit[d] && litKind[d] == EQ_KIND && !sat.hasProof()) {
+      transientLit[d] = false;
+      if (d >= unlinkedEq.length) {
+        unlinkedEq = Arrays.copyOf(unlinkedEq, Math.max(d + 1, 2 * unlinkedEq.length));
+      }
+      unlinkedEq[d] = true;
+      if (numUnlinked == unlinked.length) {
+        unlinked = Arrays.copyOf(unlinked, 2 * numUnlinked);
+      }
+      unlinked[numUnlinked++] = d;
+    } else if (transientLit[d] || needsLink(d)) {
       if (litKind[d] == EQ_KIND) {
         linkEq(litVar[d], litValue[d], d);
       } else {
         link(litVar[d], litValue[d], d);
       }
     }
+  }
+
+  // links the literals keep left unlinked, unless fixed at level 0
+  private void linkKept() {
+    for (int k = 0; k < numUnlinked; k++) {
+      int d = unlinked[k];
+      if (needsLink(d)) {
+        linkEq(litVar[d], litValue[d], d);
+      }
+    }
+    numUnlinked = 0;
+  }
+
+  // whether a literal that keep left unlinked is to be linked: not while fixed at level 0
+  private boolean needsLink(int d) {
+    return d < unlinkedEq.length && unlinkedEq[d] && (sat.value(d) == 0 || sat.levelOf(d) > 0);
   }
 
   /** Releases the transient literals created above a level, now unassigned. */
@@ -3254,7 +3302,7 @@ public final class LcgSolver implements ExternalPropagator {
   private int eqVar(int i, int v) {
     int d = eq[i].get(v);
     if (d != LiteralMap.NONE) {
-      if (transientLit[d]) {
+      if (transientLit[d] || needsLink(d)) {
         linkEq(i, v, d);
       }
       return d;
@@ -3288,6 +3336,9 @@ public final class LcgSolver implements ExternalPropagator {
   /** Links [x = v] to [x >= v] and [x >= v + 1] by clauses. */
   private void linkEq(int i, int v, int lit) {
     transientLit[lit] = false;
+    if (lit < unlinkedEq.length) {
+      unlinkedEq[lit] = false;
+    }
     boolean atMin = v == rootMin[i];
     boolean atMax = v == rootMax[i];
     int geV = atMin ? 0 : geVar(i, v);
@@ -7802,11 +7853,7 @@ public final class LcgSolver implements ExternalPropagator {
     }
     if (onEnumerated) {
       decisionBlocked++;
-      int[] clause = new int[decisions.length];
-      for (int k = 0; k < decisions.length; k++) {
-        clause[k] = -decisions[k];
-      }
-      return clause;
+      return negatedDecisions(decisions);
     }
     int[] clause = new int[enumerated.length];
     int n = 0;
@@ -7826,6 +7873,24 @@ public final class LcgSolver implements ExternalPropagator {
       }
     }
     return Arrays.copyOf(clause, n);
+  }
+
+  // the negation of the decisions, whose transient [x = v] (see assignLit) the clause links
+  private int[] negatedDecisions(int[] decisions) {
+    int[] clause = new int[decisions.length];
+    for (int k = 0; k < decisions.length; k++) {
+      clause[k] = -decisions[k];
+      linkDecision(decisions[k]);
+    }
+    return clause;
+  }
+
+  // links a transient decision [x = v] (see assignLit) that a clause of this solver cites
+  private void linkDecision(int lit) {
+    int d = Math.abs(lit);
+    if (transientLit[d] && litKind[d] == EQ_KIND) {
+      linkEq(litVar[d], litValue[d], d);
+    }
   }
 
   /**
@@ -8509,11 +8574,14 @@ public final class LcgSolver implements ExternalPropagator {
    * variable walks; on multi-agent-graph-coverage (arrival times 0..405) the kept 2-3 literal
    * reasons linked about 260 literals per variable and 81 % of all SAT assignments were chain
    * steps. CP-SAT keeps integer bounds out of its clauses altogether (its integer reasons are
-   * expanded to Boolean ones in conflict analysis). {@link #setChainLimit} turns it on (the
-   * FlatZinc front end does so under free search with 64); {@code -Djacop.lcg.chainLimit} sets the
-   * limit in every search.
+   * expanded to Boolean ones in conflict analysis). {@link #setChainLimit} sets it (the FlatZinc
+   * front end does so under free search with 64); {@code -Djacop.lcg.chainLimit} sets the limit in
+   * every search. The default, 1024, only bounds a chain that grows with the search: a search that
+   * refutes one interior value of a wide variable after another linked two bound literals per
+   * conflict through its kept short reasons, and every decision then ran down the whole chain
+   * (indomain_median on w = 5000 * a + b: 20,000 nodes in 2 s instead of more than 20 s).
    */
-  private int chainLimit = Integer.getInteger("jacop.lcg.chainLimit", Integer.MAX_VALUE);
+  private int chainLimit = Integer.getInteger("jacop.lcg.chainLimit", 1024);
 
   /**
    * Whether {@code -Djacop.lcg.chainLimit} is given, which then overrides {@link #setChainLimit}.
@@ -8522,7 +8590,7 @@ public final class LcgSolver implements ExternalPropagator {
 
   /**
    * Sets the linked bound literals of one variable past which its new bound literals stay transient
-   * (see {@link #unkept}); {@code Integer.MAX_VALUE}, the default, turns it off.
+   * (see {@link #unkept}); 1024 by default, {@code Integer.MAX_VALUE} turns it off.
    *
    * @param limit linked bound literals per variable
    */
@@ -8532,6 +8600,10 @@ public final class LcgSolver implements ExternalPropagator {
 
   @Override
   public boolean unkept(int aVar) {
+    if (aVar < decisionEq.length && decisionEq[aVar] && transientLit[aVar]) {
+      // the short reasons of a decision [x = v] are the atoms of x it fixes: kept, they link it
+      return true;
+    }
     if (aVar >= transientLit.length || !transientLit[aVar] || litKind[aVar] != GE_KIND) {
       return false;
     }
@@ -9185,6 +9257,7 @@ public final class LcgSolver implements ExternalPropagator {
 
   @Override
   public int[] externalClause() {
+    linkKept();
     if (!missingValueLiterals.isEmpty()) {
       for (long key : missingValueLiterals) {
         int i = (int) (key >>> 32);
@@ -10579,7 +10652,15 @@ public final class LcgSolver implements ExternalPropagator {
     if (v == d.max()) {
       return geLit(i, v);
     }
-    return eqVar(i, v);
+    // transient until a clause cites it: a refuted decision is a learnt unit (see keep)
+    int lit = eqEntryVar(i, v);
+    if (transientLit[lit]) {
+      if (lit >= decisionEq.length) {
+        decisionEq = Arrays.copyOf(decisionEq, Math.max(lit + 1, 2 * decisionEq.length));
+      }
+      decisionEq[lit] = true;
+    }
+    return lit;
   }
 
   private int idOf(Var v) {
