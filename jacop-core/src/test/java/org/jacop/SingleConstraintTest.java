@@ -24601,4 +24601,74 @@ class SingleConstraintTest extends TestHelper {
       return "FailingTemporary";
     }
   }
+
+  /**
+   * DisjointConditional let no rectangle of length 0 lie on the common border of two touching
+   * rectangles, so it lost solutions or failed at the root (r3 = (2, 1, 2, 0) between r1 at y = -1
+   * and r2 at y = 1). The solutions are counted against a brute force of the relation.
+   */
+  @Test
+  void disjointConditionalLetsASegmentLieOnTheBorderOfTouchingRectangles() {
+    int[][][] instances = {
+      {{2}, {-1, 0}, {2}, {2}, {1}, {1}, {2}, {2}, {2}, {1}, {2}, {0, 2}, {1}, {2, 1}},
+      {
+        {0},
+        {-2, -1, 0},
+        {2},
+        {2},
+        {-1},
+        {-2, -1, 0},
+        {2},
+        {2},
+        {0, 1},
+        {0},
+        {1},
+        {0, 1, 2},
+        {0, 1},
+        {1, 3}
+      }
+    };
+    for (int[][] instance : instances) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[13];
+      for (int k = 0; k < 13; k++) {
+        v[k] = valuesVar(store, "v" + k, instance[k]);
+      }
+      IntVar[][] rectangles = new IntVar[3][];
+      for (int k = 0; k < 3; k++) {
+        rectangles[k] = Arrays.copyOfRange(v, 4 * k, 4 * k + 4);
+      }
+      int p = instance[13][0] - 1;
+      int q = instance[13][1] - 1;
+      int expected = bruteForce(v, t -> disjointConditionalHolds(t, p, q)).size();
+      store.impose(
+          new DisjointConditional(
+              rectangles, List.of(List.of(p + 1, q + 1)), List.of(v[12]), true));
+      assertThat(countSolutions(store, v, new Random(1)))
+          .as(Arrays.deepToString(instance))
+          .isEqualTo(expected)
+          .isPositive();
+    }
+  }
+
+  private static boolean disjointConditionalHolds(int[] t, int p, int q) {
+    for (int i = 0; i < 3; i++) {
+      for (int j = i + 1; j < 3; j++) {
+        boolean excepted = (i == p && j == q || i == q && j == p) && t[12] == 0;
+        if (!excepted && rectanglesOverlap(t, 4 * i, 4 * j)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private static boolean rectanglesOverlap(int[] t, int a, int b) {
+    for (int d = 0; d < 2; d++) {
+      if (t[a + d] + t[a + 2 + d] <= t[b + d] || t[b + d] + t[b + 2 + d] <= t[a + d]) {
+        return false;
+      }
+    }
+    return true;
+  }
 }

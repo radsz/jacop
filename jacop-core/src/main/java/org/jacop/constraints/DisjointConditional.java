@@ -955,7 +955,10 @@ public class DisjointConditional extends AbstractDiff {
           barrier.addToProfile(hinderJ, hinderJ + hinder.lengths[j], 1);
         }
 
-        excludedState = checkBarrierFit(barrier, minJ, maxJ, durJ);
+        excludedState =
+            durJ == 0
+                ? !pointFits(consideredRect, j, minJ, maxJ)
+                : checkBarrierFit(barrier, minJ, maxJ, durJ);
       }
       j++;
     }

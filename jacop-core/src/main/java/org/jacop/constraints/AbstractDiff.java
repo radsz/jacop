@@ -458,6 +458,33 @@ abstract class AbstractDiff extends Constraint
     return false;
   }
 
+  /**
+   * Checks whether a rectangle of zero length in dimension j fits between the hindering rectangles,
+   * when every one of them hinders (no barrier position in the other dimension).
+   */
+  static boolean pointFits(List<IntRectangle> hinders, int j, int minJ, int maxJ) {
+    if (fitsAt(hinders, j, minJ)) {
+      return true;
+    }
+    for (IntRectangle hinder : hinders) {
+      int end = hinder.origins[j] + hinder.lengths[j];
+      if (end > minJ && end <= maxJ && fitsAt(hinders, j, end)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean fitsAt(List<IntRectangle> hinders, int j, int x) {
+    for (IntRectangle hinder : hinders) {
+      int hinderJ = hinder.origins[j];
+      if (hinderJ < x && x < hinderJ + hinder.lengths[j]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private static boolean fitsAt(
       int i, List<IntRectangle> consideredRect, int j, int x, int barierPosition) {
     for (IntRectangle hinder : consideredRect) {
