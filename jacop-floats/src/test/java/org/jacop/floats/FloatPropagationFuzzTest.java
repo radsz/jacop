@@ -360,6 +360,30 @@ class FloatPropagationFuzzTest {
     assertTrue(x.max() == Math.nextDown(1.0) && y.max() == Math.nextDown(1.0), x + " " + y);
   }
 
+  /**
+   * A disequality between two singletons of floats that differ beyond the precision took the
+   * minimum of one as its value and failed the other: p in q - 0.125..q against q in q..q + 0.25 at
+   * 2^50 failed, although p = q - 0.125 and q = q + 0.25 differ (fuzz seed 1438). The same for the
+   * negation of an equality. Within the precision such singletons are still one value.
+   */
+  @Test
+  void disequalityBetweenSingletonsAboveThePrecisionKeepsTheirOtherFloats() {
+    double q = 0x1p50;
+    for (boolean negated : new boolean[] {false, true}) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", q - 0.125, q);
+      FloatVar y = new FloatVar(store, "y", q, q + 0.25);
+      store.impose(negated ? new Not(new PeqQ(x, y)) : new PneqQ(x, y));
+      assertTrue(store.consistency(), "negated " + negated);
+      assertTrue(x.dom().contains(q - 0.125) && y.dom().contains(q + 0.25), x + " " + y);
+    }
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0.5, 0.5 + 1e-13);
+    FloatVar y = new FloatVar(store, "y", 0.5 + 1e-13, 0.5 + 2e-13);
+    store.impose(new PneqQ(x, y));
+    assertTrue(!store.consistency());
+  }
+
   /** Trials per case of the optimisation check, which runs a whole search per trial. */
   private static final int OPT_TRIALS = Integer.getInteger("floats.fuzz.opt.trials", 20);
 

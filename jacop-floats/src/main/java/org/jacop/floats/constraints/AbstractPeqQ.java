@@ -104,6 +104,12 @@ public abstract class AbstractPeqQ extends PrimitiveConstraint {
       throw Store.failException;
     }
 
+    // a singleton of floats that differ beyond the precision is an interval, not one value: its
+    // minimum taken as its value failed p in q - 0.125..q against q in q..q + 0.25 at 2^50
+    if (coarse(p) && coarse(q)) {
+      return;
+    }
+
     if (q.singleton()) {
       p.domain.inComplement(store.level, p, q.value());
     }
@@ -111,6 +117,17 @@ public abstract class AbstractPeqQ extends PrimitiveConstraint {
     if (p.singleton()) {
       q.domain.inComplement(store.level, q, p.value());
     }
+  }
+
+  // whether every float of v is finite, v holds no 0, and its floats have an ulp above the
+  // precision
+  private static boolean coarse(FloatVar v) {
+    double min = v.min();
+    double max = v.max();
+    if (!Double.isFinite(min) || !Double.isFinite(max) || min <= 0.0 && max >= 0.0) {
+      return false;
+    }
+    return Math.ulp(min > 0.0 ? min : -max) > FloatDomain.precision();
   }
 
   /**
