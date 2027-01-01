@@ -1437,18 +1437,23 @@ public final class XcspReader {
     List<Expr> xs = mainList(c, args, rest);
     List<Expr> lengths = list(c, "lengths", args, rest);
     String op = operator(c);
+    // XCSP3: lt, le, gt or ge, and one length less than variables
+    String name =
+        switch (op) {
+          case "le" -> "jacop_increasing";
+          case "lt" -> "jacop_strictly_increasing";
+          case "ge" -> "jacop_decreasing";
+          case "gt" -> "jacop_strictly_decreasing";
+          default -> throw new XcspException("bad operator " + op);
+        };
+    if (lengths != null && lengths.size() != Math.max(0, xs.size() - 1)) {
+      throw new XcspException(
+          "ordered with " + lengths.size() + " lengths on " + xs.size() + " variables");
+    }
     if (xs.size() <= 1) {
       return;
     }
     if (lengths == null) {
-      String name =
-          switch (op) {
-            case "le" -> "jacop_increasing";
-            case "lt" -> "jacop_strictly_increasing";
-            case "ge" -> "jacop_decreasing";
-            case "gt" -> "jacop_strictly_decreasing";
-            default -> throw new XcspException("bad operator " + op);
-          };
       if (xs.size() == 2) {
         ec.post(Expr.op(op, xs.get(0), xs.get(1)));
         return;

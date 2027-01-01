@@ -839,6 +839,49 @@ class XcspReaderTest {
   }
 
   /**
+   * An ordered with lengths needs one length less than variables and an operator lt, le, gt or ge:
+   * extra lengths were dropped and any operator (ne) was accepted.
+   */
+  @Test
+  void orderedWithLengthsChecksTheirNumberAndTheOperator() throws IOException {
+    String[][] cases = {
+      {"x[0] x[1] x[2]", "1 1 1", "le"},
+      {"x[0] x[1] x[2]", "1", "le"},
+      {"x[0] x[1]", "0", "ne"},
+      {"x[0] x[1]", "0", "eq"},
+      {"x[0]", "0", "le"}
+    };
+    for (String[] c : cases) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars(3, 0, 2)
+                  + "</variables><constraints><ordered><list> "
+                  + c[0]
+                  + " </list><lengths> "
+                  + c[1]
+                  + " </lengths><operator> "
+                  + c[2]
+                  + " </operator></ordered></constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), Arrays.toString(c) + ": " + out);
+    }
+    check(
+        vars(3, 0, 3),
+        "<ordered><list> x[] </list><lengths> 1 2 </lengths><operator> le </operator></ordered>",
+        3,
+        0,
+        3,
+        t -> t[0] + 1 <= t[1] && t[1] + 2 <= t[2]);
+    check(
+        vars(3, 0, 3),
+        "<ordered><list> x[] </list><lengths> 0 1 </lengths><operator> gt </operator></ordered>",
+        3,
+        0,
+        3,
+        t -> t[0] > t[1] && t[1] + 1 > t[2]);
+  }
+
+  /**
    * The coefficients of a product or nValues objective multiply its terms, as those of a sum,
    * minimum or maximum do: they were ignored, so the optimum was the one of the plain terms.
    */
