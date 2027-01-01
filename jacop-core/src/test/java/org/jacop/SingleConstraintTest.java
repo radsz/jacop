@@ -24671,4 +24671,36 @@ class SingleConstraintTest extends TestHelper {
     }
     return true;
   }
+
+  /**
+   * Mdd.addTuple used the index -1 of a value outside the domain of its variable: at the first
+   * variable it threw ArrayIndexOutOfBoundsException, at a later one it wrote the last cell of the
+   * node before, so (1, 2) became a solution. Such a tuple is skipped, as Mdd(vars, table) does.
+   */
+  @Test
+  void mddAddTupleSkipsATupleWithAValueOutsideTheDomain() {
+    int[][][] tables = {
+      {{1, 0}},
+      {{0, 1}},
+      {{1, 1}, {2, 0}},
+      {{2, 2}, {1, 0}},
+      {{1, 1}, {2, 2}, {1, 0}},
+      {{1, 1}, {1, 3}},
+      {{1, 1}, {2, 3}}
+    };
+    for (int[][] table : tables) {
+      Store store = new Store();
+      IntVar[] x = {new IntVar(store, "x0", 1, 2), new IntVar(store, "x1", 1, 2)};
+      int expected =
+          bruteForce(x, t -> Arrays.stream(table).anyMatch(row -> Arrays.equals(row, t))).size();
+      Mdd mdd = new Mdd(x);
+      for (int[] tuple : table) {
+        mdd.addTuple(tuple);
+      }
+      store.impose(new ExtensionalSupportMdd(mdd));
+      assertThat(countSolutions(store, x, new Random(1)))
+          .as(Arrays.deepToString(table))
+          .isEqualTo(expected);
+    }
+  }
 }
