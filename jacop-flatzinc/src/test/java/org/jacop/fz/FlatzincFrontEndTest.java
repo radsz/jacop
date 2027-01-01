@@ -93,6 +93,7 @@ import org.jacop.fz.constraints.CommonSubexpressions;
 import org.jacop.fz.constraints.LinearOverlapDetector;
 import org.jacop.fz.constraints.PartialCopyDetector;
 import org.jacop.fz.constraints.Support;
+import org.jacop.fz.xcsp.Xcsp2jacop;
 import org.jacop.jasat.lcg.LcgSolver;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.EntryList;
@@ -11045,6 +11046,70 @@ class FlatzincFrontEndTest {
     }
     String valid = run(model, "-n", "1")[0];
     assertTrue(valid.startsWith("x = 1;\n----------\n"), valid);
+  }
+
+  @Test
+  void numberOfSolutionsZeroIsNoLimit() throws IOException {
+    // -n 0 searched to the end but dropped "==========" (and printed only the first solution of a
+    // satisfaction model); a negative -n did the same
+    String sat =
+        "var 1..3: x :: output_var;\nvar 1..3: y :: output_var;\n"
+            + "constraint int_lt(x, y);\nsolve satisfy;\n";
+    String all = run(sat, "-a")[0];
+    assertTrue(all.endsWith("----------\n==========\n"), all);
+    assertEquals(all, run(sat, "-n", "0")[0]);
+    // -a is not ignored next to -n 0, and there is no -a to ignore in -n 0 -n 2
+    String ignored =
+        "%% Option -a ignored since number of solutions has been specified by option -n\n";
+    for (String[] options :
+        new String[][] {{"-a", "-n", "0"}, {"-n", "0", "-a"}, {"-n", "2", "-n", "0", "-a"}}) {
+      String[] out = run(sat, options);
+      assertEquals(all, out[0], Arrays.toString(options));
+      assertEquals("", out[1], Arrays.toString(options));
+    }
+    String[] first = run(sat, "-n", "0", "-n", "1");
+    assertEquals("x = 1;\ny = 2;\n----------\n", first[0]);
+    assertEquals("", first[1]);
+    for (String[] options :
+        new String[][] {{"-a", "-n", "1"}, {"-n", "1", "-a"}, {"-a", "-n", "0", "-n", "1"}}) {
+      String[] out = run(sat, options);
+      assertEquals(first[0], out[0], Arrays.toString(options));
+      assertEquals(ignored, out[1], Arrays.toString(options));
+    }
+    String opt =
+        "var 1..9: x :: output_var;\nvar 1..9: y :: output_var;\nvar 2..18: z :: output_var;\n"
+            + "constraint int_lin_eq([1,1,-1],[x,y,z],0);\nconstraint int_ne(x, y);\n"
+            + "solve :: int_search([x,y], input_order, indomain_min, complete) maximize z;\n";
+    String improving = run(opt, "-a")[0];
+    assertTrue(improving.endsWith("z = 17;\n----------\n==========\n"), improving);
+    assertEquals(improving, run(opt, "-n", "0")[0]);
+    String[] negative = run(opt, "-n", "-5");
+    assertEquals("", negative[0]);
+    assertEquals("%% Error: option -n: -5 must be 0 (no limit) or more\n", negative[1]);
+    assertEquals(1, lastStatus);
+  }
+
+  @Test
+  void xcspOptimumIsClaimedWithNumberOfSolutionsZero() throws IOException {
+    // through Xcsp2jacop, -n 0 turned "s OPTIMUM FOUND" into "s SATISFIABLE"
+    Path in = tmp.resolve("n0.xml");
+    Files.writeString(
+        in,
+        "<instance format=\"XCSP3\" type=\"COP\"><variables><var id=\"x\"> 0..9 </var>"
+            + "<var id=\"y\"> 0..9 </var></variables><constraints><intension> lt(add(x,y),12)"
+            + " </intension></constraints><objectives><maximize> add(x,y) </maximize></objectives>"
+            + "</instance>",
+        StandardCharsets.UTF_8);
+    PrintStream originalOut = System.out;
+    ByteArrayOutputStream captured = new ByteArrayOutputStream();
+    try {
+      System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+      Xcsp2jacop.run(new String[] {"-n", "0", in.toString()});
+    } finally {
+      System.setOut(originalOut);
+    }
+    String out = captured.toString(StandardCharsets.UTF_8);
+    assertTrue(out.contains("s OPTIMUM FOUND") && out.contains("o 11"), out);
   }
 
   @Test

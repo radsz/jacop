@@ -76,6 +76,9 @@ public class Options {
   private long startTime = System.currentTimeMillis();
 
   int numberSolutions = -1;
+  // -a given, and the last -n a limit (not 0): -a is then ignored, which is reported once
+  private boolean allGiven;
+  private boolean limitGiven;
   boolean interval;
   boolean precisionDefined;
   double precision;
@@ -184,7 +187,7 @@ public class Options {
                 As -s, and also the statistics of JaCoP's own components, as -s -v but without
                 the -v output after each solution. -debug together with -s does the same.
             -n <value>, --num-solutions <value>
-                <value> - limit on solution number.
+                <value> - limit on solution number; 0 means no limit, as -a.
             --gap <percent>
                 optimisation: stop once the best solution is within <percent> % of the
                 objective's proved bound, |best - bound| <= percent/100 * |best|, as MIP solvers'
@@ -503,6 +506,10 @@ public class Options {
       }
     }
     fileName = args[args.length - 1];
+    if (allGiven && limitGiven) {
+      optionMessage(
+          "%% Option -a ignored since number of solutions has been specified by option -n");
+    }
     checkProof();
   }
 
@@ -612,11 +619,9 @@ public class Options {
 
   private int handleAllSolutions(int i) {
     all = true;
+    allGiven = true;
     if (numberSolutions == -1) {
       numberSolutions = Integer.MAX_VALUE;
-    } else {
-      optionMessage(
-          "%% Option -a ignored since number of solutions has been specified by option -n");
     }
     return i + 1;
   }
@@ -886,11 +891,14 @@ public class Options {
   }
 
   private int handleNumSolutions(String[] args, int i) {
-    if (numberSolutions == Integer.MAX_VALUE) {
-      optionMessage(
-          "%% Option -a ignored since number of solutions has been specified by option -n");
+    int n = Integer.parseInt(args[++i]);
+    if (n < 0) {
+      throw new IllegalArgumentException(
+          "option " + args[i - 1] + ": " + n + " must be 0 (no limit) or more");
     }
-    numberSolutions = Integer.parseInt(args[++i]);
+    // 0: no limit, as -a (the convention of other FlatZinc solvers)
+    numberSolutions = n == 0 ? Integer.MAX_VALUE : n;
+    limitGiven = n > 0;
     if (numberSolutions > 1) {
       all = true;
     }
