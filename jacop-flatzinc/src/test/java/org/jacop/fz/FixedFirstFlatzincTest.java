@@ -272,11 +272,50 @@ class FixedFirstFlatzincTest {
               List.of("-s", "-t", "20000", "--lcg", "-f", "--free-config", "fixed-first-max=20"));
       int last = out.lastIndexOf("p = ");
       assertTrue(last >= 0 && out.contains("=========="), out);
-      assertTrue(out.startsWith("p = array1d(1..3, [24, 187, 421]);", last), out);
+      // the optimum 1,024 has two solutions, [24, 187, 421] and [24, 187, 423]: check the cost of
+      // the last one, not the assignment (since printSolution sets lcgLastCost at every solution,
+      // the early stop needs both that and the probe's own-solution check undone: 2,083 then)
+      Matcher m =
+          Pattern.compile("p = array1d\\(1\\.\\.3, \\[(\\d+), (\\d+), (\\d+)\\]\\);").matcher(out);
+      assertTrue(m.find(last), out);
+      int[] p = {
+        Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))
+      };
+      assertEquals(1024, fastFoodCost(model, p), out);
     } finally {
       restore("org.jacop.fz.lpProbe", probe);
       restore("org.jacop.fz.lpProbeSize", size);
     }
+  }
+
+  /**
+   * The cost of warehouses p in the fast-food model: the sum over the restaurants of the weight
+   * times the distance to the nearest warehouse. The restaurants are the constants c of {@code
+   * int_lin_eq([1,-1],[X_INTRODUCED_0,d],c)}, in order, and the weights the coefficients of the
+   * constraint that defines obj.
+   */
+  private static int fastFoodCost(String model, int[] p) {
+    List<Integer> positions = new ArrayList<>();
+    Matcher position =
+        Pattern.compile("int_lin_eq\\(\\[1,-1\\],\\[X_INTRODUCED_0,X_INTRODUCED_\\d+\\],(\\d+)\\)")
+            .matcher(model);
+    while (position.find()) {
+      positions.add(Integer.parseInt(position.group(1)));
+    }
+    Matcher objective =
+        Pattern.compile("int_lin_eq\\(\\[([-\\d,]+)\\],\\[[^\\]]*obj\\],0\\)").matcher(model);
+    assertTrue(objective.find(), "no objective in the model");
+    String[] weights = objective.group(1).split(",");
+    assertEquals(positions.size() + 1, weights.length, "restaurants and weights differ");
+    int cost = 0;
+    for (int i = 0; i < positions.size(); i++) {
+      int nearest = Integer.MAX_VALUE;
+      for (int warehouse : p) {
+        nearest = Math.min(nearest, Math.abs(warehouse - positions.get(i)));
+      }
+      cost += Integer.parseInt(weights[i]) * nearest;
+    }
+    return cost;
   }
 
   private static void restore(String key, String value) {
