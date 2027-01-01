@@ -62,7 +62,9 @@ import java.io.PrintStream;
  * CdclSolver#setVmtf}).
  *
  * <p>Prints {@code s SATISFIABLE} with {@code v} lines, {@code s UNSATISFIABLE} or {@code s
- * UNKNOWN}, and exits with 10, 20 or 0.
+ * UNKNOWN}, and exits with 10, 20 or 0. A file that cannot be read, or that is no valid DIMACS CNF
+ * or holds fewer clauses than its header declares, gives a message on stderr, {@code s UNKNOWN} and
+ * status 1; a wrong option gives the usage and status 1.
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -121,7 +123,7 @@ public final class CdclMain {
           case "--vivify" -> vivify = !"0".equals(args[++i]);
           case "--ema" -> ema = !"0".equals(args[++i]);
           case "--walk" -> walk = !"0".equals(args[++i]);
-          case "--jump" -> jump = Double.parseDouble(args[++i]);
+          case "--jump" -> jump = jumpShare(args[++i]);
           case "--lucky" -> lucky = !"0".equals(args[++i]);
           case "--seed" -> seed = Long.parseLong(args[++i]);
           case "--elim-interval" -> elimInterval = Integer.parseInt(args[++i]);
@@ -197,10 +199,9 @@ public final class CdclMain {
     }
     long parsed;
     int result;
-    try (DratWriter proof =
-        proofFile == null ? null : new DratWriter(new FileOutputStream(proofFile))) {
+    try (DratWriter proof = openProof(proofFile)) {
       solver.setProof(proof);
-      DimacsReader.read(file, solver);
+      read(file, solver);
       parsed = System.nanoTime();
       result = solver.solve();
     }
@@ -290,5 +291,39 @@ public final class CdclMain {
     }
     out.flush();
     System.exit(result);
+  }
+
+  // the share of --jump, checked with the other options so that a wrong one gives the usage
+  private static double jumpShare(String value) {
+    double share = Double.parseDouble(value);
+    if (!(share >= 0 && share < 1)) {
+      throw new IllegalArgumentException("jump share must be in [0, 1): " + value);
+    }
+    return share;
+  }
+
+  private static DratWriter openProof(String proofFile) {
+    try {
+      return proofFile == null ? null : new DratWriter(new FileOutputStream(proofFile));
+    } catch (IOException e) {
+      return inputError(e);
+    }
+  }
+
+  private static void read(String file, CdclSolver solver) {
+    try {
+      DimacsReader.read(file, solver);
+    } catch (IOException e) {
+      inputError(e);
+    }
+  }
+
+  // a file that cannot be read, or is no valid or complete DIMACS CNF: no answer, status 1
+  private static <T> T inputError(IOException e) {
+    System.err.println("CdclMain: " + (e.getMessage() == null ? e.toString() : e.getMessage()));
+    System.out.println("s UNKNOWN");
+    System.out.flush();
+    System.exit(1);
+    return null;
   }
 }

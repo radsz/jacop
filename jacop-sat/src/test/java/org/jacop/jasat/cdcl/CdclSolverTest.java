@@ -1764,4 +1764,55 @@ class CdclSolverTest {
       Files.deleteIfExists(cnf);
     }
   }
+
+  // a cut file was answered as its prefix, and bad input, a missing file or --jump 1 ended in a
+  // stack trace with no status line
+  @Test
+  void cdclMainReportsBadInputWithoutAStackTrace() throws Exception {
+    Path dir = Files.createTempDirectory("cdclmain");
+    try {
+      Path cut = dir.resolve("cut.cnf");
+      Files.writeString(cut, "p cnf 3 4\n1 2 0\n-1 2 0\n");
+      Path junk = dir.resolve("junk.cnf");
+      Files.writeString(junk, "p cnf 2 1\n1 x 0\n");
+      Path good = dir.resolve("good.cnf");
+      Files.writeString(good, "p cnf 2 2\n1 2 0\n-1 0\n");
+      String[][] input = {
+        {cut.toString()}, {junk.toString()}, {dir.resolve("missing.cnf").toString()}
+      };
+      for (String[] args : input) {
+        String out = cdclMain(args, 1);
+        assertTrue(out.contains("s UNKNOWN"), out);
+        assertTrue(out.contains("CdclMain: "), out);
+        assertFalse(out.contains("Exception"), out);
+        assertFalse(out.contains("s SATISFIABLE"), out);
+      }
+      String jump = cdclMain(new String[] {"--jump", "1", good.toString()}, 1);
+      assertTrue(jump.contains("usage: CdclMain"), jump);
+      assertFalse(jump.contains("Exception"), jump);
+      assertTrue(cdclMain(new String[] {"-q", good.toString()}, 10).contains("s SATISFIABLE"));
+    } finally {
+      try (var files = Files.list(dir)) {
+        for (Path f : files.toList()) {
+          Files.delete(f);
+        }
+      }
+      Files.delete(dir);
+    }
+  }
+
+  private static String cdclMain(String[] args, int status) throws Exception {
+    List<String> command =
+        new ArrayList<>(
+            List.of(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp",
+                System.getProperty("java.class.path"),
+                CdclMain.class.getName()));
+    command.addAll(Arrays.asList(args));
+    Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertEquals(status, p.waitFor(), Arrays.toString(args) + ": " + out);
+    return out;
+  }
 }
