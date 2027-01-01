@@ -97,6 +97,17 @@ final class MaxSatModel {
     this.constant = constant;
   }
 
+  /**
+   * Whether the hard clauses fail at the root: unit propagation from their unit clauses falsifies
+   * one ({@link HardClausePropagation}). They have no assignment then, which the local search would
+   * look for until its patience ran out.
+   *
+   * @return true when unit propagation over the hard clauses ends in a conflict
+   */
+  boolean hardPropagationFails() {
+    return HardClausePropagation.fails(hard, lsVars);
+  }
+
   /** The local search over the clauses. */
   MaxSatLocalSearch search(long softBound, long seed) {
     long[] w = new long[weights.size()];

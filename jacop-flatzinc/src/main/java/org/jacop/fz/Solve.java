@@ -9210,7 +9210,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     long feasiblePatience =
         Long.parseLong(
             options.freeConfig("maxsat-patience", Long.toString(Math.min(3000, budget / 2))));
-    boolean[] stopped = {false};
+    // hard clauses that fail by unit propagation have no assignment: no local search to wait for
+    boolean[] stopped = {model.hardPropagationFails()};
     if (worker != null) {
       worker.onStop(() -> stopped[0] = true);
     }
