@@ -447,6 +447,9 @@ setup to run configuration. -->
                                 <include>**/CostNetworkFlatzincTest.java</include>
                                 <include>**/TableReformulationFlatzincTest.java</include>
                                 <include>**/TableVariableEliminationFlatzincTest.java</include>
+                                <include>**/PortFindingsTest.java</include>
+                                <include>**/PortFindingsFlatzincTest.java</include>
+                                <include>**/AleqBOrderTest.java</include>
                                 <include>**/IndexDisjunctionFlatzincTest.java</include>
                                 <include>**/ZeroSumFlatzincTest.java</include>
                                 <include>**/LinearOverlapFlatzincTest.java</include>
@@ -817,6 +820,9 @@ setup to run configuration. -->
                                 <include>**/CostNetworkFlatzincTest.java</include>
                                 <include>**/TableReformulationFlatzincTest.java</include>
                                 <include>**/TableVariableEliminationFlatzincTest.java</include>
+                                <include>**/PortFindingsTest.java</include>
+                                <include>**/PortFindingsFlatzincTest.java</include>
+                                <include>**/AleqBOrderTest.java</include>
                                 <include>**/IndexDisjunctionFlatzincTest.java</include>
                                 <include>**/ZeroSumFlatzincTest.java</include>
                                 <include>**/LinearOverlapFlatzincTest.java</include>
@@ -1157,6 +1163,9 @@ setup to run configuration. -->
                                 <include>**/CostNetworkFlatzincTest.java</include>
                                 <include>**/TableReformulationFlatzincTest.java</include>
                                 <include>**/TableVariableEliminationFlatzincTest.java</include>
+                                <include>**/PortFindingsTest.java</include>
+                                <include>**/PortFindingsFlatzincTest.java</include>
+                                <include>**/AleqBOrderTest.java</include>
                                 <include>**/IndexDisjunctionFlatzincTest.java</include>
                                 <include>**/ZeroSumFlatzincTest.java</include>
                                 <include>**/LinearOverlapFlatzincTest.java</include>
@@ -1494,6 +1503,9 @@ setup to run configuration. -->
                                 <include>**/CostNetworkFlatzincTest.java</include>
                                 <include>**/TableReformulationFlatzincTest.java</include>
                                 <include>**/TableVariableEliminationFlatzincTest.java</include>
+                                <include>**/PortFindingsTest.java</include>
+                                <include>**/PortFindingsFlatzincTest.java</include>
+                                <include>**/AleqBOrderTest.java</include>
                                 <include>**/IndexDisjunctionFlatzincTest.java</include>
                                 <include>**/ZeroSumFlatzincTest.java</include>
                                 <include>**/LinearOverlapFlatzincTest.java</include>

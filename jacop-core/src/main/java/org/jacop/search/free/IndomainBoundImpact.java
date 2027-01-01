@@ -71,6 +71,16 @@ public class IndomainBoundImpact implements Indomain<IntVar>, SearchMonitor {
   private long start = -1;
   // the time of the probes, on the clock of clock()
   private long probeTime;
+  // the propagations at the first choice and those of the probes, for the share at the start
+  private long startCalls;
+  private long probeCalls;
+
+  /**
+   * For how long after the first choice the share is one of the propagations, also without the
+   * virtual clock: on a model solved in a few milliseconds a delay of some microseconds decided
+   * whether a value was probed, so the same run printed other solutions (issue #1045).
+   */
+  private static final long COUNTED_START_NANOS = 100_000_000L;
 
   /**
    * Creates the heuristic.
@@ -106,11 +116,19 @@ public class IndomainBoundImpact implements Indomain<IntVar>, SearchMonitor {
       return fallback.indomain(v);
     }
     long now = clock();
+    long calls = store.numberConsistencyCalls;
     if (start < 0) {
       start = now;
+      startCalls = calls;
     }
-    if (timeShare < 1 && probeTime > timeShare * (now - start)) {
-      return fallback.indomain(v);
+    if (timeShare < 1) {
+      // under the virtual clock, clock() already counts the propagations
+      boolean counted = !FreeSearch.VIRTUAL_CLOCK && now - start < COUNTED_START_NANOS;
+      if (counted
+          ? probeCalls > timeShare * (calls - startCalls)
+          : probeTime > timeShare * (now - start)) {
+        return fallback.indomain(v);
+      }
     }
     // among equally good values, a search guided by the last solution keeps its value
     int preferred = tiesToFallback ? fallback.indomain(v) : Integer.MIN_VALUE;
@@ -144,6 +162,8 @@ public class IndomainBoundImpact implements Indomain<IntVar>, SearchMonitor {
     // the probes are not failures of the search
     store.recentlyFailedConstraint = null;
     probeTime += clock() - now;
+    // a probe that propagates nothing still costs: at least one per probing choice
+    probeCalls += Math.max(1, store.numberConsistencyCalls - calls);
     return found ? bestValue : fallback.indomain(v);
   }
 
@@ -187,8 +207,9 @@ public class IndomainBoundImpact implements Indomain<IntVar>, SearchMonitor {
    * again. A search that proves optimality, where the probes rarely help, is then slowed down by at
    * most that share.
    *
-   * <p>Under {@link FreeSearch#VIRTUAL_CLOCK} the share is one of the propagations instead of the
-   * time.
+   * <p>Under {@link FreeSearch#VIRTUAL_CLOCK}, and during the first 100 ms after the first choice
+   * also without it, the share is one of the propagations instead of the time, so that a short run
+   * does not depend on the load of the machine.
    *
    * @param share the share of the time, from 0 to 1; 1 does not bound it.
    * @return this heuristic.

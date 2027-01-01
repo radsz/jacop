@@ -187,12 +187,13 @@ public class SimpleImprovementSearch<T extends IntVar> implements ImproveSolutio
 
   @Override
   public int getNumberFails() {
-    return failCalculator.getNumberFails();
+    // no improvement search has run yet when the elite solutions took the whole time-out
+    return failCalculator == null ? 0 : failCalculator.getNumberFails();
   }
 
   @Override
   public int getFailLimit() {
-    return failCalculator.getFailLimit();
+    return failCalculator == null ? 0 : failCalculator.getFailLimit();
   }
 
   @Override

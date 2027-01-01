@@ -68,6 +68,7 @@ import org.jacop.constraints.cumulative.CumulativeBasic;
 import org.jacop.constraints.cumulative.EnergyPrecedence;
 import org.jacop.constraints.lp.LinearRelaxation;
 import org.jacop.constraints.table.HybridTable;
+import org.jacop.core.AffineView;
 import org.jacop.core.BooleanVar;
 import org.jacop.core.FailException;
 import org.jacop.core.IntDomain;
@@ -715,6 +716,23 @@ public final class LocalSearch {
         if (v instanceof IntVar x) {
           addVar(x, varList);
         }
+      }
+    }
+    // an affine view has no value of its own: the row view = a * base + b ties it to its base, so
+    // that local search does not move the two apart (issue #1054: after presolve every assignment
+    // was rejected by the store)
+    for (int i = 0; i < varList.size(); i++) {
+      if (varList.get(i) instanceof AffineView view && !view.singleton()) {
+        addRow(
+            new LinearForm(
+                new IntVar[] {view, view.base()},
+                new long[] {1, -(long) view.factor()},
+                view.offset(),
+                LinearForm.EQ),
+            null,
+            rows,
+            varList);
+        classes.merge("L:AffineView", 1, Integer::sum);
       }
     }
     // a defined variable may be given values outside its domain; its domain is then a constraint

@@ -2341,4 +2341,47 @@ class XcspReaderTest {
     }
     return Files.readString(tmp.resolve(name + ".out"));
   }
+
+  /**
+   * A lex chain whose first list is empty and the others not was read as a chain of empty vectors
+   * and dropped (issue #1051): the length of every list was checked only for elements of the first.
+   */
+  @Test
+  void lexChainWithAnEmptyFirstListIsUnsupported() throws IOException {
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + vars(2, 0, 1)
+                + "<array id=\"y\" size=\"[2]\"> 0..1 </array>"
+                + "</variables><constraints><lex><list></list><list> x[] </list><list> y[] </list>"
+                + "<operator> lt </operator></lex></constraints></instance>");
+    assertTrue(out.contains("s UNSUPPORTED"), out);
+  }
+
+  /**
+   * A group posted one short table twice with two star values, and a later table of the same
+   * content took the parameter of the second star under the first one (issue #1026): z = (2, 1) was
+   * lost and the instance was unsatisfiable.
+   */
+  @Test
+  void aSharedShortTableKeepsTheParameterOfItsStar() throws IOException {
+    check(
+        "<array id=\"x\" size=\"[2]\"> 0..2 </array>"
+            + "<array id=\"y\" size=\"[2]\"> -5..2 </array>"
+            + "<array id=\"z\" size=\"[2]\"> 0..2 </array>",
+        "<group><extension><list> %0 %1 </list><supports> (0,*)(*,1) </supports></extension>"
+            + "<args> x[0] x[1] </args><args> y[0] y[1] </args></group>"
+            + "<extension><list> z[0] z[1] </list><supports> (0,*)(*,1) </supports></extension>"
+            + "<intension> eq(z[0],2) </intension><intension> eq(x[0],2) </intension>"
+            + "<intension> eq(y[0],2) </intension>",
+        new int[][] {
+          {0, 1, 2},
+          {0, 1, 2},
+          {-5, -4, -3, -2, -1, 0, 1, 2},
+          {-5, -4, -3, -2, -1, 0, 1, 2},
+          {0, 1, 2},
+          {0, 1, 2}
+        },
+        t -> t[0] == 2 && t[1] == 1 && t[2] == 2 && t[3] == 1 && t[4] == 2 && t[5] == 1);
+  }
 }

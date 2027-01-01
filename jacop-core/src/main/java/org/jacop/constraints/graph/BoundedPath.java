@@ -115,6 +115,9 @@ public class BoundedPath extends DecomposedConstraint<Constraint> {
   public List<Constraint> decompose(Store store) {
     Path path = new Path(from, to, s, t, ns, es, base, directed);
     List<Constraint> result = new ArrayList<>(path.decompose(store));
+    if (ns.length == 0) {
+      return result;
+    }
     auxiliary.addAll(path.auxiliaryVariables());
     result.add(new LinearInt(es, weights, "==", cost));
     result.add(new PathCostBound(from, to, weights, s, t, ns, es, cost, base, directed));

@@ -862,7 +862,12 @@ public final class ObjectivePresolve implements Rule {
         terms[i] = t;
         cost = same ? expression.get(t) : cost;
       }
-      if (!same || distinctCount(terms) != terms.length || expression.containsKey(or.r)) {
+      // a disjunction whose result is the objective itself would turn the definition into
+      // objective = objective
+      if (!same
+          || or.r == objective
+          || distinctCount(terms) != terms.length
+          || expression.containsKey(or.r)) {
         continue;
       }
       for (IntVar t : terms) {

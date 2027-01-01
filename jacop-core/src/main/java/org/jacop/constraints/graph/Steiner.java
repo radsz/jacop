@@ -117,6 +117,9 @@ public class Steiner extends DecomposedConstraint<Constraint> {
     Tree tree = new Tree(from, to, root, ns, es, base, directed);
     List<Constraint> result = new ArrayList<>(tree.decompose(store));
     auxiliary.addAll(tree.auxiliaryVariables());
+    if (ns.length == 0) {
+      return result;
+    }
     result.add(new LinearInt(es, weights, "==", cost));
     if (Arrays.stream(weights).allMatch(w -> w >= 0)) {
       result.add(new SteinerBound(from, to, weights, root, ns, es, cost, base, directed));
