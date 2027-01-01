@@ -6064,6 +6064,40 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void warmStartInPrioritySearchIsSearched() throws IOException {
+    // warm_start (and warm_start_array) as a search of priority_search threw an uncaught
+    // RuntimeException ("Not supported search type warm_start in priority_search"), exit status 1
+    // and no status line, while -f, which ignores the annotation, solved the model.
+    String model =
+        """
+        var 1..3: x :: output_var;
+        var 1..3: y :: output_var;
+        constraint int_ne(x,y);
+        solve :: priority_search([x],[warm_start([y],[2])],input_order,complete) satisfy;
+        """;
+    for (List<String> options : List.of(List.<String>of(), List.of("--lcg", "on"))) {
+      String out = run(model, options.toArray(new String[0]))[0];
+      assertTrue(out.contains("y = 2;") && out.contains("----------"), options + ":\n" + out);
+      // x != y over 1..3: 6 solutions
+      String all = run(model, concat(options, "-a"))[0];
+      assertEquals(6, all.split("----------", -1).length - 1, options + ":\n" + all);
+      assertTrue(all.contains("=========="), options + ":\n" + all);
+    }
+    String array =
+        model.replace(
+            "warm_start([y],[2])", "warm_start_array([warm_start([y],[3]),warm_start([x],[])])");
+    String out = run(array, "-a")[0];
+    assertEquals(6, out.split("----------", -1).length - 1, out);
+    assertTrue(out.startsWith("x = 1;\ny = 3;") && out.contains("=========="), out);
+  }
+
+  private static String[] concat(List<String> options, String... more) {
+    List<String> all = new ArrayList<>(options);
+    all.addAll(List.of(more));
+    return all.toArray(new String[0]);
+  }
+
+  @Test
   void prioritySearchStopsAtTheRequestedNumberOfSolutions() throws IOException {
     // The priority search stopped at its own count of solutions, taken from the listeners of its
     // child searches, which count each other's solutions: -n 3 stopped after 2 solutions and

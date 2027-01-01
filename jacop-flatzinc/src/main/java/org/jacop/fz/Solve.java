@@ -14031,6 +14031,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       case INT_SEARCH, BOOL_SEARCH -> withSelect(int_search(s));
       case SET_SEARCH -> withSelect(set_search(s));
       case FLOAT_SEARCH -> withSelect(float_search(s));
+      // a warm_start (or warm_start_array) is a search over its hinted variables, as in seq_search
+      case WARM_START -> withSelect(warm_start_search(s));
       // a seq_search or a priority_search already has the heuristics of its own sub-searches
       case SEQ_SEARCH -> {
         DepthFirstSearch<T> sub = sub_search(s, null, false);
