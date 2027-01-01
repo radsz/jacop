@@ -13116,6 +13116,55 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void zeroSumLeastSumDefaultMaximize() throws IOException {
+    // the zero-sum detection read the least sum 5 of s2 = q + y with q >= 5; the sum s1 it kept
+    // for the declared equality w = s1 was posted in the same loop and, through w and the two
+    // element tables, raised q to 7: it posted u2 -> q = 7 for u2 -> s2 <= 5, so u2 = true was
+    // claimed optimal with s2 = 7 under default options. s1 <= 4 gives q = 7, so u2 is false
+    String model =
+        "var 0..1: a1 :: output_var;\n"
+            + "var 0..1: a2 :: output_var;\n"
+            + "var 0..9: s1;\n"
+            + "var 0..9: w :: output_var = s1;\n"
+            + "var bool: c1 :: output_var;\n"
+            + "var 1..10: i :: output_var;\n"
+            + "var 5..7: q :: output_var;\n"
+            + "var 0..1: y :: output_var;\n"
+            + "var 5..8: s2;\n"
+            + "var bool: u2 :: output_var;\n"
+            + "var 0..1: z :: output_var;\n"
+            + "constraint array_int_element(i,[0,1,2,3,4,5,6,7,8,9],w);\n"
+            + "constraint array_int_element(i,[7,7,7,7,7,5,5,5,5,5],q);\n"
+            + "constraint int_lin_eq([2,2,-1],[a1,a2,s1],0);\n"
+            + "constraint int_le_imp(s1,0,c1);\n"
+            + "constraint int_lin_eq([1,1,-1],[q,y,s2],0);\n"
+            + "constraint int_le_imp(s2,5,u2);\n"
+            + "constraint bool2int(u2,z);\n"
+            + "solve maximize z;\n";
+    int[] second = {7, 7, 7, 7, 7, 5, 5, 5, 5, 5};
+    int best = -1;
+    int count = 0;
+    for (int code = 0; code < 2 * 2 * 2 * 10 * 2 * 2; code++) {
+      // a1, a2, c1, i - 1, y, u2
+      int[] t = tuple(code, 2, 2, 2, 10, 2, 2);
+      int s1 = 2 * t[0] + 2 * t[1];
+      int q = second[t[3]];
+      int s2 = q + t[4];
+      if (s1 == t[3] && (t[2] == 0 || s1 <= 0) && s2 <= 8 && (t[5] == 0 || s2 <= 5)) {
+        count++;
+        best = Math.max(best, t[5]);
+      }
+    }
+    assertEquals(10, count);
+    assertEquals(0, best);
+    for (String[] options : new String[][] {{}, {"--lcg", "off"}, {"-f"}}) {
+      String out = run(model, options)[0];
+      assertTrue(out.contains("z = 0;\n----------\n=========="), out);
+      assertFalse(out.contains("z = 1;"), out);
+    }
+  }
+
+  @Test
   void zeroSumGivesNoImplicationToATermOfWeightZero() throws IOException {
     // with the terms of coefficient 0 left in the rows, the zero-sum detection gave the term 0 q
     // of s = p + 0 q the implication b -> q = max(q): b -> s <= 0, q != 3 and b was unsatisfiable
