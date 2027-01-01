@@ -25786,4 +25786,55 @@ class FlatzincFrontEndTest {
       System.clearProperty("org.jacop.fz.tokenAggregation");
     }
   }
+
+  @Test
+  void decompositionBoundOfABlockWithoutCost() throws IOException {
+    // Two blocks linked only by a lex constraint, which gives the decomposition no row: the block
+    // without the objective prices a reduced cost over no variable. A constraint without variables
+    // is not removed from the store, so the pricing constraint stayed, failed every propagation
+    // once it had a column of cost 0, and the model was reported unsatisfiable.
+    String model =
+        """
+        var 0..2: x1;
+        var 0..2: x2;
+        var 0..2: x3;
+        var 0..2: u1 :: output_var;
+        var 0..2: u2;
+        var 0..2: u3;
+        constraint int_ne(x1,x2);
+        constraint int_ne(x2,x3);
+        constraint int_ne(u1,u2);
+        constraint int_ne(u2,u3);
+        constraint jacop_lex_lesseq_int([x1,x2],[u1,u2]);
+        solve minimize u1;
+        """;
+    // brute force over the six variables
+    int best = Integer.MAX_VALUE;
+    int[] v = new int[6];
+    for (int code = 0; code < 729; code++) {
+      for (int i = 0, c = code; i < 6; i++, c /= 3) {
+        v[i] = c % 3;
+      }
+      boolean lex = v[0] < v[3] || v[0] == v[3] && v[1] <= v[4];
+      if (v[0] != v[1] && v[1] != v[2] && v[3] != v[4] && v[4] != v[5] && lex) {
+        best = Math.min(best, v[3]);
+      }
+    }
+    assertEquals(0, best);
+    String[] names = {"org.jacop.fz.decomposition", "org.jacop.fz.decomposition.large"};
+    String[] saved = {System.getProperty(names[0]), System.getProperty(names[1])};
+    try {
+      System.setProperty(names[0], "true");
+      System.setProperty(names[1], "3");
+      for (String[] options : new String[][] {{}, {"--lcg"}, {"--lcg", "off"}, {"-f"}}) {
+        String out = run(model, options)[0];
+        assertTrue(
+            out.contains("u1 = " + best + ";") && out.contains("=========="),
+            Arrays.toString(options) + ": " + out);
+      }
+    } finally {
+      restoreProperty(names[0], saved[0]);
+      restoreProperty(names[1], saved[1]);
+    }
+  }
 }

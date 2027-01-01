@@ -1623,10 +1623,16 @@ final class DecompositionBound {
       store.impose(c);
       posted.add(c);
     }
-    store.impose(rc);
+    // a block without cost variables (linked by no row, away from the objective) costs 0 in every
+    // solution: it gets no reduced cost constraint, which would have no variables, so that
+    // removeConstraint would leave it in the store to fail every propagation once its best is 0
+    boolean costed = cvars.length > 0;
+    if (costed) {
+      store.impose(rc);
+      posted.add(rc);
+    }
     // the least reduced cost over the domains at the root, a lower bound of the minimum
     result.lower = rc.least();
-    posted.add(rc);
     IntVar[] array = branch.toArray(new IntVar[0]);
     DepthFirstSearch<IntVar> label = new DepthFirstSearch<>();
     label.setPrintInfo(false);
@@ -1652,7 +1658,8 @@ final class DecompositionBound {
               Column c = column(b, block, IntVar::value);
               found.put(c.cost() + ":" + c.activity() + ":" + Arrays.toString(c.values()), c);
             }
-            return false;
+            // without a cost the first solution is a minimum
+            return !costed;
           }
         };
     listener.searchAll(true);
