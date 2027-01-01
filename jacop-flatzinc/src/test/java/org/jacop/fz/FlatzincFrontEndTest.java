@@ -20168,6 +20168,129 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void geostBoxWithASideOfLengthZeroStaysInTheBoundingBoxAndOutOfItsHoles() throws IOException {
+    // Geost skipped the constraints of the area for an object whose shape has a side of length 0:
+    // the region its boxes can cover was empty. A 2x0 box stuck out of the bounding box once its
+    // kind was fixed (8 solutions for 6, and LCG on and off differed), and lay inside a hole
+    String bb =
+        "predicate jacop_geost_bb(int: k, array [int] of int: rect_size,"
+            + " array [int] of int: rect_offset, array [int] of set of int: shape,"
+            + " array [int] of var int: x, array [int] of var int: kind, array [int] of int: l,"
+            + " array [int] of int: u);\n";
+    assertEquals(
+        Set.of(
+            "a = 0;\nk = 1;",
+            "a = 1;\nk = 1;",
+            "a = 0;\nk = 2;",
+            "a = 1;\nk = 2;",
+            "a = 2;\nk = 2;",
+            "a = 3;\nk = 2;"),
+        solutionsUnderLcgOnAndOff(
+            bb
+                + "var 0..3: a :: output_var;\nvar 1..2: k :: output_var;\n"
+                + "constraint jacop_geost_bb(2, [2,0, 0,2], [0,0, 0,0], [{1}, {2}], [a,0], [k],"
+                + " [0,0], [3,3]);\nsolve satisfy;\n"));
+    assertEquals(
+        5,
+        solutionsUnderLcgOnAndOff(
+                bb
+                    + "var {-2,0}: x0_0;\nvar {-1}: x0_1;\nvar {-3}: x1_0;\nvar {-2}: x1_1;\n"
+                    + "var {-1}: x2_0;\nvar {-3,0}: x2_1;\nvar {3}: k0;\nvar {3}: k1;\n"
+                    + "var {1,3}: k2;\narray [1..6] of var int: x :: output_array([1..6])"
+                    + " = [x0_0,x0_1,x1_0,x1_1,x2_0,x2_1];\n"
+                    + "array [1..3] of var int: kind :: output_array([1..3]) = [k0,k1,k2];\n"
+                    + "constraint jacop_geost_bb(2, [2,1,3,0,0,0,0,2], [-1,1,-1,0,1,0,-1,-1],"
+                    + " [{4},{3},{1,2}], x, kind, [-4,-3], [3,3]);\nsolve satisfy;\n")
+            .size());
+    assertEquals(
+        Set.of("a = 2;", "a = 3;", "a = 4;"),
+        solutionsUnderLcgOnAndOff(
+            "predicate rucop_geost_bb_holes(int: k, array [int] of int: rect_size,"
+                + " array [int] of int: rect_offset, array [int] of set of int: shape,"
+                + " array [int] of var int: x, array [int] of var int: kind, array [int] of int: l,"
+                + " array [int] of int: u, array [int] of int: holes);\n"
+                + "var 0..6: a :: output_var;\n"
+                + "constraint rucop_geost_bb_holes(2, [2,0], [0,0], [{1}], [a,1], [1], [0,0],"
+                + " [6,3], [0,0,2,2]);\nsolve satisfy;\n"));
+  }
+
+  // the solutions of a model with -a under --lcg off and --lcg on (explanations checked), which
+  // must agree
+  private Set<String> solutionsUnderLcgOnAndOff(String model) throws IOException {
+    String check = System.getProperty("jacop.lcg.check");
+    try {
+      System.setProperty("jacop.lcg.check", "true");
+      Set<String> off = solutionBlocks(run(model, "-a", "--symmetry", "off", "--lcg", "off")[0]);
+      Set<String> on = solutionBlocks(run(model, "-a", "--symmetry", "off", "--lcg", "on")[0]);
+      assertEquals(off, on, model);
+      return off;
+    } finally {
+      restoreProperty("jacop.lcg.check", check);
+    }
+  }
+
+  private static Set<String> solutionBlocks(String out) {
+    assertTrue(out.contains("==========") || out.contains("=====UNSATISFIABLE====="), out);
+    Set<String> solutions = new TreeSet<>();
+    String[] blocks = out.split("----------\n", -1);
+    for (int i = 0; i < blocks.length - 1; i++) {
+      solutions.add(blocks[i].strip());
+    }
+    return solutions;
+  }
+
+  @Test
+  void geostBoxWithASideOfLengthZeroMayLieOnTheBorderBetweenTwoBoxes() throws IOException {
+    // the frame of an object of several boxes is their union, and a box with a side of length 0
+    // on the border between two of them meets neither: the sweep forbade such places (176 of 181
+    // and 288 of 306 solutions), and the reasons of LCG covered them with the cells of the union
+    // (a wrong explanation once the sweep was fixed). The counts are from a brute force
+    String objects =
+        "array [1..6] of var int: x :: output_array([1..6]) = [x0_0,x0_1,x1_0,x1_1,x2_0,x2_1];\n"
+            + "array [1..3] of var int: kind :: output_array([1..3]) = [k0,k1,k2];\n";
+    String geost =
+        "predicate jacop_geost(int: k, array [int] of int: rect_size,"
+            + " array [int] of int: rect_offset, array [int] of set of int: shape,"
+            + " array [int] of var int: x, array [int] of var int: kind";
+    assertEquals(
+        181,
+        solutionsUnderLcgOnAndOff(
+                geost.replace("jacop_geost(", "jacop_geost_bb(")
+                    + ", array [int] of int: l, array [int] of int: u);\n"
+                    + "var {-1,0}: x0_0;\nvar {-2,0,1}: x0_1;\nvar {-2,0,1}: x1_0;\n"
+                    + "var {0,1}: x1_1;\nvar {-1,1}: x2_0;\nvar {-1,0}: x2_1;\n"
+                    + "var {1,2}: k0;\nvar {1}: k1;\nvar {1,2}: k2;\n"
+                    + objects
+                    + "constraint jacop_geost_bb(2, [1,1,2,2,0,2], [0,-1,1,-1,1,-1],"
+                    + " [{1,3},{1,2}], x, kind, [-3,-3], [2,2]);\nsolve satisfy;\n")
+            .size());
+    assertEquals(
+        306,
+        solutionsUnderLcgOnAndOff(
+                geost
+                    + ");\n"
+                    + "var {-2,-1}: x0_0;\nvar {-2,-1,1}: x0_1;\nvar {-1,1}: x1_0;\n"
+                    + "var {-2,-1,1}: x1_1;\nvar {0,1}: x2_0;\nvar {-2,0,1}: x2_1;\n"
+                    + "var {1,2}: k0;\nvar {1}: k1;\nvar {2}: k2;\n"
+                    + objects
+                    + "constraint jacop_geost(2, [1,0,1,2,3,0,1,2], [0,0,0,1,0,0,0,-1],"
+                    + " [{2,4},{1}], x, kind);\nsolve satisfy;\n")
+            .size());
+    assertEquals(
+        8,
+        solutionsUnderLcgOnAndOff(
+                geost.replace("jacop_geost(", "jacop_geost_bb(")
+                    + ", array [int] of int: l, array [int] of int: u);\n"
+                    + "var {1,2,3}: x0_0;\nvar {0}: x0_1;\nvar {1,2}: x1_0;\nvar {1,3}: x1_1;\n"
+                    + "var {0}: x2_0;\nvar {0,1}: x2_1;\nvar {3}: k0;\nvar {2,3}: k1;\n"
+                    + "var {1}: k2;\n"
+                    + objects
+                    + "constraint jacop_geost_bb(2, [2,2,2,3,0,3,1,1], [0,0,2,0,0,0,0,-1],"
+                    + " [{1,2},{3},{3,4}], x, kind, [-1,-1], [5,6]);\nsolve satisfy;\n")
+            .size());
+  }
+
+  @Test
   void elementsOfALargeUnboundedArrayLoadInLinearTime() throws IOException, ParseException {
     // the checks of the domains narrowed to JaCoP's range (ClampedBounds, SaturatedProducts,
     // ObjectiveScaling) took an element v[i] of a constraint as the whole array v, so n

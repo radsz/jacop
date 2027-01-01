@@ -256,6 +256,101 @@ class GeostBruteForceTest {
     assertThat(found.count).isEqualTo(g.expectedCount);
   }
 
+  /**
+   * The Geost models and the decomposition find the brute-force solutions of an instance given as
+   * text, under every search. The rectangle constraints are left out: they let a rectangle with a
+   * side of length 0 lie anywhere.
+   */
+  static void assertBruteForceSolutions(String text) {
+    GeostInstance g = GeostInstance.parseAll(text).get(0);
+    Solutions expected = g.bruteForce(true, MAX_SOLUTIONS);
+    assertThat(expected).as(g.name).isNotNull();
+    assertThat(expected.count).as(g.name).isPositive();
+    List<String> failures = new ArrayList<>();
+    for (var model : models(g, true)) {
+      if (!model.getKey().startsWith("geost") && !model.getKey().equals("decomposition")) {
+        continue;
+      }
+      for (int st = 0; st < STRATEGIES; st++) {
+        List<String> wrong = new ArrayList<>();
+        Solutions s = solveAll(g, model.getValue(), st, st, true, wrong);
+        if (!s.all.equals(expected.all) || !wrong.isEmpty() || s.count != expected.count) {
+          failures.add(
+              String.format(
+                  "%s strategy %d: %d solutions, expected %d; wrong %s",
+                  model.getKey(), st, s.count, expected.count, wrong.stream().limit(3).toList()));
+        }
+      }
+    }
+    assertThat(failures).as(g.name).isEmpty();
+  }
+
+  /**
+   * The frame of an object of several boxes is their union: a box with a side of length 0 of
+   * another object, lying on the border between two of those boxes, meets neither of them, yet the
+   * sweep forbade it and solutions were lost.
+   */
+  @Test
+  void boxWithASideOfLengthZeroMayLieOnTheBorderBetweenTwoBoxes() {
+    assertBruteForceSolutions(
+        """
+        instance zero-side-on-a-border
+        dims 2
+        shape 0 0,-1/1,1 1,-1/0,2
+        shape 1 0,-1/1,1 1,-1/2,2
+        object 0 x -1..0;-2,0..1 s 0..1 t 0 d 1 e 1
+        object 1 x -2,0..1;0..1 s 0 t 0 d 1 e 1
+        object 2 x -1,1;-1..0 s 0..1 t 0 d 1 e 1
+        nonoverlap 0,1,2 dims 0,1,2
+        area -3,-3/5,5
+        end
+        """);
+    assertBruteForceSolutions(
+        """
+        instance zero-side-between-two-boxes
+        dims 2
+        shape 0 0,0/2,2 2,0/2,3
+        shape 1 0,0/0,3
+        shape 2 0,0/0,3 0,-1/1,1
+        object 0 x 1..3;0 s 2 t 0 d 1 e 1
+        object 1 x 1..2;1,3 s 1..2 t 0 d 1 e 1
+        object 2 x 0;0..1 s 0 t 0 d 1 e 1
+        nonoverlap 0,1,2 dims 0,1,2
+        area -1,-1/6,7
+        end
+        """);
+  }
+
+  /**
+   * Geost skipped the allowed area and its holes for an object whose shape has a side of length 0,
+   * as the region its boxes can cover was empty: a 2x0 box stuck out of the area once its shape was
+   * fixed, and lay inside a hole.
+   */
+  @Test
+  void boxWithASideOfLengthZeroStaysInTheAreaAndOutOfItsHoles() {
+    assertBruteForceSolutions(
+        """
+        instance zero-side-area
+        dims 2
+        shape 0 0,0/2,0
+        shape 1 0,0/0,2
+        object 0 x 0..3;0 s 0..1 t 0 d 1 e 1
+        nonoverlap 0 dims 0,1,2
+        area 0,0/3,3
+        end
+        """);
+    assertBruteForceSolutions(
+        """
+        instance zero-side-hole
+        dims 2
+        shape 0 0,0/2,0
+        object 0 x 0..6;1 s 0 t 0 d 1 e 1
+        nonoverlap 0 dims 0,1,2
+        area 0,0/6,3 holes 0,0/2,2
+        end
+        """);
+  }
+
   /** The corpus has instances of every family, and its counts still match the brute force. */
   @Test
   void corpusMatchesBruteForce() throws IOException {
