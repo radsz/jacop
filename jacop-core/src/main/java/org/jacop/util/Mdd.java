@@ -397,6 +397,8 @@ public class Mdd {
         } else {
           diagram[nodePosition] = freePosition;
           freePosition += domainLimits[varNo];
+          // reduce() and describeMdd() read every cell of the new node
+          ensureSize(freePosition);
           nodePosition = diagram[nodePosition];
         }
       } else {
@@ -566,6 +568,8 @@ public class Mdd {
         } else {
           diagram[nodePosition] = freePosition;
           freePosition += domainLimits[i + 1];
+          // reduce() and describeMdd() read every cell of the new node
+          ensureSize(freePosition);
           nodePosition = diagram[nodePosition];
         }
       } else {

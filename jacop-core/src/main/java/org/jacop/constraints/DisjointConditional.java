@@ -697,6 +697,22 @@ public class DisjointConditional extends AbstractDiff {
         }
       }
     }
+    // the forbidden regions come from the lengths of the other rectangles, so a rectangle with a
+    // side of length 0 strictly inside another forbids nothing: check settled pairs as Disjoint
+    // does
+    for (int i = 0; i < rectangles.length; i++) {
+      if (rectangles[i].settled()) {
+        for (int j = i + 1; j < rectangles.length; j++) {
+          if (rectangles[j].settled() && Disjoint.groundOverlap(rectangles[i], rectangles[j])) {
+            IntVar cond = exclusionList.condition(i, j);
+            if (cond == null) {
+              throw Store.failException;
+            }
+            cond.domain.inMax(store.level, cond, 0);
+          }
+        }
+      }
+    }
   }
 
   Interval minForbiddenInterval(
@@ -705,7 +721,8 @@ public class DisjointConditional extends AbstractDiff {
     if (notFit(i, r, consideredRect)) {
       return new Interval(start, minI);
     } else {
-      return new Interval(-1, -1);
+      // nothing forbidden; a sentinel interval could be a real one ending at -1
+      return null;
     }
   }
 
@@ -789,7 +806,7 @@ public class DisjointConditional extends AbstractDiff {
         continue;
       }
       Interval exclude = minForbiddenInterval(s, i, r, consideredRect, minI);
-      if (exclude.max() == -1) {
+      if (exclude == null) {
         continue;
       }
       // removes the origins strictly between min and exclude.max(), which may lie beyond

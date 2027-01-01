@@ -240,6 +240,21 @@ public class Tables {
   /** The variables that table variable elimination joined out of the model, or null. */
   TableVariableElimination tableElimination;
 
+  // in a copy made by mapTo: the copies of the variables table variable elimination joined out of
+  // the model (tableElimination itself stays with the loaded store, whose values it prints)
+  Set<Var> eliminatedCopies;
+
+  /**
+   * The variables of this store that table variable elimination joined out of the model: their
+   * values are computed when a solution is printed, so they are not searched.
+   */
+  Set<Var> eliminatedVariables() {
+    if (tableElimination != null) {
+      return tableElimination.eliminated();
+    }
+    return eliminatedCopies == null ? Set.of() : eliminatedCopies;
+  }
+
   // the output variables whose defining sums ZeroSumDetector dropped, null if none
   ZeroSumDetector.OutputSums zeroSums;
 
@@ -1734,6 +1749,16 @@ public class Tables {
         y[k] = map.get(x[k]);
       }
       t.lnsSuccessors.add(y);
+    }
+    Set<Var> eliminated = eliminatedVariables();
+    if (!eliminated.isEmpty()) {
+      t.eliminatedCopies = Collections.newSetFromMap(new IdentityHashMap<>());
+      for (Var v : eliminated) {
+        Var c = map.get(v);
+        if (c != null) {
+          t.eliminatedCopies.add(c);
+        }
+      }
     }
     t.zeroSums = zeroSums == null ? null : zeroSums.copy(map);
     t.indexDisjunctions = indexDisjunctions == null ? null : indexDisjunctions.copy(map);

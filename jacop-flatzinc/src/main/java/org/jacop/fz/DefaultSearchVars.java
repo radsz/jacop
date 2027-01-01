@@ -152,8 +152,8 @@ public class DefaultSearchVars {
     // collect output variables
     collectVariables(dictionary.outputVariables, intVarSet, boolVarSet, setVarSet, floatVarSet);
     // the variables joined out of the model get their values when the solution is printed
-    if (dictionary.tableElimination != null) {
-      Set<Var> eliminated = dictionary.tableElimination.eliminated();
+    Set<Var> eliminated = dictionary.eliminatedVariables();
+    if (!eliminated.isEmpty()) {
       intVarSet.removeAll(eliminated);
       boolVarSet.removeAll(eliminated);
     }

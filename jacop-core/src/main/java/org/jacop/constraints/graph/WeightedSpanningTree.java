@@ -121,6 +121,9 @@ public class WeightedSpanningTree extends DecomposedConstraint<Constraint> {
     Tree tree = new Tree(from, to, root, ns, es, base, directed);
     List<Constraint> result = new ArrayList<>(tree.decompose(store));
     auxiliary.addAll(tree.auxiliaryVariables());
+    if (n == 0) {
+      return result;
+    }
     result.add(new LinearInt(es, weights, "==", cost));
     if (directed) {
       result.add(new ArborescenceBound(n, from, to, weights, root, es, cost, base));

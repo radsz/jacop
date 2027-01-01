@@ -388,6 +388,15 @@ public class SgmpcsSearch {
     timeOut = t * 1000;
   }
 
+  /**
+   * It sets the time-out of the whole search in milliseconds.
+   *
+   * @param t the time-out in milliseconds.
+   */
+  public void setTimeOutMilliseconds(long t) {
+    timeOut = t;
+  }
+
   void updateFailLimit(boolean fail) {
 
     if (strategy == POLY) {

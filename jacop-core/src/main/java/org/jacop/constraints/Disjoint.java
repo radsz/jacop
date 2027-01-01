@@ -246,7 +246,7 @@ public class Disjoint extends AbstractDiff {
     }
   }
 
-  private static boolean groundOverlap(Rectangle a, Rectangle b) {
+  static boolean groundOverlap(Rectangle a, Rectangle b) {
     for (int d = 0; d < a.dim; d++) {
       int aStart = a.origin[d].value();
       int bStart = b.origin[d].value();

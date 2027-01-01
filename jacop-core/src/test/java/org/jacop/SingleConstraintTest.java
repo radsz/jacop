@@ -8905,10 +8905,12 @@ class SingleConstraintTest extends TestHelper {
                 "solutions=247963 nodes=260991 decisions=254457 wrong=6534 hash=a1fa0a58cbb797cb",
                 "DisjointNoProfile",
                 "solutions=247963 nodes=265933 decisions=256928 wrong=9005 hash=5fb343dc7ec8745",
+                // 735042 as a brute-force count with MiniZinc's diffn semantics: 2604 placements
+                // with a side of length 0 inside another rectangle were accepted before (#1028)
                 "DisjointConditional",
-                "solutions=737646 nodes=757904 decisions=747755 wrong=10149 hash=f7e9e3977ef731a1",
+                "solutions=735042 nodes=747604 decisions=741303 wrong=6301 hash=e342385b4cfbde0",
                 "DisjointConditionalNoProfile",
-                "solutions=737646 nodes=759402 decisions=748504 wrong=10898 hash=5f89905bc162726d"));
+                "solutions=735042 nodes=749108 decisions=742055 wrong=7053 hash=e03942875579dfba"));
   }
 
   private static String rectangleSearchFingerprint(String kind) {

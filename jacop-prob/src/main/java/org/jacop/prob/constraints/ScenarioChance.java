@@ -658,7 +658,7 @@ public class ScenarioChance extends Constraint
       }
     }
     // a smaller value of a variable with coefficients of at least 0 keeps every scenario satisfied
-    return (positive ? 0 : DECREASE) | (negative ? 0 : INCREASE);
+    return (negative ? 0 : DECREASE) | (positive ? 0 : INCREASE);
   }
 
   // ---- linear relaxation

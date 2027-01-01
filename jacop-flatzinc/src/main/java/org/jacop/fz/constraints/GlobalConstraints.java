@@ -3742,8 +3742,8 @@ class GlobalConstraints implements ParserTreeConstants {
     }
     List<IntVar> xs = Arrays.asList(x);
     for (int s = 0; s < ok.length; s++) {
-      if (xs.contains(ok[s])) {
-        // ScenarioChance needs its indicators apart from x
+      if (xs.contains(ok[s]) || Arrays.asList(ok).subList(0, s).contains(ok[s])) {
+        // ScenarioChance needs its indicators apart from x and from each other
         IntVar copy = new IntVar(store, ok[s].dom().cloneLight());
         support.pose(new XeqY(ok[s], copy));
         ok[s] = copy;
