@@ -5557,6 +5557,10 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] opt =
         node.jjtGetNumChildren() > 7 ? support.getVarArray((SimpleNode) node.jjtGetChild(7)) : null;
 
+    // MiniZinc's cumulatives asserts d >= 0, so only hand-written FlatZinc or a direct call of
+    // fzn_cumulatives brings a duration that may be negative here; it is pruned to d >= 0, as
+    // jacop_cumulative prunes its durations, since Cumulatives rejects a negative one
+    nonNegative(dur);
     support.pose(new Cumulatives(str, dur, res, machine, bound, upper, first, opt));
   }
 

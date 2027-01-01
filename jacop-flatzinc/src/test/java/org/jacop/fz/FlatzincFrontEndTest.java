@@ -19887,6 +19887,31 @@ class FlatzincFrontEndTest {
         "jacop_cumulatives([s, t, s], [5, 3, 5], [1, 1, 1], [1, 1, 1], [1], true, 1)");
   }
 
+  @Test
+  void cumulativesPrunesDurationsToNonNegativeAsCumulativeDoes() throws IOException {
+    // fzn_cumulatives sends the calls whose durations may be negative to jacop_cumulatives, which
+    // stopped with "%% Error: Cumulatives needs non-negative durations." and no status line;
+    // MiniZinc's cumulatives assumes d >= 0, and jacop_cumulative prunes the durations to it
+    String vars = "var 0..1: s :: output_var;\nvar -1..1: d :: output_var;\n";
+    String cumulative =
+        vars + "constraint jacop_cumulative([s,0],[d,2],[1,1],1);\nsolve satisfy;\n";
+    String upper =
+        vars
+            + "constraint jacop_cumulatives([s,0],[d,2],[1,1],[1,1],[1],true,1);\nsolve satisfy;\n";
+    String lower =
+        vars
+            + "constraint jacop_cumulatives([s,0],[d,2],[1,1],[1,1],[0],false,1);\n"
+            + "solve satisfy;\n";
+    for (String lcg : new String[] {"on", "off"}) {
+      String expected = run(cumulative, "-a", "--lcg", lcg)[0];
+      assertEquals(2, expected.split("----------", -1).length - 1, expected);
+      assertEquals(expected, run(upper, "-a", "--lcg", lcg)[0]);
+      String out = run(lower, "-a", "--lcg", lcg)[0];
+      assertEquals(4, out.split("----------", -1).length - 1, out);
+      assertTrue(out.contains("==========") && !out.contains("d = -1"), out);
+    }
+  }
+
   // a model over s, y and t with constraint c is found unsatisfiable, with and without LCG
   private void assertUnsatisfiableAtOnce(String... constraints) throws IOException {
     String vars =
