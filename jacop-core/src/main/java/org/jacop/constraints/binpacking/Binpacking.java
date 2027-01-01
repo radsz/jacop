@@ -1714,9 +1714,68 @@ public class Binpacking extends Constraint
   @Override
   public boolean satisfied() {
 
-    grounded();
+    if (overweight) {
+      return false;
+    }
+    long[] sum = new long[load.length];
+    long[] count = card == null ? null : new long[load.length];
+    return packItems(sum, count)
+        && packZeroWeightItems(count)
+        && groundLoadsEqual(load, sum)
+        && (card == null || groundLoadsEqual(card, count));
+  }
 
-    return false;
+  // adds the weights, and the numbers of items when count is not null, of the items to the bins
+  // they are fixed to; false when an item is not fixed to a bin
+  private boolean packItems(long[] sum, long[] count) {
+    for (int k = 0; k < item.length; k++) {
+      int j = groundBinIndex(item[k].bin());
+      if (j < 0) {
+        return false;
+      }
+      sum[j] += item[k].weight();
+      if (count != null) {
+        count[j] += itemCount[k];
+      }
+    }
+    return true;
+  }
+
+  // the items of weight 0: counted when count is not null, otherwise they only have to be in
+  // some bin
+  private boolean packZeroWeightItems(long[] count) {
+    for (int k = 0; k < zeroWeightBins.length; k++) {
+      IntVar b = zeroWeightBins[k];
+      if (count == null) {
+        if (b.min() < minBinNumber || b.max() > maxBinNumber) {
+          return false;
+        }
+      } else {
+        int j = groundBinIndex(b);
+        if (j < 0) {
+          return false;
+        }
+        count[j] += zeroWeightCount[k];
+      }
+    }
+    return true;
+  }
+
+  // the index of the bin of a fixed bin variable, or -1 when it is not fixed or takes no bin
+  private int groundBinIndex(IntVar b) {
+    if (!b.singleton() || b.value() < minBinNumber || b.value() > maxBinNumber) {
+      return -1;
+    }
+    return b.value() - minBinNumber;
+  }
+
+  private static boolean groundLoadsEqual(IntVar[] vars, long[] values) {
+    for (int j = 0; j < vars.length; j++) {
+      if (!vars[j].singleton() || vars[j].value() != values[j]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   @Override

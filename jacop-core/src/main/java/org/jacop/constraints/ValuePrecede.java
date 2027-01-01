@@ -266,23 +266,16 @@ public class ValuePrecede extends Constraint
 
   @Override
   public boolean satisfied() {
-
-    int i = 0;
-    for (; i < x.length; i++) {
-      if (!x[i].domain.contains(t)) {
-        if (x[i].singleton(s)) {
-          break;
-        }
-      } else {
+    // no t can come before the first fixed s, and the sequence needs no s when it holds no t
+    for (IntVar v : x) {
+      if (v.domain.contains(t)) {
         return false;
       }
-    }
-    for (; i < x.length; i++) {
-      if (x[i].singleton(t)) {
+      if (v.singleton(s)) {
         return true;
       }
     }
-    return false;
+    return true;
   }
 
   @Override

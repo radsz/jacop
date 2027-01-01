@@ -1444,11 +1444,9 @@ public class AmongVar extends Constraint
       }
 
       // the stamps lag behind the variables this constraint grounded itself, so a ground
-      // assignment is counted directly
-      if (allYsGrounded) {
-        int count = groundCount();
-        return count >= 0 && n.value() == count;
-      }
+      // assignment is counted directly (groundCount checks that every X and Y is ground)
+      int count = groundCount();
+      return count >= 0 && n.value() == count;
     }
     return false;
   }

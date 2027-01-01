@@ -8157,6 +8157,136 @@ class SingleConstraintTest extends TestHelper {
     assertThat(new Nooverlap(inside, true).notSatisfied()).isTrue();
   }
 
+  private static IntVar[] fixedVars(Store store, int... values) {
+    IntVar[] x = new IntVar[values.length];
+    for (int i = 0; i < values.length; i++) {
+      x[i] = new IntVar(store, values[i], values[i]);
+    }
+    return x;
+  }
+
+  // satisfied() of ValuePrecede looked for a t after the first s, so a sequence without t, or with
+  // its s before every t but no t after it, was never satisfied
+  @Test
+  void testValuePrecedeSatisfiedAtGround() {
+    Store store = new Store();
+    assertThat(new ValuePrecede(0, 1, fixedVars(store, 0)).satisfied()).isTrue();
+    assertThat(new ValuePrecede(1, -1, fixedVars(store, 2, 1, 0, 0, 0)).satisfied()).isTrue();
+    assertThat(new ValuePrecede(0, 1, fixedVars(store, 2, 3)).satisfied()).isTrue();
+    assertThat(new ValuePrecede(0, 1, fixedVars(store, 0, 1)).satisfied()).isTrue();
+    assertThat(new ValuePrecede(0, 1, fixedVars(store, 1, 0)).satisfied()).isFalse();
+    assertThat(new ValuePrecede(1, 1, fixedVars(store, 1)).satisfied()).isFalse();
+    IntVar open = new IntVar(store, 0, 1);
+    assertThat(new ValuePrecede(0, 1, new IntVar[] {open, new IntVar(store, 0, 0)}).satisfied())
+        .isFalse();
+  }
+
+  // satisfied() of Subcircuit waited for a count of grounded variables that its own consistency
+  // never updates, so it was false on every subcircuit
+  @Test
+  void testSubcircuitSatisfiedAtGround() {
+    for (int[] successors : new int[][] {{1, 2}, {3, 2, 5, 1, 4}, {2, 1}}) {
+      Store store = new Store();
+      Subcircuit c = new Subcircuit(fixedVars(store, successors));
+      store.impose(c);
+      assertThat(store.consistency()).isTrue();
+      assertThat(c.satisfied()).as(Arrays.toString(successors)).isTrue();
+    }
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, 1, 2), new IntVar(store, 1, 2)};
+    Subcircuit c = new Subcircuit(x);
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    assertThat(c.satisfied()).isFalse();
+  }
+
+  // satisfied() of Binpacking always answered false
+  @Test
+  void testBinpackingSatisfiedAtGround() {
+    Store store = new Store();
+    Binpacking c = new Binpacking(fixedVars(store, 0, 1), fixedVars(store, 2, 3), new int[] {2, 3});
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    assertThat(c.satisfied()).isTrue();
+    assertThat(
+            new Binpacking(fixedVars(store, -1), fixedVars(store, 0), new int[] {0}, -1)
+                .satisfied())
+        .isTrue();
+    assertThat(
+            new Binpacking(fixedVars(store, 0, 0), fixedVars(store, 2, 3), new int[] {2, 3})
+                .satisfied())
+        .isFalse();
+    assertThat(
+            new Binpacking(fixedVars(store, 0, 2), fixedVars(store, 2, 3), new int[] {2, 3}, 0)
+                .satisfied())
+        .isFalse();
+    IntVar[] bins = fixedVars(store, 0, 1, 1);
+    IntVar[] loads = fixedVars(store, 2, 3);
+    int[] w = {2, 3, 0};
+    assertThat(new Binpacking(bins, loads, w, 0, fixedVars(store, 1, 2)).satisfied()).isTrue();
+    assertThat(new Binpacking(bins, loads, w, 0, fixedVars(store, 1, 1)).satisfied()).isFalse();
+    IntVar openZero = new IntVar(store, 0, 1);
+    assertThat(
+            new Binpacking(
+                    new IntVar[] {bins[0], bins[1], openZero}, loads, w, 0, fixedVars(store, 1, 2))
+                .satisfied())
+        .isFalse();
+    assertThat(new Binpacking(new IntVar[] {bins[0], bins[1], openZero}, loads, w, 0).satisfied())
+        .isTrue();
+  }
+
+  // satisfied() of Diff2 counted a rectangle of size 0 inside another one as an overlap
+  @Test
+  void testDiff2SatisfiedWithZeroSizeRectangles() {
+    Store store = new Store();
+    Diff2 c =
+        new Diff2(
+            fixedVars(store, 3, 3, 3),
+            fixedVars(store, 3, 1, 2),
+            fixedVars(store, 2, 0, 1),
+            fixedVars(store, 0, 2, 2));
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    assertThat(c.satisfied()).isTrue();
+
+    // a length that may still be 1 keeps the pair undecided
+    store = new Store();
+    Diff2 open =
+        new Diff2(
+            fixedVars(store, 0, 0),
+            fixedVars(store, 0, 0),
+            new IntVar[] {new IntVar(store, 1, 1), new IntVar(store, 0, 1)},
+            fixedVars(store, 1, 1));
+    store.impose(open);
+    store.setLevel(store.level + 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(open.satisfied()).isFalse();
+  }
+
+  // satisfied() of AmongVar trusted a count of grounded Y that lags behind the Y it grounded
+  // itself, so a ground solution reached by search was not satisfied
+  @Test
+  void testAmongVarSatisfiedAtGroundAfterSearch() {
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, 1, 2), new IntVar(store, -1, 0), new IntVar(store, 0, 0)};
+    x[2].addDom(2, 2);
+    IntVar[] y = {new IntVar(store, 1, 2), new IntVar(store, 2, 2)};
+    IntVar n = new IntVar(store, 2, 4);
+    AmongVar c = new AmongVar(x, y, n);
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    IntVar[] decided = {x[0], x[1], y[0]};
+    int[] removed = {1, -1, 1};
+    for (int i = 0; i < decided.length; i++) {
+      store.setLevel(store.level + 1);
+      decided[i].domain.inComplement(store.level, decided[i], removed[i]);
+      assertThat(store.consistency()).isTrue();
+    }
+    assertThat(x[2].value()).isEqualTo(2);
+    assertThat(n.value()).isEqualTo(2);
+    assertThat(c.satisfied()).isTrue();
+  }
+
   private static IntVar[] rectangle(Store store, int x, int y, int width, int height) {
     return new IntVar[] {
       new IntVar(store, x, x),
