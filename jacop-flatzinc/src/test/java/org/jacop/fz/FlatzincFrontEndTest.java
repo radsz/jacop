@@ -5686,6 +5686,87 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void constantRestartsEndWhenASetVariableIsDecidedFirst() throws IOException {
+    // With --lcg off --restart constant the free search learns its restart nogoods from the
+    // positive decisions of a run and stops at the first one on a variable that is no IntVar. A set
+    // variable decided first left no nogood, and the constant limit repeated the same run for ever:
+    // =====UNKNOWN===== at the time limit. With --free-config nogoods=0 no run leaves a nogood,
+    // with
+    // or without the set variable. A limit that never grows now doubles after a run cut without a
+    // solution that learned nothing.
+    String sat =
+        """
+        var 1..3: x :: output_var;
+        var 1..3: y :: output_var;
+        var 1..3: z :: output_var;
+        var set of 1..3: S :: output_var;
+        constraint int_lin_ne([1,1,1],[x,y,z],3);
+        constraint int_lin_ne([1,1,1],[x,y,z],4);
+        constraint int_lin_ne([1,1,1],[x,y,z],5);
+        constraint int_lin_ne([1,1,1],[x,y,z],6);
+        constraint int_lin_ne([1,1,1],[x,y,z],7);
+        constraint int_lin_ne([1,1,1],[x,y,z],8);
+        solve satisfy;
+        """;
+    // x * x2 = x1, x2 != x1, 2 x1 + x2 != 3, x1 != x0: no solution
+    String unsat =
+        """
+        var {0,1,3}: x0 :: output_var;
+        var {0,2}: x1 :: output_var;
+        var 1..2: x2 :: output_var;
+        var bool: b0 :: output_var;
+        var bool: b1 :: output_var;
+        var set of 1..3: S0 :: output_var;
+        constraint int_times(x0,x2,x1);
+        constraint int_ne(x2,x1);
+        constraint int_lin_ne([2, 1],[x1,x2],3);
+        constraint int_ne(x1,x0);
+        solve satisfy;
+        """;
+    List<List<String>> optionSets =
+        List.of(
+            List.of("--lcg", "off", "--restart", "constant", "--restart-scale", "1"),
+            List.of("-f", "--lcg", "off", "--restart", "constant", "--restart-scale", "2"),
+            List.of(
+                "-f",
+                "--lcg",
+                "off",
+                "--restart",
+                "geometric",
+                "--restart-base",
+                "1.0",
+                "--restart-scale",
+                "1"),
+            List.of(
+                "-f",
+                "--lcg",
+                "off",
+                "--restart",
+                "constant",
+                "--restart-scale",
+                "1",
+                "--free-config",
+                "nogoods=0"));
+    String noSet = sat.replace("var set of 1..3: S :: output_var;\n", "");
+    for (List<String> options : optionSets) {
+      String plain = run(noSet, concat(options, "-t", "5000"))[0];
+      assertTrue(plain.contains("x = 3;\ny = 3;\nz = 3;\n----------"), options + ":\n" + plain);
+      String out = run(sat, concat(options, "-t", "5000"))[0];
+      assertTrue(
+          out.contains("x = 3;\ny = 3;\nz = 3;") && out.contains("----------"),
+          options + ":\n" + out);
+      // x = y = z = 3 with any of the 8 subsets of 1..3
+      String all = run(sat, concat(options, "-a", "-t", "5000"))[0];
+      assertEquals(8, all.split("----------", -1).length - 1, options + ":\n" + all);
+      assertTrue(all.contains("=========="), options + ":\n" + all);
+      assertEquals(
+          List.of("=====UNSATISFIABLE====="),
+          run(unsat, concat(options, "-t", "5000"))[0].lines().toList(),
+          options.toString());
+    }
+  }
+
+  @Test
   void memberOfEmptyBoolArrayIsUnsatisfiable() throws IOException {
     // member on an empty array restricted y to an empty domain. For a 0/1 variable that threw a
     // NullPointerException in BoundDomain.in instead of failing.

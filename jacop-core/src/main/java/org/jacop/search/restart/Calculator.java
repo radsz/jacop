@@ -67,6 +67,19 @@ public abstract class Calculator implements ConsistencyListener {
   }
 
   /**
+   * Whether every run gets the fail limit of the run before it, for ever: a constant limit, a
+   * geometric base of at most 1, a Luby scale or a linear increment of at most 0. Unlike {@link
+   * #grows()}, which is also false for a while when a slowly growing geometric limit rounds to the
+   * same value, this holds for the whole search, so a search may grow the limit itself when a run
+   * cut by it left the next one nothing new and would be repeated for ever.
+   *
+   * @return true if the limit of the next run is always the current one.
+   */
+  public boolean neverGrows() {
+    return false;
+  }
+
+  /**
    * Starts the sequence of fail limits again from its first value, for example after a solution.
    * The default keeps the current limit.
    */
