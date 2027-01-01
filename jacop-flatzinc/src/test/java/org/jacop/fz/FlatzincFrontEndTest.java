@@ -20168,6 +20168,22 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void geostShapeOfTwoBoxesWithASideOfLengthZeroIsAccepted() throws IOException {
+    // the holes of a shape were computed inside its bounding box, empty with a side of length 0:
+    // the frame of the two boxes of length 0 covered the gap between them, where the other object
+    // lies, and the ground model was unsatisfiable
+    assertEquals(
+        Set.of("dummy = 0;", "dummy = 1;"),
+        solutionsUnderLcgOnAndOff(
+            "predicate jacop_geost(int: k, array [int] of int: rect_size,"
+                + " array [int] of int: rect_offset, array [int] of set of int: shape,"
+                + " array [int] of var int: x, array [int] of var int: kind);\n"
+                + "var 0..1: dummy :: output_var;\n"
+                + "constraint jacop_geost(2, [0,3, 0,0, 2,1], [0,1, 0,-5, 1,-1], [{1,2}, {3}],"
+                + " [2,2, 0,3], [1,2]);\nsolve satisfy;\n"));
+  }
+
+  @Test
   void geostBoxWithASideOfLengthZeroStaysInTheBoundingBoxAndOutOfItsHoles() throws IOException {
     // Geost skipped the constraints of the area for an object whose shape has a side of length 0:
     // the region its boxes can cover was empty. A 2x0 box stuck out of the bounding box once its

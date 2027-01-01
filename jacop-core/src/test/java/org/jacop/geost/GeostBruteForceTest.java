@@ -351,6 +351,37 @@ class GeostBruteForceTest {
         """);
   }
 
+  /**
+   * The holes of a shape were computed inside its bounding box, which was empty with a side of
+   * length 0: a shape of two boxes of length 0 had no holes, its frame covered the gap between
+   * them, and a placement that is a solution was refused.
+   */
+  @Test
+  void shapeOfTwoBoxesWithASideOfLengthZeroKeepsTheGapBetweenThem() {
+    assertBruteForceSolutions(
+        """
+        instance zero-side-two-boxes
+        dims 2
+        shape 0 0,1/0,3 0,-5/0,0
+        shape 1 1,-1/2,1
+        object 0 x 2;2 s 0 t 0 d 1 e 1
+        object 1 x 0;3 s 1 t 0 d 1 e 1
+        nonoverlap 0,1 dims 0,1,2
+        end
+        """);
+    assertBruteForceSolutions(
+        """
+        instance zero-side-two-boxes-free
+        dims 2
+        shape 0 0,1/0,3 0,-5/0,0
+        shape 1 1,-1/2,1
+        object 0 x 1..3;1..3 s 0 t 0 d 1 e 1
+        object 1 x 0..1;2..4 s 1 t 0 d 1 e 1
+        nonoverlap 0,1 dims 0,1,2
+        end
+        """);
+  }
+
   /** The corpus has instances of every family, and its counts still match the brute force. */
   @Test
   void corpusMatchesBruteForce() throws IOException {
