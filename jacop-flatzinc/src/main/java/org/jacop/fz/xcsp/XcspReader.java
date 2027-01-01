@@ -1274,42 +1274,55 @@ public final class XcspReader {
       return;
     }
     if (lists.size() > 1) {
-      List<Expr> flat = new ArrayList<>();
-      int cols = -1;
-      for (Elem l : lists) {
-        List<Expr> row = items(l.text.toString(), args, rest);
-        if (cols >= 0 && row.size() != cols) {
-          throw new XcspException("allDifferent lists of different lengths");
-        }
-        cols = row.size();
-        flat.addAll(row);
-      }
-      if (c.child("except") == null || c.child("except").trimmed().isEmpty()) {
-        m.constraint("jacop_all_different_lists(" + array(flat) + "," + lists.size() + ")");
-      } else {
-        String e = c.child("except").trimmed();
-        Table t = new Table(false);
-        t.feed(e.toCharArray(), 0, e.length());
-        t.end();
-        StringBuilder s = new StringBuilder("[");
-        for (int i = 0; i < t.size; i++) {
-          if (i > 0) {
-            s.append(',');
-          }
-          s.append(t.cells[i]);
-        }
-        m.constraint(
-            "jacop_all_different_lists_except("
-                + array(flat)
-                + ","
-                + lists.size()
-                + ","
-                + s.append(']')
-                + ")");
-      }
+      allDifferentLists(c, lists, args, rest);
       return;
     }
     allDifferent(mainList(c, args, rest), except);
+  }
+
+  // an allDifferent over several lists of one length, whose except holds tuples of that length
+  private void allDifferentLists(Elem c, List<Elem> lists, List<Expr> args, int rest) {
+    List<Expr> flat = new ArrayList<>();
+    int cols = -1;
+    for (Elem l : lists) {
+      List<Expr> row = items(l.text.toString(), args, rest);
+      if (cols >= 0 && row.size() != cols) {
+        throw new XcspException("allDifferent lists of different lengths");
+      }
+      cols = row.size();
+      flat.addAll(row);
+    }
+    Elem except = c.child("except");
+    if (except == null || except.trimmed().isEmpty()) {
+      m.constraint("jacop_all_different_lists(" + array(flat) + "," + lists.size() + ")");
+      return;
+    }
+    m.constraint(
+        "jacop_all_different_lists_except("
+            + array(flat)
+            + ","
+            + lists.size()
+            + ","
+            + exceptTuples(except.trimmed(), cols)
+            + ")");
+  }
+
+  // the cells of the except tuples of an allDifferent over lists of the given length
+  private static String exceptTuples(String e, int cols) {
+    Table t = new Table(false);
+    t.feed(e.toCharArray(), 0, e.length());
+    t.end();
+    if (t.unary || t.starred || t.arity != cols) {
+      throw new XcspException("allDifferent except whose tuples are not as long as its lists");
+    }
+    StringBuilder s = new StringBuilder("[");
+    for (int i = 0; i < t.size; i++) {
+      if (i > 0) {
+        s.append(',');
+      }
+      s.append(t.cells[i]);
+    }
+    return s.append(']').toString();
   }
 
   private void allDifferent(List<Expr> xs, List<Expr> except) {

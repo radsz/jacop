@@ -785,6 +785,33 @@ class XcspReaderTest {
   }
 
   /**
+   * The except of an allDifferent over lists holds tuples as long as the lists: a tuple of another
+   * arity reached the FlatZinc front end, which rejected it with "%% Error" and s UNKNOWN.
+   */
+  @Test
+  void allDifferentListsExceptOfAnotherArityIsUnsupported() throws IOException {
+    for (String except : new String[] {"(0,0,0)", "(0)(1)", "0 1", "(0,*)"}) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars(4, 0, 1)
+                  + "</variables><constraints><allDifferent><list> x[0] x[1] </list>"
+                  + "<list> x[2] x[3] </list><except> "
+                  + except
+                  + " </except></allDifferent></constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), except + ": " + out);
+    }
+    check(
+        vars(4, 0, 1),
+        "<allDifferent><list> x[0] x[1] </list><list> x[2] x[3] </list>"
+            + "<except> (0,0)(1,1) </except></allDifferent>",
+        4,
+        0,
+        1,
+        t -> t[0] != t[2] || t[1] != t[3] || t[0] == t[1]);
+  }
+
+  /**
    * Lex over two lists of different lengths was answered (the two-list branch returned before the
    * length check), while three such lists were s UNSUPPORTED.
    */
