@@ -697,6 +697,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
 
     // compute for original relation
     linearTree.root.rel = relationType;
+    linearTree.root.keepStrictBound = strictOnCoarseRow(relationType);
 
     resyncWhenReified();
     pruneRelation();
@@ -718,6 +719,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
 
     // compute for negated original relation
     linearTree.root.rel = NEG_REL[relationType];
+    linearTree.root.keepStrictBound = strictOnCoarseRow(NEG_REL[relationType]);
 
     resyncWhenReified();
     pruneRelation();
@@ -728,6 +730,49 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     if (NEG_REL[relationType] != EQ && entailed(NEG_REL[relationType])) {
       removeConstraint();
     }
+  }
+
+  /**
+   * Whether the relation is strict on a row whose every variable is a finite point or holds only
+   * floats with an ulp above the precision, and some variable has such floats, or whose bound has
+   * an ulp above the precision: the exact weighted sum is no double in general, so the tree
+   * compares it with the bound itself and not with the double next to it, which lost every sum in
+   * between (a decimal widened to a few fine floats makes the row no coarse one, but the bound 2e15
+   * + 1.25 still has an ulp of 0.25). A point whose sum meets the bound is still rejected by {@link
+   * #checkStrictRelationWhenGround(byte)}. A disequality keeps its step, and a row within the
+   * precision is pruned as before.
+   */
+  private boolean strictOnCoarseRow(byte rel) {
+    if (rel != LT && rel != GT) {
+      return false;
+    }
+    double bound = rel == LT ? linearTree.root.high : linearTree.root.low;
+    return coarseRow() || Double.isFinite(bound) && Math.ulp(bound) > FloatDomain.precision();
+  }
+
+  private boolean coarseRow() {
+    boolean any = false;
+    for (FloatVar x : list) {
+      double min = x.min();
+      double max = x.max();
+      if (!Double.isFinite(min) || !Double.isFinite(max)) {
+        return false;
+      }
+      boolean coarse = coarse(min, max);
+      if (min != max && !coarse) {
+        return false;
+      }
+      any |= coarse;
+    }
+    return any;
+  }
+
+  // whether every float of min..max, which holds no 0, has an ulp above the precision
+  private static boolean coarse(double min, double max) {
+    if (min <= 0.0 && max >= 0.0) {
+      return false;
+    }
+    return Math.ulp(min > 0.0 ? min : -max) > FloatDomain.precision();
   }
 
   /**

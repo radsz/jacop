@@ -44,6 +44,10 @@ public class RootBnode extends Bnode {
   double high;
   // relation
   byte rel;
+  // whether a strict relation keeps the bound it is compared with rather than the double next to
+  // it: the exact weighted sum of floats that differ beyond the precision is no double in general,
+  // so stepping to the double next to the bound lost every sum in between (see Linear)
+  boolean keepStrictBound;
 
   /**
    * Constructs a root binary node with default bounds.
@@ -197,7 +201,7 @@ public class RootBnode extends Bnode {
       case Linear.EQ:
         return new double[] {low, high};
       case Linear.LT:
-        return new double[] {min, stepDown(high)};
+        return new double[] {min, keepStrictBound ? high : stepDown(high)};
       case Linear.LE:
         return new double[] {min, high};
       case Linear.NE:
@@ -205,7 +209,7 @@ public class RootBnode extends Bnode {
         // decimal right-hand side
         return low == high ? computePrunedMinMaxNe(min, max) : new double[] {min, max};
       case Linear.GT:
-        return new double[] {stepUp(low), max};
+        return new double[] {keepStrictBound ? low : stepUp(low), max};
       case Linear.GE:
         return new double[] {low, max};
       default:
