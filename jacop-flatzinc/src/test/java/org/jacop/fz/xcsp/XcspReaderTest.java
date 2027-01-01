@@ -785,6 +785,33 @@ class XcspReaderTest {
   }
 
   /**
+   * Lex over two lists of different lengths was answered (the two-list branch returned before the
+   * length check), while three such lists were s UNSUPPORTED.
+   */
+  @Test
+  void lexOverTwoListsOfDifferentLengthsIsUnsupported() throws IOException {
+    for (String op : new String[] {"lt", "le", "gt", "ge"}) {
+      for (String lists :
+          new String[] {
+            "<list> x[0] x[1] </list><list> x[2] </list>",
+            "<list> x[0] </list><list> x[1] x[2] </list>",
+            "<list> </list><list> x[2] </list>"
+          }) {
+        String out =
+            competitionOutput(
+                "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                    + vars(4, 0, 1)
+                    + "</variables><constraints><lex>"
+                    + lists
+                    + "<operator> "
+                    + op
+                    + " </operator></lex></constraints></instance>");
+        assertTrue(out.contains("s UNSUPPORTED"), op + " " + lists + ": " + out);
+      }
+    }
+  }
+
+  /**
    * The coefficients of a product or nValues objective multiply its terms, as those of a sum,
    * minimum or maximum do: they were ignored, so the optimum was the one of the plain terms.
    */
