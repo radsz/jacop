@@ -759,11 +759,20 @@ public abstract class Constraint extends DecomposedConstraint<Constraint> {
 
   /**
    * It removes the constraint, as it is entailed. At the root level the constraint is removed from
-   * all its variables; during search it is marked as entailed at the current level instead.
+   * all its variables; during search it is marked as entailed at the current level instead. A
+   * constraint without variables is attached to none and reaches no store: removed from outside its
+   * own run while its first call is not made or was undone, it is removed for all levels, and a
+   * first call the store owes it is not made any more. Removed from inside its own run, the store
+   * keeps what it owes, as for a constraint with variables.
    */
   public void removeConstraint() {
     Var[] localScope = scopeArray();
     if (localScope.length == 0) {
+      // during its own run (firstRunAt() >= 0) the store still lists the owed call; clearing the
+      // flag there would make removing the level list the constraint again
+      if (firstRunAt() < 0) {
+        setFirstRunOwed(false);
+      }
       return;
     }
     Store store = localScope[0].getStore();

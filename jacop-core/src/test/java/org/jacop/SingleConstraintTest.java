@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.io.StringReader;
+import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -24383,6 +24384,89 @@ class SingleConstraintTest extends TestHelper {
         assertThat(((SatisfiedPresent) bound).satisfied()).isFalse();
         assertThat(store.consistency()).isFalse();
       }
+    }
+  }
+
+  // Constraint.removeConstraint() returned before it cleared the first run the store owes after a
+  // level was removed when the constraint has no variables: the removed constraint ran again at
+  // the next consistency call, and failed the store once its state had changed.
+  @Test
+  void removedEmptyScopeConstraintDoesNotRunAgain() {
+    for (boolean empty : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 3);
+      FailingTemporary c = empty ? new FailingTemporary() : new FailingTemporary(x);
+      store.impose(c);
+      store.setLevel(1);
+      assertThat(store.consistency()).isTrue();
+      store.removeLevel(1);
+      store.setLevel(0);
+      c.fail = true;
+      c.removeConstraint();
+      int runs = c.runs;
+      assertThat(store.consistency()).as("empty scope " + empty).isTrue();
+      assertThat(c.runs).as("empty scope " + empty).isEqualTo(runs);
+      assertThat(c.firstRunOwed()).as("empty scope " + empty).isFalse();
+      assertThat(x.dom().getSize()).isEqualTo(4);
+    }
+  }
+
+  // A constraint without variables that removes itself in its own run keeps the first call the
+  // store owes it after its level is removed: clearing it there listed the constraint once more in
+  // the store's owed first calls every time the level was removed
+  @Test
+  void emptyScopeConstraintRemovedInItsOwnRunIsListedOnce() throws ReflectiveOperationException {
+    Field owed = Store.class.getDeclaredField("undoneRunsSize");
+    owed.setAccessible(true);
+    for (boolean empty : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 3);
+      FailingTemporary c = empty ? new FailingTemporary() : new FailingTemporary(x);
+      c.removeItself = true;
+      store.impose(c);
+      for (int i = 1; i <= 100; i++) {
+        store.setLevel(1);
+        assertThat(store.consistency()).as("empty scope " + empty).isTrue();
+        store.removeLevel(1);
+        store.setLevel(0);
+        assertThat(c.runs).as("empty scope " + empty).isEqualTo(i);
+        assertThat(owed.getInt(store))
+            .as("empty scope " + empty + ", cycle " + i)
+            .isLessThanOrEqualTo(1);
+      }
+    }
+  }
+
+  /** A temporary constraint that counts its runs and fails once told to. */
+  private static final class FailingTemporary extends Constraint {
+    boolean fail;
+    boolean removeItself;
+    int runs;
+
+    FailingTemporary(IntVar... xs) {
+      numberId = 1;
+      setScope(xs);
+    }
+
+    @Override
+    public void consistency(Store store) {
+      runs++;
+      if (fail) {
+        throw Store.failException;
+      }
+      if (removeItself) {
+        removeConstraint();
+      }
+    }
+
+    @Override
+    public int getDefaultConsistencyPruningEvent() {
+      return IntDomain.ANY;
+    }
+
+    @Override
+    public String toString() {
+      return "FailingTemporary";
     }
   }
 }
