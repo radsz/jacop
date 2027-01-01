@@ -1032,27 +1032,9 @@ public final class XcspReader {
 
   private void extension(Elem c, List<Expr> args, int rest) {
     List<Expr> xs = mainList(c, args, rest);
-    Elem s = c.child("supports");
-    if (s == null) {
-      s = c.child("conflicts");
-    }
-    if (s == null) {
-      throw new XcspException("extension without supports or conflicts");
-    }
-    Table t = s.table;
-    if (t.unary && xs.size() != 1) {
-      throw new XcspException("table of arity 1 on " + xs.size() + " variables");
-    }
+    Table t = extensionTable(c, xs);
     if (t.unary || xs.size() == 1) {
-      Dom d = t.unary ? t.values() : unaryValues(t);
-      Expr x = xs.get(0);
-      if (x.kind == Expr.Kind.VAR) {
-        FznVar v = x.var;
-        m.restrict(v, t.negative ? v.dom.minus(d) : d);
-      } else {
-        Lit l = m.inLit(ec.lin(x), d);
-        m.post(t.negative ? l.not() : l);
-      }
+      unaryExtension(xs, t);
       return;
     }
     if (t.rows() == 0) {
@@ -1075,26 +1057,67 @@ public final class XcspReader {
       negativeShortTable(xs, t);
       return;
     }
-    long star = 0;
-    if (t.starred) {
-      if (t.minCell == null) {
-        long min = Long.MAX_VALUE;
-        for (int i = 0; i < t.size; i++) {
-          if (t.cells[i] != Table.STAR) {
-            min = Math.min(min, t.cells[i]);
-          }
-        }
-        t.minCell = min;
-      }
-      star = t.minCell == Long.MAX_VALUE ? 0 : t.minCell - 1;
+    postTable(vars, t, t.starred ? starValue(xs, t) : 0);
+  }
+
+  // the table of an extension; a symbol of no domain is allowed over symbolic variables only
+  private Table extensionTable(Elem c, List<Expr> xs) {
+    Elem s = c.child("supports");
+    if (s == null) {
+      s = c.child("conflicts");
+    }
+    if (s == null) {
+      throw new XcspException("extension without supports or conflicts");
+    }
+    Table t = s.table;
+    if (t.unary && xs.size() != 1) {
+      throw new XcspException("table of arity 1 on " + xs.size() + " variables");
+    }
+    if (t.unknownSymbol != null) {
       for (Expr x : xs) {
-        star = Math.min(star, ec.lin(x).min() - 1);
-      }
-      // any value below the table and the domains will do: keep the one already written
-      if (t.param != null && t.paramStar <= star) {
-        star = t.paramStar;
+        if (x.kind != Expr.Kind.VAR || !symbolic.containsKey(x.var)) {
+          throw new XcspException("bad integer '" + t.unknownSymbol + "' in table");
+        }
       }
     }
+    return t;
+  }
+
+  private void unaryExtension(List<Expr> xs, Table t) {
+    Dom d = t.unary ? t.values() : unaryValues(t);
+    Expr x = xs.get(0);
+    if (x.kind == Expr.Kind.VAR) {
+      FznVar v = x.var;
+      m.restrict(v, t.negative ? v.dom.minus(d) : d);
+    } else {
+      Lit l = m.inLit(ec.lin(x), d);
+      m.post(t.negative ? l.not() : l);
+    }
+  }
+
+  // a value for the stars of a table below its cells and the domains of its variables
+  private long starValue(List<Expr> xs, Table t) {
+    if (t.minCell == null) {
+      long min = Long.MAX_VALUE;
+      for (int i = 0; i < t.size; i++) {
+        if (t.cells[i] != Table.STAR) {
+          min = Math.min(min, t.cells[i]);
+        }
+      }
+      t.minCell = min;
+    }
+    long star = t.minCell == Long.MAX_VALUE ? 0 : t.minCell - 1;
+    for (Expr x : xs) {
+      star = Math.min(star, ec.lin(x).min() - 1);
+    }
+    // any value below the table and the domains will do: keep the one already written
+    if (t.param != null && t.paramStar <= star) {
+      star = t.paramStar;
+    }
+    return star;
+  }
+
+  private void postTable(String vars, Table t, long star) {
     String param = tableParam(t, star);
     if (t.negative) {
       m.constraint("jacop_negative_table_int(" + vars + "," + param + ")");

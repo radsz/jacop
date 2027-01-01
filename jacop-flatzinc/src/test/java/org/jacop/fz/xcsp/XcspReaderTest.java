@@ -882,6 +882,82 @@ class XcspReaderTest {
   }
 
   /**
+   * A tuple of a symbolic table with a symbol that no domain has can never match: it made the
+   * instance s UNSUPPORTED ("bad integer"), and is now dropped from supports and conflicts alike.
+   */
+  @Test
+  void symbolicTableRowsWithASymbolOfNoDomainAreDropped() throws IOException {
+    String vars = "<array id=\"x\" size=\"[2]\" type=\"symbolic\"> a b </array>";
+    int[][] doms = {{0, 1}, {0, 1}};
+    String[] tables = {
+      "<conflicts> (a,c)(a,a) </conflicts>",
+      "<conflicts> (*,c)(a,a) </conflicts>",
+      "<conflicts> (c,*) </conflicts>",
+      "<supports> (a,c)(b,b)(a,b) </supports>",
+      "<supports> (*,c)(b,*) </supports>",
+      "<supports> (c,c) </supports>",
+      "<supports> (c,*)(*,a) </supports>"
+    };
+    List<Predicate<int[]>> relations =
+        List.of(
+            t -> t[0] != 0 || t[1] != 0,
+            t -> t[0] != 0 || t[1] != 0,
+            t -> true,
+            t -> t[1] == 1,
+            t -> t[0] == 1,
+            t -> false,
+            t -> t[1] == 0);
+    for (int k = 0; k < tables.length; k++) {
+      check(
+          vars,
+          "<extension><list> x[0] x[1] </list>" + tables[k] + "</extension>",
+          doms,
+          relations.get(k));
+    }
+    // unary tables, as values and as tuples
+    check(
+        vars,
+        "<extension><list> x[0] </list><supports> a c </supports></extension>",
+        doms,
+        t -> t[0] == 0);
+    check(
+        vars,
+        "<extension><list> x[0] </list><conflicts> (c)(b) </conflicts></extension>",
+        doms,
+        t -> t[0] == 0);
+    // malformed tables stay unsupported: a tuple that is never closed, an empty side of a range
+    // and a range of symbols (not XCSP3) with an end of no domain
+    for (String[] c :
+        new String[][] {
+          {"x[0] x[1]", "<conflicts> (a,c </conflicts>"},
+          {"x[0]", "<supports> ..1 </supports>"},
+          {"x[0]", "<supports> a..zz </supports>"},
+          {"x[0]", "<conflicts> zz..a </conflicts>"}
+        }) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars
+                  + "</variables><constraints><extension><list> "
+                  + c[0]
+                  + " </list>"
+                  + c[1]
+                  + "</extension></constraints></instance>");
+      assertTrue(
+          out.contains("c bad integer '") && out.contains("s UNSUPPORTED"), c[1] + ": " + out);
+    }
+    // a letter in a table of integer variables stays unsupported
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + "<var id=\"y\" type=\"symbolic\"> a b </var>"
+                + vars(2, 0, 1)
+                + "</variables><constraints><extension><list> x[0] x[1] </list>"
+                + "<conflicts> (0,c) </conflicts></extension></constraints></instance>");
+    assertTrue(out.contains("s UNSUPPORTED"), out);
+  }
+
+  /**
    * The coefficients of a product or nValues objective multiply its terms, as those of a sum,
    * minimum or maximum do: they were ignored, so the optimum was the one of the plain terms.
    */

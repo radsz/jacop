@@ -75,6 +75,13 @@ final class Table {
   // the numbers of the symbols of symbolic variables, or null
   private final Map<String, Integer> symbols;
 
+  // the cells (the first cell of a range) read from a symbol of no domain, whose rows are dropped
+  private int[] unknownCells = new int[0];
+  private int unknownCount;
+
+  /** The first symbol of no domain in the text, or null; its rows never match and are dropped. */
+  String unknownSymbol;
+
   Table(boolean negative) {
     this(negative, null);
   }
@@ -177,11 +184,32 @@ final class Table {
     if (symbol != null) {
       return symbol;
     }
+    if (symbols != null
+        && !t.isEmpty()
+        && (Character.isLetter(t.charAt(0)) || t.charAt(0) == '_')) {
+      unknown(t, from == 0 && to == tokenLength);
+      return 0;
+    }
     try {
       return Long.parseLong(t.startsWith("+") ? t.substring(1) : t);
     } catch (NumberFormatException e) {
       throw new XcspException("bad integer '" + t + "' in table");
     }
+  }
+
+  // a symbol that no domain has: the cell about to be pushed is dropped with its row in end(); a
+  // range of symbols is no XCSP3
+  private void unknown(String t, boolean whole) {
+    if (!whole) {
+      throw new XcspException("bad integer '" + t + "' in table");
+    }
+    if (unknownSymbol == null) {
+      unknownSymbol = t;
+    }
+    if (unknownCount == unknownCells.length) {
+      unknownCells = Arrays.copyOf(unknownCells, Math.max(4, 2 * unknownCount));
+    }
+    unknownCells[unknownCount++] = size;
   }
 
   private void endToken() {
@@ -219,7 +247,34 @@ final class Table {
     if (arity < 0) {
       arity = 0;
     }
+    if (unknownCount > 0) {
+      dropUnknownRows(unary ? 2 : arity);
+    }
     cells = Arrays.copyOf(cells, size);
+  }
+
+  // drops the rows (the ranges of a unary table) of the given width that hold an unknown symbol
+  private void dropUnknownRows(int width) {
+    if (width <= 0) {
+      // an unknown symbol in a tuple that is never closed
+      throw new XcspException("bad integer '" + unknownSymbol + "' in table");
+    }
+    boolean[] dead = new boolean[(size + width - 1) / width];
+    for (int k = 0; k < unknownCount; k++) {
+      dead[unknownCells[k] / width] = true;
+    }
+    int n = 0;
+    hash = 1;
+    starred = false;
+    for (int r = 0; r < dead.length; r++) {
+      for (int i = r * width; i < Math.min(size, (r + 1) * width) && !dead[r]; i++) {
+        int v = cells[i];
+        cells[n++] = v;
+        hash = 31 * hash + v;
+        starred |= v == STAR;
+      }
+    }
+    size = n;
   }
 
   /** The values of a unary table. */
