@@ -4453,6 +4453,45 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void linearDisequalityOnFloatsAboveThePrecisionFailsOnlyOnAnExactTie() throws IOException {
+    // at 2.7e16 the sum has an ulp of 4 while the exact sums of the row lie in c..c + 1: the root
+    // stepped c to c + 4, and the equality within the precision failed boxes of single floats on
+    // which every point satisfies the disequality (fuzz seeds 1151 and 1059); only an exact tie of
+    // fixed floats fails
+    String[] models = {
+      """
+      var 1.350000000000001e+16..1.3500000000000012e+16: x0 :: output_var;
+      var 1.3500000000000004e+16..1.3500000000000008e+16: x1 :: output_var;
+      var 1.3500000000000008e+16..1.350000000000001e+16: x2 :: output_var;
+      var 1.35e+16..1.3500000000000002e+16: x3 :: output_var;
+      constraint float_lin_ne([0.5,-0.5,-2.0],[x3,x2,x1],-2.700000000000002e+16);
+      constraint float_eq(x2,x1);
+      solve satisfy;
+      """,
+      """
+      var 1000000000000000.5..1000000000000000.5: x0 :: output_var;
+      var 1000000000000000.1..1000000000000000.5: x1 :: output_var;
+      constraint float_lin_ne([4.0,-0.5],[x1,x0],3500000000000001.0);
+      solve satisfy;
+      """,
+    };
+    for (String model : models) {
+      String out = run(model)[0];
+      assertTrue(out.contains("----------") && !out.contains("UNSATISFIABLE"), out);
+    }
+    // 2 x - 2 y != 0 on x = y = 1e15 fixed is an exact tie
+    String tie =
+        """
+        var 1000000000000000.0..1000000000000000.0: x :: output_var;
+        var 1000000000000000.0..1000000000000000.0: y :: output_var;
+        constraint float_lin_ne([2.0,-2.0],[x,y],0.0);
+        solve satisfy;
+        """;
+    String none = run(tie)[0];
+    assertTrue(none.contains("=====UNSATISFIABLE====="), none);
+  }
+
+  @Test
   void floatsFixedEqualWithinThePrecisionAreNoLinearDisequality() throws IOException {
     // x = y and both are fixed within the precision (5e-12 wide), so 2 x - 2 y spans 2e-11, wider
     // than the precision: float_lin_ne and the reification of float_lin_eq to false accepted x and

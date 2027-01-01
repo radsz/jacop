@@ -703,7 +703,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     pruneRelation();
     checkExactlyWhenOverflowing(relationType);
 
-    checkStrictRelationWhenGround(relationType);
+    checkWhenGround(relationType);
 
     if (relationType != EQ && entailed(relationType)) {
       removeConstraint();
@@ -725,7 +725,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     pruneRelation();
     checkExactlyWhenOverflowing(NEG_REL[relationType]);
 
-    checkStrictRelationWhenGround(NEG_REL[relationType]);
+    checkWhenGround(NEG_REL[relationType]);
 
     if (NEG_REL[relationType] != EQ && entailed(NEG_REL[relationType])) {
       removeConstraint();
@@ -733,16 +733,21 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
   }
 
   /**
-   * Whether the relation is strict on a row whose every variable is a finite point or holds only
-   * floats with an ulp above the precision, and some variable has such floats, or whose bound has
-   * an ulp above the precision: the exact weighted sum is no double in general, so the tree
-   * compares it with the bound itself and not with the double next to it, which lost every sum in
-   * between (a decimal widened to a few fine floats makes the row no coarse one, but the bound 2e15
-   * + 1.25 still has an ulp of 0.25). A point whose sum meets the bound is still rejected by {@link
-   * #checkStrictRelationWhenGround(byte)}. A disequality keeps its step, and a row within the
-   * precision is pruned as before.
+   * Whether the tree keeps the bound of the relation. A strict relation does so on a row whose
+   * every variable is a finite point or holds only floats with an ulp above the precision, some
+   * variable having such floats, or whose bound has an ulp above the precision: the exact weighted
+   * sum is no double in general, so the tree compares it with the bound itself and not with the
+   * double next to it, which lost every sum in between (a decimal widened to a few fine floats
+   * makes the row no coarse one, but the bound 2e15 + 1.25 still has an ulp of 0.25). A point whose
+   * sum meets the bound is still rejected by {@link #checkStrictRelationWhenGround(byte)}. A
+   * disequality on a coarse row steps over no sum either: at 2.7e16 the sum c has an ulp of 4 while
+   * the exact sums lie in c..c + 1, so the step to c + 4 failed a box whose other points are
+   * solutions. A row within the precision is pruned as before.
    */
   private boolean strictOnCoarseRow(byte rel) {
+    if (rel == NE) {
+      return coarseRow();
+    }
     if (rel != LT && rel != GT) {
       return false;
     }
@@ -773,6 +778,33 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
       return false;
     }
     return Math.ulp(min > 0.0 ? min : -max) > FloatDomain.precision();
+  }
+
+  /**
+   * Checks the relation exactly once all variables are fixed: a disequality on a coarse row only on
+   * an exact tie, otherwise as {@link #checkStrictRelationWhenGround(byte)}.
+   *
+   * @param rel the relation that must hold.
+   */
+  private void checkWhenGround(byte rel) {
+    if (rel == NE && coarseRow()) {
+      failOnExactTie();
+    } else {
+      checkStrictRelationWhenGround(rel);
+    }
+  }
+
+  /**
+   * Fails a disequality on a coarse row only where its exact weighted sum, all variables fixed,
+   * meets the sum: the floats of such a row differ beyond the precision, so the equality within the
+   * precision (see {@link #equalWithinPrecision()}) failed boxes in which every point satisfies the
+   * disequality.
+   */
+  private void failOnExactTie() {
+    Integer comparison = decimalWeights != null ? compareDecimalsWhenGround() : compareWhenGround();
+    if (comparison != null && comparison == 0) {
+      throw Store.failException;
+    }
   }
 
   /**

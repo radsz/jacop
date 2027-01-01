@@ -45,8 +45,9 @@ public class RootBnode extends Bnode {
   // relation
   byte rel;
   // whether a strict relation keeps the bound it is compared with rather than the double next to
-  // it: the exact weighted sum of floats that differ beyond the precision is no double in general,
-  // so stepping to the double next to the bound lost every sum in between (see Linear)
+  // it, and a disequality steps over no sum: the exact weighted sum of floats that differ beyond
+  // the precision is no double in general, so stepping to the double next to the bound lost every
+  // sum in between (see Linear)
   boolean keepStrictBound;
 
   /**
@@ -206,8 +207,11 @@ public class RootBnode extends Bnode {
         return new double[] {min, high};
       case Linear.NE:
         // a widened disequality removes no value: a sum within the widening may differ from the
-        // decimal right-hand side
-        return low == high ? computePrunedMinMaxNe(min, max) : new double[] {min, max};
+        // decimal right-hand side; on a coarse row (keepStrictBound) the exact sums need not be
+        // doubles, so the sum is no value to step over
+        return low == high && !keepStrictBound
+            ? computePrunedMinMaxNe(min, max)
+            : new double[] {min, max};
       case Linear.GT:
         return new double[] {keepStrictBound ? low : stepUp(low), max};
       case Linear.GE:
