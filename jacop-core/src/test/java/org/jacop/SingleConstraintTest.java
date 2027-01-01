@@ -24703,4 +24703,58 @@ class SingleConstraintTest extends TestHelper {
           .isEqualTo(expected);
     }
   }
+
+  /**
+   * The minimal overlap that edge finding of the old Cumulative gave a task with its start before
+   * the window of a task set, or its end after it, was the whole duration. t2 (start 0..3, length
+   * 3) was found not to fit with t0 and t1 in 0..5, so it was pushed after them to start 4, though
+   * s2 = 3 is a solution. The solutions are counted against a brute force.
+   */
+  @Test
+  void oldCumulativeEdgeFindingTakesTheLeastOverlapOfATaskThatSticksOut() {
+    int[][][] instances = {
+      {{3}, {2}, {1}, {0}, {3}, {2}, {0, 1, 2, 3}, {3}, {1}, {2}},
+      {{2, 3}, {0, 2}, {1}, {0}, {1, 3}, {2, 3}, {0, 1, 2, 3}, {2, 3}, {1}, {2, 3}}
+    };
+    for (int[][] instance : instances) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[10];
+      for (int k = 0; k < 10; k++) {
+        v[k] = valuesVar(store, "v" + k, instance[k]);
+      }
+      int expected = bruteForce(v, SingleConstraintTest::cumulativeHoldsWithLimit).size();
+      store.impose(
+          new org.jacop.constraints.Cumulative(
+              new IntVar[] {v[0], v[3], v[6]},
+              new IntVar[] {v[1], v[4], v[7]},
+              new IntVar[] {v[2], v[5], v[8]},
+              v[9],
+              true,
+              false,
+              false));
+      assertThat(countSolutions(store, v, new Random(1)))
+          .as(Arrays.deepToString(instance))
+          .isEqualTo(expected)
+          .isPositive();
+    }
+  }
+
+  /** Tasks (start, duration, resource) at 0, 3, 6 and the limit at 9; loads peak at a start. */
+  private static boolean cumulativeHoldsWithLimit(int[] t) {
+    for (int i = 0; i < 9; i += 3) {
+      if (t[i + 2] > t[9]) {
+        return false;
+      }
+      int load = 0;
+      for (int j = 0; j < 9; j += 3) {
+        if (t[j + 1] > 0 && t[j] <= t[i] && t[i] < t[j] + t[j + 1]) {
+          load += t[j + 2];
+        }
+      }
+      if (t[i + 1] > 0 && load > t[9]) {
+        return false;
+      }
+    }
+    return true;
+  }
 }
