@@ -11113,6 +11113,42 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void xcspMddWithPathsShorterThanItsListIsUnsupported() throws IOException {
+    // paths of one transition over a list of two variables reached ExtensionalSupportMdd, which
+    // rejected the edges: "%% Error" on stderr, "s UNKNOWN" and status 1
+    String vars = "<variables><array id=\"x\" size=\"[2]\"> 0..1 </array></variables>";
+    String shortPaths = "(r,0,t)(r,1,t)";
+    String mixedPaths = "(r,0,a)(r,1,t)(a,1,t)";
+    String[] expected = {
+      "c mdd whose paths are not as long as its list", "c mdd with paths of different lengths"
+    };
+    String[] transitions = {shortPaths, mixedPaths};
+    for (int k = 0; k < transitions.length; k++) {
+      Path in = tmp.resolve("mdd.xml");
+      Files.writeString(
+          in,
+          "<instance format=\"XCSP3\" type=\"CSP\">"
+              + vars
+              + "<constraints><mdd><list> x[0] x[1] </list><transitions> "
+              + transitions[k]
+              + " </transitions></mdd></constraints></instance>",
+          StandardCharsets.UTF_8);
+      PrintStream originalOut = System.out;
+      ByteArrayOutputStream captured = new ByteArrayOutputStream();
+      int status;
+      try {
+        System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        status = Xcsp2jacop.run(new String[] {in.toString()});
+      } finally {
+        System.setOut(originalOut);
+      }
+      String out = captured.toString(StandardCharsets.UTF_8);
+      assertEquals(expected[k] + "\ns UNSUPPORTED\n", out.replace("\r\n", "\n"), transitions[k]);
+      assertEquals(1, status);
+    }
+  }
+
+  @Test
   void anEmptyOutputArrayIsPrintedUnderAsserts() throws IOException {
     // output_array([1..0]) of an empty array, which MiniZinc writes, made IntervalDomain(1, 0) and
     // failed under jacop.asserts.enabled (as the tests run); without it the array was printed

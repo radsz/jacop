@@ -2509,10 +2509,11 @@ public final class XcspReader {
         }
       }
       mddBeyond.put(key, beyond);
-      params = mddParams(ts);
+      params = mddParams(key, ts);
       mddCache.put(key, params);
       transitionCache.remove(key);
     }
+    checkMddDepth(key, xs);
     Dom beyond = mddBeyond.get(key);
     for (Expr x : xs) {
       if (x.kind == Expr.Kind.INT && (x.value < FznModel.MIN || x.value > FznModel.MAX)) {
@@ -2554,7 +2555,7 @@ public final class XcspReader {
             + ")");
   }
 
-  private String[] mddParams(List<Transition> ts) {
+  private String[] mddParams(Elem key, List<Transition> ts) {
     // nodes: root has no incoming arc, the terminal no outgoing one
     final Map<String, Integer> number = new LinkedHashMap<>();
     Map<String, List<Transition>> out = new HashMap<>();
@@ -2594,6 +2595,7 @@ public final class XcspReader {
         }
       }
     }
+    mddDepth.put(key, layeredDepth(ts, level, terminal));
     order.remove(terminal);
     for (int k = 0; k < order.size(); k++) {
       number.put(order.get(k), k + 1);
@@ -2661,9 +2663,29 @@ public final class XcspReader {
     return params;
   }
 
+  // as the reader's other checks of the diagram: ExtensionalSupportMdd would reject it later
+  private void checkMddDepth(Elem key, List<Expr> xs) {
+    if (mddDepth.get(key) != xs.size()) {
+      throw new XcspException("mdd whose paths are not as long as its list");
+    }
+  }
+
+  // the length of every path of a layered mdd: each transition goes down one level from the root
+  private static int layeredDepth(
+      List<Transition> ts, Map<String, Integer> level, String terminal) {
+    for (Transition t : ts) {
+      Integer from = level.get(t.from);
+      if (from == null || level.get(t.to) != from + 1) {
+        throw new XcspException("mdd with paths of different lengths");
+      }
+    }
+    return level.get(terminal) - 1;
+  }
+
   private final Map<Elem, List<Transition>> transitionCache = new java.util.IdentityHashMap<>();
   private final Map<Elem, String[]> mddCache = new java.util.IdentityHashMap<>();
   private final Map<Elem, Dom> mddBeyond = new java.util.IdentityHashMap<>();
+  private final Map<Elem, Integer> mddDepth = new java.util.IdentityHashMap<>();
 
   private List<Transition> cachedTransitions(Elem c) {
     return transitionCache.computeIfAbsent(c.child("transitions"), k -> transitions(c));
