@@ -96,6 +96,8 @@ public final class DimacsReader {
   private void readInto(CdclSolver solver) throws IOException {
     int[] clause = new int[16];
     int size = 0;
+    int declared = -1;
+    int clauses = 0;
     int c = next();
     while (c != -1) {
       if (c == '%') {
@@ -108,17 +110,7 @@ public final class DimacsReader {
             header.append((char) c);
             c = next();
           }
-          String[] f = header.toString().trim().split("\\s+");
-          if (f.length >= 2 && !f[1].equalsIgnoreCase("cnf")) {
-            throw new IOException("not a CNF header: " + header.toString().trim());
-          }
-          if (f.length >= 3) {
-            try {
-              solver.ensureVars(Integer.parseInt(f[2]));
-            } catch (NumberFormatException e) {
-              throw new IOException("bad variable count in DIMACS header: " + header, e);
-            }
-          }
+          declared = header(header.toString(), solver);
         }
         while (c != -1 && c != '\n') {
           c = next();
@@ -148,6 +140,7 @@ public final class DimacsReader {
       }
       if (x == 0) {
         solver.addClause(clause, size);
+        clauses++;
         size = 0;
       } else {
         if (size == clause.length) {
@@ -158,6 +151,39 @@ public final class DimacsReader {
     }
     if (size > 0) {
       solver.addClause(clause, size);
+      clauses++;
+    }
+    checkClauseCount(declared, clauses);
+  }
+
+  // a cut file: a model of its first clauses is no model of the formula
+  private static void checkClauseCount(int declared, int clauses) throws IOException {
+    if (clauses < declared) {
+      throw new IOException(
+          "DIMACS header declares " + declared + " clauses, the input holds " + clauses);
+    }
+  }
+
+  // the clause count of a header line (-1 without one), after the variables are made
+  private static int header(String line, CdclSolver solver) throws IOException {
+    String[] f = line.trim().split("\\s+");
+    if (f.length >= 2 && !f[1].equalsIgnoreCase("cnf")) {
+      throw new IOException("not a CNF header: " + line.trim());
+    }
+    if (f.length >= 3) {
+      try {
+        solver.ensureVars(Integer.parseInt(f[2]));
+      } catch (NumberFormatException e) {
+        throw new IOException("bad variable count in DIMACS header: " + line, e);
+      }
+    }
+    if (f.length < 4) {
+      return -1;
+    }
+    try {
+      return Integer.parseInt(f[3]);
+    } catch (NumberFormatException e) {
+      throw new IOException("bad clause count in DIMACS header: " + line, e);
     }
   }
 }

@@ -1635,6 +1635,24 @@ class CdclSolverTest {
   }
 
   @Test
+  void dimacsFileWithFewerClausesThanItsHeaderIsRejected() throws IOException {
+    // a cut file was read as its prefix: SATISFIABLE for p cnf 3 4 with two clauses
+    String cut = "p cnf 3 4\n1 2 0\n-1 2 0\n";
+    assertThrows(
+        IOException.class,
+        () ->
+            DimacsReader.read(
+                new ByteArrayInputStream(cut.getBytes(StandardCharsets.US_ASCII)),
+                new CdclSolver()));
+    // a complete file, one without a clause count and one whose last clause has no 0 are read
+    for (String cnf : new String[] {"p cnf 2 2\n1 2 0\n-1 0\n", "p cnf 2\n1 0\n", "p cnf 1 1\n1"}) {
+      CdclSolver s = new CdclSolver();
+      DimacsReader.read(new ByteArrayInputStream(cnf.getBytes(StandardCharsets.US_ASCII)), s);
+      assertEquals(CdclSolver.SAT, s.solve(), cnf);
+    }
+  }
+
+  @Test
   void variableEliminationStopsAtItsDeadline() {
     // elimination knew only its effort limit, about 3 s of work: under LCG, on the clauses of 300
     // regular constraints, it and the gate extraction of the substitution ran 2.5 s past -t 5000
