@@ -21647,6 +21647,32 @@ class FlatzincFrontEndTest {
     assertTrue(out.contains("=====UNSATISFIABLE====="), out);
   }
 
+  /**
+   * A short-table row with two wildcards over 0..10^6 and a constant outside its domain matches
+   * nothing, but the variable elimination walked the 10^12 values of the wildcards before it met
+   * the constant: no answer at the time limit (F126 clue 2).
+   */
+  @Test
+  void shortTableRowWithAConstantOutsideItsDomainIsNotExpanded() {
+    String model =
+        """
+        predicate jacop_short_table_int(array [int] of var int: x, array [int] of int: t, int: star);
+        var 0..1000000: a :: output_var;
+        var 0..1000000: b :: output_var;
+        var 0..3: c :: output_var;
+        constraint jacop_short_table_int([a,b,c],[-1,-1,7,5,5,1],-1);
+        solve satisfy;
+        """;
+    // the first solution: the enumeration of all of them does not eliminate variables
+    String out = assertTimeoutPreemptively(Duration.ofSeconds(20), () -> run(model)[0]);
+    assertTrue(
+        out.contains("a = 5;")
+            && out.contains("b = 5;")
+            && out.contains("c = 1;")
+            && out.contains("----------"),
+        out);
+  }
+
   @Test
   void progressionTilingReadsTheFirstIndexOfEachCoverElement() throws IOException {
     // three progressions s + g, whose cells are marked 1, 2 and 3 in c by element constraints:
