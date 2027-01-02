@@ -111,9 +111,32 @@ public class WeightedCompletion extends Constraint
   private final long[] changeLoad;
   private int changes;
 
-  // per job of the fluid relaxation: energy left and the integral of t over its processing
+  // per job of the fluid relaxation: energy left (an integer) and the integral of t - origin over
+  // its processing
   private final double[] fluidRem;
   private final double[] fluidMoment;
+  // the earliest release of the jobs: the relaxation runs on the times shifted by it, so that its
+  // terms are small and not negative, and w * origin is added back exactly
+  private long origin;
+  // a bound of the last evaluation is twice / 2 + relaxed, the first part exact in long, the second
+  // the relaxation on the shifted times lowered by its rounding: the bound of all tasks, and per
+  // task in othersTwice and othersRelaxed the bound of the others
+  private long boundTwice;
+  private double boundRelaxed;
+  private long[] othersTwice = new long[0];
+  private double[] othersRelaxed = new double[0];
+  // the rounding the last relaxation allows for, and whether an exact part left the long range
+  private double relaxedTolerance;
+  private boolean inexact;
+  // the state of the fluid schedule: the next job to release, the next change of the load, the
+  // load, the heap size, and the time reached as fluidAt + fluidUsed / speed, with fluidUsed the
+  // energy processed since fluidAt at the current speed (exact, unlike a rounded time)
+  private int nextJob;
+  private int nextChange;
+  private long fluidLoad;
+  private int heapSize;
+  private long fluidAt;
+  private long fluidUsed;
 
   // tasks of the relaxation (not fixed, positive duration) by increasing release, and their release
   private final int[] jobs;
@@ -190,15 +213,19 @@ public class WeightedCompletion extends Constraint
   // computed)
   private final boolean[] isJob;
   private final double[] othersBound;
-  private final double[] evaluated = new double[1];
   // the tasks of positive energy by decreasing w / e (Smith's order)
   private final int[] smith;
-  // the pieces of the fluid schedule: task, interval and speed, and per task its pieces
+  // the pieces of the fluid schedule: task, interval (shifted by origin) and speed, the exact
+  // window start (shifted), energy before the piece in its window and energy of the piece, and per
+  // task its pieces
   private int segments;
   private int[] segTask;
   private double[] segFrom;
   private double[] segTo;
   private long[] segSpeed;
+  private long[] segAt = new long[0];
+  private long[] segUsed = new long[0];
+  private long[] segEnergy = new long[0];
   private int[] segOrder;
   private final int[] segFirst;
   private final int[] segFill;
@@ -939,8 +966,11 @@ public class WeightedCompletion extends Constraint
       throw Store.failException;
     }
     double max = cost.max();
-    double[] result = evaluate(max, -1);
-    double best = result[0];
+    evaluate(max, -1);
+    if (inexact) {
+      return;
+    }
+    long best = ceilBound(boundTwice, boundRelaxed);
     for (int i = 0; i < n; i++) {
       IntVar s = starts[i];
       if (s.singleton() || weights[i] == 0 || Double.isNaN(othersBound[i])) {
@@ -950,22 +980,55 @@ public class WeightedCompletion extends Constraint
       if (latest < s.max()) {
         s.domain.inMax(store.level, s, (int) Math.max(latest, IntDomain.MIN_INT));
       }
-      best = Math.max(best, othersBound[i] + (double) weights[i] * (lo[i] + durations[i]));
+      best = Math.max(best, withTask(i));
     }
 
-    double lower = Math.ceil(best - slack(best));
-    if (lower > IntDomain.MAX_INT) {
+    if (best > IntDomain.MAX_INT) {
       throw Store.failException;
     }
-    if (lower > cost.min()) {
-      cost.domain.inMin(store.level, cost, (int) lower);
+    if (best > cost.min()) {
+      cost.domain.inMin(store.level, cost, (int) best);
     }
   }
 
-  // the latest start of free task i that keeps the bound within max
+  // the latest start of free task i that keeps the bound within max: the largest t with
+  // othersTwice / 2 + othersRelaxed + w * (t + d) <= max, exact but for the relaxation's fraction
   private long latest(int i, double max) {
-    double others = othersBound[i];
-    return (long) Math.floor((max - others + slack(max)) / weights[i]) - durations[i];
+    long w = weights[i];
+    double y = 2 * othersRelaxed[i];
+    if (!(Math.abs(y) < 0x1p62)) {
+      return Long.MAX_VALUE;
+    }
+    double whole = Math.floor(y);
+    try {
+      long num =
+          Math.subtractExact(Math.subtractExact(2 * (long) max, othersTwice[i]), (long) whole);
+      // floor((num - f) / 2w) for the fraction 0 <= f < 1 of y
+      return Math.floorDiv(whole == y ? num : num - 1, 2 * w) - durations[i];
+    } catch (ArithmeticException e) {
+      return Long.MAX_VALUE;
+    }
+  }
+
+  // the smallest integer at least twice / 2 + relaxed, or Long.MIN_VALUE when out of range
+  private static long ceilBound(long twice, double relaxed) {
+    if (!(Math.abs(relaxed) < 0x1p61)) {
+      return Long.MIN_VALUE;
+    }
+    long half = Math.floorDiv(twice, 2);
+    long rest = (long) Math.ceil((twice - 2 * half) / 2.0 + relaxed);
+    long sum = half + rest;
+    return ((half ^ sum) & (rest ^ sum)) < 0 ? Long.MIN_VALUE : sum;
+  }
+
+  // the bound of the tasks other than free task i with i at its minimum, rounded up
+  private long withTask(int i) {
+    try {
+      long own = Math.multiplyExact(2L * weights[i], lo[i] + durations[i]);
+      return ceilBound(Math.addExact(othersTwice[i], own), othersRelaxed[i]);
+    } catch (ArithmeticException e) {
+      return Long.MIN_VALUE;
+    }
   }
 
   /**
@@ -976,16 +1039,67 @@ public class WeightedCompletion extends Constraint
    *
    * @return the bound in element 0
    */
-  private double[] evaluate(double max, int only) {
+  private void evaluate(double max, int only) {
     // before sortBy, which reuses the keys of the fixed tasks
     profile();
+    long twice = collectJobs();
+    sortByLow(jobs, jobCount);
+    origin = jobCount > 0 ? lo[jobs[0]] : 0;
+    long jobWeight = 0;
+    for (int k = 0; k < jobCount; k++) {
+      jobWeight += weights[jobs[k]];
+    }
+    if (othersTwice.length < n) {
+      othersTwice = new long[n];
+      othersRelaxed = new double[n];
+    }
+    inexact = false;
+    try {
+      boundTwice = shiftedTwice(twice, jobWeight);
+      boundRelaxed = relaxation(-1) - relaxedTolerance;
+      for (int i = 0; i < n; i++) {
+        othersBound[i] = Double.NaN;
+        if (lo[i] != hi[i] && weights[i] != 0 && (only < 0 || i == only)) {
+          others(i, max, only, twice, jobWeight);
+        }
+      }
+    } catch (ArithmeticException e) {
+      // a part of a bound beyond the long range: no propagation
+      inexact = true;
+    }
+  }
+
+  // the bound of the tasks other than free task i, unless only < 0 and i at its latest start keeps
+  // the bound within max
+  private void others(int i, double max, int only, long twice, long jobWeight) {
+    int w = weights[i];
+    int d = durations[i];
+    if (proc[i] == 0) {
+      othersTwice[i] = Math.subtractExact(boundTwice, Math.multiplyExact(2L * w, lo[i] + d));
+      othersRelaxed[i] = boundRelaxed;
+    } else {
+      // the term of i in the bound is at least w * (min + d / 2)
+      double highest =
+          boundTwice / 2.0
+              + boundRelaxed
+              + 2 * relaxedTolerance
+              + (double) w * (hi[i] - lo[i] + d / 2.0);
+      if (only < 0 && highest + slack(highest) <= max) {
+        return;
+      }
+      othersTwice[i] = shiftedTwice(twice - w * d, jobWeight - w);
+      othersRelaxed[i] = relaxation(i) - relaxedTolerance;
+    }
+    othersBound[i] = othersTwice[i] / 2.0 + othersRelaxed[i];
+  }
+
+  // it collects the jobs of the relaxation and returns twice the constant part of the bound
+  private long collectJobs() {
     long twice = 0;
     jobCount = 0;
     for (int i = 0; i < n; i++) {
       isJob[i] = false;
-      if (lo[i] == hi[i]) {
-        twice += 2L * weights[i] * (lo[i] + durations[i]);
-      } else if (proc[i] == 0) {
+      if (lo[i] == hi[i] || proc[i] == 0) {
         twice += 2L * weights[i] * (lo[i] + durations[i]);
       } else {
         twice += (long) weights[i] * durations[i];
@@ -993,41 +1107,38 @@ public class WeightedCompletion extends Constraint
         isJob[i] = true;
       }
     }
-    double constant = twice / 2.0;
-    sortByLow(jobs, jobCount);
-    double bound = constant + relaxation(-1);
-    evaluated[0] = bound;
-    for (int i = 0; i < n; i++) {
-      othersBound[i] = Double.NaN;
-      int w = weights[i];
-      if (lo[i] == hi[i] || w == 0 || only >= 0 && i != only) {
-        continue;
-      }
-      int d = durations[i];
-      if (proc[i] == 0) {
-        othersBound[i] = bound - (double) w * (lo[i] + d);
-      } else {
-        // the term of i in the bound is at least w * (min + d / 2)
-        double highest = bound - w * (lo[i] + d / 2.0) + (double) w * (hi[i] + d);
-        if (only < 0 && highest + slack(highest) <= max) {
-          continue;
-        }
-        othersBound[i] = constant - w * d / 2.0 + relaxation(i);
-      }
-    }
-    return evaluated;
+    return twice;
   }
 
-  // the relaxation of the free tasks other than skip: the fluid bound, with the prefix rows when
-  // they are on and small enough
+  // twice the constant part plus 2 * jobWeight * origin, the term the shift of the times takes out
+  // of the relaxation of jobs of weight jobWeight
+  private long shiftedTwice(long twice, long jobWeight) {
+    return Math.addExact(twice, Math.multiplyExact(2 * origin, jobWeight));
+  }
+
+  /**
+   * The relaxation of the free tasks other than skip on the times shifted by origin: the fluid
+   * bound, with the prefix rows when they are on and small enough. It is a sum of terms that are
+   * not negative, computed from exact energies and times within the span of the jobs, so its
+   * relative rounding is a few units of 2^-53 per operation; relaxedTolerance is set to a bound of
+   * it.
+   */
   private double relaxation(int skip) {
     double value = fluid(skip);
+    long operations = 64 + 8L * segments + 8L * jobCount;
     if (!PREFIX_ROWS
         || skip >= 0 && !PREFIX_OTHERS
         || (long) jobCount * (2L * segments + 2L * jobCount) > PREFIX_WORK) {
+      relaxedTolerance = 1e-9 + 1e-15 * operations * value;
       return value;
     }
-    return Math.max(value, prefixRows(skip));
+    double rows = prefixRows(skip);
+    // each row sums its grid, and the rows enter with weights w / e that may nearly cancel, so the
+    // rounding of a row counts once per job
+    operations += 16L * (jobCount + 1) * (2L * segments + 2L * jobCount);
+    double larger = Math.max(value, rows);
+    relaxedTolerance = 1e-9 + 1e-15 * operations * larger;
+    return larger;
   }
 
   private void sortByLow(int[] tasks, int count) {
@@ -1092,55 +1203,27 @@ public class WeightedCompletion extends Constraint
       fluidMoment[k] = 0;
     }
     segments = 0;
-    int size = 0;
-    int next = 0;
-    int change = 0;
-    long load = 0;
-    double cur = Double.NEGATIVE_INFINITY;
-    while (true) {
-      while (next < jobCount && jobs[next] == i) {
-        next++;
+    heapSize = 0;
+    nextJob = 0;
+    nextChange = 0;
+    fluidLoad = 0;
+    fluidAt = Long.MIN_VALUE;
+    fluidUsed = 0;
+    while (releaseUpTo(i)) {
+      long event = Long.MAX_VALUE;
+      if (nextJob < jobCount) {
+        event = lo[jobs[nextJob]];
       }
-      if (size == 0) {
-        if (next == jobCount) {
-          break;
-        }
-        cur = Math.max(cur, lo[jobs[next]]);
+      if (nextChange < changes) {
+        event = Math.min(event, changeTime[nextChange]);
       }
-      while (next < jobCount && (jobs[next] == i || lo[jobs[next]] <= cur)) {
-        if (jobs[next] != i) {
-          size = push(size, next);
-        }
-        next++;
-      }
-      while (change < changes && changeTime[change] <= cur) {
-        load = changeLoad[change++];
-      }
-      double event = Double.POSITIVE_INFINITY;
-      if (next < jobCount) {
-        event = lo[jobs[next]];
-      }
-      if (change < changes) {
-        event = Math.min(event, (double) changeTime[change]);
-      }
-      long speed = capacity - load;
+      long speed = capacity - fluidLoad;
       if (speed <= 0) {
-        cur = event;
-        continue;
-      }
-      int k = heap[0];
-      double finish = cur + fluidRem[k] / speed;
-      double end = Math.min(finish, event);
-      // the energy speed * (end - cur) processed at the mean time (cur + end) / 2
-      fluidMoment[k] += speed * (end - cur) * (cur + end) / 2;
-      addSegment(jobs[k], cur, end, speed);
-      if (finish <= event) {
-        fluidRem[k] = 0;
-        size = pop(size);
+        fluidAt = event;
+        fluidUsed = 0;
       } else {
-        fluidRem[k] -= speed * (end - cur);
+        process(event, speed);
       }
-      cur = end;
     }
     double total = 0;
     for (int k = 0; k < jobCount; k++) {
@@ -1152,8 +1235,66 @@ public class WeightedCompletion extends Constraint
     return total;
   }
 
-  private void addSegment(int task, double from, double to, long speed) {
-    if (to <= from) {
+  /**
+   * It releases the jobs other than i up to the time reached (after a jump to the next release when
+   * no job is left) and applies the changes of the load up to it.
+   *
+   * @return false when every job is processed.
+   */
+  private boolean releaseUpTo(int i) {
+    while (nextJob < jobCount && jobs[nextJob] == i) {
+      nextJob++;
+    }
+    if (heapSize == 0) {
+      if (nextJob == jobCount) {
+        return false;
+      }
+      if (lo[jobs[nextJob]] > fluidAt) {
+        fluidAt = lo[jobs[nextJob]];
+        fluidUsed = 0;
+      }
+    }
+    // the next release and change bound the window, so with fluidUsed > 0 the time reached is
+    // before them and a release or change by then is one by fluidAt
+    while (nextJob < jobCount && (jobs[nextJob] == i || lo[jobs[nextJob]] <= fluidAt)) {
+      if (jobs[nextJob] != i) {
+        heapSize = push(heapSize, nextJob);
+      }
+      nextJob++;
+    }
+    while (nextChange < changes && changeTime[nextChange] <= fluidAt) {
+      fluidLoad = changeLoad[nextChange++];
+    }
+    return true;
+  }
+
+  // it processes the first job of the heap at speed until it ends or the event comes
+  private void process(long event, long speed) {
+    int k = heap[0];
+    long rem = (long) fluidRem[k];
+    long room = event == Long.MAX_VALUE ? Long.MAX_VALUE : speed * (event - fluidAt) - fluidUsed;
+    long energy = Math.min(rem, room);
+    long from = fluidAt - origin;
+    // the energy processed from (fluidAt - origin) + fluidUsed / speed on at speed, at the mean
+    // time of the piece; every term is exact but the last division
+    fluidMoment[k] += energy * (from + (fluidUsed + energy / 2.0) / speed);
+    addSegment(jobs[k], from, fluidUsed, energy, speed);
+    if (rem <= room) {
+      fluidRem[k] = 0;
+      heapSize = pop(heapSize);
+    } else {
+      fluidRem[k] = rem - room;
+    }
+    if (energy == room) {
+      fluidAt = event;
+      fluidUsed = 0;
+    } else {
+      fluidUsed += energy;
+    }
+  }
+
+  private void addSegment(int task, long at, long used, long energy, long speed) {
+    if (energy <= 0) {
       return;
     }
     if (segments == segTask.length) {
@@ -1164,9 +1305,17 @@ public class WeightedCompletion extends Constraint
       segSpeed = Arrays.copyOf(segSpeed, size);
       segOrder = Arrays.copyOf(segOrder, size);
     }
+    if (segAt.length < segTask.length) {
+      segAt = Arrays.copyOf(segAt, segTask.length);
+      segUsed = Arrays.copyOf(segUsed, segTask.length);
+      segEnergy = Arrays.copyOf(segEnergy, segTask.length);
+    }
     segTask[segments] = task;
-    segFrom[segments] = from;
-    segTo[segments] = to;
+    segFrom[segments] = at + (double) used / speed;
+    segTo[segments] = at + (double) (used + energy) / speed;
+    segAt[segments] = at;
+    segUsed[segments] = used;
+    segEnergy[segments] = energy;
     segSpeed[segments++] = speed;
   }
 
@@ -1186,8 +1335,42 @@ public class WeightedCompletion extends Constraint
    * @return sum(j) w[j] * M[j] bounded from below, over the free tasks other than skip
    */
   private double prefixRows(int skip) {
-    // the times at which A or B may bend: the pieces of the fluid schedule, the earliest starts
-    // and ends
+    int m = grid(skip);
+    if (m == 0) {
+      return 0;
+    }
+    Arrays.fill(curveA, 0, m, 0);
+    Arrays.fill(curveB, 0, m, 0);
+    orderSegments();
+    double t0 = grid[0];
+    double total = 0;
+    double energy = 0;
+    double previous = 0;
+    for (int j : smith) {
+      if (!isJob[j] || j == skip) {
+        continue;
+      }
+      // A and B of the prefix with j
+      addCurves(j, m);
+      energy += proc[j];
+      double rows = t0 * energy;
+      for (int g = 0; g + 1 < m; g++) {
+        rows +=
+            area(grid[g], grid[g + 1], curveA[g], curveA[g + 1], curveB[g], curveB[g + 1], energy);
+      }
+      total += (double) weights[j] / proc[j] * (rows - previous);
+      previous = rows;
+    }
+    return total;
+  }
+
+  /**
+   * It puts in grid the times, shifted by origin, at which A or B may bend: the pieces of the fluid
+   * schedule, the earliest starts and ends of the jobs other than skip.
+   *
+   * @return the number of distinct times, in increasing order.
+   */
+  private int grid(int skip) {
     int points = 0;
     int need = 2 * segments + 2 * jobCount;
     if (grid.length < need) {
@@ -1202,8 +1385,8 @@ public class WeightedCompletion extends Constraint
     for (int k = 0; k < jobCount; k++) {
       int j = jobs[k];
       if (j != skip) {
-        grid[points++] = lo[j];
-        grid[points++] = (double) lo[j] + durations[j];
+        grid[points++] = lo[j] - origin;
+        grid[points++] = (double) (lo[j] - origin) + durations[j];
       }
     }
     if (points == 0) {
@@ -1216,9 +1399,11 @@ public class WeightedCompletion extends Constraint
         grid[m++] = grid[g];
       }
     }
-    Arrays.fill(curveA, 0, m, 0);
-    Arrays.fill(curveB, 0, m, 0);
-    // the pieces of each task, in time order
+    return m;
+  }
+
+  // the pieces of each task, in time order
+  private void orderSegments() {
     Arrays.fill(segFirst, 0);
     for (int g = 0; g < segments; g++) {
       segFirst[segTask[g] + 1]++;
@@ -1230,42 +1415,31 @@ public class WeightedCompletion extends Constraint
     for (int g = 0; g < segments; g++) {
       segOrder[segFill[segTask[g]]++] = g;
     }
-    double t0 = grid[0];
-    double total = 0;
-    double energy = 0;
-    double previous = 0;
-    for (int j : smith) {
-      if (!isJob[j] || j == skip) {
-        continue;
+  }
+
+  // it adds to A the energy of j processed by each time of the grid, with exact energies, and to B
+  // its earliest processing
+  private void addCurves(int j, int m) {
+    int p = segFirst[j];
+    int last = segFirst[j + 1];
+    double done = 0;
+    long start = lo[j] - origin;
+    for (int g = 0; g < m; g++) {
+      double t = grid[g];
+      while (p < last && segTo[segOrder[p]] <= t) {
+        done += segEnergy[segOrder[p++]];
       }
-      // A and B of the prefix with j
-      int p = segFirst[j];
-      int last = segFirst[j + 1];
-      double done = 0;
-      for (int g = 0; g < m; g++) {
-        double t = grid[g];
-        while (p < last && segTo[segOrder[p]] <= t) {
-          int sg = segOrder[p++];
-          done += segSpeed[sg] * (segTo[sg] - segFrom[sg]);
-        }
-        double part = 0;
-        if (p < last && segFrom[segOrder[p]] < t) {
-          part = segSpeed[segOrder[p]] * (t - segFrom[segOrder[p]]);
-        }
-        curveA[g] += done + part;
-        double own = Math.min(durations[j], Math.max(0, t - lo[j]));
-        curveB[g] += (double) resources[j] * own;
+      double part = 0;
+      if (p < last && segFrom[segOrder[p]] < t) {
+        // the energy of the piece by t: speed * (t - at) - used, exact when t is an integer time
+        int sg = segOrder[p];
+        part = segSpeed[sg] * (t - segAt[sg]) - segUsed[sg];
+        part = Math.min(segEnergy[sg], Math.max(0, part));
       }
-      energy += proc[j];
-      double rows = t0 * energy;
-      for (int g = 0; g + 1 < m; g++) {
-        rows +=
-            area(grid[g], grid[g + 1], curveA[g], curveA[g + 1], curveB[g], curveB[g + 1], energy);
-      }
-      total += (double) weights[j] / proc[j] * (rows - previous);
-      previous = rows;
+      curveA[g] += done + part;
+      double own = Math.min(durations[j], Math.max(0, t - start));
+      curveB[g] += (double) resources[j] * own;
     }
-    return total;
   }
 
   // the integral over [x0, x1] of e - min(A, B), A and B linear
@@ -1462,22 +1636,29 @@ public class WeightedCompletion extends Constraint
     if (overloaded()) {
       return true;
     }
-    double[] result = evaluate(max, what == 1 ? task : -1);
-    double bound = result[0];
+    evaluate(max, what == 1 ? task : -1);
+    if (inexact) {
+      return false;
+    }
     if (what == 1) {
       return !Double.isNaN(othersBound[task]) && latest(task, max) <= v;
     }
-    double best = bound;
+    return boundFollows(what == 2, v, max);
+  }
+
+  // whether the evaluated bound fails (a latest start below a minimum, or a bound above max) or,
+  // when not failure, raises the cost to v
+  private boolean boundFollows(boolean failure, long v, double max) {
+    long best = ceilBound(boundTwice, boundRelaxed);
     for (int i = 0; i < n; i++) {
       if (!Double.isNaN(othersBound[i])) {
-        if (what == 2 && latest(i, max) < lo[i]) {
+        if (failure && latest(i, max) < lo[i]) {
           return true;
         }
-        best = Math.max(best, othersBound[i] + (double) weights[i] * (lo[i] + durations[i]));
+        best = Math.max(best, withTask(i));
       }
     }
-    double lower = Math.ceil(best - slack(best));
-    return what == 0 ? lower >= v : lower > max;
+    return failure ? best > max : best >= v;
   }
 
   @Override

@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.stream.IntStream;
 import org.jacop.constraints.LinearInt;
 import org.jacop.constraints.WeightedCompletion;
 import org.jacop.constraints.cumulative.CumulativeUnary;
@@ -185,6 +186,381 @@ class WeightedCompletionTest {
       trail.detach();
     }
     assertTrue(checked > 100, "reasons checked: " + checked);
+  }
+
+  @Test
+  void parallelBoundAtLargeStartsIsExact() {
+    // both tasks fit side by side on the capacity 3, so the optimum is 2 * (137286366 + 3) +
+    // (156029660 + 1); the fluid bound recomputed the energy of a piece from its rounded times,
+    // which at 1.4e8 cost about 7 in the moment, and raised the cost to 430602401
+    Store store = new Store();
+    IntVar s0 = new IntVar(store, "s0", 137286366, 137286369);
+    IntVar s1 = new IntVar(store, "s1", 156029660, 156029664);
+    IntVar cost = new IntVar(store, "cost", 0, 500000000);
+    store.impose(
+        new WeightedCompletion(
+            new IntVar[] {s0, s1}, new int[] {3, 1}, new int[] {1, 1}, new int[] {2, 1}, 3, cost));
+    assertTrue(store.consistency());
+    assertEquals(430602399, cost.min());
+  }
+
+  /**
+   * Solution counts of the constraint alone on a parallel resource with starts of 10^8 and more,
+   * where the fluid bound rounds its times, against brute force.
+   */
+  @Test
+  void parallelSolutionsAtLargeStartsMatchBruteForce() {
+    Random rnd = new Random(5);
+    int compared = 0;
+    for (int instance = 0; instance < 1500; instance++) {
+      int n = 2 + rnd.nextInt(3);
+      int cap = 2 + rnd.nextInt(3);
+      int[] d = new int[n];
+      int[] r = new int[n];
+      int[] w = new int[n];
+      int[] lo = new int[n];
+      int[] hi = new int[n];
+      long some = 0;
+      for (int i = 0; i < n; i++) {
+        d[i] = rnd.nextInt(4);
+        r[i] = rnd.nextInt(cap + 1);
+        w[i] = rnd.nextInt(5) == 0 ? 0 : 1 + rnd.nextInt(2);
+        lo[i] = (rnd.nextBoolean() ? 100_000_000 : -200_000_000) + rnd.nextInt(100_000_000);
+        hi[i] = lo[i] + rnd.nextInt(5);
+        some += (long) w[i] * (lo[i] + rnd.nextInt(hi[i] - lo[i] + 1) + d[i]);
+      }
+      if (some - 50 < IntDomain.MIN_INT || some + 50 > IntDomain.MAX_INT) {
+        continue;
+      }
+      int[] costs = {(int) some - rnd.nextInt(50), (int) some + rnd.nextInt(50)};
+      long expected = bruteForceCount(cap, d, r, w, lo, hi, costs);
+      String description =
+          String.format(
+              "instance %d cap=%d d=%s r=%s w=%s lo=%s hi=%s cost=%s",
+              instance,
+              cap,
+              Arrays.toString(d),
+              Arrays.toString(r),
+              Arrays.toString(w),
+              Arrays.toString(lo),
+              Arrays.toString(hi),
+              Arrays.toString(costs));
+      assertEquals(expected, countSolutions(cap, d, r, w, lo, hi, costs), description);
+      compared += expected > 0 ? 1 : 0;
+    }
+    assertTrue(compared > 500, "satisfiable instances: " + compared);
+  }
+
+  @Test
+  void parallelBoundWithCancellingPartsIsExact() {
+    // the fixed task adds 2 * 79548985 * 315764589 to the bound and the shift by the release of s1
+    // takes out 79548985 * 315764588, both above 2^53: rounded apart before they cancel, the bound
+    // rose to 318195942 over the optimum 79548985 * (315764589 - 315764588 + 3) = 318195940
+    Store store = new Store();
+    IntVar s0 = new IntVar(store, "s0", 315764588, 315764588);
+    IntVar s1 = new IntVar(store, "s1", -315764588, -315764587);
+    IntVar cost = new IntVar(store, "cost", 318195935, 520000000);
+    store.impose(
+        new WeightedCompletion(
+            new IntVar[] {s0, s1},
+            new int[] {1, 3},
+            new int[] {1, 2},
+            new int[] {79548985, 79548985},
+            2,
+            cost));
+    assertTrue(store.consistency());
+    assertEquals(318195940, cost.min());
+  }
+
+  @Test
+  void parallelBoundWithTimesOfBothSignsKeepsItsStrength() {
+    // a fixed task at -1e8 and a free one at 1e8: the bound is exact, w * (-1e8 + 1) + w * (1e8 +
+    // 1); a tolerance taken from the size of the parts lowered it by 100 units of the cost (by
+    // 20000
+    // with the weights 1e6)
+    for (int w : new int[] {10_000, 1_000_000}) {
+      Store store = new Store();
+      IntVar s0 = new IntVar(store, "s0", -100_000_000, -100_000_000);
+      IntVar s1 = new IntVar(store, "s1", 100_000_000, 100_000_003);
+      IntVar cost = new IntVar(store, "cost", 0, w == 10_000 ? 35_000 : 500_000_000);
+      store.impose(
+          new WeightedCompletion(
+              new IntVar[] {s0, s1},
+              new int[] {1, 1},
+              new int[] {1, 2},
+              new int[] {w, w},
+              2,
+              cost));
+      assertTrue(store.consistency());
+      assertEquals(2 * w, cost.min(), "w = " + w);
+      if (w == 10_000) {
+        assertEquals(100_000_001, s1.max());
+      }
+    }
+  }
+
+  /**
+   * Solution counts with pairs of tasks of one large weight at about X and -X, where the parts of
+   * the bound are far larger than the bound, against brute force.
+   */
+  @Test
+  void parallelSolutionsWithCancellingTimesMatchBruteForce() {
+    Random rnd = new Random(17);
+    int compared = 0;
+    for (int instance = 0; instance < 1500; instance++) {
+      int cap = 2 + rnd.nextInt(3);
+      int x = new int[] {500_000_000, 400_000_000, 300_000_000, 123_456_789}[rnd.nextInt(4)];
+      int weight = 10_000_000 + rnd.nextInt(90_000_000);
+      int[] d = {rnd.nextInt(4), rnd.nextInt(4)};
+      int[] r = {rnd.nextInt(cap + 1), rnd.nextInt(cap + 1)};
+      int[] w = {weight, weight};
+      int[] lo = {x + rnd.nextInt(4), -x + rnd.nextInt(4)};
+      int[] hi = {lo[0] + rnd.nextInt(3), lo[1] + rnd.nextInt(3)};
+      long some = 0;
+      for (int i = 0; i < 2; i++) {
+        some += (long) w[i] * (lo[i] + rnd.nextInt(hi[i] - lo[i] + 1) + d[i]);
+      }
+      if (some - 50 < IntDomain.MIN_INT || some + 50 > IntDomain.MAX_INT) {
+        continue;
+      }
+      int[] costs = {(int) some - rnd.nextInt(50), (int) some + rnd.nextInt(50)};
+      long expected = bruteForceCount(cap, d, r, w, lo, hi, costs);
+      String description =
+          String.format(
+              "instance %d cap=%d d=%s r=%s w=%s lo=%s hi=%s cost=%s",
+              instance,
+              cap,
+              Arrays.toString(d),
+              Arrays.toString(r),
+              Arrays.toString(w),
+              Arrays.toString(lo),
+              Arrays.toString(hi),
+              Arrays.toString(costs));
+      assertEquals(expected, countSolutions(cap, d, r, w, lo, hi, costs), description);
+      compared += expected > 0 ? 1 : 0;
+    }
+    assertTrue(compared > 300, "satisfiable instances: " + compared);
+  }
+
+  // the solutions of the constraint alone with the starts in lo..hi and the cost in costs[0..1]
+  private static long countSolutions(
+      int cap, int[] d, int[] r, int[] w, int[] lo, int[] hi, int[] costs) {
+    int n = d.length;
+    Store store = new Store();
+    IntVar[] all = new IntVar[n + 1];
+    for (int i = 0; i < n; i++) {
+      all[i] = new IntVar(store, "s" + i, lo[i], hi[i]);
+    }
+    all[n] = new IntVar(store, "cost", costs[0], costs[1]);
+    store.impose(new WeightedCompletion(Arrays.copyOf(all, n), d, r, w, cap, all[n]));
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    search.getSolutionListener().searchAll(true);
+    search.getSolutionListener().recordSolutions(false);
+    boolean found =
+        store.consistency()
+            && search.labeling(store, new SimpleSelect<>(all, null, new IndomainMin<>()));
+    return found ? search.getSolutionListener().solutionsNo() : 0;
+  }
+
+  /**
+   * The reasons of the parallel bound at starts of 10^8 and more: every reason must imply its atom
+   * (the bound of the reason is computed with the same arithmetic as the pruning), checked by brute
+   * force over the root domains.
+   */
+  @Test
+  void parallelReasonsAtLargeStartsImplyTheirAtoms() {
+    Random rnd = new Random(29);
+    int checked = 0;
+    for (int instance = 0; instance < 300; instance++) {
+      Store store = new Store();
+      int n = 2 + rnd.nextInt(3);
+      IntVar[] s = new IntVar[n];
+      int[] d = new int[n];
+      int[] r = new int[n];
+      int[] w = new int[n];
+      long some = 0;
+      for (int i = 0; i < n; i++) {
+        int lo = 100_000_000 + rnd.nextInt(100_000_000);
+        s[i] = new IntVar(store, "s" + i, lo, lo + rnd.nextInt(6));
+        d[i] = rnd.nextInt(4);
+        r[i] = rnd.nextInt(4);
+        w[i] = rnd.nextInt(3);
+        some += (long) w[i] * (lo + d[i]);
+      }
+      if (some + 60 > IntDomain.MAX_INT) {
+        continue;
+      }
+      IntVar cost = new IntVar(store, "cost", (int) some, (int) some + 30);
+      AtomicTrail trail = new AtomicTrail(store);
+      int cap = 2 + rnd.nextInt(2);
+      WeightedCompletion wc = new WeightedCompletion(s, d, r, w, cap, cost);
+      store.impose(wc);
+      dive(store, rnd, s, cost);
+      for (int e = 0; e < trail.size(); e++) {
+        if (trail.reason(e) == wc) {
+          EntryList reason = new EntryList();
+          assertTrue(trail.explain(e, reason));
+          int[] tuple = counterexample(trail, e, reason, s, cost, new int[][] {d, r, w, {cap}});
+          String atom = trail.atomString(e);
+          assertNull(tuple, () -> atom + " has a solution " + Arrays.toString(tuple));
+          checked++;
+        }
+      }
+      trail.detach();
+    }
+    assertTrue(checked > 50, "reasons checked: " + checked);
+  }
+
+  // up to 8 random decisions on the starts and the cost, each followed by propagation
+  private static void dive(Store store, Random rnd, IntVar[] s, IntVar cost) {
+    boolean consistent = store.consistency();
+    for (int step = 0; consistent && step < 8; step++) {
+      store.setLevel(store.level + 1);
+      // a decision has no reason
+      store.currentConstraint = null;
+      IntVar x = rnd.nextInt(3) == 0 ? cost : s[rnd.nextInt(s.length)];
+      int v = x.min() + rnd.nextInt(x.max() - x.min() + 1);
+      try {
+        switch (rnd.nextInt(3)) {
+          case 0 -> x.domain.inMin(store.level, x, v);
+          case 1 -> x.domain.inMax(store.level, x, v);
+          default -> x.domain.inComplement(store.level, x, v);
+        }
+        consistent = store.consistency();
+      } catch (FailException _) {
+        consistent = false;
+      }
+    }
+  }
+
+  /**
+   * A solution of the tasks (durations, uses, weights and capacity in tasks) in the root domains
+   * that satisfies the atoms of the reason (as the solver may cite them, lifted or as an excluded
+   * value) and not the atom of entry, or null.
+   */
+  private static int[] counterexample(
+      AtomicTrail trail, int entry, EntryList reason, IntVar[] s, IntVar cost, int[][] tasks) {
+    int n = s.length;
+    int[][] allowed = new int[n + 1][];
+    for (int i = 0; i <= n; i++) {
+      IntVar x = i < n ? s[i] : cost;
+      IntDomain root = trail.rootDomain(x);
+      allowed[i] =
+          IntStream.rangeClosed(root.min(), root.max())
+              .filter(v -> root.contains(v) && allowedBy(trail, entry, reason, x, v))
+              .toArray();
+      if (allowed[i].length == 0) {
+        return null;
+      }
+    }
+    return firstSolution(allowed, tasks[0], tasks[1], tasks[2], tasks[3][0]);
+  }
+
+  // the first starts in allowed[0..n-1] that fit the capacity with a cost in allowed[n], or null
+  private static int[] firstSolution(int[][] allowed, int[] d, int[] r, int[] w, int cap) {
+    int n = d.length;
+    long costMax = allowed[n][allowed[n].length - 1];
+    int[] at = new int[n];
+    int[] start = new int[n];
+    while (true) {
+      long sum = 0;
+      for (int i = 0; i < n; i++) {
+        start[i] = allowed[i][at[i]];
+        sum += (long) w[i] * ((long) start[i] + d[i]);
+      }
+      if (sum <= costMax && fits(cap, d, r, start)) {
+        return start;
+      }
+      int i = 0;
+      while (i < n && at[i] == allowed[i].length - 1) {
+        at[i++] = 0;
+      }
+      if (i == n) {
+        return null;
+      }
+      at[i]++;
+    }
+  }
+
+  // whether x = v satisfies the atoms of the reason on x and, when entry is on x, not entry's atom
+  private static boolean allowedBy(
+      AtomicTrail trail, int entry, EntryList reason, IntVar x, int v) {
+    if (trail.variable(entry) == x && holds(trail, entry, v, 0)) {
+      return false;
+    }
+    for (int k = 0; k < reason.size(); k++) {
+      int atom = reason.get(k);
+      if (trail.variable(atom) != x) {
+        continue;
+      }
+      boolean ok =
+          reason.hasExcludedValue(k)
+              ? v != reason.excludedValue(k)
+              : holds(trail, atom, v, reason.slack(k));
+      if (!ok) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // whether x = v satisfies the atom of entry weakened by slack
+  private static boolean holds(AtomicTrail trail, int entry, int v, int slack) {
+    int value = trail.value(entry);
+    return switch (trail.kind(entry)) {
+      case AtomicTrail.GE -> v >= value - slack;
+      case AtomicTrail.LE -> v <= value + slack;
+      default -> v != value;
+    };
+  }
+
+  // the solutions (starts and cost) of the tasks on a resource of capacity cap with the cost in
+  // costs[0]..costs[1] at least sum(i) w[i] * (s[i] + d[i])
+  private static long bruteForceCount(
+      int cap, int[] d, int[] r, int[] w, int[] lo, int[] hi, int[] costs) {
+    int costMin = costs[0];
+    int costMax = costs[1];
+    int n = d.length;
+    int[] s = lo.clone();
+    long count = 0;
+    while (true) {
+      long sum = 0;
+      for (int i = 0; i < n; i++) {
+        sum += (long) w[i] * ((long) s[i] + d[i]);
+      }
+      if (sum <= costMax && fits(cap, d, r, s)) {
+        count += costMax - Math.max(costMin, sum) + 1;
+      }
+      int i = 0;
+      while (i < n && s[i] == hi[i]) {
+        s[i] = lo[i];
+        i++;
+      }
+      if (i == n) {
+        return count;
+      }
+      s[i]++;
+    }
+  }
+
+  // whether the load at the start of every task is within the capacity
+  private static boolean fits(int cap, int[] d, int[] r, int[] s) {
+    for (int i = 0; i < d.length; i++) {
+      if (d[i] > 0 && r[i] > cap) {
+        return false;
+      }
+      long load = 0;
+      for (int j = 0; j < d.length; j++) {
+        if (d[i] > 0 && d[j] > 0 && s[j] <= s[i] && s[i] < (long) s[j] + d[j]) {
+          load += r[j];
+        }
+      }
+      if (load > cap) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // checks the own reason of every atom WeightedCompletion propagated, by search in a copy
