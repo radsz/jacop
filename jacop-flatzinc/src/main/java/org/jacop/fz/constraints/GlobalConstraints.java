@@ -4953,10 +4953,12 @@ class GlobalConstraints implements ParserTreeConstants {
   }
 
   void gen_jacop_geost(SimpleNode node) {
+    restrictKindsToShapes(node);
     buildGeost(node, false);
   }
 
   void gen_jacop_geost_bb(SimpleNode node) {
+    restrictKindsToShapes(node);
     buildGeost(node, true);
   }
 
@@ -5092,6 +5094,26 @@ class GlobalConstraints implements ParserTreeConstants {
     }
 
     support.pose(new Geost(objects, constraints, shapes));
+  }
+
+  /**
+   * Restricts every kind of geost to the shapes 1..n, as fzn_geost does (kind[o] in
+   * index_set(shape)). Geost keeps a unit box at the origin as shape 0 so that the shapes are
+   * indexed from 1: a kind 0 placed its object as that box, while a kind above the shapes was an
+   * error of the model.
+   */
+  private void restrictKindsToShapes(SimpleNode node) {
+    IntVar[] kind = support.getVarArray((SimpleNode) node.jjtGetChild(5));
+    if (kind.length == 0) {
+      return;
+    }
+    int shapes = support.getSetArray((SimpleNode) node.jjtGetChild(3)).length;
+    if (shapes < 1) {
+      throw Store.failException;
+    }
+    for (IntVar k : kind) {
+      k.domain.in(store.level, k, 1, shapes);
+    }
   }
 
   /**

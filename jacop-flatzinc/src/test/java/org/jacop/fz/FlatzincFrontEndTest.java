@@ -11844,6 +11844,37 @@ class FlatzincFrontEndTest {
   }
 
   @Test
+  void geostKindsOutsideTheShapesAreRemoved() throws IOException {
+    // kind 0 selected the unit box that Geost keeps as shape 0 (6 solutions, 4 of them with
+    // k1 = 0 and object 1 one unit long), while a kind above the shapes was an error of the
+    // model; fzn_geost restricts every kind to the index set of the shapes, so both values go
+    String vars = "var 0..2: x1 :: output_var;\nvar 0..2: x2 :: output_var;\n";
+    String solutions =
+        "x1 = 0;\nx2 = 2;\nk1 = 1;\n----------\nx1 = 2;\nx2 = 0;\nk1 = 1;\n----------\n";
+    for (String k1 : new String[] {"0..1", "1..2", "-1..3"}) {
+      String model =
+          vars
+              + "var "
+              + k1
+              + ": k1 :: output_var;\n"
+              + "constraint jacop_geost(1, [2], [0], [{1}], [x1, x2], [k1, 1]);\nsolve satisfy;\n";
+      for (String lcg : new String[] {"on", "off"}) {
+        String out = run(model, "-a", "--lcg", lcg)[0];
+        assertEquals(solutions + "==========\n", out, k1 + " --lcg " + lcg);
+      }
+    }
+    // no kind left: unsatisfiable, not an error
+    assertTrue(
+        run(
+            vars
+                + "var 2..3: k1 :: output_var;\n"
+                + "constraint jacop_geost(1, [2], [0], [{1}], [x1, x2], [k1, 1]);\n"
+                + "solve satisfy;\n",
+            "-a")[0]
+            .endsWith("=====UNSATISFIABLE=====\n"));
+  }
+
+  @Test
   void tablesWhoseTuplesDoNotFitTheVariablesAreAnErrorOfTheModel() throws IOException {
     // a table of 5 values on 2 variables threw ArrayIndexOutOfBoundsException in
     // PermutationElementSums ("JaCoP internal error"); the reified tables cut the last tuple
