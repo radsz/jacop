@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.time.Duration;
@@ -47,6 +48,7 @@ import java.util.TreeSet;
 import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
 import org.jacop.constraints.XneqC;
+import org.jacop.constraints.XneqY;
 import org.jacop.constraints.XplusCeqZ;
 import org.jacop.core.AffineView;
 import org.jacop.core.BooleanVar;
@@ -1602,5 +1604,46 @@ class IntDomainTest {
       IntervalDomain.emptyDomain.clear();
       SmallDenseDomain.emptyDomain.clear();
     }
+  }
+
+  /**
+   * A clone has room for the intervals it holds and one spare, not one interval more than its
+   * source has room for. BoundSetDomain clones a bound at every new level and keeps the clones of
+   * the levels below, so a capacity that grew by one per generation kept 8 k^2 bytes for a set
+   * variable changed on k levels.
+   */
+  @Test
+  void cloneLightCapacityFollowsTheIntervalsNotTheSourceCapacity()
+      throws ReflectiveOperationException {
+    Field bounds = IntervalDomain.class.getDeclaredField("bounds");
+    bounds.setAccessible(true);
+    int generations = 1000;
+
+    IntervalDomain clone = new IntervalDomain(1, 10);
+    for (int i = 0; i < generations; i++) {
+      clone = clone.cloneLight();
+    }
+    assertThat(clone.eq(new IntervalDomain(1, 10))).isTrue();
+    assertThat(((int[]) bounds.get(clone)).length).isLessThanOrEqualTo(2 * (clone.size + 2));
+
+    // subtract(value) starts from cloneLight(); BoundSetDomain.inLubComplement chains it
+    IntDomain lub = new IntervalDomain(1, 2 * generations);
+    for (int v = 1; v <= generations; v++) {
+      lub = lub.subtract(v);
+    }
+    assertThat(lub.eq(new IntervalDomain(generations + 1, 2 * generations))).isTrue();
+    assertThat(((int[]) bounds.get(lub)).length).isLessThanOrEqualTo(2 * (lub.noIntervals() + 2));
+
+    // a constraint imposed on a new level clones the domain of the variable for that level
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", new IntervalDomain(1, 10));
+    for (int level = 1; level <= generations; level++) {
+      store.setLevel(level);
+      store.impose(new XneqY(x, new IntVar(store, 1, 10)));
+    }
+    assertThat(x.domain).isInstanceOf(IntervalDomain.class);
+    IntervalDomain xDomain = (IntervalDomain) x.domain;
+    assertThat(xDomain.eq(new IntervalDomain(1, 10))).isTrue();
+    assertThat(((int[]) bounds.get(xDomain)).length).isLessThanOrEqualTo(2 * (xDomain.size + 2));
   }
 }

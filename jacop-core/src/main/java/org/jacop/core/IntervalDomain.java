@@ -923,7 +923,10 @@ public class IntervalDomain extends IntDomain {
       throw new IllegalStateException(String.valueOf(checkInvariants()));
     }
 
-    IntervalDomain cloned = new IntervalDomain((this.bounds.length >> 1));
+    // room for the intervals held and one more (the constructor adds a margin), so that one
+    // interval can be split in place; sized by the source's capacity, a chain of clones level
+    // by level grew by one interval per generation
+    IntervalDomain cloned = new IntervalDomain(size + 1);
 
     System.arraycopy(bounds, 2 * 0, cloned.bounds, 2 * 0, 2 * size);
 
