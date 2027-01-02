@@ -32,7 +32,9 @@ package org.jacop.prob;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.lang.management.ManagementFactory;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -44,6 +46,7 @@ import org.jacop.api.VarMap;
 import org.jacop.constraints.LinearInt;
 import org.jacop.constraints.Reified;
 import org.jacop.core.BooleanVar;
+import org.jacop.core.FailException;
 import org.jacop.core.IntVar;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
@@ -1838,5 +1841,98 @@ class ProbTest {
       return "fail";
     }
     return x[0].max() + " " + x[1].max() + " " + x[2].max() + " " + -Math.floorDiv(-c.min(), scale);
+  }
+
+  // ChanceSum kept ten arrays of doubles over 0..max(c) (80 bytes per unit) for every capacity
+  // below 2^24, whatever the loads that can occur, and made them again at each change of max(c):
+  // two items of two weights each and max(c) = 16,000,000 took 1.3 GB per propagation and ran out
+  // of memory at -Xmx1g; such a load is kept over the loads it can take, with the same pruning
+  @Test
+  void testChanceSumLargeCapacityInSmallMemory() {
+    com.sun.management.ThreadMXBean bean = allocationBean();
+    String small = chanceSumDive(1);
+    long before = bean.getCurrentThreadAllocatedBytes();
+    String large = chanceSumDive(1_000_000);
+    long allocated = bean.getCurrentThreadAllocatedBytes() - before;
+    assertThat(large).isEqualTo(small);
+    assertThat(allocated).isLessThan(64L << 20);
+  }
+
+  // the bean that counts the bytes a thread allocates; the test is skipped on a JVM without one
+  private static com.sun.management.ThreadMXBean allocationBean() {
+    java.lang.management.ThreadMXBean bean = ManagementFactory.getThreadMXBean();
+    assumeTrue(
+        bean instanceof com.sun.management.ThreadMXBean b && b.isThreadAllocatedMemorySupported());
+    com.sun.management.ThreadMXBean allocation = (com.sun.management.ThreadMXBean) bean;
+    assumeTrue(allocation.isThreadAllocatedMemoryEnabled());
+    return allocation;
+  }
+
+  // x1, x2 in 0..3 and c in 0..16 * scale, W1 in {0, 10} * scale and W2 in {5, 7} * scale,
+  // alpha 1/2; a dive of decisions, and after each the consistency, the maxima of x and c.min
+  private static String chanceSumDive(int scale) {
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, "x1", 0, 3), new IntVar(store, "x2", 0, 3)};
+    IntVar c = new IntVar(store, "c", 0, 16 * scale);
+    Dist[] w = {
+      new Dist(new int[] {0, 10 * scale}, new long[] {1, 1}, 2),
+      new Dist(new int[] {5 * scale, 7 * scale}, new long[] {1, 2}, 3)
+    };
+    store.impose(new ChanceSum(x, w, c, 1, 2));
+    StringBuilder out = new StringBuilder();
+    // c <= 15, x2 >= 1, c <= 12, x1 >= 1, c <= 9, x1 >= 2 (c times scale)
+    int[][] dive = {{2, 15}, {1, 1}, {2, 12}, {0, 1}, {2, 9}, {0, 2}};
+    for (int level = 0; level <= dive.length; level++) {
+      if (level > 0) {
+        store.setLevel(level);
+        int[] d = dive[level - 1];
+        try {
+          if (d[0] == 2) {
+            c.domain.inMax(level, c, d[1] * scale);
+          } else {
+            x[d[0]].domain.inMin(level, x[d[0]], d[1]);
+          }
+        } catch (FailException e) {
+          return out.append("fail at ").append(level).toString();
+        }
+      }
+      if (!store.consistency()) {
+        return out.append("fail").toString();
+      }
+      out.append(x[0].max()).append(' ').append(x[1].max()).append(' ');
+      out.append(-Math.floorDiv(-c.min(), scale)).append("; ");
+    }
+    return out.toString();
+  }
+
+  // ChanceSum made its arrays over 0..max(c) again at each change of max(c) (4 MB each time for a
+  // capacity of 50,000); they are kept when the capacity shrinks
+  @Test
+  void testChanceSumKeepsItsArraysWhenTheCapacityShrinks() {
+    com.sun.management.ThreadMXBean bean = allocationBean();
+    Random random = new Random(11);
+    Store store = new Store();
+    int n = 12;
+    IntVar[] x = new IntVar[n];
+    Dist[] w = new Dist[n];
+    for (int i = 0; i < n; i++) {
+      // at least 1, so that the 4,096 loads of the items fill the range and the arrays are used
+      x[i] = new IntVar(store, "x" + i, 1, 2);
+      int a = 1 + random.nextInt(3000);
+      w[i] = new Dist(new int[] {a, a + 1 + random.nextInt(3000)}, new long[] {1, 2}, 3);
+    }
+    IntVar c = new IntVar(store, "c", 0, 50_000);
+    store.impose(new ChanceSum(x, w, c, 1, 2));
+    assertThat(store.consistency()).isTrue();
+    int quantile = c.min();
+    long before = bean.getCurrentThreadAllocatedBytes();
+    for (int level = 1; level <= 40; level++) {
+      store.setLevel(level);
+      c.domain.inMax(level, c, 50_000 - 100 * level);
+      assertThat(store.consistency()).isTrue();
+    }
+    long allocated = bean.getCurrentThreadAllocatedBytes() - before;
+    assertThat(c.min()).isEqualTo(quantile);
+    assertThat(allocated).isLessThan(32L << 20);
   }
 }

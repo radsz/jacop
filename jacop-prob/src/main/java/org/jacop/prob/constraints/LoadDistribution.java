@@ -49,9 +49,11 @@ import org.jacop.prob.num.ProbArith;
  */
 final class LoadDistribution {
 
-  final int cap;
+  // the largest load kept, at most the length of the arrays minus 1
+  int cap;
 
-  // lo[t] <= Pr(load = t) <= hi[t] for t in 0..cap; top is the largest t with hi[t] > 0
+  // lo[t] <= Pr(load = t) <= hi[t] for t in 0..cap; top is the largest t with hi[t] > 0, and the
+  // arrays are 0 above top
   final double[] lo;
   final double[] hi;
   int top;
@@ -66,6 +68,16 @@ final class LoadDistribution {
     nextLo = new double[cap + 1];
     nextHi = new double[cap + 1];
     clear();
+  }
+
+  /**
+   * Sets the load to 0 with probability 1 over the loads 0..cap, keeping the arrays.
+   *
+   * @param cap the largest load kept, below the length of the arrays
+   */
+  void reset(int cap) {
+    clear();
+    this.cap = cap;
   }
 
   /** Sets the load to 0 with probability 1. */
@@ -105,7 +117,12 @@ final class LoadDistribution {
   void add(Dist w, double[] pLo, double[] pHi, long m) {
     int newTop = -1;
     int size = w.size();
-    for (int t = 0; t <= top; t++) {
+    // the fields in locals: cap is no longer final, and its load in the loop slowed the loop down
+    long limit = cap;
+    int last = top;
+    double[] toLo = nextLo;
+    double[] toHi = nextHi;
+    for (int t = 0; t <= last; t++) {
       double l = lo[t];
       double h = hi[t];
       if (h <= 0) {
@@ -113,12 +130,12 @@ final class LoadDistribution {
       }
       for (int k = 0; k < size; k++) {
         long s = t + m * w.value(k);
-        if (s > cap) {
+        if (s > limit) {
           break;
         }
         int u = (int) s;
-        nextLo[u] = down(nextLo[u] + down(l * pLo[k]));
-        nextHi[u] = up(nextHi[u] + up(h * pHi[k]));
+        toLo[u] = down(toLo[u] + down(l * pLo[k]));
+        toHi[u] = up(toHi[u] + up(h * pHi[k]));
         newTop = Math.max(newTop, u);
       }
     }
@@ -149,18 +166,22 @@ final class LoadDistribution {
     out[1] = Math.min(1, h);
   }
 
-  /** The cumulative enclosures: cumLo[t] &lt;= Pr(load &lt;= t) &lt;= cumHi[t] for t in 0..cap. */
-  void cumulative(double[] cumLo, double[] cumHi) {
+  /**
+   * The cumulative enclosures: cumLo[t] &lt;= Pr(load &lt;= t) &lt;= cumHi[t] for t in 0..top; the
+   * enclosures of a load t above top are those of top.
+   *
+   * @return top
+   */
+  int cumulative(double[] cumLo, double[] cumHi) {
     double l = 0;
     double h = 0;
-    for (int u = 0; u <= cap; u++) {
-      if (u <= top) {
-        l = down(l + lo[u]);
-        h = up(h + hi[u]);
-      }
+    for (int u = 0; u <= top; u++) {
+      l = down(l + lo[u]);
+      h = up(h + hi[u]);
       cumLo[u] = Math.max(0, l);
       cumHi[u] = Math.min(1, h);
     }
+    return top;
   }
 
   /** The enclosures of the probabilities of the values of a distribution. */
@@ -195,56 +216,161 @@ final class LoadDistribution {
     for (int i = 0; i < count && largest <= bound; i++) {
       largest += m[i] * w[i].max();
     }
-    if (Math.min(largest, bound) >= DENSE_LIMIT) {
-      // an array over the loads would not fit: the loads that have a probability, sparse
-      BigInteger total = BigInteger.ONE;
-      for (int i = 0; i < count; i++) {
-        if (m[i] > 0) {
-          total = total.multiply(BigInteger.valueOf(w[i].den()));
-        }
+    BigInteger total = BigInteger.ONE;
+    for (int i = 0; i < count; i++) {
+      if (m[i] > 0) {
+        total = total.multiply(BigInteger.valueOf(w[i].den()));
       }
-      BigInteger sum = BigInteger.ZERO;
+    }
+    BigInteger sum;
+    if (sparse(w, m, count, Math.min(largest, bound))) {
+      // an array over the loads would not fit, or would be mostly empty: the loads that occur
+      sum = BigInteger.ZERO;
       for (BigInteger p : exactMasses(w, m, count, t).values()) {
         sum = sum.add(p);
       }
-      return sum.multiply(BigInteger.valueOf(den))
-          .compareTo(total.multiply(BigInteger.valueOf(num)));
-    }
-    BigInteger[] mass = new BigInteger[] {BigInteger.ONE};
-    BigInteger total = BigInteger.ONE;
-    for (int i = 0; i < count; i++) {
-      if (m[i] == 0) {
-        continue;
-      }
-      Dist d = w[i];
-      int size = (int) Math.min((long) mass.length - 1 + m[i] * d.max(), bound) + 1;
-      BigInteger[] next = new BigInteger[size];
-      Arrays.fill(next, BigInteger.ZERO);
-      for (int u = 0; u < mass.length; u++) {
-        if (mass[u].signum() == 0) {
-          continue;
-        }
-        for (int k = 0; k < d.size(); k++) {
-          long s = u + m[i] * d.value(k);
-          if (s >= size) {
-            break;
-          }
-          next[(int) s] = next[(int) s].add(mass[u].multiply(BigInteger.valueOf(d.weight(k))));
-        }
-      }
-      mass = next;
-      total = total.multiply(BigInteger.valueOf(d.den()));
-    }
-    BigInteger sum = BigInteger.ZERO;
-    for (int u = 0; u < mass.length && u <= bound; u++) {
-      sum = sum.add(mass[u]);
+    } else {
+      sum = denseAtMost(w, m, count, bound);
     }
     // sum / total against num / den
     return sum.multiply(BigInteger.valueOf(den)).compareTo(total.multiply(BigInteger.valueOf(num)));
   }
 
-  // the largest load range kept in an array by exactAtMost
+  // the numerator of Pr(sum(i, m[i] * W[i]) <= bound), by an array over the loads 0..bound
+  private static BigInteger denseAtMost(Dist[] w, long[] m, int count, int bound) {
+    BigInteger[] mass = new BigInteger[] {BigInteger.ONE};
+    for (int i = 0; i < count; i++) {
+      if (m[i] > 0) {
+        mass = convolve(mass, w[i], m[i], bound);
+      }
+    }
+    BigInteger sum = BigInteger.ZERO;
+    for (int u = 0; u < mass.length && u <= bound; u++) {
+      sum = sum.add(mass[u]);
+    }
+    return sum;
+  }
+
+  // the masses of the loads 0..bound after adding m * W
+  private static BigInteger[] convolve(BigInteger[] mass, Dist d, long m, int bound) {
+    int size = (int) Math.min((long) mass.length - 1 + m * d.max(), bound) + 1;
+    BigInteger[] next = new BigInteger[size];
+    Arrays.fill(next, BigInteger.ZERO);
+    for (int u = 0; u < mass.length; u++) {
+      if (mass[u].signum() == 0) {
+        continue;
+      }
+      for (int k = 0; k < d.size(); k++) {
+        long s = u + m * d.value(k);
+        if (s >= size) {
+          break;
+        }
+        next[(int) s] = next[(int) s].add(mass[u].multiply(BigInteger.valueOf(d.weight(k))));
+      }
+    }
+    return next;
+  }
+
+  /** The largest load range kept in arrays: ten arrays of doubles over it take 1.3 GB. */
   static final int DENSE_LIMIT = 1 << 24;
+
+  // a range below which arrays over the loads are cheap whatever the loads that occur
+  static final int SMALL_RANGE = 1 << 10;
+
+  // the sparse form is taken when the loads that occur are at most the range over this ratio
+  static final int SPARSE_RATIO = 32;
+
+  /**
+   * Whether the loads {@code sum(i, m[i] * W[i])} in 0..range are better kept sparse, over the
+   * loads that occur, than in arrays over 0..range: from a range of 2^24, or when the loads that
+   * occur are few against the range. The size of the heap plays no part: when many loads occur the
+   * sparse form takes more memory and time than the arrays. Both forms give the same answers.
+   *
+   * @param w the distributions, of non-negative values
+   * @param m the multipliers, at least 0, of the same length
+   * @param count the number of terms used, from the start of w and m
+   * @param range the largest load kept
+   * @return true for the sparse form
+   */
+  static boolean sparse(Dist[] w, long[] m, int count, long range) {
+    if (range >= DENSE_LIMIT) {
+      return true;
+    }
+    if (range < SMALL_RANGE) {
+      return false;
+    }
+    return fewLoads(w, m, count, range, range / SPARSE_RATIO);
+  }
+
+  /**
+   * Whether {@code sum(i, m[i] * W[i])} takes at most limit distinct values in 0..t; it stops as
+   * soon as it finds more.
+   */
+  static boolean fewLoads(Dist[] w, long[] m, int count, long t, long limit) {
+    long[] loads = {0};
+    int size = 1;
+    for (int i = 0; i < count; i++) {
+      if (m[i] == 0) {
+        continue;
+      }
+      LoadSet next = new LoadSet();
+      Dist d = w[i];
+      for (int k = 0; k < size; k++) {
+        for (int v = 0; v < d.size(); v++) {
+          long s = loads[k] + m[i] * d.value(v);
+          if (s > t) {
+            break;
+          }
+          next.add(s);
+        }
+        if (next.size > limit) {
+          return false;
+        }
+      }
+      loads = next.values;
+      size = next.size;
+    }
+    return true;
+  }
+
+  // a set of non-negative longs, open addressing, with its values in insertion order
+  private static final class LoadSet {
+    long[] table = new long[64];
+    long[] values = new long[32];
+    int size;
+
+    LoadSet() {
+      Arrays.fill(table, -1);
+    }
+
+    void add(long v) {
+      int mask = table.length - 1;
+      int h = Long.hashCode(v * 0x9E3779B97F4A7C15L) & mask;
+      while (table[h] >= 0) {
+        if (table[h] == v) {
+          return;
+        }
+        h = h + 1 & mask;
+      }
+      table[h] = v;
+      if (size == values.length) {
+        values = Arrays.copyOf(values, 2 * size);
+      }
+      values[size++] = v;
+      if (2 * size > table.length) {
+        table = new long[2 * table.length];
+        Arrays.fill(table, -1);
+        int grown = table.length - 1;
+        for (int k = 0; k < size; k++) {
+          int g = Long.hashCode(values[k] * 0x9E3779B97F4A7C15L) & grown;
+          while (table[g] >= 0) {
+            g = g + 1 & grown;
+          }
+          table[g] = values[k];
+        }
+      }
+    }
+  }
 
   /**
    * Returns the exact distribution of {@code sum(i, m[i] * W[i])} on the loads at most t, as the
