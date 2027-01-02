@@ -292,6 +292,68 @@ class CostAlldifferentFlatzincTest {
   }
 
   @Test
+  void costGccIsNotPostedOnACounterOrCostThatIsCounted() throws IOException {
+    // CostGCC refuses a counter that is also in its list, and a cost that is in its list or is a
+    // counter; the detector posted it anyway, and the run stopped with an error such as "CostGCC
+    // counter x3::{1..3} is also in list"
+    int[][] e = {{3, 1, 4}, {2, 7, 1}, {5, 9, 2}};
+    int[][] small = {{0, 1, 0}, {1, 1, 0}, {0, 1, 1}};
+    String counterInList =
+        costModel(e, "[x3,c]") + "constraint int_lin_eq([1,1,1],[x1,x2,x3],6);\nsolve satisfy;\n";
+    String costIsCounter = costModel(small, "[c,cost]") + "solve satisfy;\n";
+    Set<String> first = new TreeSet<>();
+    Set<String> second = new TreeSet<>();
+    for (int x1 = 1; x1 <= 3; x1++) {
+      for (int x2 = 1; x2 <= 3; x2++) {
+        for (int x3 = 1; x3 <= 3; x3++) {
+          int[] x = {x1, x2, x3};
+          int ones = (int) Arrays.stream(x).filter(v -> v == 1).count();
+          int twos = (int) Arrays.stream(x).filter(v -> v == 2).count();
+          String xs = "; x1 = " + x1 + "; x2 = " + x2 + "; x3 = " + x3 + ";";
+          int cost = e[0][x1 - 1] + e[1][x2 - 1] + e[2][x3 - 1];
+          if (ones == x3 && x1 + x2 + x3 == 6) {
+            first.add("c = " + twos + "; cost = " + cost + xs);
+          }
+          int smallCost = small[0][x1 - 1] + small[1][x2 - 1] + small[2][x3 - 1];
+          if (twos == smallCost) {
+            second.add("c = " + ones + "; cost = " + smallCost + xs);
+          }
+        }
+      }
+    }
+    assertFalse(first.isEmpty());
+    assertFalse(second.isEmpty());
+    System.setProperty("org.jacop.fz.costGcc", "true");
+    try {
+      assertEquals(first, solutions(run(counterInList, "-a")));
+      assertEquals(second, solutions(run(costIsCounter, "-a")));
+    } finally {
+      System.clearProperty("org.jacop.fz.costGcc");
+    }
+  }
+
+  // x1..x3 in 1..3 counted by jacop_count_values on the values 1 and 2, cost the sum of e[i][x_i]
+  private static String costModel(int[][] e, String counters) {
+    StringBuilder fzn = new StringBuilder();
+    fzn.append("var 1..3: x1 :: output_var;\nvar 1..3: x2 :: output_var;\n")
+        .append("var 1..3: x3 :: output_var;\nvar 0..9: c :: output_var;\n")
+        .append("var 0..30: cost :: output_var;\nvar 0..9: e1;\nvar 0..9: e2;\nvar 0..9: e3;\n")
+        .append("constraint jacop_count_values([x1,x2,x3],[1,2],")
+        .append(counters)
+        .append(");\n");
+    for (int i = 0; i < 3; i++) {
+      fzn.append("constraint array_int_element(x")
+          .append(i + 1)
+          .append(",")
+          .append(Arrays.toString(e[i]).replace(" ", ""))
+          .append(",e")
+          .append(i + 1)
+          .append(");\n");
+    }
+    return fzn.append("constraint int_lin_eq([1,1,1,-1],[e1,e2,e3,cost],0);\n").toString();
+  }
+
+  @Test
   void detectionCanBeTurnedOff() throws IOException {
     Model model = randomModel(new Random(3), 0);
     String property = "org.jacop.fz.costAlldifferent";

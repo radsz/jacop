@@ -364,8 +364,13 @@ public class CircuitCostDetector implements ParserTreeConstants {
     if (values == null || values.length != counters.length || hasDuplicates(x)) {
       return;
     }
+    // CostGCC refuses a counter that is also a counted variable
+    Map<IntVar, Boolean> counted = new IdentityHashMap<>();
+    for (IntVar v : x) {
+      counted.put(v, Boolean.TRUE);
+    }
     for (IntVar c : counters) {
-      if (c == null) {
+      if (c == null || counted.containsKey(c)) {
         return;
       }
     }
@@ -429,11 +434,37 @@ public class CircuitCostDetector implements ParserTreeConstants {
   }
 
   private void post(Target c) {
-    int n = c.x.length;
-    int m = c.m;
     Map<IntVar, Integer> rowOfValue = new IdentityHashMap<>();
     Map<IntVar, Integer> rowOfSuccessor = new IdentityHashMap<>();
-    int[][] arcCosts = new int[n][m];
+    int[][] arcCosts = new int[c.x.length][c.m];
+    int fixed = arcCosts(c, arcCosts, rowOfValue, rowOfSuccessor);
+    if (fixed < 0) {
+      return;
+    }
+    List<Sum> sums = new ArrayList<>();
+    boolean anyEquation = false;
+    for (SimpleNode node : linears) {
+      Sum sum = sumOf(node, c, arcCosts, fixed, rowOfValue, rowOfSuccessor);
+      if (sum != null) {
+        sums.add(sum);
+        // a sum that CostGCC refuses is not posted, so it leaves the other sums in
+        anyEquation |= sum.full && sum.equation && !countsItsCost(c, sum);
+      }
+    }
+    postSums(c, sums, anyEquation);
+    if (c.sub() && pairsEnabled()) {
+      postPairs(c, sums);
+    }
+  }
+
+  // the arc costs of the successors with an element and the number of fixed successors, or -1
+  private int arcCosts(
+      Target c,
+      int[][] arcCosts,
+      Map<IntVar, Integer> rowOfValue,
+      Map<IntVar, Integer> rowOfSuccessor) {
+    int n = c.x.length;
+    int m = c.m;
     int fixed = 0;
     for (int i = 0; i < n; i++) {
       Element e = elements.get(c.x[i]);
@@ -446,7 +477,7 @@ public class CircuitCostDetector implements ParserTreeConstants {
       if (e == null
           || rowOfValue.put(e.value, i) != null
           || rowOfSuccessor.put(c.x[i], i) != null) {
-        return;
+        return -1;
       }
       for (int j = 0; j < m; j++) {
         // a value without a cost is out of the element's index range, so the element removes it
@@ -454,20 +485,16 @@ public class CircuitCostDetector implements ParserTreeConstants {
         arcCosts[i][j] = k >= 0 && k < e.array.length ? e.array[k] : 0;
       }
     }
-    List<Sum> sums = new ArrayList<>();
+    return fixed;
+  }
+
+  // the cost constraints of the sums of a target
+  private void postSums(Target c, List<Sum> sums, boolean anyEquation) {
     boolean cycled = false;
-    boolean anyEquation = false;
-    for (SimpleNode node : linears) {
-      Sum sum = sumOf(node, c, arcCosts, fixed, rowOfValue, rowOfSuccessor);
-      if (sum != null) {
-        sums.add(sum);
-        anyEquation |= sum.full && sum.equation;
-      }
-    }
     for (Sum sum : sums) {
       // an all-different or a GCC with a cost equation leaves out the bounds on the same sum, such
       // as a redundant lower bound in the model, since each one is a whole network flow
-      if (!sum.full || !c.circuit() && anyEquation && !sum.equation) {
+      if (!sum.full || !c.circuit() && anyEquation && !sum.equation || countsItsCost(c, sum)) {
         continue;
       }
       List<Constraint> posted = new ArrayList<>();
@@ -479,24 +506,43 @@ public class CircuitCostDetector implements ParserTreeConstants {
         case CIRCUIT -> posted.add(new CircuitCost(c.x, sum.costs, sum.cost, c.offset));
         case ALLDIFFERENT -> {
           posted.add(new CostAlldifferent(c.x, sum.costs, sum.cost, c.offset));
-          if (!cycled && cycleRows != null && cycleRows.hasCandidates() && c.m == n) {
+          if (!cycled && cycleRows != null && cycleRows.hasCandidates() && c.m == c.x.length) {
             cycled = cycleRows.post(c.x, c.offset, sum.costs, sum.cost) > 0;
           }
         }
         case GCC -> posted.add(new CostGCC(c.x, sum.costs, counters(c), sum.cost, c.offset));
       }
-      for (Constraint cc : posted) {
-        // redundant, so degree-based variable selections see the degrees of the model
-        cc.setDegreeWeight(0);
-        if (support.options.debug()) {
-          FzConsole.println("% redundant " + cc);
-        }
-        support.delayedConstraints.add(cc);
+      delay(posted);
+    }
+  }
+
+  private void delay(List<Constraint> posted) {
+    for (Constraint cc : posted) {
+      // redundant, so degree-based variable selections see the degrees of the model
+      cc.setDegreeWeight(0);
+      if (support.options.debug()) {
+        FzConsole.println("% redundant " + cc);
+      }
+      support.delayedConstraints.add(cc);
+    }
+  }
+
+  // CostGCC refuses a cost that is also a counter or a counted variable
+  private boolean countsItsCost(Target c, Sum sum) {
+    if (c.kind != Kind.GCC) {
+      return false;
+    }
+    for (IntVar v : c.counters) {
+      if (v == sum.cost) {
+        return true;
       }
     }
-    if (c.sub() && pairsEnabled()) {
-      postPairs(c, sums);
+    for (IntVar v : c.x) {
+      if (v == sum.cost) {
+        return true;
+      }
     }
+    return false;
   }
 
   // the counters of a GCC, with a new counter for each value that is not counted
