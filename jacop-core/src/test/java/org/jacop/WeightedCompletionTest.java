@@ -342,6 +342,78 @@ class WeightedCompletionTest {
     assertTrue(compared > 300, "satisfiable instances: " + compared);
   }
 
+  @Test
+  void parallelBoundWithLargeWeightsAndDurationsKeepsTheSolutions() {
+    // w * d of a task overflowed the int range (50624 * 46556) in the bound of the other tasks,
+    // so the latest starts and the cost bound came out too tight and no solution was left
+    int[] d = {46556, 30015, 56061};
+    int[] r = {1, 1, 1};
+    int[] w = {50624, 63221, 84695};
+    int[] lo = {-46558, -30016, -56060};
+    int[] hi = {-46558, -30014, -56059};
+    int[] costs = {4881, 4953};
+    long expected = bruteForceCount(4, d, r, w, lo, hi, costs);
+    assertEquals(179, expected);
+    assertEquals(expected, countSolutions(4, d, r, w, lo, hi, costs));
+  }
+
+  @Test
+  void parallelBoundBeyondTheLongRangeKeepsTheSolutions() {
+    // twice the constant part of the bound (the fixed tasks at -530000001 with weight 1.8e9)
+    // wrapped
+    // around the long range without notice, and the constraint failed on a model with solutions
+    Store store = new Store();
+    IntVar[] s = bigTasks(store, -530000001);
+    IntVar cost = new IntVar(store, "cost", -5, 5);
+    store.impose(new WeightedCompletion(s, ones(10), ones(10), weights(1_800_000_000), 6, cost));
+    assertTrue(store.consistency());
+    store.setLevel(store.level + 1);
+    for (int i = 5; i < 10; i++) {
+      s[i].domain.in(store.level, s[i], 529999999, 529999999);
+    }
+    assertTrue(store.consistency());
+    assertTrue(cost.dom().contains(0));
+  }
+
+  @Test
+  void parallelBoundBeyondTheLongRangeStillChecksAFixedSchedule() {
+    // the same tasks with the fixed ones 1 later: sum w * (s + d) = 9e9 is above the cost
+    Store store = new Store();
+    IntVar[] s = bigTasks(store, -530000000);
+    IntVar cost = new IntVar(store, "cost", -5, 5);
+    store.impose(new WeightedCompletion(s, ones(10), ones(10), weights(1_800_000_000), 6, cost));
+    assertTrue(store.consistency());
+    store.setLevel(store.level + 1);
+    for (int i = 5; i < 10; i++) {
+      s[i].domain.in(store.level, s[i], 529999999, 529999999);
+    }
+    assertFalse(store.consistency());
+  }
+
+  // five tasks fixed at fixed and five free in 0..529999999
+  private static IntVar[] bigTasks(Store store, int fixed) {
+    IntVar[] s = new IntVar[10];
+    for (int i = 0; i < 10; i++) {
+      s[i] =
+          i < 5
+              ? new IntVar(store, "s" + i, fixed, fixed)
+              : new IntVar(store, "s" + i, 0, 529999999);
+    }
+    return s;
+  }
+
+  private static int[] ones(int count) {
+    int[] one = new int[count];
+    Arrays.fill(one, 1);
+    return one;
+  }
+
+  private static int[] weights(int weight) {
+    int[] w = new int[10];
+    Arrays.fill(w, weight);
+    return w;
+  }
+
   // the solutions of the constraint alone with the starts in lo..hi and the cost in costs[0..1]
   private static long countSolutions(
       int cap, int[] d, int[] r, int[] w, int[] lo, int[] hi, int[] costs) {

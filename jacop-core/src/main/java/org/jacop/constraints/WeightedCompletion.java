@@ -30,6 +30,7 @@
 
 package org.jacop.constraints;
 
+import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
@@ -477,7 +478,7 @@ public class WeightedCompletion extends Constraint
     double highest =
         bound
             - busy[k]
-            - weights[i] * durations[i] / 2.0
+            - (double) weights[i] * durations[i] / 2.0
             + (double) weights[i] * ((long) starts[i].max() + durations[i])
             + (totalWeight - weights[i]) * delay;
     return highest + slack(highest) < cost.max();
@@ -968,6 +969,10 @@ public class WeightedCompletion extends Constraint
     double max = cost.max();
     evaluate(max, -1);
     if (inexact) {
+      // no bound within the long range; the sum of a fixed schedule is still checked
+      if (allFixed()) {
+        costOfFixed(store);
+      }
       return;
     }
     long best = ceilBound(boundTwice, boundRelaxed);
@@ -1042,7 +1047,7 @@ public class WeightedCompletion extends Constraint
   private void evaluate(double max, int only) {
     // before sortBy, which reuses the keys of the fixed tasks
     profile();
-    long twice = collectJobs();
+    collectJobs();
     sortByLow(jobs, jobCount);
     origin = jobCount > 0 ? lo[jobs[0]] : 0;
     long jobWeight = 0;
@@ -1055,6 +1060,7 @@ public class WeightedCompletion extends Constraint
     }
     inexact = false;
     try {
+      long twice = constantTwice();
       boundTwice = shiftedTwice(twice, jobWeight);
       boundRelaxed = relaxation(-1) - relaxedTolerance;
       for (int i = 0; i < n; i++) {
@@ -1087,25 +1093,33 @@ public class WeightedCompletion extends Constraint
       if (only < 0 && highest + slack(highest) <= max) {
         return;
       }
-      othersTwice[i] = shiftedTwice(twice - w * d, jobWeight - w);
+      othersTwice[i] = shiftedTwice(twice - (long) w * d, jobWeight - w);
       othersRelaxed[i] = relaxation(i) - relaxedTolerance;
     }
     othersBound[i] = othersTwice[i] / 2.0 + othersRelaxed[i];
   }
 
-  // it collects the jobs of the relaxation and returns twice the constant part of the bound
-  private long collectJobs() {
-    long twice = 0;
+  // it collects the jobs of the relaxation: the free tasks that use the resource
+  private void collectJobs() {
     jobCount = 0;
     for (int i = 0; i < n; i++) {
-      isJob[i] = false;
-      if (lo[i] == hi[i] || proc[i] == 0) {
-        twice += 2L * weights[i] * (lo[i] + durations[i]);
-      } else {
-        twice += (long) weights[i] * durations[i];
+      isJob[i] = lo[i] != hi[i] && proc[i] != 0;
+      if (isJob[i]) {
         jobs[jobCount++] = i;
-        isJob[i] = true;
       }
+    }
+  }
+
+  // twice the constant part of the bound: w * (min + d) of the other tasks and w * d / 2 of the
+  // jobs; it throws ArithmeticException beyond the long range
+  private long constantTwice() {
+    long twice = 0;
+    for (int i = 0; i < n; i++) {
+      long term =
+          isJob[i]
+              ? (long) weights[i] * durations[i]
+              : Math.multiplyExact(2L * weights[i], lo[i] + durations[i]);
+      twice = Math.addExact(twice, term);
     }
     return twice;
   }
@@ -1661,6 +1675,47 @@ public class WeightedCompletion extends Constraint
     return failure ? best > max : best >= v;
   }
 
+  // the cost of a fixed schedule is at least its sum
+  private void costOfFixed(Store store) {
+    long total = groundTotal();
+    if (total > cost.max()) {
+      throw Store.failException;
+    }
+    if (total > cost.min()) {
+      cost.domain.inMin(store.level, cost, (int) total);
+    }
+  }
+
+  private boolean allFixed() {
+    for (IntVar s : starts) {
+      if (!s.singleton()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // sum(i) w * (s + d) of the fixed starts, clamped to the long range, which an int cost decides
+  private long groundTotal() {
+    long total = 0;
+    try {
+      for (int i = 0; i < n; i++) {
+        total = Math.addExact(total, (long) weights[i] * ((long) starts[i].value() + durations[i]));
+      }
+      return total;
+    } catch (ArithmeticException e) {
+      BigInteger exact = BigInteger.ZERO;
+      for (int i = 0; i < n; i++) {
+        long end = (long) starts[i].value() + durations[i];
+        exact = exact.add(BigInteger.valueOf(weights[i]).multiply(BigInteger.valueOf(end)));
+      }
+      if (exact.bitLength() < 64) {
+        return exact.longValue();
+      }
+      return exact.signum() < 0 ? Long.MIN_VALUE : Long.MAX_VALUE;
+    }
+  }
+
   @Override
   public int getDefaultConsistencyPruningEvent() {
     return IntDomain.BOUND;
@@ -1668,13 +1723,10 @@ public class WeightedCompletion extends Constraint
 
   @Override
   public boolean satisfied() {
-    long total = 0;
-    for (int i = 0; i < n; i++) {
-      if (!starts[i].singleton()) {
-        return false;
-      }
-      total += (long) weights[i] * starts[i].value() + (long) weights[i] * durations[i];
+    if (!allFixed()) {
+      return false;
     }
+    long total = groundTotal();
     if (parallel) {
       for (int i = 0; i < n; i++) {
         lo[i] = starts[i].value();
