@@ -5750,6 +5750,10 @@ class GlobalConstraints implements ParserTreeConstants {
     }
     IntVar[] opt =
         node.jjtGetNumChildren() > 4 ? support.getVarArray((SimpleNode) node.jjtGetChild(4)) : null;
+    // disjunctive_setup.mzn posts d >= 0 next to both forms, so only hand-written FlatZinc brings a
+    // duration that may be negative here; it is pruned to d >= 0, as for the cumulatives, since
+    // UnaryTransition rejects a negative one
+    nonNegative(dur);
     support.pose(new UnaryTransition(str, dur, family, transitions, opt));
   }
 

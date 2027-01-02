@@ -20071,6 +20071,37 @@ class FlatzincFrontEndTest {
     }
   }
 
+  @Test
+  void disjunctiveSetupPrunesDurationsToNonNegative() throws IOException {
+    // jacop_disjunctive_setup and its optional form stopped with an error (UnaryTransition
+    // refuses durations that may be negative) and printed no status line; disjunctive_setup.mzn
+    // posts d >= 0 next to the call, so the same model with d in 0..2 is the reference
+    String tail = "var 0..3: s1 :: output_var;\nvar 0..3: s2 :: output_var;\n";
+    String[] calls = {
+      "constraint jacop_disjunctive_setup([s1,s2],[d1,1],[0,1],[0,1,1,0]);\n",
+      "var bool: o :: output_var;\n"
+          + "constraint jacop_disjunctive_setup_optional([s1,s2],[d1,1],[0,1],[0,1,1,0],[o,true]);\n"
+    };
+    for (String call : calls) {
+      for (String lcg : new String[] {"on", "off"}) {
+        String expected =
+            run(
+                "var 0..2: d1 :: output_var;\n" + tail + call + "solve satisfy;\n",
+                "-a",
+                "--lcg",
+                lcg)[0];
+        assertTrue(expected.contains("=========="), expected);
+        String out =
+            run(
+                "var -1..2: d1 :: output_var;\n" + tail + call + "solve satisfy;\n",
+                "-a",
+                "--lcg",
+                lcg)[0];
+        assertEquals(expected, out);
+      }
+    }
+  }
+
   // a model over s, y and t with constraint c is found unsatisfiable, with and without LCG
   private void assertUnsatisfiableAtOnce(String... constraints) throws IOException {
     String vars =
