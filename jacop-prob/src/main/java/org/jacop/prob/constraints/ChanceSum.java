@@ -531,19 +531,41 @@ public class ChanceSum extends Constraint
     double[] fractions =
         total > 0 ? new double[] {1.0 / 64, 1.0 / 16, 1.0 / 4, 1.0 / 2, 1} : new double[] {1};
     for (double f : fractions) {
-      double s0 = Math.max(total * f, 1e-9);
-      double root = Math.sqrt(s0);
-      long[] coef = new long[n + 1];
-      for (int i = 0; i < n; i++) {
-        double a = mu[i] - k * spread[i] / (2 * root);
-        // one unit below the scaled value covers the rounding of the doubles
-        coef[i] = (long) Math.floor(a * SCALE) - 1;
+      LinearForm row = cantelliRow(vars, mu, spread, k, Math.sqrt(Math.max(total * f, 1e-9)));
+      if (row != null) {
+        rows.add(row);
       }
-      coef[n] = -SCALE;
-      long rhs = (long) Math.ceil(k * root / 2 * SCALE) + 1;
-      rows.add(new LinearForm(vars, coef, rhs, LinearForm.LE));
     }
     return rows;
+  }
+
+  // the scaled values of a row stay below this magnitude, so that the unit of rounding added to
+  // them cannot wrap a long
+  private static final double ROW_LIMIT = 0x1p62;
+
+  /**
+   * The row of the Cantelli inequality for sqrt(s0) = root, or null when a scaled coefficient or
+   * the right-hand side does not fit a long (small alpha with a large variance): a cast would
+   * saturate and the unit of rounding then wrap, giving a row that is not implied.
+   */
+  private static LinearForm cantelliRow(
+      IntVar[] vars, double[] mu, double[] spread, double k, double root) {
+    int n = mu.length;
+    long[] coef = new long[n + 1];
+    for (int i = 0; i < n; i++) {
+      double scaled = Math.floor((mu[i] - k * spread[i] / (2 * root)) * SCALE);
+      if (!(Math.abs(scaled) < ROW_LIMIT)) {
+        return null;
+      }
+      // one unit below the scaled value covers the rounding of the doubles
+      coef[i] = (long) scaled - 1;
+    }
+    coef[n] = -SCALE;
+    double right = Math.ceil(k * root / 2 * SCALE);
+    if (!(Math.abs(right) < ROW_LIMIT)) {
+      return null;
+    }
+    return new LinearForm(vars, coef, (long) right + 1, LinearForm.LE);
   }
 
   // ---- lazy clause generation

@@ -1935,4 +1935,34 @@ class ProbTest {
     assertThat(c.min()).isEqualTo(quantile);
     assertThat(allocated).isLessThan(32L << 20);
   }
+
+  // ChanceSum.relaxation cast a scaled coefficient or right-hand side beyond a long, which
+  // saturated,
+  // and then added the unit of rounding, which wrapped: with alpha = 1 / (2^31 - 1) and a weight of
+  // 2 * 10^9 the rows had coefficient Long.MAX_VALUE for x and right-hand side Long.MIN_VALUE, and
+  // cut off every x > 0 (and in the last row every x) although W = 0 with probability 1/2; a row
+  // that does not fit is left out
+  @Test
+  void testChanceSumRowsThatDoNotFitALongAreLeftOut() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", 0, 200_000);
+    IntVar c = new IntVar(store, "c", 0, 10);
+    Dist d =
+        new Dist(new int[] {0, 2_000_000_000}, new long[] {1073741823L, 1073741824L}, 2147483647L);
+    ChanceSum constraint = new ChanceSum(new IntVar[] {x}, new Dist[] {d}, c, 1, 2147483647L);
+    // every x and every c is a solution: Pr(W x <= c) >= Pr(W = 0) >= alpha
+    for (LinearForm f : constraint.relaxation()) {
+      for (int xv : new int[] {0, 1, 200_000}) {
+        for (int cv : new int[] {0, 10}) {
+          BigInteger lhs =
+              BigInteger.valueOf(f.weights()[0])
+                  .multiply(BigInteger.valueOf(xv))
+                  .add(BigInteger.valueOf(f.weights()[1]).multiply(BigInteger.valueOf(cv)));
+          assertThat(lhs)
+              .as("row " + f + " x " + xv + " c " + cv)
+              .isLessThanOrEqualTo(BigInteger.valueOf(f.c()));
+        }
+      }
+    }
+  }
 }
