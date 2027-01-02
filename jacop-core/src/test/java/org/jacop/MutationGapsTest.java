@@ -48,6 +48,7 @@ import org.jacop.constraints.AtMost;
 import org.jacop.constraints.ChannelOrder;
 import org.jacop.constraints.ConjunctionSum;
 import org.jacop.constraints.Constraint;
+import org.jacop.constraints.CountVar;
 import org.jacop.constraints.ElementInteger;
 import org.jacop.constraints.ElementIntegerFast;
 import org.jacop.constraints.LinearInt;
@@ -913,6 +914,27 @@ class MutationGapsTest {
               return new Instance(store, new Reified(sum, b), withLast(x, b));
             });
     golden(n, 1522, 1213, 90, 217, 3304);
+  }
+
+  /**
+   * CountVar with a value of more than 64 values: a counter of at least 1 keeps the bounds of the
+   * value on values of the list, explained by every list variable missing the removed values
+   * (CountVar.explainValueInList).
+   */
+  @Test
+  void countVarWideValueReasons() {
+    Counts plain = check(19, 1000, rnd -> countVarWide(rnd));
+    golden(plain, 3140, 5541, 143, 404, 3816);
+    assertTrue(plain.atoms > 1000, "atoms " + plain);
+  }
+
+  private static Instance countVarWide(Random rnd) {
+    Store store = new Store();
+    IntVar[] x = holed(store, rnd, 2 + rnd.nextInt(2), -2, 3);
+    IntVar c = new IntVar(store, "c", 0, x.length);
+    IntVar y = new IntVar(store, "y", -40, 40);
+    CountVar count = new CountVar(x, c, y);
+    return new Instance(store, count, withLast(withLast(x, c), y));
   }
 
   /**

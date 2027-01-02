@@ -273,6 +273,7 @@ import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.EntryList;
+import org.jacop.lcg.ExplanationChecker;
 import org.jacop.lcg.LinearForm;
 import org.jacop.search.ConsistencyListener;
 import org.jacop.search.CreditCalculator;
@@ -4233,6 +4234,55 @@ class SingleConstraintTest extends TestHelper {
 
     assertThat(store.consistency()).isTrue();
     assertThat(value.singleton(0)).isTrue();
+  }
+
+  /**
+   * count_var([x1, x2, x3], y, c) with c at least 1: one of the list equals y, so the bounds of y
+   * are values of their domains. The value domain, too large to be checked value by value, stayed
+   * wide and the search refuted it one value at a time, out of memory (F126 clue 1).
+   */
+  @Test
+  void countVarKeepsAWideValueWithinTheListWhenCountedAtLeastOnce() {
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 0, 5);
+    IntVar x2 = new IntVar(store, "x2", 0, 0);
+    x2.addDom(100, 100);
+    IntVar x3 = new IntVar(store, "x3", 300, 300);
+    IntVar y = new IntVar(store, "y", -20_000_000, 20_000_000);
+    IntVar c = new IntVar(store, "c", 1, 3);
+    store.impose(new CountVar(new IntVar[] {x1, x2, x3}, c, y));
+    assertThat(store.consistency()).isTrue();
+    // the bounds of the value move to values of the list, the holes stay for the search
+    assertThat(y.dom()).hasToString("{0..300}");
+
+    // under lazy clause generation the value takes the bounds of the union, each with a reason of
+    // the constraint's own that the checker accepts
+    store = new Store();
+    IntVar[] x = {
+      new IntVar(store, "x1", 0, 5), new IntVar(store, "x2", 0, 5), new IntVar(store, "x3", 0, 5)
+    };
+    y = new IntVar(store, "y", -20_000_000, 20_000_000);
+    c = new IntVar(store, "c", 0, 3);
+    CountVar count = new CountVar(x, c, y);
+    store.impose(count);
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    c.domain.inMin(store.level, c, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.dom()).hasToString("{0..5}");
+    ExplanationChecker checker = new ExplanationChecker(trail);
+    int explained = 0;
+    for (int e = 0; e < trail.size(); e++) {
+      if (trail.variable(e) == y) {
+        EntryList reason = new EntryList();
+        assertThat(count.explain(trail, e, reason)).isTrue();
+        assertThat(checker.checkReason(e, reason)).isNull();
+        explained++;
+      }
+    }
+    assertThat(explained).isEqualTo(2);
+    trail.detach();
   }
 
   @Test
