@@ -991,6 +991,134 @@ class FlatzincFrontEndTest {
   }
 
   /**
+   * The reified counts took a repeated variable at each of its positions too, and a value variable
+   * in the list as any other: with b false, count_reif([0, x, x], 3, 0, b) leaves only x = 3 and
+   * count_var_reif([x], x, 1, b) has no solution, but the negations saw neither, and the search
+   * took the values of x one by one (F126 wide fuzz, g9614_81, g9621_241: 6 * 10^6 and 4.8 * 10^7
+   * nodes here, out of memory over &plusmn;5 * 10^8). They now count as jacop_count does, each
+   * position of the value variable as 1.
+   */
+  @Test
+  void repeatedVariableCountsWithItsPositionsWhenReified() throws IOException {
+    String vars =
+        """
+        var -3000000..3000000: x :: output_var;
+        var -3000000..3000000: y :: output_var;
+        var 0..3: k :: output_var;
+        var bool: b :: output_var;
+        """;
+    // the constraint, the value given to b and what the answer must show
+    String[][] models = {
+      {"constraint jacop_count_reif([0,x,x],3,k,b);\nconstraint int_eq(k,0);\n", "false", "x = 3;"},
+      {"constraint jacop_atmost_reif([x,x],0,0,b);\n", "false", "x = 0;"},
+      {"constraint jacop_atleast_reif([x,x],7,1,b);\n", "true", "x = 7;"},
+      {"constraint jacop_count_var_reif([x],x,1,b);\n", "false", "=====UNSATISFIABLE====="},
+      {
+        "constraint jacop_count_var_reif([y,x],x,k,b);\nconstraint int_eq(y,-1);\n"
+            + "constraint int_eq(k,1);\n",
+        "false",
+        "x = -1;"
+      },
+      // half reified, count_eq_imp took the positions apart as well (AC401-review cnt/i1, i2)
+      {
+        "constraint count_eq_imp([0,x,x],3,k,b);\nconstraint int_eq(k,1);\n",
+        "true",
+        "=====UNSATISFIABLE====="
+      },
+      {
+        "constraint count_eq_imp([x,x,0],x,k,b);\nconstraint int_eq(k,1);\n",
+        "true",
+        "=====UNSATISFIABLE====="
+      }
+    };
+    for (String[] m : models) {
+      String model =
+          vars
+              + m[0]
+              + "constraint bool_eq(b,"
+              + m[1]
+              + ");\nsolve :: int_search([b,k,x,y], input_order, indomain_min) satisfy;\n";
+      String out =
+          assertTimeoutPreemptively(Duration.ofSeconds(20), () -> run(model, "-s"), m[0])[0];
+      assertTrue(out.contains(m[2]), model + out);
+      Matcher nodes = Pattern.compile("%%%mzn-stat: nodes=(\\d+)").matcher(out);
+      // no search at all when the model is refuted while it is posted
+      assertTrue(!nodes.find() || Integer.parseInt(nodes.group(1)) < 100, model + out);
+    }
+    String[] kinds = {
+      "count_reif", "count_var_reif", "atleast_reif", "atmost_reif", "count_eq_imp", "count_var_imp"
+    };
+    Random r = new Random(20270102);
+    for (int run = 0; run < 150; run++) {
+      int n = 2 + r.nextInt(2);
+      int[] lo = new int[n + 2];
+      int[] hi = new int[n + 2];
+      StringBuilder model = new StringBuilder();
+      for (int i = 0; i < n; i++) {
+        lo[i] = r.nextInt(3);
+        hi[i] = lo[i] + r.nextInt(3);
+        model.append("var %d..%d: x%d:: output_var;\n".formatted(lo[i], hi[i], i));
+      }
+      // a list with a repeated variable, or with the value variable in it
+      int[] xs = r.ints(1 + r.nextInt(3), 0, n).toArray();
+      int other = r.nextInt(n);
+      String kind = kinds[run % kinds.length];
+      if (xs.length > 1 && r.nextBoolean()) {
+        xs[1] = xs[0];
+      } else {
+        xs[0] = other;
+      }
+      lo[n] = r.nextInt(2);
+      hi[n] = lo[n] + r.nextInt(4);
+      hi[n + 1] = 1;
+      model.append("var %d..%d: k:: output_var;\n".formatted(lo[n], hi[n]));
+      model.append("var bool: b:: output_var;\n");
+      StringJoiner list = new StringJoiner(",", "[", "]");
+      Arrays.stream(xs).forEach(i -> list.add("x" + i));
+      int value = r.nextInt(4);
+      int bound = r.nextInt(xs.length + 1);
+      model.append(
+          switch (kind) {
+            case "count_reif" -> "constraint jacop_count_reif(%s,%d,k,b);\n".formatted(list, value);
+            case "count_var_reif" ->
+                "constraint jacop_count_var_reif(%s,x%d,k,b);\n".formatted(list, other);
+            case "count_eq_imp" -> "constraint count_eq_imp(%s,%d,k,b);\n".formatted(list, value);
+            case "count_var_imp" -> "constraint count_eq_imp(%s,x%d,k,b);\n".formatted(list, other);
+            default -> "constraint jacop_%s(%s,%d,%d,b);\n".formatted(kind, list, value, bound);
+          });
+      model.append("solve satisfy;\n");
+      int solutions = 0;
+      int[] v = lo.clone();
+      while (true) {
+        int target = kind.startsWith("count_var") ? v[other] : value;
+        long count = Arrays.stream(xs).filter(i -> v[i] == target).count();
+        boolean holds =
+            switch (kind) {
+              case "atleast_reif" -> count >= bound;
+              case "atmost_reif" -> count <= bound;
+              default -> count == v[n];
+            };
+        boolean half = kind.endsWith("_imp");
+        if (half ? holds || v[n + 1] == 0 : holds == (v[n + 1] == 1)) {
+          solutions++;
+        }
+        int i = 0;
+        while (i <= n + 1 && v[i] == hi[i]) {
+          v[i] = lo[i];
+          i++;
+        }
+        if (i > n + 1) {
+          break;
+        }
+        v[i]++;
+      }
+      String out = run(model.toString(), "-a")[0];
+      long found = out.lines().filter(l -> l.equals("----------")).count();
+      assertEquals(solutions, found, model + out);
+    }
+  }
+
+  /**
    * The m &gt;= x of jacop_maximum and jacop_minimum and the x[0] &lt;= y[0] of the lexicographic
    * orders were not read by DifferenceBoundsDetector, while those of int_max and int_min were:
    * {@code m = max([y, z]), m < y} over &plusmn;5 * 10^8 crept round the cycle a value at a time

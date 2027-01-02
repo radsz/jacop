@@ -2052,6 +2052,11 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
+    IntVar counted = countedWithRepeats(x, (list, n) -> poseCount(list, n, y));
+    if (counted != null) {
+      support.pose(new Reified(new XeqY(counted, c), b));
+      return;
+    }
     support.pose(new Reified(new Count(x, c, y), b));
   }
 
@@ -2061,6 +2066,15 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
+    IntVar counted =
+        y.singleton()
+            ? countedWithRepeats(x, (list, n) -> poseCount(list, n, y.value()))
+            : countedVarWithRepeats(x, y);
+    if (counted != null) {
+      // as gen_jacop_count_reif: Implies took the repeated variable at each position apart
+      support.pose(new Implies(b, new XeqY(counted, c)));
+      return;
+    }
     if (y.singleton()) {
       support.pose(new Implies(b, new Count(x, c, y.value())));
     } else {
@@ -2211,6 +2225,11 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
+    IntVar counted = countedVarWithRepeats(x, y);
+    if (counted != null) {
+      support.pose(new Reified(new XeqY(counted, c), b));
+      return;
+    }
     support.pose(new Reified(new CountVar(x, c, y), b));
   }
 
@@ -2301,6 +2320,55 @@ class GlobalConstraints implements ParserTreeConstants {
     return true;
   }
 
+  /**
+   * The count of a list in which a variable that is not fixed is repeated, posted as {@link
+   * #countWithRepeats} does, as a new variable for a reified count, or null when none is repeated
+   * or under a proof. The reified counting constraints take the repeated variable once at each
+   * position too: b = 0 with count([0, x, x], 3) = 0 leaves x = 3 only, which their negation did
+   * not see, and the search took the 4 * 10^7 values of x one by one.
+   *
+   * @param x the counted list
+   * @param count poses the count of a list of distinct variables as a variable
+   * @return the count, or null
+   */
+  private IntVar countedWithRepeats(IntVar[] x, BiConsumer<IntVar[], IntVar> count) {
+    if (!repeatsOutsideProof(x)) {
+      return null;
+    }
+    IntVar n = new IntVar(store, 0, x.length);
+    countWithRepeats(x, n, count);
+    return n;
+  }
+
+  /**
+   * The count of y in x as a new variable when y is in x or a variable of x is repeated, for a
+   * reified count, or null otherwise or under a proof: each position of y in x counts 1 whatever
+   * the value, and the others are counted as {@link #countedWithRepeats} does. CountVar under
+   * Reified took a position of y as any other: b = 0 with count_var([x], x) = 1 was not seen to
+   * fail, and the search took the values of x one by one.
+   *
+   * @param x the counted list
+   * @param y the counted value
+   * @return the count, or null
+   */
+  private IntVar countedVarWithRepeats(IntVar[] x, IntVar y) {
+    IntVar[] rest = Arrays.stream(x).filter(v -> v != y).toArray(IntVar[]::new);
+    int self = x.length - rest.length;
+    if (support.options.proof() != null || self == 0 && !repeatsOutsideProof(x)) {
+      return null;
+    }
+    IntVar others = countedWithRepeats(rest, (list, n) -> poseCountVar(list, n, y));
+    if (others == null) {
+      others = new IntVar(store, 0, rest.length);
+      if (rest.length > 0) {
+        poseCountVar(rest, others, y);
+      }
+    }
+    IntVar n = new IntVar(store, self, self + rest.length);
+    support.pose(new XplusCeqZ(others, self, n));
+    return n;
+  }
+
   // whether a variable of x that is not fixed is repeated, when not under a proof
   private boolean repeatsOutsideProof(IntVar[] x) {
     Set<IntVar> seen = new HashSet<>();
@@ -2354,6 +2422,11 @@ class GlobalConstraints implements ParserTreeConstants {
     int c = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
+    IntVar counted = countedWithRepeats(x, (list, n) -> poseCount(list, n, y));
+    if (counted != null) {
+      support.pose(new Reified(new XgteqC(counted, c), b));
+      return;
+    }
     support.pose(new Reified(new AtLeast(x, c, y), b));
   }
 
@@ -2377,6 +2450,11 @@ class GlobalConstraints implements ParserTreeConstants {
     int c = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
+    IntVar counted = countedWithRepeats(x, (list, n) -> poseCount(list, n, y));
+    if (counted != null) {
+      support.pose(new Reified(new XlteqC(counted, c), b));
+      return;
+    }
     support.pose(new Reified(new AtMost(x, c, y), b));
   }
 
