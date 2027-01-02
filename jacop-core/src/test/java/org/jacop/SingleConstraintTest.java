@@ -24327,6 +24327,58 @@ class SingleConstraintTest extends TestHelper {
   }
 
   @Test
+  void hybridTableExplanationSkipsTheHolesOfASparseColumn() {
+    // the reason that row 2 is dead walks the values of each column between its excluded values:
+    // the skip over a hole of the root domain set a copy of the loop variable, so the walk visited
+    // every missing value, 4 s for 4 * 10^8 of them; here three columns miss 10^9 values each,
+    // about
+    // 30 s before the fix, and each explanation must take under a second
+    Store store = new Store();
+    IntVar b = new IntVar(store, "b", 0, 1);
+    IntVar[] xs = new IntVar[3];
+    for (int k = 0; k < xs.length; k++) {
+      xs[k] = new IntVar(store, "x" + k, -500_000_000, -500_000_000);
+      xs[k].addDom(-499_999_990, -499_999_990);
+      xs[k].addDom(500_000_000, 500_000_000);
+      xs[k].addDom(500_000_010, 500_000_010);
+    }
+    Restriction notIn = Restriction.notIn(-500_000_000, 500_000_010);
+    Restriction[][] rows = {
+      {Restriction.eq(0), Restriction.any(), Restriction.any(), Restriction.any()},
+      {Restriction.eq(1), notIn, notIn, notIn}
+    };
+    IntVar[] scope = {b, xs[0], xs[1], xs[2]};
+    store.impose(new HybridTable(scope, rows));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    for (IntVar x : xs) {
+      store.setLevel(store.level + 1);
+      x.domain.inComplement(store.level, x, -499_999_990);
+      assertThat(store.consistency()).isTrue();
+      store.setLevel(store.level + 1);
+      x.domain.inComplement(store.level, x, 500_000_000);
+      assertThat(store.consistency()).isTrue();
+    }
+    assertThat(b.singleton(0)).as(b.toString()).isTrue();
+    ExplanationChecker checker = new ExplanationChecker(trail);
+    int explained = 0;
+    for (int e = 0; e < trail.size(); e++) {
+      if (trail.variable(e) == b && trail.reason(e) instanceof HybridTable) {
+        int entry = e;
+        EntryList reason = new EntryList();
+        assertThat(
+                assertTimeoutPreemptively(
+                    Duration.ofSeconds(1), () -> trail.explain(entry, reason)))
+            .isTrue();
+        assertThat(checker.checkReason(entry, reason)).isNull();
+        explained++;
+      }
+    }
+    assertThat(explained).isOne();
+    trail.detach();
+  }
+
+  @Test
   void cumulativeUnaryRechecksATaskWhoseDurationIsAStartItPruned() {
     // s2 is the start of task 2 and the duration of tasks 1 and 3: task 3 may have no duration,
     // so the call set it aside, and then fixed s2 = 3 from task 2; task 3 = [0, 3) overlaps

@@ -720,7 +720,8 @@ final class TableExplanation {
         if (next <= v) {
           break;
         }
-        v = next - 1;
+        // the loop goes on at next, the first value of the root domain after the hole
+        vLong = next - 1L;
         continue;
       }
       int e = notEqual(j, v);
