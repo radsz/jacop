@@ -476,7 +476,7 @@ public class DifferenceCycles extends Constraint
 
   /**
    * It tells how many conditional difference constraints can be on a cycle. With none, the
-   * constraint never fails and need not be imposed.
+   * constraint fails only through the offsets of its offset arcs (see {@link #offsetArcWidth()}).
    *
    * @return the number of conditional arcs inside strongly connected components.
    */
@@ -491,6 +491,26 @@ public class DifferenceCycles extends Constraint
    */
   public int offsetArcs() {
     return arcsOfOffset.length;
+  }
+
+  /**
+   * It tells the widest domain of a variable at an end of an arc with an offset variable that can
+   * be on a cycle: bounds propagation round a cycle that an offset makes negative moves the bounds
+   * by the weight of the cycle at a time across such a domain.
+   *
+   * @return the largest max - min of the variables of the arcs with offsets inside strongly
+   *     connected components, 0 without such arcs.
+   */
+  public long offsetArcWidth() {
+    long width = 0;
+    for (int a : arcsOfOffset) {
+      width = Math.max(width, Math.max(width(node[head[a]]), width(node[tail[a]])));
+    }
+    return width;
+  }
+
+  private static long width(IntVar v) {
+    return (long) v.max() - v.min();
   }
 
   /**

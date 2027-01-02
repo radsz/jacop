@@ -479,29 +479,17 @@ final class GeostExplanation {
     }
     boolean[] dims = obstacleDims[indexOf(obj)][t];
     // the boxes of the obstacle present at every position of its origin domain
-    List<long[][]> frames = frames(trail, other, position, dims);
+    Compulsory frames = frames(trail, other, position, dims);
     if (frames == null || frames.isEmpty()) {
       return null;
     }
     Obstacle ob = new Obstacle(j, dims);
-    for (long[][] frame : frames) {
-      for (Dbox p : shape.boxes) {
-        long[][] box = new long[k][2];
-        boolean empty = false;
-        for (int i = 0; i < k; i++) {
-          if (!dims[i]) {
-            box[i][0] = Long.MIN_VALUE / 4;
-            box[i][1] = Long.MAX_VALUE / 4;
-            continue;
-          }
-          long len = frame[i][1] + p.length[i] - 1;
-          box[i][0] = frame[i][0] - (p.length[i] - 1) - p.origin[i];
-          box[i][1] = box[i][0] + len - 1;
-          empty |= len <= 0;
-        }
-        if (!empty && intersects(box, region)) {
-          ob.boxes.add(box);
-        }
+    for (Dbox p : shape.boxes) {
+      addForbidden(ob, frames.boxes, p, dims, region);
+      // a piece with a side of length 0 on the border between two boxes of the obstacle meets
+      // neither, though it lies in the cells of their union
+      if (!zeroSide(p, dims)) {
+        addForbidden(ob, frames.cells, p, dims, region);
       }
     }
     if (ob.boxes.isEmpty()) {
@@ -520,6 +508,48 @@ final class GeostExplanation {
     return ob;
   }
 
+  // the origins of piece p that meet one of the frames, as boxes of the obstacle
+  private void addForbidden(
+      Obstacle ob, List<long[][]> frames, Dbox p, boolean[] dims, long[][] region) {
+    for (long[][] frame : frames) {
+      long[][] box = new long[k][2];
+      boolean empty = false;
+      for (int i = 0; i < k; i++) {
+        if (!dims[i]) {
+          box[i][0] = Long.MIN_VALUE / 4;
+          box[i][1] = Long.MAX_VALUE / 4;
+          continue;
+        }
+        long len = frame[i][1] + p.length[i] - 1;
+        box[i][0] = frame[i][0] - (p.length[i] - 1) - p.origin[i];
+        box[i][1] = box[i][0] + len - 1;
+        empty |= len <= 0;
+      }
+      if (!empty && intersects(box, region)) {
+        ob.boxes.add(box);
+      }
+    }
+  }
+
+  private boolean zeroSide(Dbox p, boolean[] dims) {
+    for (int i = 0; i < k; i++) {
+      if (dims[i] && p.length[i] == 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The compulsory parts of an object: those of its boxes, and the cells covered by the union of
+   * its boxes.
+   */
+  private record Compulsory(List<long[][]> boxes, List<long[][]> cells) {
+    boolean isEmpty() {
+      return boxes.isEmpty() && cells.isEmpty();
+    }
+  }
+
   private int indexOf(GeostObject obj) {
     return obj.no >= 0 && obj.no < geost.objects.length && geost.objects[obj.no] == obj
         ? obj.no
@@ -530,8 +560,7 @@ final class GeostExplanation {
    * The compulsory parts of an object as {origin, length} per dimension (length may be 0, as in
    * Geost's frames, for a fixed shape), or null when its shapes are not handled here.
    */
-  private List<long[][]> frames(
-      AtomicTrail trail, GeostObject other, int position, boolean[] dims) {
+  private Compulsory frames(AtomicTrail trail, GeostObject other, int position, boolean[] dims) {
     IntVar sv = other.shapeId;
     int sMin = trail.minBefore(sv, position);
     int sMax = trail.maxBefore(sv, position);
@@ -554,12 +583,12 @@ final class GeostExplanation {
     }
     FrameKey fk = holes ? null : new FrameKey(key, dims);
     if (fk != null) {
-      List<long[][]> cached = frameCache.get(fk);
+      Compulsory cached = frameCache.get(fk);
       if (cached != null) {
         return cached;
       }
     }
-    List<long[][]> computed = computeFrames(trail, other, position, dims, sMin, sMax);
+    Compulsory computed = computeFrames(trail, other, position, dims, sMin, sMax);
     if (fk != null) {
       if (frameCache.size() >= FRAME_CACHE) {
         frameCache.clear();
@@ -572,7 +601,7 @@ final class GeostExplanation {
   /** The most compulsory parts remembered. */
   private static final int FRAME_CACHE = 1 << 14;
 
-  private final HashMap<FrameKey, List<long[][]>> frameCache = new HashMap<>();
+  private final HashMap<FrameKey, Compulsory> frameCache = new HashMap<>();
 
   // the bounds, shapes and dimensions of an object that its compulsory parts depend on
   private static final class FrameKey {
@@ -597,7 +626,7 @@ final class GeostExplanation {
     }
   }
 
-  private List<long[][]> computeFrames(
+  private Compulsory computeFrames(
       AtomicTrail trail, GeostObject other, int position, boolean[] dims, int sMin, int sMax) {
     List<long[][]> frames = new ArrayList<>();
     if (sMin == sMax) {
@@ -611,16 +640,15 @@ final class GeostExplanation {
         }
       }
       if (geost.shapeRegister[sMin].boxes.size() == 1) {
-        return frames;
+        return new Compulsory(frames, List.of());
       }
     }
     // the cells covered by the union of the boxes of every shape at every origin
     List<long[][]> cells = compulsoryCells(trail, other, position, dims, sMin, sMax);
     if (cells == null) {
-      return sMin == sMax ? frames : null;
+      return sMin == sMax ? new Compulsory(frames, List.of()) : null;
     }
-    frames.addAll(cells);
-    return frames;
+    return new Compulsory(frames, cells);
   }
 
   /** The most cells tested for a compulsory part of an object of several boxes or shapes. */

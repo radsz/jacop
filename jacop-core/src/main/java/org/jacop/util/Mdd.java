@@ -364,52 +364,8 @@ public class Mdd {
   }
 
   /**
-   * Common logic for adding a tuple to the diagram structure.
-   *
-   * @param tuple the tuple to add
-   * @param positions precomputed positions array (can be null, will be computed if needed)
-   * @return the final node position after adding the tuple
-   */
-  private int addTupleToDiagram(int[] tuple, int[] positions) {
-    int nodePosition = 0;
-    int varNo = 0;
-
-    for (int i = 0; i < tuple.length; i++) {
-      int value = tuple[i];
-      int indexOfValue;
-      if (positions != null && i < positions.length && positions[i] != -1) {
-        indexOfValue = positions[i];
-      } else {
-        indexOfValue = findPosition(value, views[varNo].indexToValue);
-      }
-      if (ASSERTS_ENABLED && indexOfValue == -1) {
-        throw new IllegalStateException("Assertion failed");
-      }
-      nodePosition += indexOfValue;
-      varNo++;
-
-      ensureSize(nodePosition + 1);
-
-      if (diagram[nodePosition] == NOEDGE) {
-        // new node and path.
-        if (varNo == tuple.length) {
-          diagram[nodePosition] = TERMINAL;
-        } else {
-          diagram[nodePosition] = freePosition;
-          freePosition += domainLimits[varNo];
-          // reduce() and describeMdd() read every cell of the new node
-          ensureSize(freePosition);
-          nodePosition = diagram[nodePosition];
-        }
-      } else {
-        nodePosition = diagram[nodePosition];
-      }
-    }
-    return nodePosition;
-  }
-
-  /**
-   * It allows to add one by one tuple before the reduction of the initial Mdd takes place.
+   * It allows to add one by one tuple before the reduction of the initial Mdd takes place. A tuple
+   * with a value outside the domain of its variable is skipped, as Mdd(vars, table) does.
    *
    * @param tuple an allowed tuple being added to Mdd.
    */
@@ -420,7 +376,10 @@ public class Mdd {
           String.valueOf("Mdd can not be extended after shrinking operation was performed"));
     }
 
-    addTupleToDiagram(tuple, null);
+    int[] positions = new int[tuple.length];
+    if (fillPositionsForTuple(tuple, positions)) {
+      addTuplePathToDiagram(positions, tuple);
+    }
   }
 
   /**

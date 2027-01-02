@@ -42,6 +42,8 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.jacop.fz.Fz2jacop;
 import org.jacop.fz.Options;
+import org.jacop.fz.SolverStack;
+import org.jacop.jasat.cdcl.CdclSolver;
 
 /**
  * Solves an XCSP3 instance with JaCoP and prints the answer in the format of the XCSP3 competition.
@@ -64,7 +66,7 @@ public final class Xcsp2jacop {
    */
   public static void main(String[] args) {
     watchdog = true;
-    System.exit(run(args));
+    System.exit(SolverStack.call(() -> run(args)));
   }
 
   // a run from the command line answers by its time limit, whatever the solver is doing then
@@ -78,12 +80,13 @@ public final class Xcsp2jacop {
       Long.getLong("org.jacop.fz.xcsp.watchdogMargin", 1000);
 
   private static Thread startWatchdog(PrintStream stdout, long deadlineNanos) {
+    long deadline = wallDeadline(deadlineNanos);
     Thread w =
         new Thread(
             () -> {
               try {
                 long wait;
-                while ((wait = (deadlineNanos - System.nanoTime()) / 1_000_000) > 0) {
+                while ((wait = (deadline - System.nanoTime()) / 1_000_000) > 0) {
                   Thread.sleep(wait);
                 }
               } catch (InterruptedException e) {
@@ -104,6 +107,22 @@ public final class Xcsp2jacop {
     w.setDaemon(true);
     w.start();
     return w;
+  }
+
+  /**
+   * When the watchdog answers: at the deadline, or under the virtual clock, where the search counts
+   * its work and may take longer than the time limit on the wall clock, {@link
+   * Options#VIRTUAL_CLOCK_WALL_FACTOR} times as late, as the watchdog of the FlatZinc front end.
+   *
+   * @param deadlineNanos the time limit and its margin, as given by {@link System#nanoTime()}
+   * @return the time the watchdog answers, as given by {@link System#nanoTime()}
+   */
+  static long wallDeadline(long deadlineNanos) {
+    if (!CdclSolver.VIRTUAL_CLOCK) {
+      return deadlineNanos;
+    }
+    long now = System.nanoTime();
+    return now + Options.VIRTUAL_CLOCK_WALL_FACTOR * Math.max(0, deadlineNanos - now);
   }
 
   /**
@@ -187,38 +206,12 @@ public final class Xcsp2jacop {
     Path fzn;
     XcspReader reader = null;
     try {
-      Path dir =
-          keep != null && keep.toAbsolutePath().getParent() != null
-              ? keep.toAbsolutePath().getParent()
-              : Path.of(System.getProperty("java.io.tmpdir"));
+      Path dir = workDirectory(keep);
       reader = new XcspReader(dir);
-      try (InputStream in = open(file)) {
-        try {
-          reader.read(in);
-        } catch (XcspException e) {
-          // the end of an input that xz could not read, rather than an unsupported instance
-          xzStatus(in, false);
-          throw e;
-        } catch (ArithmeticException
-            | IllegalArgumentException
-            | IllegalStateException
-            | IndexOutOfBoundsException
-            | NullPointerException e) {
-          // an overflow or a malformed construct the reader does not check: no status line
-          // otherwise
-          xzStatus(in, false);
-          throw new XcspException("cannot read the instance: " + e);
-        }
-        xzStatus(in, true);
-      }
+      read(reader, file);
       fzn = keep != null ? keep : Files.createTempFile(dir, "xcsp", ".fzn");
       Outputs outputs = outputs(reader);
-      String solve = "solve satisfy;";
-      if (reader.objective != null) {
-        reader.m.outputVars.add(reader.objective);
-        solve =
-            "solve " + (reader.minimize ? "minimize " : "maximize ") + reader.objective.name + ";";
-      }
+      String solve = solveItem(reader);
       reader.m.write(fzn, outputs.decls, solve);
       stdout.println(
           "c XCSP3 read in "
@@ -250,19 +243,7 @@ public final class Xcsp2jacop {
       Runtime.getRuntime().addShutdownHook(hook);
       System.setOut(filtered);
       current = filter;
-      // -a in any of its forms: read twice, it reports a number of solutions (-n) never given
-      if (reader.objective != null
-          && !fzArgs.contains("-a")
-          && !fzArgs.contains("--all")
-          && !fzArgs.contains("--all-solutions")) {
-        fzArgs.add(0, "-a");
-      }
-      if (limit > 0) {
-        // the time limit runs from the start, reading included
-        long left = limit - (System.nanoTime() - t0) / 1_000_000;
-        fzArgs.add("-t");
-        fzArgs.add(Long.toString(Math.max(1, left)));
-      }
+      solverArguments(fzArgs, reader.objective != null, t0, limit);
       fzArgs.add(fzn.toAbsolutePath().toString());
       int status;
       try {
@@ -296,6 +277,79 @@ public final class Xcsp2jacop {
         reader.m.discard();
       }
     }
+  }
+
+  // the directory of the FlatZinc model: that of the file to keep, else the temporary directory
+  private static Path workDirectory(Path keep) {
+    return keep != null && keep.toAbsolutePath().getParent() != null
+        ? keep.toAbsolutePath().getParent()
+        : Path.of(System.getProperty("java.io.tmpdir"));
+  }
+
+  // reads the instance into the reader; an input that xz could not read reports its status
+  private static void read(XcspReader reader, String file) throws IOException {
+    try (InputStream in = open(file)) {
+      try {
+        reader.read(in);
+      } catch (XcspException e) {
+        // the end of an input that xz could not read, rather than an unsupported instance
+        xzStatus(in, false);
+        throw e;
+      } catch (ArithmeticException
+          | IllegalArgumentException
+          | IllegalStateException
+          | IndexOutOfBoundsException
+          | NullPointerException e) {
+        // an overflow or a malformed construct the reader does not check: no status line
+        // otherwise
+        xzStatus(in, false);
+        throw new XcspException("cannot read the instance: " + e);
+      }
+      xzStatus(in, true);
+    }
+  }
+
+  // the solve item of the FlatZinc model; the objective becomes an output variable
+  private static String solveItem(XcspReader reader) {
+    if (reader.objective == null) {
+      return "solve satisfy;";
+    }
+    reader.m.outputVars.add(reader.objective);
+    return "solve " + (reader.minimize ? "minimize " : "maximize ") + reader.objective.name + ";";
+  }
+
+  // adds -a for an optimisation and the time limit to the arguments of the FlatZinc solver
+  private static void solverArguments(
+      List<String> fzArgs, boolean optimisation, long t0, long limit) {
+    // -a in any of its forms: read twice, it reports a number of solutions (-n) never given
+    if (optimisation
+        && !fzArgs.contains("-a")
+        && !fzArgs.contains("--all")
+        && !fzArgs.contains("--all-solutions")) {
+      fzArgs.add(0, "-a");
+    }
+    if (limit > 0) {
+      fzArgs.add("-t");
+      fzArgs.add(Long.toString(solverTimeOut(t0, limit)));
+    }
+  }
+
+  /**
+   * The time-out of the FlatZinc solver: the time limit runs from the start, reading included;
+   * under the virtual clock, where the search counts its work and gets the whole time-out whenever
+   * it starts, the whole limit, so that the time it took to read the instance on the wall clock
+   * does not change the run.
+   *
+   * @param t0 the start of the run, as given by {@link System#nanoTime()}
+   * @param limit the time limit in milliseconds
+   * @return the time-out in milliseconds, at least 1
+   */
+  static long solverTimeOut(long t0, long limit) {
+    if (CdclSolver.VIRTUAL_CLOCK) {
+      return limit;
+    }
+    long left = limit - (System.nanoTime() - t0) / 1_000_000;
+    return Math.max(1, left);
   }
 
   // the xz program: the property org.jacop.fz.xcsp.xz, else the first of the fixed system paths

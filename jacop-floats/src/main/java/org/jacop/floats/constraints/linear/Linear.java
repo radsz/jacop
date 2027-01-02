@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.DoubleStream;
 import java.util.stream.Stream;
 import org.jacop.api.UsesQueueVariable;
+import org.jacop.api.VarMap;
 import org.jacop.constraints.PrimitiveConstraint;
 import org.jacop.core.IntDomain;
 import org.jacop.core.Store;
@@ -175,6 +176,15 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
   private double sumHigh;
 
   /**
+   * The variables x and y of a row w x - w y == 0 as it was given, before the fixed variables were
+   * moved into the sum, or null: x and y fixed within the precision of each other and meeting are
+   * equal (see {@link #fixedEqualPair()}) whatever the order in which they were fixed.
+   */
+  private FloatVar pairX;
+
+  private FloatVar pairY;
+
+  /**
    * Constructs a Linear constraint with a constant sum.
    *
    * @param store current store
@@ -186,6 +196,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
    */
   public Linear(Store store, FloatVar[] list, double[] weights, String rel, double sum) {
     commonInitialization(store, list, weights, rel, sum, null, null);
+    rememberPair(list, weights, sum);
   }
 
   /**
@@ -227,6 +238,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
         sum,
         decimals,
         decimal && Double.isFinite(sum) ? decimalOf(sum) : null);
+    rememberPair(list, weights, sum);
   }
 
   /**
@@ -250,6 +262,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
       BigDecimal[] decimalWeights,
       BigDecimal decimalSum) {
     commonInitialization(store, list, weights, rel, sum, decimalWeights, decimalSum);
+    rememberPair(list, weights, sum);
   }
 
   /**
@@ -268,14 +281,11 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
         new String[] {"list", "weights", "rel", "sum"},
         new Object[][] {list, {weights}, {rel}, {sum}});
 
-    commonInitialization(
-        store,
-        Stream.concat(Arrays.stream(list), Stream.of(sum)).toArray(FloatVar[]::new),
-        DoubleStream.concat(Arrays.stream(weights), DoubleStream.of(-1)).toArray(),
-        rel,
-        0,
-        null,
-        null);
+    FloatVar[] all = Stream.concat(Arrays.stream(list), Stream.of(sum)).toArray(FloatVar[]::new);
+    double[] allWeights =
+        DoubleStream.concat(Arrays.stream(weights), DoubleStream.of(-1)).toArray();
+    commonInitialization(store, all, allWeights, rel, 0, null, null);
+    rememberPair(all, allWeights, 0);
   }
 
   /**
@@ -305,6 +315,10 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
         sum,
         null,
         null);
+    if (variables.size() == 2) {
+      rememberPair(
+          variables.toArray(new FloatVar[0]), new double[] {weights.get(0), weights.get(1)}, sum);
+    }
   }
 
   private void commonInitialization(
@@ -675,14 +689,21 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
   @Override
   public void consistency(Store store) {
 
+    // before the pruning, which may cut a point of x off y and so let the pair differ only when x
+    // was fixed before y; PneqC and PneqQ fail on such a pair as well
+    if (relationType == NE && fixedEqualPair()) {
+      throw Store.failException;
+    }
+
     // compute for original relation
     linearTree.root.rel = relationType;
+    linearTree.root.keepStrictBound = strictOnCoarseRow(relationType);
 
     resyncWhenReified();
     pruneRelation();
     checkExactlyWhenOverflowing(relationType);
 
-    checkStrictRelationWhenGround(relationType);
+    checkWhenGround(relationType);
 
     if (relationType != EQ && entailed(relationType)) {
       removeConstraint();
@@ -692,17 +713,97 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
   @Override
   public void notConsistency(Store store) {
 
+    if (NEG_REL[relationType] == NE && fixedEqualPair()) {
+      throw Store.failException;
+    }
+
     // compute for negated original relation
     linearTree.root.rel = NEG_REL[relationType];
+    linearTree.root.keepStrictBound = strictOnCoarseRow(NEG_REL[relationType]);
 
     resyncWhenReified();
     pruneRelation();
     checkExactlyWhenOverflowing(NEG_REL[relationType]);
 
-    checkStrictRelationWhenGround(NEG_REL[relationType]);
+    checkWhenGround(NEG_REL[relationType]);
 
     if (NEG_REL[relationType] != EQ && entailed(NEG_REL[relationType])) {
       removeConstraint();
+    }
+  }
+
+  /**
+   * Whether the tree keeps the bound of the relation. A strict relation does so on a row whose
+   * every variable is a finite point or holds only floats with an ulp above the precision, some
+   * variable having such floats, or whose bound has an ulp above the precision: the exact weighted
+   * sum is no double in general, so the tree compares it with the bound itself and not with the
+   * double next to it, which lost every sum in between (a decimal widened to a few fine floats
+   * makes the row no coarse one, but the bound 2e15 + 1.25 still has an ulp of 0.25). A point whose
+   * sum meets the bound is still rejected by {@link #checkStrictRelationWhenGround(byte)}. A
+   * disequality on a coarse row steps over no sum either: at 2.7e16 the sum c has an ulp of 4 while
+   * the exact sums lie in c..c + 1, so the step to c + 4 failed a box whose other points are
+   * solutions. A row within the precision is pruned as before.
+   */
+  private boolean strictOnCoarseRow(byte rel) {
+    if (rel == NE) {
+      return coarseRow();
+    }
+    if (rel != LT && rel != GT) {
+      return false;
+    }
+    double bound = rel == LT ? linearTree.root.high : linearTree.root.low;
+    return coarseRow() || Double.isFinite(bound) && Math.ulp(bound) > FloatDomain.precision();
+  }
+
+  private boolean coarseRow() {
+    boolean any = false;
+    for (FloatVar x : list) {
+      double min = x.min();
+      double max = x.max();
+      if (!Double.isFinite(min) || !Double.isFinite(max)) {
+        return false;
+      }
+      boolean coarse = coarse(min, max);
+      if (min != max && !coarse) {
+        return false;
+      }
+      any |= coarse;
+    }
+    return any;
+  }
+
+  // whether every float of min..max, which holds no 0, has an ulp above the precision
+  private static boolean coarse(double min, double max) {
+    if (min <= 0.0 && max >= 0.0) {
+      return false;
+    }
+    return Math.ulp(min > 0.0 ? min : -max) > FloatDomain.precision();
+  }
+
+  /**
+   * Checks the relation exactly once all variables are fixed: a disequality on a coarse row only on
+   * an exact tie, otherwise as {@link #checkStrictRelationWhenGround(byte)}.
+   *
+   * @param rel the relation that must hold.
+   */
+  private void checkWhenGround(byte rel) {
+    if (rel == NE && coarseRow()) {
+      failOnExactTie();
+    } else {
+      checkStrictRelationWhenGround(rel);
+    }
+  }
+
+  /**
+   * Fails a disequality on a coarse row only where its exact weighted sum, all variables fixed,
+   * meets the sum: the floats of such a row differ beyond the precision, so the equality within the
+   * precision (see {@link #equalWithinPrecision()}) failed boxes in which every point satisfies the
+   * disequality.
+   */
+  private void failOnExactTie() {
+    Integer comparison = decimalWeights != null ? compareDecimalsWhenGround() : compareWhenGround();
+    if (comparison != null && comparison == 0) {
+      throw Store.failException;
     }
   }
 
@@ -716,7 +817,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
   private void checkStrictRelationWhenGround(byte rel) {
 
     if (decimalWeights != null) {
-      if ((rel == NE && entailed(EQ)) || (sumNextToZero() && entailed(NEG_REL[rel]))) {
+      if ((rel == NE && equalWithinPrecision()) || (sumNextToZero() && entailed(NEG_REL[rel]))) {
         throw Store.failException;
       }
       if ((rel == LT || rel == GT) && !holdsOnDecimalsWhenGround(rel)) {
@@ -728,7 +829,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     // the equality holds on a sum within the precision of sum (satisfied() of == and notSatisfied()
     // of !=), so the disequality fails there: under a reification rewritten to the disequality it
     // was not asked again and a box on which == holds was accepted with the reification false
-    if (rel == NE && entailed(EQ)) {
+    if (rel == NE && equalWithinPrecision()) {
       throw Store.failException;
     }
 
@@ -749,6 +850,75 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
     if (!holds) {
       throw Store.failException;
     }
+  }
+
+  /**
+   * Whether the equality holds within the precision, so that the disequality fails: on a weighted
+   * sum within the precision that meets the sum, or, for w x - w y == 0, on x and y fixed within
+   * the precision of each other whose domains meet (see {@link #fixedEqualPair()}).
+   */
+  private boolean equalWithinPrecision() {
+    return entailed(EQ) || fixedEqualPair();
+  }
+
+  // records x and y of a row w x - w y == 0 as given, before commonInitialization folded the fixed
+  // variables into the sum
+  private void rememberPair(FloatVar[] given, double[] w, double c) {
+    if (given != null
+        && w != null
+        && given.length == 2
+        && w.length == 2
+        && w[0] == -w[1]
+        && w[0] != 0
+        && c == 0) {
+      pairX = given[0];
+      pairY = given[1];
+    }
+  }
+
+  /**
+   * Gives a copy the pair of the constraint copied, or none when it has none: the copy is built
+   * from the variables that were not folded into the sum, on which its constructor may see a pair
+   * that the row as given was not ({@code 2 x - 2 y + z == 0} with z fixed to 0). A variable of the
+   * scope is mapped, and one folded into the sum, a point, becomes a point of the target store,
+   * since the map holds only the scope.
+   *
+   * @param original the constraint copied
+   * @param map the map of the variables
+   */
+  protected void keepPair(Linear original, VarMap map) {
+    pairX = original.pairX == null ? null : original.mapped(original.pairX, map);
+    pairY = original.pairY == null ? null : original.mapped(original.pairY, map);
+  }
+
+  private FloatVar mapped(FloatVar v, VarMap map) {
+    for (FloatVar x : list) {
+      if (x == v) {
+        return map.get(v);
+      }
+    }
+    return new FloatVar(map.target(), v.min(), v.max());
+  }
+
+  /**
+   * Whether the row is w x - w y == 0 with x and y fixed within the precision of each other, as
+   * PneqQ takes them, and with domains that meet, so that the equality does not fail on them: x = y
+   * fixes both within the precision, while the bounds of w x - w y then lie up to 2 |w| times the
+   * precision apart, and x - y != 0 accepted them. The tolerance is the precision itself, whatever
+   * w, and the test is on x and y as given, so a variable fixed to a point before the row was
+   * posted and folded into its sum gives the same answer as one fixed after.
+   */
+  private boolean fixedEqualPair() {
+    if (pairX == null) {
+      return false;
+    }
+    FloatVar p = pairX;
+    FloatVar q = pairY;
+    return p.singleton()
+        && q.singleton()
+        && p.domain.isIntersecting(q.domain)
+        && Math.abs(p.min() - q.max()) <= FloatDomain.precision()
+        && Math.abs(p.max() - q.min()) <= FloatDomain.precision();
   }
 
   /**
@@ -982,7 +1152,7 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
           return rel == LT ? comparison < 0 : comparison > 0;
         }
       }
-      return entailed(rel, true);
+      return entailedOrEqualWhenFixed(rel, true);
     }
 
     if (rel == LT || rel == GT || rel == NE) {
@@ -996,7 +1166,20 @@ public class Linear extends PrimitiveConstraint implements UsesQueueVariable {
       }
     }
 
-    return entailed(rel);
+    return entailedOrEqualWhenFixed(rel, false);
+  }
+
+  /**
+   * Whether the relation holds for satisfied() or notSatisfied() (see {@link #entailed(byte,
+   * boolean)}), where the equality w x - w y == 0 holds and the disequality does not on x and y
+   * fixed within the precision of each other (see {@link #fixedEqualPair()}).
+   */
+  private boolean entailedOrEqualWhenFixed(byte rel, boolean reported) {
+    if ((rel == EQ || rel == NE) && fixedEqualPair()) {
+      // the equality holds, so the disequality is not entailed
+      return rel == EQ;
+    }
+    return entailed(rel, reported);
   }
 
   @Override

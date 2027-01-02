@@ -118,21 +118,34 @@ public class FloatIntervalDomain extends FloatDomain {
    * @param event the domain change event to fire
    */
   private void applyResultAndNotify(FloatIntervalDomain result, int storeLevel, Var v, int event) {
+    FloatIntervalDomain applied = result;
+    int fired = event;
+    if (result.size > 1 && singleton()) {
+      // a singleton domain is one interval within the precision, a value: the search takes its
+      // variable as fixed for good (SimpleSelect moves it out of the variables it looks at), so an
+      // intersection with a domain with holes (the product of a variable float_ne cut) keeps the
+      // hull of what is left, a singleton, or a solution would have a variable that is no singleton
+      if (result.min() == min() && result.max() == max()) {
+        return;
+      }
+      applied = new FloatIntervalDomain(result.min(), result.max());
+      fired = IntDomain.GROUND;
+    }
     if (stamp == storeLevel) {
-      adoptIntervalsFrom(result);
+      adoptIntervalsFrom(applied);
     } else {
       if (ASSERTS_ENABLED && stamp >= storeLevel) {
         throw new IllegalStateException("Assertion failed");
       }
-      installResultDomain(result, storeLevel, v);
+      installResultDomain(applied, storeLevel, v);
     }
     if (ASSERTS_ENABLED && checkInvariants() != null) {
       throw new IllegalStateException(String.valueOf(checkInvariants()));
     }
-    if (ASSERTS_ENABLED && result.checkInvariants() != null) {
-      throw new IllegalStateException(String.valueOf(result.checkInvariants()));
+    if (ASSERTS_ENABLED && applied.checkInvariants() != null) {
+      throw new IllegalStateException(String.valueOf(applied.checkInvariants()));
     }
-    v.domainHasChanged(event);
+    v.domainHasChanged(fired);
   }
 
   /**
@@ -2633,9 +2646,8 @@ public class FloatIntervalDomain extends FloatDomain {
 
     if (storeLevel == stamp) {
 
-      if (intervals[counter].min() == complement
-          && intervals[counter].max() == complement
-          && singleton(complement)) {
+      // a singleton domain is one value within the precision, as for a new level below
+      if (singleton(complement)) {
         throw failException;
       }
 
@@ -2677,6 +2689,12 @@ public class FloatIntervalDomain extends FloatDomain {
     }
 
     if (min <= min() && max >= max()) {
+      throw failException;
+    }
+
+    if (singleton() && min > min() && max < max()) {
+      // a singleton domain is one value within the precision (see applyResultAndNotify): a range
+      // inside it removes that value, as inComplement of a value in it does
       throw failException;
     }
 

@@ -495,7 +495,12 @@ public class TableVariableElimination implements ParserTreeConstants {
     Set<Row> seen = new LinkedHashSet<>();
     for (int r = 0; r < tbl.length / n; r++) {
       int[] row = Arrays.copyOfRange(tbl, r * n, r * n + n);
-      if (!expand(v, row, star, 0, seen)) {
+      // a constant outside its domain matches nothing; more matches than the limit are too many
+      // before they are walked, which would take the product of the wildcards' domains
+      if (!constantsFit(v, row, star)) {
+        continue;
+      }
+      if (matches(v, row, star) > MAX_ROWS || !expand(v, row, star, 0, seen)) {
         return null;
       }
     }
@@ -505,6 +510,27 @@ public class TableVariableElimination implements ParserTreeConstants {
       rows[k++] = row.values();
     }
     return new Relation(v, rows, List.of(node), false);
+  }
+
+  // whether every constant of a short row is in its variable's domain
+  private static boolean constantsFit(IntVar[] v, int[] row, int star) {
+    for (int i = 0; i < row.length; i++) {
+      if (row[i] != star && !v[i].domain.contains(row[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // the number of rows a short row whose constants fit matches, at most MAX_ROWS + 1
+  private static long matches(IntVar[] v, int[] row, int star) {
+    long product = 1;
+    for (int i = 0; i < row.length; i++) {
+      if (row[i] == star) {
+        product = Math.min(product * v[i].getSize(), MAX_ROWS + 1L);
+      }
+    }
+    return product;
   }
 
   // adds the rows that the short row matches within the domains; false if they are too many

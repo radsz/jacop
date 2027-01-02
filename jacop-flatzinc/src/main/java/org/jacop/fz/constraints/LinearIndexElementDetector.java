@@ -71,7 +71,9 @@ import org.jacop.fz.constraints.FzItems.ConstElement;
  *
  * <p>An index defined from one variable alone is left to the element.
  *
- * <p>The system property {@code org.jacop.fz.linearIndexElement=false} turns it off.
+ * <p>The system property {@code org.jacop.fz.linearIndexElement=false} turns it off; {@code
+ * org.jacop.fz.linearIndexElementCells} bounds the cells of all the tables together ({@link
+ * #MAX_CELLS}).
  *
  * @author Radoslaw Szymanek
  * @version 5.0
@@ -89,7 +91,20 @@ public class LinearIndexElementDetector extends ModelRewrite {
   /** At most this many variables in the definition of the index, besides the index. */
   static final int MAX_TERMS = 4;
 
+  /**
+   * At most this many cells (rows times columns) in all the tables together, unless the system
+   * property org.jacop.fz.linearIndexElementCells says otherwise. A table takes some 60 bytes per
+   * cell once imposed, and the MiniZinc standard library flattens each regular constraint into one
+   * such element per position: the 2021 MiniZinc Challenge pentominoes-zayenz instance
+   * size_15_tiles_15_seed_17_strategy_source (2.2 MB of FlatZinc) has 3,600 of them over tables of
+   * up to 10,912 rows and ran out of 1 GB of memory after 16 million cells. The groups beyond the
+   * budget stay elements.
+   */
+  static final long MAX_CELLS = 1L << 22;
+
   private int tables;
+
+  private long cells;
 
   /** The definition index = sign * (constant - sum coefficients[k] * vars[k]). */
   private static final class Definition {
@@ -337,29 +352,15 @@ public class LinearIndexElementDetector extends ModelRewrite {
       columnOf[e] = c;
     }
     IntVar[] vars = column.keySet().toArray(new IntVar[0]);
-    int[][] values = new int[terms][];
-    for (int t = 0; t < terms; t++) {
-      values[t] = d.vars()[t].dom().toIntArray();
-    }
-    List<int[]> rows = new ArrayList<>();
-    int[] at = new int[terms];
-    while (true) {
-      int[] row = row(z, d, group, columnOf, vars.length, values, at);
-      if (row != null) {
-        rows.add(row);
-      }
-      int t = terms - 1;
-      while (t >= 0 && ++at[t] == values[t].length) {
-        at[t] = 0;
-        t--;
-      }
-      if (t < 0) {
-        break;
-      }
-    }
+    List<int[]> rows = rows(z, d, group, columnOf, vars.length);
     if (rows.isEmpty()) {
       throw Store.failException;
     }
+    long size = (long) rows.size() * vars.length;
+    if (cells + size > Long.getLong("org.jacop.fz.linearIndexElementCells", MAX_CELLS)) {
+      return;
+    }
+    cells += size;
     int[][] tuples = rows.toArray(new int[0][]);
     if (vars.length <= TableCliques.MAX_ARITY) {
       support.dictionary.addTable(vars, tuples);
@@ -371,6 +372,32 @@ public class LinearIndexElementDetector extends ModelRewrite {
     }
     removed.add(z);
     tables++;
+  }
+
+  // the rows of the table: every combination of the defining variables with a row
+  private static List<int[]> rows(
+      IntVar z, Definition d, List<ConstElement> group, int[] columnOf, int arity) {
+    int terms = d.vars().length - 1;
+    int[][] values = new int[terms][];
+    for (int t = 0; t < terms; t++) {
+      values[t] = d.vars()[t].dom().toIntArray();
+    }
+    List<int[]> rows = new ArrayList<>();
+    int[] at = new int[terms];
+    while (true) {
+      int[] row = row(z, d, group, columnOf, arity, values, at);
+      if (row != null) {
+        rows.add(row);
+      }
+      int t = terms - 1;
+      while (t >= 0 && ++at[t] == values[t].length) {
+        at[t] = 0;
+        t--;
+      }
+      if (t < 0) {
+        return rows;
+      }
+    }
   }
 
   /**

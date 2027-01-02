@@ -1032,27 +1032,9 @@ public final class XcspReader {
 
   private void extension(Elem c, List<Expr> args, int rest) {
     List<Expr> xs = mainList(c, args, rest);
-    Elem s = c.child("supports");
-    if (s == null) {
-      s = c.child("conflicts");
-    }
-    if (s == null) {
-      throw new XcspException("extension without supports or conflicts");
-    }
-    Table t = s.table;
-    if (t.unary && xs.size() != 1) {
-      throw new XcspException("table of arity 1 on " + xs.size() + " variables");
-    }
+    Table t = extensionTable(c, xs);
     if (t.unary || xs.size() == 1) {
-      Dom d = t.unary ? t.values() : unaryValues(t);
-      Expr x = xs.get(0);
-      if (x.kind == Expr.Kind.VAR) {
-        FznVar v = x.var;
-        m.restrict(v, t.negative ? v.dom.minus(d) : d);
-      } else {
-        Lit l = m.inLit(ec.lin(x), d);
-        m.post(t.negative ? l.not() : l);
-      }
+      unaryExtension(xs, t);
       return;
     }
     if (t.rows() == 0) {
@@ -1075,26 +1057,67 @@ public final class XcspReader {
       negativeShortTable(xs, t);
       return;
     }
-    long star = 0;
-    if (t.starred) {
-      if (t.minCell == null) {
-        long min = Long.MAX_VALUE;
-        for (int i = 0; i < t.size; i++) {
-          if (t.cells[i] != Table.STAR) {
-            min = Math.min(min, t.cells[i]);
-          }
-        }
-        t.minCell = min;
-      }
-      star = t.minCell == Long.MAX_VALUE ? 0 : t.minCell - 1;
+    postTable(vars, t, t.starred ? starValue(xs, t) : 0);
+  }
+
+  // the table of an extension; a symbol of no domain is allowed over symbolic variables only
+  private Table extensionTable(Elem c, List<Expr> xs) {
+    Elem s = c.child("supports");
+    if (s == null) {
+      s = c.child("conflicts");
+    }
+    if (s == null) {
+      throw new XcspException("extension without supports or conflicts");
+    }
+    Table t = s.table;
+    if (t.unary && xs.size() != 1) {
+      throw new XcspException("table of arity 1 on " + xs.size() + " variables");
+    }
+    if (t.unknownSymbol != null) {
       for (Expr x : xs) {
-        star = Math.min(star, ec.lin(x).min() - 1);
-      }
-      // any value below the table and the domains will do: keep the one already written
-      if (t.param != null && t.paramStar <= star) {
-        star = t.paramStar;
+        if (x.kind != Expr.Kind.VAR || !symbolic.containsKey(x.var)) {
+          throw new XcspException("bad integer '" + t.unknownSymbol + "' in table");
+        }
       }
     }
+    return t;
+  }
+
+  private void unaryExtension(List<Expr> xs, Table t) {
+    Dom d = t.unary ? t.values() : unaryValues(t);
+    Expr x = xs.get(0);
+    if (x.kind == Expr.Kind.VAR) {
+      FznVar v = x.var;
+      m.restrict(v, t.negative ? v.dom.minus(d) : d);
+    } else {
+      Lit l = m.inLit(ec.lin(x), d);
+      m.post(t.negative ? l.not() : l);
+    }
+  }
+
+  // a value for the stars of a table below its cells and the domains of its variables
+  private long starValue(List<Expr> xs, Table t) {
+    if (t.minCell == null) {
+      long min = Long.MAX_VALUE;
+      for (int i = 0; i < t.size; i++) {
+        if (t.cells[i] != Table.STAR) {
+          min = Math.min(min, t.cells[i]);
+        }
+      }
+      t.minCell = min;
+    }
+    long star = t.minCell == Long.MAX_VALUE ? 0 : t.minCell - 1;
+    for (Expr x : xs) {
+      star = Math.min(star, ec.lin(x).min() - 1);
+    }
+    // any value below the table and the domains will do: keep the one already written
+    if (t.param != null && t.paramStar <= star) {
+      star = t.paramStar;
+    }
+    return star;
+  }
+
+  private void postTable(String vars, Table t, long star) {
     String param = tableParam(t, star);
     if (t.negative) {
       m.constraint("jacop_negative_table_int(" + vars + "," + param + ")");
@@ -1274,42 +1297,55 @@ public final class XcspReader {
       return;
     }
     if (lists.size() > 1) {
-      List<Expr> flat = new ArrayList<>();
-      int cols = -1;
-      for (Elem l : lists) {
-        List<Expr> row = items(l.text.toString(), args, rest);
-        if (cols >= 0 && row.size() != cols) {
-          throw new XcspException("allDifferent lists of different lengths");
-        }
-        cols = row.size();
-        flat.addAll(row);
-      }
-      if (c.child("except") == null || c.child("except").trimmed().isEmpty()) {
-        m.constraint("jacop_all_different_lists(" + array(flat) + "," + lists.size() + ")");
-      } else {
-        String e = c.child("except").trimmed();
-        Table t = new Table(false);
-        t.feed(e.toCharArray(), 0, e.length());
-        t.end();
-        StringBuilder s = new StringBuilder("[");
-        for (int i = 0; i < t.size; i++) {
-          if (i > 0) {
-            s.append(',');
-          }
-          s.append(t.cells[i]);
-        }
-        m.constraint(
-            "jacop_all_different_lists_except("
-                + array(flat)
-                + ","
-                + lists.size()
-                + ","
-                + s.append(']')
-                + ")");
-      }
+      allDifferentLists(c, lists, args, rest);
       return;
     }
     allDifferent(mainList(c, args, rest), except);
+  }
+
+  // an allDifferent over several lists of one length, whose except holds tuples of that length
+  private void allDifferentLists(Elem c, List<Elem> lists, List<Expr> args, int rest) {
+    List<Expr> flat = new ArrayList<>();
+    int cols = -1;
+    for (Elem l : lists) {
+      List<Expr> row = items(l.text.toString(), args, rest);
+      if (cols >= 0 && row.size() != cols) {
+        throw new XcspException("allDifferent lists of different lengths");
+      }
+      cols = row.size();
+      flat.addAll(row);
+    }
+    Elem except = c.child("except");
+    if (except == null || except.trimmed().isEmpty()) {
+      m.constraint("jacop_all_different_lists(" + array(flat) + "," + lists.size() + ")");
+      return;
+    }
+    m.constraint(
+        "jacop_all_different_lists_except("
+            + array(flat)
+            + ","
+            + lists.size()
+            + ","
+            + exceptTuples(except.trimmed(), cols)
+            + ")");
+  }
+
+  // the cells of the except tuples of an allDifferent over lists of the given length
+  private static String exceptTuples(String e, int cols) {
+    Table t = new Table(false);
+    t.feed(e.toCharArray(), 0, e.length());
+    t.end();
+    if (t.unary || t.starred || t.arity != cols) {
+      throw new XcspException("allDifferent except whose tuples are not as long as its lists");
+    }
+    StringBuilder s = new StringBuilder("[");
+    for (int i = 0; i < t.size; i++) {
+      if (i > 0) {
+        s.append(',');
+      }
+      s.append(t.cells[i]);
+    }
+    return s.append(']').toString();
   }
 
   private void allDifferent(List<Expr> xs, List<Expr> except) {
@@ -1424,18 +1460,23 @@ public final class XcspReader {
     List<Expr> xs = mainList(c, args, rest);
     List<Expr> lengths = list(c, "lengths", args, rest);
     String op = operator(c);
+    // XCSP3: lt, le, gt or ge, and one length less than variables
+    String name =
+        switch (op) {
+          case "le" -> "jacop_increasing";
+          case "lt" -> "jacop_strictly_increasing";
+          case "ge" -> "jacop_decreasing";
+          case "gt" -> "jacop_strictly_decreasing";
+          default -> throw new XcspException("bad operator " + op);
+        };
+    if (lengths != null && lengths.size() != Math.max(0, xs.size() - 1)) {
+      throw new XcspException(
+          "ordered with " + lengths.size() + " lengths on " + xs.size() + " variables");
+    }
     if (xs.size() <= 1) {
       return;
     }
     if (lengths == null) {
-      String name =
-          switch (op) {
-            case "le" -> "jacop_increasing";
-            case "lt" -> "jacop_strictly_increasing";
-            case "ge" -> "jacop_decreasing";
-            case "gt" -> "jacop_strictly_decreasing";
-            default -> throw new XcspException("bad operator " + op);
-          };
       if (xs.size() == 2) {
         ec.post(Expr.op(op, xs.get(0), xs.get(1)));
         return;
@@ -1494,6 +1535,14 @@ public final class XcspReader {
     if (lists.size() < 2) {
       return;
     }
+    int length = lists.get(0).size();
+    // checked before the two-list branch (the built-ins order vectors of different lengths) and
+    // before the loop, which does not run when the first list is empty
+    for (List<Expr> l : lists) {
+      if (l.size() != length) {
+        throw new XcspException("lex over lists of different lengths");
+      }
+    }
     if (lists.size() == 2) {
       m.constraint(
           (strict ? "jacop_lex_less_int(" : "jacop_lex_lesseq_int(")
@@ -1505,13 +1554,6 @@ public final class XcspReader {
     }
     // the built-in takes the vectors as the columns of a matrix listed row by row
     List<Expr> flat = new ArrayList<>();
-    int length = lists.get(0).size();
-    // checked before the loop, which does not run when the first list is empty
-    for (List<Expr> l : lists) {
-      if (l.size() != length) {
-        throw new XcspException("lex over lists of different lengths");
-      }
-    }
     for (int i = 0; i < length; i++) {
       for (List<Expr> l : lists) {
         flat.add(l.get(i));
@@ -2517,10 +2559,11 @@ public final class XcspReader {
         }
       }
       mddBeyond.put(key, beyond);
-      params = mddParams(ts);
+      params = mddParams(key, ts);
       mddCache.put(key, params);
       transitionCache.remove(key);
     }
+    checkMddDepth(key, xs);
     Dom beyond = mddBeyond.get(key);
     for (Expr x : xs) {
       if (x.kind == Expr.Kind.INT && (x.value < FznModel.MIN || x.value > FznModel.MAX)) {
@@ -2562,7 +2605,7 @@ public final class XcspReader {
             + ")");
   }
 
-  private String[] mddParams(List<Transition> ts) {
+  private String[] mddParams(Elem key, List<Transition> ts) {
     // nodes: root has no incoming arc, the terminal no outgoing one
     final Map<String, Integer> number = new LinkedHashMap<>();
     Map<String, List<Transition>> out = new HashMap<>();
@@ -2602,6 +2645,7 @@ public final class XcspReader {
         }
       }
     }
+    mddDepth.put(key, layeredDepth(ts, level, terminal));
     order.remove(terminal);
     for (int k = 0; k < order.size(); k++) {
       number.put(order.get(k), k + 1);
@@ -2669,9 +2713,29 @@ public final class XcspReader {
     return params;
   }
 
+  // as the reader's other checks of the diagram: ExtensionalSupportMdd would reject it later
+  private void checkMddDepth(Elem key, List<Expr> xs) {
+    if (mddDepth.get(key) != xs.size()) {
+      throw new XcspException("mdd whose paths are not as long as its list");
+    }
+  }
+
+  // the length of every path of a layered mdd: each transition goes down one level from the root
+  private static int layeredDepth(
+      List<Transition> ts, Map<String, Integer> level, String terminal) {
+    for (Transition t : ts) {
+      Integer from = level.get(t.from);
+      if (from == null || level.get(t.to) != from + 1) {
+        throw new XcspException("mdd with paths of different lengths");
+      }
+    }
+    return level.get(terminal) - 1;
+  }
+
   private final Map<Elem, List<Transition>> transitionCache = new java.util.IdentityHashMap<>();
   private final Map<Elem, String[]> mddCache = new java.util.IdentityHashMap<>();
   private final Map<Elem, Dom> mddBeyond = new java.util.IdentityHashMap<>();
+  private final Map<Elem, Integer> mddDepth = new java.util.IdentityHashMap<>();
 
   private List<Transition> cachedTransitions(Elem c) {
     return transitionCache.computeIfAbsent(c.child("transitions"), k -> transitions(c));

@@ -305,6 +305,59 @@ public final class AlldifferentCuts {
     return c;
   }
 
+  /**
+   * Whether the domains and the limits of the first separation still bound the variables and the
+   * counters now. A first separation made above the root takes the domains of its level, holes
+   * included; once that level is removed, a domain that holds a value again, or a counter whose
+   * bounds widened, makes the cuts made then too strong for the search that goes on.
+   *
+   * @return true before the first separation or while its domains and limits hold
+   */
+  public boolean rootHolds() {
+    if (domains == null) {
+      return true;
+    }
+    for (int i = 0; i < list.length; i++) {
+      if (!domains[i].contains(list[i].dom())) {
+        return false;
+      }
+    }
+    return counters == null || countersHold();
+  }
+
+  // whether the bounds of the counters are still within the limits of the first separation
+  private boolean countersHold() {
+    for (int k = 0; k < counters.length; k++) {
+      if (Math.max(0, counters[k].min()) < least[k]
+          || Math.min(list.length, counters[k].max()) > most[k]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * It takes the domains of the variables (and the bounds of the counters) now as those of the
+   * root, unless they were taken before: the relaxation calls it at its first solve, so that cuts
+   * separated later in search use them.
+   */
+  public void takeRoot() {
+    if (domains == null) {
+      init();
+    }
+  }
+
+  /**
+   * It forgets the domains of the root, when they turned out not to hold: the next separation, or
+   * that of a copy, takes them again.
+   */
+  public void forgetRoot() {
+    domains = null;
+    least = null;
+    most = null;
+    holding = null;
+  }
+
   // the domains and the limits of now, the root
   private void init() {
     int n = list.length;

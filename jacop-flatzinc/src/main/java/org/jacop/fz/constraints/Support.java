@@ -61,6 +61,7 @@ import org.jacop.constraints.CountValues;
 import org.jacop.constraints.DecomposedConstraint;
 import org.jacop.constraints.Implies;
 import org.jacop.constraints.ImpliesNot;
+import org.jacop.constraints.In;
 import org.jacop.constraints.LinearInt;
 import org.jacop.constraints.Linearizations;
 import org.jacop.constraints.OverlappingAlldiff;
@@ -193,6 +194,28 @@ public class Support implements ParserTreeConstants {
 
   /** The tables that {@link TableScopeMerger} intersected, by their constraint node. */
   final Map<SimpleNode, int[]> mergedTables = new IdentityHashMap<>();
+
+  /**
+   * The variables of the terms of coefficient 0 that {@link ZeroCoefficientTerms} removed, by the
+   * equation's constraint node.
+   */
+  final Map<SimpleNode, IntVar[]> droppedZeroTerms = new IdentityHashMap<>();
+
+  /** The variable arrays {@link ZeroCoefficientTerms} added to the dictionary, for their names. */
+  int zeroTermArrays;
+
+  /**
+   * The constraint with the terms of coefficient 0 the model writes: for an equation that {@link
+   * ZeroCoefficientTerms} rewrote, a copy of its terms as they are now (after the rewrites in place
+   * since) with the dropped variables at coefficient 0; the node itself otherwise.
+   *
+   * @param node the constraint node
+   * @return the node with its zero terms
+   */
+  SimpleNode asWritten(SimpleNode node) {
+    IntVar[] dropped = droppedZeroTerms.get(node);
+    return dropped == null ? node : ZeroCoefficientTerms.withZeroTerms(this, node, dropped);
+  }
 
   /**
    * The linear constraints that {@link LinearOverlapDetector} rewrote, by their constraint node.
@@ -1336,6 +1359,7 @@ public class Support implements ParserTreeConstants {
    * @throws ModelTimeOut when the time-out has passed.
    */
   public boolean hasConstraint(SimpleNode astTree, Set<String> kinds) {
+    root = astTree;
     if (DISABLED.equals(System.getProperty("org.jacop.fz.detectorGates"))) {
       return true;
     }
@@ -1359,6 +1383,7 @@ public class Support implements ParserTreeConstants {
    * @throws ModelTimeOut when the time-out has passed.
    */
   public boolean hasConstraint(SimpleNode astTree, Predicate<String> kind) {
+    root = astTree;
     if (DISABLED.equals(System.getProperty("org.jacop.fz.detectorGates"))) {
       return true;
     }
@@ -1369,6 +1394,19 @@ public class Support implements ParserTreeConstants {
       }
     }
     return false;
+  }
+
+  // the root of the model last given to a gate (hasConstraint), which every detector asks first
+  private SimpleNode root;
+
+  /**
+   * The root of the parsed model that a detector last gave to {@link #hasConstraint(SimpleNode,
+   * Set)} or {@link #hasConstraint(SimpleNode, Predicate)}, gates on or off.
+   *
+   * @return the root, or null before any gate.
+   */
+  public SimpleNode modelRoot() {
+    return root;
   }
 
   // the names of the constraints of the model whose root is kindsOf, read once: the constraint
@@ -2555,6 +2593,19 @@ public class Support implements ParserTreeConstants {
     pose(new LinearInt(counters, ones, all ? "==" : "<=", list.length));
   }
 
+  /**
+   * Narrows v to dom, or poses In(v, dom) when that empties v: the failure is then one of a posed
+   * constraint, which a proof derives, where a domain emptied before anything is posed leaves no
+   * proof.
+   */
+  void narrowOrPoseIn(IntVar v, IntDomain dom) {
+    if (v.domain.isIntersecting(dom)) {
+      v.domain.in(store.level, v, dom);
+    } else {
+      pose(new In(v, dom));
+    }
+  }
+
   void pose(Constraint c) throws FailException {
 
     if (c instanceof ExpPeqR exp) {
@@ -2583,6 +2634,7 @@ public class Support implements ParserTreeConstants {
       }
     }
 
+    dictionary.mirrorNewSetsOf(store, c);
     Constraint posted = c;
     propagateUntilTimeOut(
         () -> {

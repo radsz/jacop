@@ -423,6 +423,19 @@ public final class DomainTrail {
    * @param words the words of the domain, indexed by word.
    */
   void savedWords(Entry domain, int after, long[] words) {
+    savedWords(domain, after, Integer.MAX_VALUE, words);
+  }
+
+  /**
+   * Writes into words the words saved by the word entries of a domain pushed after a given entry
+   * and before another, the oldest last.
+   *
+   * @param domain the domain.
+   * @param after the entry, pushed by {@link #push}.
+   * @param before the later entry, pushed by {@link #push}: the entries from it on are left out.
+   * @param words the words of the domain, indexed by word.
+   */
+  void savedWords(Entry domain, int after, int before, long[] words) {
     int s = intSegment;
     int p = intTop;
     int t = objectSegment;
@@ -441,22 +454,28 @@ public final class DomainTrail {
       }
       int[] in = s == intSegment ? intCurrent : ints[s];
       int tag = in[p - 1];
-      int start;
-      if (tag >= 0) {
-        start = p - WORD_INTS;
-        if (objects[t][q - 1] == domain) {
-          words[tag] = word(in, p);
-        }
-        q--;
-      } else {
-        start = p - ((tag >>> 8) & 0xFF) - EXTRA_INTS;
-        q -= (tag & 0xFF) + 1;
+      int start = entryStart(in, p);
+      boolean saved = tag >= 0 && objects[t][q - 1] == domain && start(s) + start < before;
+      if (saved) {
+        words[tag] = word(in, p);
       }
+      q -= entryObjects(tag);
       if (start(s) + start <= after) {
         return;
       }
       p = start;
     }
+  }
+
+  /** The start of the entry that ends at position p of the int segment in. */
+  private static int entryStart(int[] in, int p) {
+    int tag = in[p - 1];
+    return tag >= 0 ? p - WORD_INTS : p - ((tag >>> 8) & 0xFF) - EXTRA_INTS;
+  }
+
+  /** The objects of an entry with the given tag, its domain included. */
+  private static int entryObjects(int tag) {
+    return tag >= 0 ? 1 : (tag & 0xFF) + 1;
   }
 
   /**

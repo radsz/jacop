@@ -253,13 +253,10 @@ final class ValuesCliques {
     }
   }
 
-  // the domain of v at the root level, which holds at every level
+  // the domain of v at the root level, with its values and constraints then, which hold at every
+  // level (a domain changed in place rebuilds it from the domain trail)
   static IntDomain root(IntVar v) {
-    IntDomain d = v.domain;
-    while (d.stamp > 0 && d.previousDomain != null) {
-      d = d.previousDomain;
-    }
-    return d;
+    return v.domain.domainAtLevel(0);
   }
 
   // whether v is in the root domain of t; the domain of a view holds no values of its own, so a

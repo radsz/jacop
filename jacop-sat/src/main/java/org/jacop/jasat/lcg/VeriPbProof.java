@@ -370,6 +370,20 @@ public final class VeriPbProof implements ProofOutput, AutoCloseable {
     }
   }
 
+  /**
+   * Drops the proof before its header is written, for a model it cannot be checked against: what it
+   * has kept so far and every later step are dropped, and its output is closed with nothing written
+   * to it.
+   *
+   * @throws IOException if the output fails to close
+   */
+  synchronized void drop() throws IOException {
+    open.compareAndSet(this, null);
+    early.setLength(0);
+    abandoned = true;
+    out.close();
+  }
+
   private synchronized void end() {
     if (abandoned) {
       return;

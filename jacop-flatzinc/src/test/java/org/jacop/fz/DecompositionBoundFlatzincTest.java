@@ -375,4 +375,188 @@ class DecompositionBoundFlatzincTest {
     // left there
     assertTrue(store.consistency(), "a propagation cut by the budget is no failure of the root");
   }
+
+  /**
+   * Under the virtual clock a pricing search in the store was limited by its nodes alone: on three
+   * blocks of 150 dense rows each node propagates for long, and the bound, whose budget was 400 ms
+   * of virtual time at -t 2000, ran for 30 s on the wall clock, so that the watchdog (ten times the
+   * time-out) ended the run before the model was posed. The search now counts its calls of
+   * consistency too. With a billion nodes a millisecond the nodes do not limit the search at all:
+   * it must still stop at its budget of propagation, which the statistics show whatever the speed
+   * of the machine (the search in the store times out, and the bound keeps to its 400 ms).
+   */
+  @Test
+  void aPricingSearchUnderTheVirtualClockCountsItsPropagation() throws Exception {
+    String out =
+        FlatzincJvm.run(
+            tmp,
+            denseBlocksModel(new Random(1), 3, 20, 5),
+            List.of(
+                "-Djacop.virtualClock=true",
+                "-Djacop.virtualClock.dbNodesPerMs=1000000000",
+                "-Dorg.jacop.fz.decomposition=true"),
+            List.of("-t", "2000", "--search-statistics"));
+    assertTrue(out.contains("obj = "), out);
+    Matcher timeOuts = Pattern.compile("dbPricingTimeOuts=(\\d+)").matcher(out);
+    assertTrue(timeOuts.find() && Long.parseLong(timeOuts.group(1)) >= 1, out);
+    Matcher time = Pattern.compile("dbTime=(\\d+\\.\\d+)").matcher(out);
+    assertTrue(time.find() && Double.parseDouble(time.group(1)) <= 0.45, out);
+  }
+
+  /**
+   * Blocks of n variables in 0..dom with 150 random dense rows each and a chain of disequalities,
+   * linked by a row for each position that sums it over the blocks, and a random linear objective.
+   */
+  private static String denseBlocksModel(Random random, int blocks, int n, int dom) {
+    StringBuilder s = new StringBuilder();
+    StringBuilder con = new StringBuilder();
+    for (int b = 0; b < blocks; b++) {
+      for (int i = 0; i < n; i++) {
+        s.append("var 0..").append(dom).append(": ").append(name(b, i)).append(";\n");
+      }
+      for (int c = 0; c < 150; c++) {
+        denseRow(random, con, b, n, dom);
+      }
+      for (int i = 0; i + 1 < n; i++) {
+        con.append("constraint int_ne(").append(name(b, i)).append(',');
+        con.append(name(b, i + 1)).append(");\n");
+      }
+    }
+    // the linking rows: each position takes at least a third of its maximum over the blocks
+    for (int i = 0; i < n; i++) {
+      linkingRow(con, blocks, i, dom);
+    }
+    StringBuilder ws = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    int sum = 0;
+    for (int b = 0; b < blocks; b++) {
+      for (int i = 0; i < n; i++) {
+        int w = 1 + random.nextInt(20);
+        sum += w;
+        ws.append(w).append(',');
+        xs.append(name(b, i)).append(',');
+      }
+    }
+    s.append("var 0..").append(sum * dom).append(": obj:: output_var;\n");
+    con.append("constraint int_lin_eq([").append(ws).append("-1],[").append(xs);
+    con.append("obj],0);\n");
+    return s.append(con).append("solve minimize obj;\n").toString();
+  }
+
+  private static void linkingRow(StringBuilder con, int blocks, int i, int dom) {
+    StringBuilder ws = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    for (int b = 0; b < blocks; b++) {
+      String comma = b + 1 < blocks ? "," : "";
+      ws.append("-1").append(comma);
+      xs.append(name(b, i)).append(comma);
+    }
+    con.append("constraint int_lin_le([").append(ws).append("],[").append(xs).append("],");
+    con.append(-blocks * dom / 3).append(");\n");
+  }
+
+  private static String name(int b, int i) {
+    return "x" + b + "_" + i;
+  }
+
+  /** A row sum w x &lt;= half the largest sum over the variables of block b. */
+  private static void denseRow(Random random, StringBuilder con, int b, int n, int dom) {
+    StringBuilder ws = new StringBuilder();
+    StringBuilder xs = new StringBuilder();
+    int sum = 0;
+    for (int i = 0; i < n; i++) {
+      int w = 1 + random.nextInt(9);
+      sum += w;
+      String comma = i + 1 < n ? "," : "";
+      ws.append(w).append(comma);
+      xs.append(name(b, i)).append(comma);
+    }
+    con.append("constraint int_lin_le([").append(ws).append("],[").append(xs).append("],");
+    con.append(sum * dom / 2).append(");\n");
+  }
+
+  /**
+   * A block whose search in the store ran out of time (no time for it) went to a copy with lazy
+   * clause generation, which proved that the block has no solution: the pricing then added the
+   * store's columns to a pricing of the copy that was null, a NullPointerException where the answer
+   * is =====UNSATISFIABLE===== (found by a random model with tables, whose blocks the store
+   * prices).
+   */
+  @Test
+  void aBlockThatACopyProvesInfeasibleMakesTheModelUnsatisfiable() throws IOException {
+    String model =
+        """
+        var 0..1: x0_0;
+        var 0..1: x0_1;
+        var 0..1: x0_2;
+        var 0..1: x0_3;
+        var 0..1: x0_4;
+        var 0..1: x0_5;
+        var 0..1: x0_6;
+        var 0..1: x1_0;
+        var 0..1: x1_1;
+        var 0..1: x1_2;
+        var 0..1: x1_3;
+        var 0..1: x1_4;
+        var 0..1: x1_5;
+        var 0..1: x1_6;
+        var 0..1: x2_0;
+        var 0..1: x2_1;
+        var 0..1: x2_2;
+        var 0..1: x2_3;
+        var 0..1: x2_4;
+        var 0..1: x2_5;
+        var 0..1: x2_6;
+        var 0..1: x3_0;
+        var 0..1: x3_1;
+        var 0..1: x3_2;
+        var 0..1: x3_3;
+        var 0..1: x3_4;
+        var 0..1: x3_5;
+        var 0..1: x3_6;
+        var -1000..1000: obj:: output_var;
+        constraint int_ne(x0_0,x0_1);
+        constraint int_ne(x0_1,x0_2);
+        constraint int_ne(x0_2,x0_3);
+        constraint int_ne(x0_4,x0_5);
+        constraint int_ne(x0_5,x0_6);
+        constraint jacop_table_int([x0_2,x0_3],[0,1,1,1,1,1,1,1,0,0,0,0,1,0,0,0,0,1]);
+        constraint int_lin_ne([-2,1,3,3,-2,3,-2],[x0_0,x0_1,x0_2,x0_3,x0_4,x0_5,x0_6],3);
+        constraint int_lin_le([1,3,2,1,0,-1,1],[x0_0,x0_1,x0_2,x0_3,x0_4,x0_5,x0_6],5);
+        constraint int_lin_eq([-1,1,-1,0,-1,1,3],[x0_0,x0_1,x0_2,x0_3,x0_4,x0_5,x0_6],0);
+        constraint int_lin_le([3,0,-1,0,-1,1,1],[x0_0,x0_1,x0_2,x0_3,x0_4,x0_5,x0_6],1);
+        constraint int_ne(x1_0,x1_1);
+        constraint int_ne(x1_1,x1_2);
+        constraint int_ne(x1_2,x1_3);
+        constraint int_ne(x1_3,x1_4);
+        constraint int_ne(x1_4,x1_5);
+        constraint int_ne(x1_5,x1_6);
+        constraint int_lin_ne([1,-1,2,0,1,0,1],[x1_0,x1_1,x1_2,x1_3,x1_4,x1_5,x1_6],0);
+        constraint int_lin_le([0,-1,-1,0,-1,1,1],[x1_0,x1_1,x1_2,x1_3,x1_4,x1_5,x1_6],-1);
+        constraint int_lin_le([0,1,2,-2,3,0,1],[x1_0,x1_1,x1_2,x1_3,x1_4,x1_5,x1_6],1);
+        constraint int_lin_ne([-2,1,2,0,-1,3,3],[x1_0,x1_1,x1_2,x1_3,x1_4,x1_5,x1_6],3);
+        constraint int_ne(x2_0,x2_1);
+        constraint int_ne(x2_1,x2_2);
+        constraint int_ne(x2_2,x2_3);
+        constraint int_ne(x2_3,x2_4);
+        constraint int_ne(x2_4,x2_5);
+        constraint int_ne(x2_5,x2_6);
+        constraint jacop_table_int([x2_0,x2_1],[0,0,0,1,0,0]);
+        constraint int_ne(x3_0,x3_1);
+        constraint int_ne(x3_4,x3_5);
+        constraint jacop_table_int([x3_0,x3_1],[0,1,0,1,1,0,0,0,0,1,1,1,1,0,0,0,0,0,1,0,0,1,1,0]);
+        constraint int_lin_ne([1,0,0,-1,2,-1,-1],[x3_0,x3_1,x3_2,x3_3,x3_4,x3_5,x3_6],0);
+        constraint int_lin_ne([2,0,-2,0,-2,3,-2],[x3_0,x3_1,x3_2,x3_3,x3_4,x3_5,x3_6],3);
+        constraint int_lin_le([0,3,3,2,3,-2,-2],[x3_0,x3_1,x3_2,x3_3,x3_4,x3_5,x3_6],3);
+        constraint int_lin_ne([-1,0,3,3,1,2,2],[x3_0,x3_1,x3_2,x3_3,x3_4,x3_5,x3_6],3);
+        constraint int_lin_le([1,1,2,2],[x0_2,x1_2,x2_5,x3_3],3);
+        constraint jacop_count_values_bounds([x0_4,x1_5,x2_3,x3_6],[1],[1],[4]);
+        constraint int_lin_le([-2,-2,-3,-1],[x0_5,x1_1,x2_3,x3_2],-4);
+        constraint int_lin_eq([-5,-5,-4,-5,5,5,-3,-4,1,-4,-5,1,4,-2,2,6,2,0,5,2,-6,-5,-2,5,5,4,5,6,-1],[x0_0,x0_1,x0_2,x0_3,x0_4,x0_5,x0_6,x1_0,x1_1,x1_2,x1_3,x1_4,x1_5,x1_6,x2_0,x2_1,x2_2,x2_3,x2_4,x2_5,x2_6,x3_0,x3_1,x3_2,x3_3,x3_4,x3_5,x3_6,obj],0);
+        solve minimize obj;
+        """;
+    assertEquals("UNSATISFIABLE", optimum(run(model, false, false, "--lcg", "off")));
+    String out = run(model, true, true, "-s", "--search-statistics", "--lcg", "off");
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+  }
 }

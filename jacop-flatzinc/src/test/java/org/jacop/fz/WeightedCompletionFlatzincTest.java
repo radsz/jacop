@@ -209,6 +209,27 @@ class WeightedCompletionFlatzincTest {
   }
 
   @Test
+  void parallelResourceWithLargeStartsKeepsTheOptimum() throws IOException {
+    // both tasks fit side by side on the capacity 3, so the optimum is 2 * 137286366 + 156029660;
+    // the fluid bound on rounded times printed 430602396 as the optimum
+    String fzn =
+        """
+        var 137286366..137286369: s0;
+        var 156029660..156029664: s1;
+        var 0..500000000: cost:: output_var;
+        constraint jacop_cumulative([s0,s1],[3,1],[1,1],3);
+        constraint int_lin_eq([2,1,-1],[s0,s1,cost],0);
+        solve minimize cost;
+        """;
+    for (String lcg : new String[] {"on", "off"}) {
+      String on = run(fzn, true, "-debug", "--lcg", lcg);
+      assertTrue(on.contains("% redundant WeightedCompletion"), on);
+      assertEquals("430602392", optimum(on));
+      assertEquals("430602392", optimum(run(fzn, false, "--lcg", lcg)));
+    }
+  }
+
+  @Test
   void detectionCanBeTurnedOff() throws IOException {
     String fzn =
         """

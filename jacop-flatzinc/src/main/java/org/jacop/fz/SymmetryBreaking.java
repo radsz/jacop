@@ -57,6 +57,7 @@ import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
 import org.jacop.fz.constraints.ClausalModel;
+import org.jacop.jasat.cdcl.CdclSolver;
 import org.jacop.presolve.GraphAutomorphisms;
 import org.jacop.set.constraints.ChannelBoolSet;
 import org.jacop.set.core.SetDomain;
@@ -478,6 +479,9 @@ final class SymmetryBreaking implements ParserTreeConstants {
   /** The largest number of variable-value pairs of a value space with different domains. */
   static final int MAX_DOMAIN_EDGES = 1_000_000;
 
+  /** The most values a value precedence chain posted may remove on one branch (see chainPrefix). */
+  static final long MAX_CHAIN_REMOVALS = 1L << 20;
+
   /** The most values of a space whose permutation group is computed beyond transpositions. */
   static final int MAX_SCHREIER_SIMS = 40;
 
@@ -505,7 +509,29 @@ final class SymmetryBreaking implements ParserTreeConstants {
   private final Store store;
   private final Tables dictionary;
   // the clock of the time given, in nanoseconds; tests replace it to end the time at every check
-  static LongSupplier clock = System::nanoTime;
+  static LongSupplier clock = SymmetryBreaking::now;
+
+  /**
+   * Under the virtual clock, the nanoseconds a step of the check of the model's lex-leader
+   * constraints counts (a read of the clock: a constraint keyed, or one checked or queued for a
+   * swap), about the rate of a JIT-compiled run (system property {@code
+   * jacop.virtualClock.lexStepNanos}).
+   */
+  // flener_et_al_15_350_100 of opd takes 1,048,236 steps in about 4 s
+  private static final long STEP_NANOS_DEFAULT = 4000;
+
+  static final long LEX_STEP_NANOS =
+      Math.max(1, Long.getLong("jacop.virtualClock.lexStepNanos", STEP_NANOS_DEFAULT));
+
+  // the steps counted on this thread while it checks the model's lex-leader constraints under the
+  // virtual clock, or null: the clock then reads the wall clock
+  private static final ThreadLocal<long[]> LEX_STEPS = new ThreadLocal<>();
+
+  private static long now() {
+    long[] steps = LEX_STEPS.get();
+    return steps == null ? System.nanoTime() : ++steps[0] * LEX_STEP_NANOS;
+  }
+
   // when the time given to run ends (clock)
   private long deadline = Long.MAX_VALUE;
   // whether the lex-leader keeps the largest solution of an orbit instead of the smallest
@@ -2130,10 +2156,17 @@ final class SymmetryBreaking implements ParserTreeConstants {
     if (pendingItems != null) {
       List<Item> items = pendingItems;
       pendingItems = null;
+      // under the virtual clock the check counts its steps, so that where it stops does not depend
+      // on the load of the machine
+      if (CdclSolver.VIRTUAL_CLOCK) {
+        LEX_STEPS.set(new long[1]);
+      }
       try {
         modelLexSymmetries(items, pendingObjective, maxNanos);
       } catch (Unsupported | IllegalArgumentException | ClassCastException e) {
         // the model's lex-leader constraints stay with local search
+      } finally {
+        LEX_STEPS.remove();
       }
     }
     return canonicalizer;
@@ -2796,27 +2829,11 @@ final class SymmetryBreaking implements ParserTreeConstants {
     if (graph.size() > MAX_VERTICES) {
       return new ValueOutcome(List.of(), 0, true);
     }
-    // the base: the variables of the spaces, then the values of each space
-    List<Integer> base = new ArrayList<>();
-    for (Space s : spaces) {
-      for (IntVar x : s.anchors()) {
-        base.add(graph.varVertex(x));
-      }
-    }
     int[][] valueVertices = new int[spaces.size()][];
-    for (int k = 0; k < spaces.size(); k++) {
-      int[] values = spaces.get(k).values.toIntArray();
-      valueVertices[k] = new int[values.length];
-      for (int i = 0; i < values.length; i++) {
-        valueVertices[k][i] = graph.valueVertex(k, values[i]);
-        base.add(valueVertices[k][i]);
-      }
-    }
+    // the base first: it adds the vertices of values that no constraint names
+    int[] base = baseVertices(graph, spaces, valueVertices);
     GraphAutomorphisms.Result result =
-        new GraphAutomorphisms(
-                graph.colors(),
-                graph.adjacency(),
-                base.stream().mapToInt(Integer::intValue).toArray())
+        new GraphAutomorphisms(graph.colors(), graph.adjacency(), base)
             .generators(MAX_WORK, Math.min(maxNanos, Math.max(0, deadline - clock.getAsLong())));
 
     boolean[] fixedVertex = new boolean[graph.size()];
@@ -2826,52 +2843,13 @@ final class SymmetryBreaking implements ParserTreeConstants {
       }
     }
     List<IntVar> first = new ArrayList<>();
-    int posted = 0;
     // the chains, posted once all are known
     List<IntVar[]> chainVars = new ArrayList<>();
     List<int[]> chains = new ArrayList<>();
     for (int k = 0; k < spaces.size(); k++) {
-      int[] vertices = valueVertices[k];
-      int[] values = spaces.get(k).values.toIntArray();
-      Map<Integer, Integer> index = new HashMap<>();
-      for (int i = 0; i < vertices.length; i++) {
-        index.put(vertices[i], i);
+      if (addChains(spaces.get(k), valueVertices[k], result, fixedVertex, chainVars, chains)) {
+        first.addAll(spaces.get(k).anchors());
       }
-      // the generators that fix the variables and the values of the earlier spaces, as
-      // permutations of this space's values
-      List<int[]> perms = new ArrayList<>();
-      for (GraphAutomorphisms.Permutation g : result.generators()) {
-        int[] perm = null;
-        boolean fixes = true;
-        for (int i = 0; i < g.points().length && fixes; i++) {
-          int v = g.points()[i];
-          Integer at = index.get(v);
-          if (fixedVertex[v]) {
-            fixes = false;
-          } else if (at != null) {
-            if (perm == null) {
-              perm = identity(vertices.length);
-            }
-            perm[at] = index.get(g.images()[i]);
-          }
-        }
-        if (fixes && perm != null) {
-          perms.add(perm);
-        }
-      }
-      for (int v : vertices) {
-        fixedVertex[v] = true;
-      }
-      List<int[]> classes = symmetricClasses(perms, vertices.length);
-      if (classes.isEmpty()) {
-        continue;
-      }
-      IntVar[] xs = spaces.get(k).anchors().toArray(new IntVar[0]);
-      for (int[] c : classes) {
-        chainVars.add(xs);
-        chains.add(Arrays.stream(c).map(i -> values[i]).sorted().toArray());
-      }
-      first.addAll(spaces.get(k).anchors());
     }
     if (leading != null
         && (leading.size() < first.size() || !sameVars(leading.subList(0, first.size()), first))) {
@@ -2880,19 +2858,121 @@ final class SymmetryBreaking implements ParserTreeConstants {
       return new ValueOutcome(List.of(), 0, result.complete());
     }
     for (int c = 0; c < chains.size(); c++) {
-      IntVar[] xs = chainVars.get(c);
-      int[] chain = chains.get(c);
-      SeqPrecedeChain precede = new SeqPrecedeChain(xs, chain);
-      precede.setDegreeWeight(0);
-      store.impose(precede);
-      canonicalizer.precedence(precede, xs, chain);
-      if (clausal != null) {
-        toClausal(clausalOver(xs) && clausal.precede(xs, chain));
-      }
-      note("precede" + Arrays.toString(chain), xs);
-      posted++;
+      postChain(chainVars.get(c), chainPrefix(chainVars.get(c).length, chains.get(c)));
     }
-    return new ValueOutcome(first, posted, result.complete());
+    return new ValueOutcome(first, chains.size(), result.complete());
+  }
+
+  /**
+   * The base of the value symmetry search: the variables of the spaces, then the values of each
+   * space, whose vertices it also stores in valueVertices.
+   */
+  private static int[] baseVertices(Graph graph, List<Space> spaces, int[][] valueVertices) {
+    List<Integer> base = new ArrayList<>();
+    for (Space s : spaces) {
+      for (IntVar x : s.anchors()) {
+        base.add(graph.varVertex(x));
+      }
+    }
+    for (int k = 0; k < spaces.size(); k++) {
+      int[] values = spaces.get(k).values.toIntArray();
+      valueVertices[k] = new int[values.length];
+      for (int i = 0; i < values.length; i++) {
+        valueVertices[k][i] = graph.valueVertex(k, values[i]);
+        base.add(valueVertices[k][i]);
+      }
+    }
+    return base.stream().mapToInt(Integer::intValue).toArray();
+  }
+
+  /**
+   * Adds the chains of the classes of interchangeable values of a space, from the generators that
+   * fix the variables and the values of the earlier spaces, and marks the space's values fixed.
+   * Returns whether it added a chain.
+   */
+  private static boolean addChains(
+      Space space,
+      int[] vertices,
+      GraphAutomorphisms.Result result,
+      boolean[] fixedVertex,
+      List<IntVar[]> chainVars,
+      List<int[]> chains) {
+    int[] values = space.values.toIntArray();
+    Map<Integer, Integer> index = new HashMap<>();
+    for (int i = 0; i < vertices.length; i++) {
+      index.put(vertices[i], i);
+    }
+    // the generators that fix the variables and the values of the earlier spaces, as
+    // permutations of this space's values
+    List<int[]> perms = new ArrayList<>();
+    for (GraphAutomorphisms.Permutation g : result.generators()) {
+      int[] perm = valuePermutation(g, index, fixedVertex, vertices.length);
+      if (perm != null) {
+        perms.add(perm);
+      }
+    }
+    for (int v : vertices) {
+      fixedVertex[v] = true;
+    }
+    List<int[]> classes = symmetricClasses(perms, vertices.length);
+    IntVar[] xs = space.anchors().toArray(new IntVar[0]);
+    for (int[] c : classes) {
+      chainVars.add(xs);
+      chains.add(Arrays.stream(c).map(i -> values[i]).sorted().toArray());
+    }
+    return !classes.isEmpty();
+  }
+
+  /**
+   * The permutation of a space's values that a generator makes, or null when it moves none of them
+   * or moves a fixed vertex.
+   */
+  private static int[] valuePermutation(
+      GraphAutomorphisms.Permutation g,
+      Map<Integer, Integer> index,
+      boolean[] fixedVertex,
+      int size) {
+    int[] perm = null;
+    for (int i = 0; i < g.points().length; i++) {
+      int v = g.points()[i];
+      Integer at = index.get(v);
+      if (fixedVertex[v]) {
+        return null;
+      } else if (at != null) {
+        if (perm == null) {
+          perm = identity(size);
+        }
+        perm[at] = index.get(g.images()[i]);
+      }
+    }
+    return perm;
+  }
+
+  /**
+   * The chain to post over n variables: the whole chain, or its first values when the chain could
+   * remove more than {@link #MAX_CHAIN_REMOVALS} values on one branch. A chain of k values removes
+   * up to k - 1 values of each variable, the search keeps every removal of a branch on its trail
+   * and lazy clause generation gives each removed bound a solver variable of a few hundred bytes: a
+   * chain of 927 values over 8000 variables ran out of a 1 GB heap. The first values of a chain of
+   * interchangeable values are a chain of interchangeable values too, which every solution that the
+   * whole chain keeps satisfies.
+   */
+  static int[] chainPrefix(int n, int[] chain) {
+    if ((long) n * (chain.length - 1) <= MAX_CHAIN_REMOVALS) {
+      return chain;
+    }
+    return Arrays.copyOf(chain, (int) Math.max(2, 1 + MAX_CHAIN_REMOVALS / n));
+  }
+
+  private void postChain(IntVar[] xs, int[] chain) {
+    SeqPrecedeChain precede = new SeqPrecedeChain(xs, chain);
+    precede.setDegreeWeight(0);
+    store.impose(precede);
+    canonicalizer.precedence(precede, xs, chain);
+    if (clausal != null) {
+      toClausal(clausalOver(xs) && clausal.precede(xs, chain));
+    }
+    note("precede" + Arrays.toString(chain), xs);
   }
 
   /**

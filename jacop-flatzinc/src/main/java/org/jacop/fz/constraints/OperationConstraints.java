@@ -30,7 +30,9 @@ import org.jacop.constraints.AbsXeqY;
 import org.jacop.constraints.AndBoolSimple;
 import org.jacop.constraints.MaxSimple;
 import org.jacop.constraints.MinSimple;
+import org.jacop.constraints.Or;
 import org.jacop.constraints.XdivYeqZ;
+import org.jacop.constraints.XeqC;
 import org.jacop.constraints.XeqY;
 import org.jacop.constraints.XexpYeqZ;
 import org.jacop.constraints.XmodYeqZ;
@@ -132,7 +134,23 @@ class OperationConstraints implements ParserTreeConstants {
     IntVar v2 = support.getVariable(p2);
     IntVar v3 = support.getVariable(p3);
 
-    support.pose(new XmodYeqZ(v1, v2, v3));
+    if (!modOfItself(v1, v2, v3)) {
+      support.pose(new XmodYeqZ(v1, v2, v3));
+    }
+  }
+
+  /**
+   * Makes x mod x = z hold as x != 0 and z = 0: XmodYeqZ read x twice as two variables and moved
+   * the bounds one value per pass, and int_mod(x, x, y) timed out over &plusmn;5 * 10^8, also when
+   * satisfiable. Not under a proof, and not for a fixed x, which XmodYeqZ decides.
+   */
+  private boolean modOfItself(IntVar x, IntVar y, IntVar z) {
+    if (x != y || x.singleton() || support.options.proof() != null) {
+      return false;
+    }
+    x.domain.inComplement(store.level, x, 0);
+    z.domain.inValue(store.level, z, 0);
+    return true;
   }
 
   void gen_int_div(SimpleNode node) {
@@ -144,7 +162,23 @@ class OperationConstraints implements ParserTreeConstants {
     IntVar v2 = support.getVariable(p2);
     IntVar v3 = support.getVariable(p3);
 
-    support.pose(new XdivYeqZ(v1, v2, v3));
+    if (!divOfItself(v1, v2, v3)) {
+      support.pose(new XdivYeqZ(v1, v2, v3));
+    }
+  }
+
+  /**
+   * Makes x div x = z hold as x != 0 and z = 1: XdivYeqZ read x twice as two variables, and
+   * int_div(x, x, y) with y != 1 timed out over &plusmn;5 * 10^8. Not under a proof, and not for a
+   * fixed x, which XdivYeqZ decides.
+   */
+  private boolean divOfItself(IntVar x, IntVar y, IntVar z) {
+    if (x != y || x.singleton() || support.options.proof() != null) {
+      return false;
+    }
+    x.domain.inComplement(store.level, x, 0);
+    z.domain.inValue(store.level, z, 1);
+    return true;
   }
 
   void gen_int_abs(SimpleNode node) {
@@ -221,12 +255,27 @@ class OperationConstraints implements ParserTreeConstants {
     } else if (support.dictionary.postSaturated(v3)) {
       // v3 only meets values inside the range, which cannot tell a product beyond it from the end
       support.pose(new XmulYeqZSaturated(v1, v2, v3));
-    } else {
+    } else if (!productOfItself(v1, v2, v3)) {
       if (PRODUCT_DOMAINS) {
         restrictToProducts(v1, v2, v3);
       }
       support.pose(new XmulYeqZ(v1, v2, v3));
     }
+  }
+
+  /**
+   * Poses x * y = y as y = 0 or x = 1 (and x * y = x as x = 0 or y = 1), which keeps every value
+   * that has a support: XmulYeqZ read y twice as two variables and moved the bounds one value per
+   * pass, and int_times(x, y, y) with y != 0 and x != 1 timed out over &plusmn;5 * 10^8. Not under
+   * a proof, and not for a square.
+   */
+  private boolean productOfItself(IntVar x, IntVar y, IntVar z) {
+    if (x == y || x != z && y != z || support.options.proof() != null) {
+      return false;
+    }
+    IntVar factor = y == z ? x : y;
+    support.pose(new Or(new XeqC(z, 0), new XeqC(factor, 1)));
+    return true;
   }
 
   /** Whether int_times restricts its result to the products of the factors' domains. */
@@ -293,12 +342,46 @@ class OperationConstraints implements ParserTreeConstants {
       support.pose(
           new XplusCeqZ(support.getVariable(p1), support.getInt(p2), support.getVariable(p3)));
     } else if (p3.getType() == 0) { // p3 int
-      support.pose(
-          new XplusYeqC(support.getVariable(p1), support.getVariable(p2), support.getInt(p3)));
+      IntVar v1 = support.getVariable(p1);
+      IntVar v2 = support.getVariable(p2);
+      if (!doubleIsConstant(v1, v2, support.getInt(p3))) {
+        support.pose(new XplusYeqC(v1, v2, support.getInt(p3)));
+      }
     } else {
-      support.pose(
-          new XplusYeqZ(support.getVariable(p1), support.getVariable(p2), support.getVariable(p3)));
+      IntVar v1 = support.getVariable(p1);
+      IntVar v2 = support.getVariable(p2);
+      IntVar v3 = support.getVariable(p3);
+      if (!doubleIsVariable(v1, v2, v3)) {
+        support.pose(new XplusYeqZ(v1, v2, v3));
+      }
     }
+  }
+
+  /**
+   * Poses x + x = z as 2x = z, whose bounds keep z even and x its half: XplusYeqZ read x twice as
+   * two variables and moved the bounds one value per pass, and int_plus(x, x, y) with y = 6 timed
+   * out over &plusmn;5 * 10^8. Not under a proof, and not for x + x = x (y = 0 in XplusYeqZ).
+   */
+  private boolean doubleIsVariable(IntVar x, IntVar y, IntVar z) {
+    if (x != y || x == z || support.options.proof() != null) {
+      return false;
+    }
+    support.poseXmulCeqZ(x, 2, z);
+    return true;
+  }
+
+  /** Fixes x to c / 2 for x + x = c, or fails for an odd c, as {@link #doubleIsVariable}. */
+  private boolean doubleIsConstant(IntVar x, IntVar y, int c) {
+    if (x != y || support.options.proof() != null) {
+      return false;
+    }
+    if (c % 2 != 0) {
+      // whatever the domains, so the failure proves unsatisfiability also over JaCoP's range
+      support.dictionary.unsatisfiableByArguments();
+      throw Store.failException;
+    }
+    x.domain.inValue(store.level, x, c / 2);
+    return true;
   }
 
   void gen_int2float(SimpleNode node) {
@@ -317,6 +400,24 @@ class OperationConstraints implements ParserTreeConstants {
     IntVar v2 = support.getVariable(p2);
     IntVar v3 = support.getVariable(p3);
 
-    support.pose(new XexpYeqZ(v1, v2, v3));
+    if (!powOfItself(v1, v2, v3)) {
+      support.pose(new XexpYeqZ(v1, v2, v3));
+    }
+  }
+
+  /**
+   * Makes x ^ x = x hold as x in {-1, 1}: 1 ^ 1 = 1 and (-1) ^ (-1) = -1, x ^ x is above x for x
+   * &gt;= 2, 0 ^ 0 = 1, and |x ^ x| is below 1 for x &lt;= -2. XexpYeqZ read x three times as three
+   * variables, and int_pow(x, x, x) timed out over &plusmn;5 * 10^8. Not under a proof, and not for
+   * a fixed x, which XexpYeqZ decides.
+   */
+  private boolean powOfItself(IntVar x, IntVar y, IntVar z) {
+    if (x != y || x != z || x.singleton() || support.options.proof() != null) {
+      return false;
+    }
+    IntervalDomain units = new IntervalDomain(-1, -1);
+    units.unionAdapt(1, 1);
+    x.domain.in(store.level, x, units);
+    return true;
   }
 }

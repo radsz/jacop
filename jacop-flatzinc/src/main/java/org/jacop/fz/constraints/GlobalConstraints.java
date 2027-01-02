@@ -1134,7 +1134,7 @@ class GlobalConstraints implements ParserTreeConstants {
   private void poseCountsOfCommonValues(IntVar[] x, IntVar[] y, boolean usedBy) {
     IntDomain xs = unionOf(x);
     for (IntVar v : y) {
-      narrowOrPoseIn(v, xs);
+      support.narrowOrPoseIn(v, xs);
     }
     IntDomain ys = unionOf(y).intersect(xs);
     if (ys.getSize() > SAME_PROOF_VALUES) {
@@ -1156,18 +1156,8 @@ class GlobalConstraints implements ParserTreeConstants {
     if (!usedBy) {
       IntDomain counted = setOf(values);
       for (IntVar v : x) {
-        narrowOrPoseIn(v, counted);
+        support.narrowOrPoseIn(v, counted);
       }
-    }
-  }
-
-  // narrows v to dom, or poses In(v, dom) when that empties v, so the failure is one of a posed
-  // constraint, which a proof derives
-  private void narrowOrPoseIn(IntVar v, IntDomain dom) {
-    if (v.domain.isIntersecting(dom)) {
-      v.domain.in(store.level, v, dom);
-    } else {
-      support.pose(new In(v, dom));
     }
   }
 
@@ -1360,6 +1350,22 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] s = support.getVarArray((SimpleNode) node.jjtGetChild(1));
     IntVar v = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
 
+    IntVar[] rest = notAmong(x, s);
+    if (rest.length < x.length && support.options.proof() == null) {
+      v = countBeyond(v, x.length - rest.length, rest.length);
+      x = rest;
+      if (x.length == 0) {
+        return;
+      }
+    }
+    if (countWithRepeats(x, v, (list, n) -> delayAmongVar(list, s, n))) {
+      return;
+    }
+    delayAmongVar(x, s, v);
+  }
+
+  // AmongVar(x, s, v) posted with the other delayed constraints
+  private void delayAmongVar(IntVar[] x, IntVar[] s, IntVar v) {
     // we do not not pose AmongVar directly because of possible inconsistency with its
     // initialization; we collect all constraints and pose them at the end when all other
     // constraints are posed
@@ -1372,6 +1378,25 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar vv = distinctCopies(new IntVar[] {v}, seen)[0];
 
     support.delayedConstraints.add(new AmongVar(xx, ss, vv));
+  }
+
+  // the variables of x that are no variable of s: a position of x that holds a variable of s is
+  // always among s, and AmongVar, which gets a copy of it, counted it only once both were fixed
+  private static IntVar[] notAmong(IntVar[] x, IntVar[] s) {
+    Set<IntVar> values = Collections.newSetFromMap(new IdentityHashMap<>());
+    values.addAll(Arrays.asList(s));
+    return Arrays.stream(x).filter(xi -> !values.contains(xi)).toArray(IntVar[]::new);
+  }
+
+  // the count of the other positions, n - always over 0..others; n itself when there are none
+  private IntVar countBeyond(IntVar n, int always, int others) {
+    if (others == 0) {
+      n.domain.inValue(store.level, n, always);
+      return n;
+    }
+    IntVar rest = new IntVar(store, 0, others);
+    support.pose(new XplusCeqZ(rest, always, n));
+    return rest;
   }
 
   void gen_jacop_among(SimpleNode node) {
@@ -1451,6 +1476,7 @@ class GlobalConstraints implements ParserTreeConstants {
     for (int i = 0; i < c.length; i++) {
       cover[i] = indexMin + i;
     }
+    proveClosedGccFailure(x, cover, c);
     poseClosedGcc(x, cover, c);
     if (domainConsistent()) {
       poseCountValues(x, cover, c, true);
@@ -1462,6 +1488,7 @@ class GlobalConstraints implements ParserTreeConstants {
     int[] cover = support.getIntArray((SimpleNode) node.jjtGetChild(1));
     IntVar[] counter = support.getVarArray((SimpleNode) node.jjtGetChild(2));
 
+    proveClosedGccFailure(x, cover, counter);
     poseClosedGcc(x, cover, counter);
     if (domainConsistent()) {
       poseCountValues(x, cover, counter, true);
@@ -1479,16 +1506,53 @@ class GlobalConstraints implements ParserTreeConstants {
       // a count is in 0..n, whatever bounds beyond JaCoP's range the model gives
       int min = Math.max(0, low[i]);
       int max = Math.min(x.length, up[i]);
-      if (min > max) {
-        throw Store.failException;
-      }
-      counter[i] = new IntVar(store, store.freshVariableId("counter" + i), min, max);
+      counter[i] = counter(i, min, max, x.length);
     }
 
+    proveClosedGccFailure(x, cover, counter);
     poseClosedGcc(x, cover, counter);
 
     if (domainConsistent()) {
       poseGlobalCardinality(x, cover, low, up);
+    }
+  }
+
+  // the counter of cover value i within min..max; with no count there (min > max) the model fails,
+  // under --proof by a posed In over a counter in 0..n, which the proof derives
+  private IntVar counter(int i, int min, int max, int n) {
+    if (min <= max) {
+      return new IntVar(store, store.freshVariableId("counter" + i), min, max);
+    }
+    if (support.options.proof() == null) {
+      throw Store.failException;
+    }
+    IntVar c = new IntVar(store, store.freshVariableId("counter" + i), 0, n);
+    support.pose(new In(c, new IntervalDomain()));
+    return c;
+  }
+
+  /*
+   * Under --proof, the failures poseClosedGcc would get by emptying a domain before anything is
+   * posed, which leave no proof, come from a posed In, which the proof derives: an x with no cover
+   * value, and a counter without 0 of a cover value no x can take (every counter when x is empty).
+   */
+  private void proveClosedGccFailure(IntVar[] x, int[] cover, IntVar[] counter) {
+    if (support.options.proof() == null) {
+      return;
+    }
+    IntervalDomain coverDomain = new IntervalDomain();
+    for (int v : cover) {
+      coverDomain.unionAdapt(v, v);
+    }
+    IntDomain union = new IntervalDomain();
+    for (IntVar v : x) {
+      support.narrowOrPoseIn(v, coverDomain);
+      union = union.union(v.dom());
+    }
+    for (int i = 0; i < cover.length; i++) {
+      if (!union.contains(cover[i]) && !counter[i].domain.contains(0)) {
+        support.pose(new In(counter[i], new IntervalDomain(0, 0)));
+      }
     }
   }
 
@@ -1923,6 +1987,9 @@ class GlobalConstraints implements ParserTreeConstants {
     if ((y == 0 || y == 1) && zeroOneCount(x, y == 0, y == 1, c)) {
       return;
     }
+    if (countWithRepeats(x, c, (list, n) -> poseCount(list, n, y))) {
+      return;
+    }
 
     ArrayList<IntVar> xs = new ArrayList<>();
     for (IntVar v : x) {
@@ -1985,6 +2052,11 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
+    IntVar counted = countedWithRepeats(x, (list, n) -> poseCount(list, n, y));
+    if (counted != null) {
+      support.pose(new Reified(new XeqY(counted, c), b));
+      return;
+    }
     support.pose(new Reified(new Count(x, c, y), b));
   }
 
@@ -1994,6 +2066,15 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
+    IntVar counted =
+        y.singleton()
+            ? countedWithRepeats(x, (list, n) -> poseCount(list, n, y.value()))
+            : countedVarWithRepeats(x, y);
+    if (counted != null) {
+      // as gen_jacop_count_reif: Implies took the repeated variable at each position apart
+      support.pose(new Implies(b, new XeqY(counted, c)));
+      return;
+    }
     if (y.singleton()) {
       support.pose(new Implies(b, new Count(x, c, y.value())));
     } else {
@@ -2119,6 +2200,9 @@ class GlobalConstraints implements ParserTreeConstants {
       }
       return;
     }
+    if (countWithRepeats(x, c, (list, n) -> poseCountVar(list, n, y))) {
+      return;
+    }
 
     ArrayList<IntVar> xs = new ArrayList<>();
     for (IntVar v : x) {
@@ -2141,6 +2225,11 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
+    IntVar counted = countedVarWithRepeats(x, y);
+    if (counted != null) {
+      support.pose(new Reified(new XeqY(counted, c), b));
+      return;
+    }
     support.pose(new Reified(new CountVar(x, c, y), b));
   }
 
@@ -2184,6 +2273,123 @@ class GlobalConstraints implements ParserTreeConstants {
     return counter;
   }
 
+  /**
+   * Poses the count of a list in which a variable is repeated as the count of the variables that
+   * occur once plus, for each repeated variable, the count of it alone times its number of
+   * positions, so that count([x, x, y], 5, k) is 2 * [x = 5] + [y = 5] = k. The counting
+   * constraints take each variable once, so the second x was another position (or a copy x' = x)
+   * and the pair counted 0, 1 or 2: with k = 1 and y != 5 the search took the values of x one by
+   * one. Not under a proof, and nothing is posted when no variable that is not fixed is repeated.
+   *
+   * @param x the counted list
+   * @param n the count
+   * @param count poses the count of a list of distinct variables as a variable
+   * @return whether the count was posted
+   */
+  private boolean countWithRepeats(IntVar[] x, IntVar n, BiConsumer<IntVar[], IntVar> count) {
+    if (!repeatsOutsideProof(x)) {
+      return false;
+    }
+    Map<IntVar, Integer> positions = new LinkedHashMap<>();
+    for (IntVar v : x) {
+      positions.merge(v, 1, Integer::sum);
+    }
+    List<IntVar> once = new ArrayList<>();
+    List<IntVar> terms = new ArrayList<>();
+    List<Integer> weights = new ArrayList<>();
+    for (Map.Entry<IntVar, Integer> e : positions.entrySet()) {
+      if (e.getValue() == 1 || e.getKey().singleton()) {
+        // a fixed variable counts at each of its positions
+        once.addAll(Collections.nCopies(e.getValue(), e.getKey()));
+      } else {
+        IntVar alone = new IntVar(store, 0, 1);
+        count.accept(new IntVar[] {e.getKey()}, alone);
+        terms.add(alone);
+        weights.add(e.getValue());
+      }
+    }
+    if (!once.isEmpty()) {
+      IntVar rest = new IntVar(store, 0, once.size());
+      count.accept(once.toArray(new IntVar[0]), rest);
+      terms.add(rest);
+      weights.add(1);
+    }
+    terms.add(n);
+    weights.add(-1);
+    support.pose(new LinearInt(terms, weights, "==", 0));
+    return true;
+  }
+
+  /**
+   * The count of a list in which a variable that is not fixed is repeated, posted as {@link
+   * #countWithRepeats} does, as a new variable for a reified count, or null when none is repeated
+   * or under a proof. The reified counting constraints take the repeated variable once at each
+   * position too: b = 0 with count([0, x, x], 3) = 0 leaves x = 3 only, which their negation did
+   * not see, and the search took the 4 * 10^7 values of x one by one.
+   *
+   * @param x the counted list
+   * @param count poses the count of a list of distinct variables as a variable
+   * @return the count, or null
+   */
+  private IntVar countedWithRepeats(IntVar[] x, BiConsumer<IntVar[], IntVar> count) {
+    if (!repeatsOutsideProof(x)) {
+      return null;
+    }
+    IntVar n = new IntVar(store, 0, x.length);
+    countWithRepeats(x, n, count);
+    return n;
+  }
+
+  /**
+   * The count of y in x as a new variable when y is in x or a variable of x is repeated, for a
+   * reified count, or null otherwise or under a proof: each position of y in x counts 1 whatever
+   * the value, and the others are counted as {@link #countedWithRepeats} does. CountVar under
+   * Reified took a position of y as any other: b = 0 with count_var([x], x) = 1 was not seen to
+   * fail, and the search took the values of x one by one.
+   *
+   * @param x the counted list
+   * @param y the counted value
+   * @return the count, or null
+   */
+  private IntVar countedVarWithRepeats(IntVar[] x, IntVar y) {
+    IntVar[] rest = Arrays.stream(x).filter(v -> v != y).toArray(IntVar[]::new);
+    int self = x.length - rest.length;
+    if (support.options.proof() != null || self == 0 && !repeatsOutsideProof(x)) {
+      return null;
+    }
+    IntVar others = countedWithRepeats(rest, (list, n) -> poseCountVar(list, n, y));
+    if (others == null) {
+      others = new IntVar(store, 0, rest.length);
+      if (rest.length > 0) {
+        poseCountVar(rest, others, y);
+      }
+    }
+    IntVar n = new IntVar(store, self, self + rest.length);
+    support.pose(new XplusCeqZ(others, self, n));
+    return n;
+  }
+
+  // whether a variable of x that is not fixed is repeated, when not under a proof
+  private boolean repeatsOutsideProof(IntVar[] x) {
+    Set<IntVar> seen = new HashSet<>();
+    return support.options.proof() == null
+        && Arrays.stream(x).anyMatch(v -> !v.singleton() && !seen.add(v));
+  }
+
+  // the count of value in x between lo and hi, as countWithRepeats (atleast, atmost)
+  private boolean boundedCountWithRepeats(IntVar[] x, int lo, int hi, int value) {
+    return repeatsOutsideProof(x)
+        && countWithRepeats(x, new IntVar(store, lo, hi), (list, n) -> poseCount(list, n, value));
+  }
+
+  private void poseCount(IntVar[] x, IntVar n, int value) {
+    support.pose(new Count(x, n, value));
+  }
+
+  private void poseCountVar(IntVar[] x, IntVar n, IntVar value) {
+    support.pose(value.singleton() ? new Count(x, n, value.value()) : new CountVar(x, n, value));
+  }
+
   // a count of n variables is in 0..n whatever their domains, so the failure the constraint
   // raises proves unsatisfiability even when a domain was narrowed to JaCoP's range
   private void unsatisfiableByArguments() {
@@ -2204,6 +2410,9 @@ class GlobalConstraints implements ParserTreeConstants {
     if (c > x.length) {
       unsatisfiableByArguments();
     }
+    if (c > 0 && c <= x.length && boundedCountWithRepeats(x, c, x.length, y)) {
+      return;
+    }
     support.pose(new AtLeast(x, c, y));
   }
 
@@ -2213,6 +2422,11 @@ class GlobalConstraints implements ParserTreeConstants {
     int c = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
+    IntVar counted = countedWithRepeats(x, (list, n) -> poseCount(list, n, y));
+    if (counted != null) {
+      support.pose(new Reified(new XgteqC(counted, c), b));
+      return;
+    }
     support.pose(new Reified(new AtLeast(x, c, y), b));
   }
 
@@ -2224,6 +2438,9 @@ class GlobalConstraints implements ParserTreeConstants {
     if (c < 0) {
       unsatisfiableByArguments();
     }
+    if (c >= 0 && c < x.length && boundedCountWithRepeats(x, 0, c, y)) {
+      return;
+    }
     support.pose(new AtMost(x, c, y));
   }
 
@@ -2233,6 +2450,11 @@ class GlobalConstraints implements ParserTreeConstants {
     int c = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
     IntVar b = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(3));
 
+    IntVar counted = countedWithRepeats(x, (list, n) -> poseCount(list, n, y));
+    if (counted != null) {
+      support.pose(new Reified(new XlteqC(counted, c), b));
+      return;
+    }
     support.pose(new Reified(new AtMost(x, c, y), b));
   }
 
@@ -2937,10 +3159,53 @@ class GlobalConstraints implements ParserTreeConstants {
       position.putIfAbsent(x, position.size());
     }
     IntVar[] nv = position.keySet().toArray(new IntVar[0]);
+    List<int[]> kept = possibleRows(v, tbl, position);
+    if (kept.isEmpty()) {
+      return;
+    }
+    if (nv.length == 1) {
+      forbidValues(nv[0], kept);
+      return;
+    }
+    if (nv.length == 2
+        && BINARY_BIT_TABLE
+        && BinaryBitTable.fits(nv[0], nv[1])
+        && (long) nv[0].getSize() * nv[1].getSize() <= NEGATIVE_BIT_PAIRS) {
+      // the allowed pairs within the domains: no trailed tuple set and no replayed explanations,
+      // where NegativeTable (CT-neg) spent most of the time on FRB (XCSP 2024)
+      support.pose(new BinaryBitTable(nv[0], nv[1], allowedPairs(nv[0], nv[1], kept)));
+      return;
+    }
+    support.pose(new NegativeTable(nv, deduplicateTableRows(kept.toArray(new int[0][]))));
+  }
+
+  // the pairs of values of x and y that are no forbidden row
+  private static int[][] allowedPairs(IntVar x, IntVar y, List<int[]> forbiddenRows) {
+    Set<Long> forbidden = new HashSet<>();
+    for (int[] row : forbiddenRows) {
+      forbidden.add(((long) row[0] << 32) ^ (row[1] & 0xffffffffL));
+    }
+    List<int[]> allowed = new ArrayList<>();
+    for (ValueEnumeration a = x.dom().valueEnumeration(); a.hasMoreElements(); ) {
+      int va = a.nextElement();
+      for (ValueEnumeration b = y.dom().valueEnumeration(); b.hasMoreElements(); ) {
+        int vb = b.nextElement();
+        if (!forbidden.contains(((long) va << 32) ^ (vb & 0xffffffffL))) {
+          allowed.add(new int[] {va, vb});
+        }
+      }
+    }
+    return allowed.toArray(new int[0][]);
+  }
+
+  // the rows of the table over v that the domains allow, projected onto the distinct variables of v
+  // (numbered by position); a row that gives two values to one variable is left out
+  private static List<int[]> possibleRows(IntVar[] v, int[] tbl, Map<IntVar, Integer> position) {
+    int size = v.length;
     List<int[]> kept = new ArrayList<>();
     for (int i = 0; i < tbl.length / size; i++) {
-      int[] row = new int[nv.length];
-      boolean[] set = new boolean[nv.length];
+      int[] row = new int[position.size()];
+      boolean[] set = new boolean[position.size()];
       boolean possible = true;
       for (int j = 0; j < size && possible; j++) {
         int value = tbl[size * i + j];
@@ -2955,41 +3220,21 @@ class GlobalConstraints implements ParserTreeConstants {
         kept.add(row);
       }
     }
-    if (kept.isEmpty()) {
-      return;
+    return kept;
+  }
+
+  // x takes none of the values of the rows; when they are all its values, under --proof a posed In
+  // fails, which the proof derives, where emptying the domain here left no proof
+  private void forbidValues(IntVar x, List<int[]> rows) {
+    IntervalDomain d = new IntervalDomain();
+    for (int[] row : rows) {
+      d.unionAdapt(row[0], row[0]);
     }
-    if (nv.length == 1) {
-      IntervalDomain d = new IntervalDomain();
-      for (int[] row : kept) {
-        d.unionAdapt(row[0], row[0]);
-      }
-      nv[0].domain.in(store.level, nv[0], nv[0].domain.subtract(d));
-      return;
+    if (support.options.proof() != null) {
+      support.narrowOrPoseIn(x, x.domain.subtract(d));
+    } else {
+      x.domain.in(store.level, x, x.domain.subtract(d));
     }
-    if (nv.length == 2
-        && BINARY_BIT_TABLE
-        && BinaryBitTable.fits(nv[0], nv[1])
-        && (long) nv[0].getSize() * nv[1].getSize() <= NEGATIVE_BIT_PAIRS) {
-      // the allowed pairs within the domains: no trailed tuple set and no replayed explanations,
-      // where NegativeTable (CT-neg) spent most of the time on FRB (XCSP 2024)
-      Set<Long> forbidden = new HashSet<>();
-      for (int[] row : kept) {
-        forbidden.add(((long) row[0] << 32) ^ (row[1] & 0xffffffffL));
-      }
-      List<int[]> allowed = new ArrayList<>();
-      for (ValueEnumeration a = nv[0].dom().valueEnumeration(); a.hasMoreElements(); ) {
-        int va = a.nextElement();
-        for (ValueEnumeration b = nv[1].dom().valueEnumeration(); b.hasMoreElements(); ) {
-          int vb = b.nextElement();
-          if (!forbidden.contains(((long) va << 32) ^ (vb & 0xffffffffL))) {
-            allowed.add(new int[] {va, vb});
-          }
-        }
-      }
-      support.pose(new BinaryBitTable(nv[0], nv[1], allowed.toArray(new int[0][])));
-      return;
-    }
-    support.pose(new NegativeTable(nv, deduplicateTableRows(kept.toArray(new int[0][]))));
   }
 
   /** The most pairs of values of a negative table of two variables posted as a BinaryBitTable. */
@@ -3698,6 +3943,7 @@ class GlobalConstraints implements ParserTreeConstants {
     int[] to = support.getIntArray((SimpleNode) node.jjtGetChild(5));
     IntVar cost = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(6));
 
+    failOnEmptyWord(x);
     // the layered graph must not have duplicated variables, nor the cost among them
     IntVar[] xx = removeDuplicates(x);
     for (int i = 0; i < xx.length; i++) {
@@ -3947,6 +4193,14 @@ class GlobalConstraints implements ParserTreeConstants {
     return copy;
   }
 
+  // the root (node 1) of a diagram is not its terminal (node 0), so no diagram accepts the empty
+  // word, as the MiniZinc standard library reads mdd, mdd_nondet and cost_mdd on an empty x
+  private static void failOnEmptyWord(IntVar[] x) {
+    if (x.length == 0) {
+      throw Store.failException;
+    }
+  }
+
   void gen_jacop_mdd(SimpleNode node) {
     IntVar[] x = support.getVarArray((SimpleNode) node.jjtGetChild(0));
     int[] level = support.getIntArray((SimpleNode) node.jjtGetChild(1));
@@ -3954,6 +4208,7 @@ class GlobalConstraints implements ParserTreeConstants {
     IntDomain[] label = support.getSetArray((SimpleNode) node.jjtGetChild(3));
     int[] to = support.getIntArray((SimpleNode) node.jjtGetChild(4));
 
+    failOnEmptyWord(x);
     // a diagram that is exactly a sum of its variables equal to a constant is posted as that sum
     // (XCSP MagicSquare-mdd); --proof keeps the diagram
     if (MddLinearSum.enabled() && support.options.proof() == null) {
@@ -4776,10 +5031,12 @@ class GlobalConstraints implements ParserTreeConstants {
   }
 
   void gen_jacop_geost(SimpleNode node) {
+    restrictKindsToShapes(node);
     buildGeost(node, false);
   }
 
   void gen_jacop_geost_bb(SimpleNode node) {
+    restrictKindsToShapes(node);
     buildGeost(node, true);
   }
 
@@ -4915,6 +5172,26 @@ class GlobalConstraints implements ParserTreeConstants {
     }
 
     support.pose(new Geost(objects, constraints, shapes));
+  }
+
+  /**
+   * Restricts every kind of geost to the shapes 1..n, as fzn_geost does (kind[o] in
+   * index_set(shape)). Geost keeps a unit box at the origin as shape 0 so that the shapes are
+   * indexed from 1: a kind 0 placed its object as that box, while a kind above the shapes was an
+   * error of the model.
+   */
+  private void restrictKindsToShapes(SimpleNode node) {
+    IntVar[] kind = support.getVarArray((SimpleNode) node.jjtGetChild(5));
+    if (kind.length == 0) {
+      return;
+    }
+    int shapes = support.getSetArray((SimpleNode) node.jjtGetChild(3)).length;
+    if (shapes < 1) {
+      throw Store.failException;
+    }
+    for (IntVar k : kind) {
+      k.domain.in(store.level, k, 1, shapes);
+    }
   }
 
   /**
@@ -5128,10 +5405,15 @@ class GlobalConstraints implements ParserTreeConstants {
     if (y.min() == 1) {
       if (x[1].min() == 1) {
         support.pose(support.fzIfThenBool(b[0], x[0]));
-      } else {
-        support.pose(new IfThenElseBool((BooleanVar) b[0], (BooleanVar) x[0], (BooleanVar) x[1]));
+        return true;
       }
-      return true;
+      // the constants of a par array of branches are 0/1 IntVars, not BooleanVars
+      if (b[0] instanceof BooleanVar c
+          && x[0] instanceof BooleanVar thenBranch
+          && x[1] instanceof BooleanVar elseBranch) {
+        support.pose(new IfThenElseBool(c, thenBranch, elseBranch));
+        return true;
+      }
     }
     return false;
   }
@@ -5375,6 +5657,10 @@ class GlobalConstraints implements ParserTreeConstants {
     IntVar[] opt =
         node.jjtGetNumChildren() > 7 ? support.getVarArray((SimpleNode) node.jjtGetChild(7)) : null;
 
+    // MiniZinc's cumulatives asserts d >= 0, so only hand-written FlatZinc or a direct call of
+    // fzn_cumulatives brings a duration that may be negative here; it is pruned to d >= 0, as
+    // jacop_cumulative prunes its durations, since Cumulatives rejects a negative one
+    nonNegative(dur);
     support.pose(new Cumulatives(str, dur, res, machine, bound, upper, first, opt));
   }
 
@@ -5464,6 +5750,10 @@ class GlobalConstraints implements ParserTreeConstants {
     }
     IntVar[] opt =
         node.jjtGetNumChildren() > 4 ? support.getVarArray((SimpleNode) node.jjtGetChild(4)) : null;
+    // disjunctive_setup.mzn posts d >= 0 next to both forms, so only hand-written FlatZinc brings a
+    // duration that may be negative here; it is pruned to d >= 0, as for the cumulatives, since
+    // UnaryTransition rejects a negative one
+    nonNegative(dur);
     support.pose(new UnaryTransition(str, dur, family, transitions, opt));
   }
 

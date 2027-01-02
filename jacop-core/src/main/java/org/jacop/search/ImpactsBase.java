@@ -34,6 +34,7 @@ import org.jacop.core.DomainChangeRecorder;
 import org.jacop.core.FailException;
 import org.jacop.core.Store;
 import org.jacop.core.Var;
+import org.jacop.search.free.FreeSearch;
 
 /**
  * What the impacts of Impact-Based Search (P. Refalo, "Impact-Based Search Strategies for
@@ -152,14 +153,30 @@ public abstract class ImpactsBase {
     if (probeNanos <= 0) {
       return;
     }
-    long start = System.nanoTime();
-    long deadline = start + probeNanos;
+    long wall = System.nanoTime();
+    long deadline = probeClock(store) + probeNanos;
     quietly(store, () -> probeAll(store, deadline));
-    probeTime += System.nanoTime() - start;
+    probeTime += System.nanoTime() - wall;
   }
 
   /**
-   * Probes the search variables before search, until the deadline of System.nanoTime().
+   * The clock of the probe budget, in nanoseconds: {@link System#nanoTime()}, or under the virtual
+   * clock ({@link FreeSearch#VIRTUAL_CLOCK}) the calls of consistency of the store, {@link
+   * FreeSearch#VIRTUAL_PROPAGATIONS_PER_MS} to a millisecond, so that probing reaches the same
+   * variables whatever the load of the machine.
+   *
+   * @param store the store of the variables.
+   * @return the time of the clock.
+   */
+  static long probeClock(Store store) {
+    if (FreeSearch.VIRTUAL_CLOCK) {
+      return store.numberConsistencyCalls * 1_000_000L / FreeSearch.VIRTUAL_PROPAGATIONS_PER_MS;
+    }
+    return System.nanoTime();
+  }
+
+  /**
+   * Probes the search variables before search, until the deadline of {@link #probeClock}.
    *
    * @param store the store.
    * @param deadline the deadline.

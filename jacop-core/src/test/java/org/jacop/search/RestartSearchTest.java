@@ -188,6 +188,25 @@ class RestartSearchTest {
   }
 
   @Test
+  void neverGrowsHoldsOnlyForLimitsThatStayTheSameForEver() {
+    // grows() is false for a while when a geometric limit of a base just above 1 rounds to the same
+    // value (1.05 and 10 at the runs 0, 2, 4, 7, 11); a search that grows the limit itself after a
+    // run that made no progress must not take such a calculator for a constant one
+    GeometricCalculator slow = new GeometricCalculator(1.05, 10);
+    for (int run = 0; run < 40; run++) {
+      assertFalse(slow.neverGrows(), "run " + run);
+      slow.newLimit();
+    }
+    assertTrue(new ConstantCalculator(5).neverGrows());
+    assertTrue(new GeometricCalculator(1.0, 5).neverGrows());
+    assertTrue(new GeometricCalculator(2.0, 0).neverGrows());
+    assertFalse(new LubyCalculator(1).neverGrows());
+    assertTrue(new LubyCalculator(0).neverGrows());
+    assertFalse(new LinearCalculator(1).neverGrows());
+    assertTrue(new LinearCalculator(0).neverGrows());
+  }
+
+  @Test
   void optimumMatchesBruteForceWhenRunsEndAtTheirFailLimit() {
     // RestartSearch stopped after the first run that ended at its fail limit without a better
     // solution, and reported the last solution as the optimum.

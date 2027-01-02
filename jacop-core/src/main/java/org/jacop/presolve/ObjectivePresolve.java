@@ -37,12 +37,14 @@ import java.util.List;
 import java.util.Map;
 import org.jacop.constraints.Constraint;
 import org.jacop.constraints.ElementInteger;
+import org.jacop.constraints.LinearForms;
 import org.jacop.constraints.LinearInt;
 import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
 import org.jacop.core.ValueEnumeration;
+import org.jacop.lcg.LinearForm;
 
 /**
  * Objective presolve: a linear objective is rewritten so that its bounds see the exactly-one
@@ -437,6 +439,99 @@ public final class ObjectivePresolve implements Rule {
   }
 
   /**
+   * Returns true when a constraint states the equation that defines the objective, as used by the
+   * last {@link #reformulate()}: an equality whose terms, with repeated variables merged, zero
+   * coefficients dropped and fixed variables moved to the right-hand side, are those of the
+   * defining equation up to a nonzero factor. Only such a constraint may be replaced by the
+   * reformulated equation. Its variables are no proof: a constraint over the same variables may
+   * state another relation (the channel of the objective's value literals when the defining
+   * equation has a term of coefficient 0), and the posted equation may have fewer variables than
+   * the defining one (terms merged, cancelled or fixed).
+   *
+   * @param c a constraint.
+   * @return true if c states the defining equation.
+   */
+  public boolean statesDefinition(Constraint c) {
+    if (definitionVariables == null || definition == null) {
+      return false;
+    }
+    LinearForm f = LinearForms.of(c);
+    if (f == null || f.relation() != LinearForm.EQ) {
+      return false;
+    }
+    long[] rhs = {definition.rhs(), f.c()};
+    try {
+      Map<IntVar, Long> d = terms(definition.vars(), weights(definition), rhs, 0);
+      Map<IntVar, Long> e = terms(f.vars(), f.weights(), rhs, 1);
+      return proportional(d, rhs[0], e, rhs[1]);
+    } catch (ArithmeticException _) {
+      return false;
+    }
+  }
+
+  /**
+   * True if equation e states the objective's defining equation, as {@link
+   * #statesDefinition(Constraint)} reads it, or may state it (arithmetic overflow). A second row of
+   * the model stating the definition is another object: the front end may post only one of the two
+   * (common subexpressions), so facts drawn from it must not justify replacing the definition.
+   */
+  private boolean sameAsDefinition(Equation e) {
+    if (e == definition) {
+      return true;
+    }
+    long[] rhs = {definition.rhs(), e.rhs()};
+    try {
+      Map<IntVar, Long> d = terms(definition.vars(), weights(definition), rhs, 0);
+      Map<IntVar, Long> t = terms(e.vars(), weights(e), rhs, 1);
+      return proportional(d, rhs[0], t, rhs[1]);
+    } catch (ArithmeticException _) {
+      return true;
+    }
+  }
+
+  private static long[] weights(Equation e) {
+    long[] w = new long[e.coefs().length];
+    for (int i = 0; i < w.length; i++) {
+      w[i] = e.coefs()[i];
+    }
+    return w;
+  }
+
+  /**
+   * The terms of {@code sum(weights * vars) = rhs[at]} over the variables not fixed, with repeated
+   * variables merged and zero coefficients dropped; the fixed variables go to {@code rhs[at]}.
+   */
+  private static Map<IntVar, Long> terms(IntVar[] vars, long[] weights, long[] rhs, int at) {
+    Map<IntVar, Long> terms = new IdentityHashMap<>();
+    for (int i = 0; i < vars.length; i++) {
+      if (vars[i].singleton()) {
+        rhs[at] =
+            Math.subtractExact(rhs[at], Math.multiplyExact(weights[i], (long) vars[i].value()));
+      } else {
+        terms.merge(vars[i], weights[i], Math::addExact);
+      }
+    }
+    terms.values().removeIf(w -> w == 0L);
+    return terms;
+  }
+
+  /** True if {@code e = c} is a nonzero multiple of {@code d = b}, both nonempty. */
+  private static boolean proportional(Map<IntVar, Long> d, long b, Map<IntVar, Long> e, long c) {
+    if (d.isEmpty() || !d.keySet().equals(e.keySet())) {
+      return false;
+    }
+    IntVar first = d.keySet().iterator().next();
+    long p = e.get(first);
+    long q = d.get(first);
+    for (Map.Entry<IntVar, Long> t : d.entrySet()) {
+      if (Math.multiplyExact(e.get(t.getKey()), q) != Math.multiplyExact(t.getValue(), p)) {
+        return false;
+      }
+    }
+    return Math.multiplyExact(c, q) == Math.multiplyExact(b, p);
+  }
+
+  /**
    * Expands and shifts the objective.
    *
    * @return the equation {@code objective = expression} as a constraint to impose, or null if the
@@ -472,6 +567,8 @@ public final class ObjectivePresolve implements Rule {
     shifted = 0;
     contracted = 0;
     definitionVariables = null;
+    // the disjunctions below are read before the defining equation is known
+    definition = null;
     costVariables.clear();
     if (objective.singleton()) {
       return null;
@@ -978,17 +1075,33 @@ public final class ObjectivePresolve implements Rule {
   }
 
   /**
-   * The explicit exactly-one sets but that of the objective's defining equation: the caller may
-   * replace that equation by the reformulated one, which then must not rest on it.
+   * The explicit exactly-one sets the caller's replacement of the defining equation does not
+   * remove: the reformulated equation must rest neither on that equation nor on a second statement
+   * of it that the front end did not post. Once the defining equation is known, the sets of the
+   * equations stating it are left out; before (the disjunctions are read first), every set that
+   * contains the objective, as the defining equation and every statement of it do.
    */
   private List<IntVar[]> exactlyOnesBesideDefinition() {
     List<IntVar[]> sets = new ArrayList<>();
     for (IntVar[] set : exactlyOnes) {
-      if (exactlyOneEquations.get(set) != definition) {
+      boolean beside =
+          definition == null
+              ? !containsObjective(set)
+              : !sameAsDefinition(exactlyOneEquations.get(set));
+      if (beside) {
         sets.add(set);
       }
     }
     return sets;
+  }
+
+  private boolean containsObjective(IntVar[] set) {
+    for (IntVar v : set) {
+      if (v == objective) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** The explicit exactly-one sets, then the value literals of variables encoded on all values. */

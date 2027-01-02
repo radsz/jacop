@@ -187,6 +187,8 @@ public final class FreeSearch {
   private boolean resumable;
   private IntVar[] nogoodVars = new IntVar[16];
   private int[] nogoodValues = new int[16];
+  // the nogoods added before the run that just ended, to tell whether it learned any
+  private long nogoodsBeforeRun;
 
   // large neighbourhood search: runs that fix variables to their values in the best solution
   private final AdaptiveLns lns;
@@ -542,7 +544,7 @@ public final class FreeSearch {
         if (runEndedBySolution && resetRestartsOnSolution) {
           restarts.reset();
         } else if (!lnsRun) {
-          restarts.newLimit();
+          newLimitAfterRun(end);
         }
       }
     }
@@ -777,6 +779,33 @@ public final class FreeSearch {
       store.recentlyFailedConstraint = null;
       nogoods.add(nogoodVars, nogoodValues, 0);
     }
+  }
+
+  /**
+   * Starts the fail limit of the next run, grown when the run that ended leaves the next one no
+   * progress: a limit that never grows ({@link Calculator#neverGrows()}) cut it without a solution
+   * and it kept no nogood, because nogoods are off or its first positive decision is on a variable
+   * that is no {@link IntVar} (a set variable). The next run would take the same path to the same
+   * cut, so the search never ended; with the limit doubled each such time a run explores its whole
+   * tree in the end. A limit that grows by itself is left to its sequence.
+   */
+  private void newLimitAfterRun(RunEnd end) {
+    boolean repeated = runMadeNoProgress(end);
+    restarts.newLimit();
+    if (repeated) {
+      restarts.setFailLimit(Math.min(2 * restarts.getFailLimit() + 1, Long.MAX_VALUE / 4));
+    }
+  }
+
+  private boolean runMadeNoProgress(RunEnd end) {
+    long added = nogoods == null ? 0 : nogoods.getAdded();
+    boolean learned = added != nogoodsBeforeRun;
+    nogoodsBeforeRun = added;
+    return restarts.neverGrows()
+        && !learned
+        && !conditionalRun
+        && end == RunEnd.RESTART
+        && !runEndedBySolution;
   }
 
   private SelectChoicePoint<? extends Var> branchingOfRun() {

@@ -379,7 +379,28 @@ public class Diff2 extends AbstractDiff {
 
   @Override
   public boolean satisfied() {
-    return satisfiedEval(evalRects);
+    // a rectangle with a length fixed to 0 can be packed anywhere, so it overlaps nothing
+    for (int i = 0; i < rectangles.length; i++) {
+      Rectangle recti = rectangles[i];
+      if (zeroSize(recti)) {
+        continue;
+      }
+      for (Rectangle r : ((Diff2VarValue) evalRects[i].value()).rects) {
+        if (!zeroSize(r) && recti.domOverlap(r)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private static boolean zeroSize(Rectangle r) {
+    for (int d = 0; d < r.dim; d++) {
+      if (r.length(d).max() == 0) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Override

@@ -43,6 +43,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.jacop.core.Store;
+import org.jacop.core.Var;
+import org.jacop.floats.core.FloatDomain;
+import org.jacop.search.DepthFirstSearch;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -100,6 +104,63 @@ class FloatOptimizationFlatzincTest {
       assertTrue(out.contains("=========="), out);
       assertFalse(out.contains("TIME-OUT"), out);
       assertEquals(199693.06, value(out, "z"), 0.01 * 199693.06, out);
+    }
+  }
+
+  /**
+   * float_lt(x, y), float_le(y, x) over 1e15..2e15 crawled one ulp per pass and timed out; it is
+   * unsatisfiable at once. With float_search([x, y], 1000.0, ...), or --precision 1000, a solution
+   * equal within the precision of the search is accepted, as before: the first version of the cycle
+   * rule read the precision of the root (1e-11) and answered UNSAT, the precision of the annotation
+   * being set only when the search starts.
+   */
+  @Test
+  @Timeout(60)
+  void strictFloatCycleFailsUnlessTheSearchPrecisionAcceptsIt() throws IOException {
+    String out = solve("strict_cycle.fzn");
+    assertTrue(out.contains("=====UNSATISFIABLE====="), out);
+    for (String[] options : new String[][] {{}, {"-f"}}) {
+      out = solve("search_precision_cycle.fzn", options);
+      assertTrue(out.contains("----------"), out);
+      assertEquals(value(out, "x"), value(out, "y"), 1000, out);
+    }
+    out = solve("strict_cycle.fzn", "--precision", "1000");
+    assertTrue(out.contains("----------"), out);
+    // no precision bound outlives the run that declared it
+    assertTrue(Double.isNaN(FloatDomain.precisionBound()));
+  }
+
+  /**
+   * A model only loaded (FlatzincLoader) is searched by its caller, who may raise the precision
+   * after the load: the cycle at 1e15 is then accepted within a precision of 1000, as before. The
+   * second version declared the precision of the load (1e-11), failed the model at once and kept
+   * the bound for the models built after it in the same JVM.
+   */
+  @Test
+  @Timeout(60)
+  void loadedFloatCycleIsLeftToTheCallersPrecision() throws IOException {
+    Path fzn = tmp.resolve("strict_cycle.fzn");
+    Files.deleteIfExists(fzn);
+    try (InputStream in = getClass().getResourceAsStream("floats/strict_cycle.fzn")) {
+      Files.copy(in, fzn);
+    }
+    double precision = FloatDomain.precision();
+    PrintStream originalOut = System.out;
+    try (PrintStream capture =
+        new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8)) {
+      System.setOut(capture);
+      FlatzincLoader loader = new FlatzincLoader(new String[] {fzn.toString()});
+      loader.load();
+      assertTrue(Double.isNaN(FloatDomain.precisionBound()));
+      FloatDomain.setPrecision(1000);
+      Store store = loader.getStore();
+      assertTrue(store.consistency());
+      DepthFirstSearch<Var> search = loader.getDfs();
+      search.setPrintInfo(false);
+      assertTrue(search.labeling(store, loader.getSelectChoicePoint()));
+    } finally {
+      System.setOut(originalOut);
+      FloatDomain.setPrecision(precision);
     }
   }
 

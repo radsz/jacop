@@ -276,7 +276,13 @@ public class Subcircuit extends Alldiff {
   @Override
   public boolean satisfied() {
 
-    if (grounded.value() != list.length || !super.satisfied()) {
+    // every successor fixed inside 1..n: the stamp grounded is not kept up to date here
+    for (IntVar v : list) {
+      if (!v.singleton() || v.value() < 1 || v.value() > list.length) {
+        return false;
+      }
+    }
+    if (!super.satisfied()) {
       return false;
     }
 

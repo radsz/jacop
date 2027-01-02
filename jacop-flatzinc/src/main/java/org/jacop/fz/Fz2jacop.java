@@ -87,6 +87,7 @@ public class Fz2jacop {
 
   private static void resetFloatSettings() {
     FloatDomain.setPrecision(FloatDomain.DEFAULT_PRECISION);
+    FloatDomain.declarePrecisionBound(Double.NaN);
     FloatDomain.setFormat(FloatDomain.DEFAULT_FORMAT);
     FloatDomain.setStep(0.0d);
     FloatDomain.intervalPrint(false);
@@ -101,7 +102,8 @@ public class Fz2jacop {
   void main(String[] args) {
     // a run from the command line ends at its time-out even where the solver does not check it
     watchdog = true;
-    int status = run(args);
+    // in a thread with a stack for deep searches, whether or not the JVM was given -Xss
+    int status = SolverStack.call(() -> run(args));
     // a model JaCoP cannot read or solve must not look like a successful run to MiniZinc or a
     // script, which go by the exit status
     if (status != 0) {
@@ -230,10 +232,13 @@ public class Fz2jacop {
 
   // when the watchdog fires, before its grace period: under the virtual clock the search stops on
   // its work, which can take longer than the time-out on the wall clock, and the watchdog only
-  // catches a run that hangs
-  private static long watchdogDelay(Options opt) {
+  // catches a run that hangs, at the end of the time the set-up may take (Options#setUpDeadline):
+  // wallFactor times the time-out from the start of the run. The factor times the time left fired
+  // after only wallFactor milliseconds when starting took longer than the time-out (-Xint at -t
+  // 300: the run ended after a second instead of three, without a solution)
+  static long watchdogDelay(Options opt) {
     return CdclSolver.VIRTUAL_CLOCK
-        ? Options.VIRTUAL_CLOCK_WALL_FACTOR * opt.getRemainingTimeOut()
+        ? Math.max(1, opt.setUpDeadline() - System.currentTimeMillis())
         : opt.getRemainingTimeOut();
   }
 

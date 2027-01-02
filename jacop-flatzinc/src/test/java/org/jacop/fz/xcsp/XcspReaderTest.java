@@ -41,6 +41,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
@@ -781,6 +782,179 @@ class XcspReaderTest {
         0,
         1,
         t -> t[0] != t[2] || t[1] != t[3] || t[0] == 0 && t[1] == 0 || t[0] == 1 && t[1] == 0);
+  }
+
+  /**
+   * The except of an allDifferent over lists holds tuples as long as the lists: a tuple of another
+   * arity reached the FlatZinc front end, which rejected it with "%% Error" and s UNKNOWN.
+   */
+  @Test
+  void allDifferentListsExceptOfAnotherArityIsUnsupported() throws IOException {
+    for (String except : new String[] {"(0,0,0)", "(0)(1)", "0 1", "(0,*)"}) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars(4, 0, 1)
+                  + "</variables><constraints><allDifferent><list> x[0] x[1] </list>"
+                  + "<list> x[2] x[3] </list><except> "
+                  + except
+                  + " </except></allDifferent></constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), except + ": " + out);
+    }
+    check(
+        vars(4, 0, 1),
+        "<allDifferent><list> x[0] x[1] </list><list> x[2] x[3] </list>"
+            + "<except> (0,0)(1,1) </except></allDifferent>",
+        4,
+        0,
+        1,
+        t -> t[0] != t[2] || t[1] != t[3] || t[0] == t[1]);
+  }
+
+  /**
+   * Lex over two lists of different lengths was answered (the two-list branch returned before the
+   * length check), while three such lists were s UNSUPPORTED.
+   */
+  @Test
+  void lexOverTwoListsOfDifferentLengthsIsUnsupported() throws IOException {
+    for (String op : new String[] {"lt", "le", "gt", "ge"}) {
+      for (String lists :
+          new String[] {
+            "<list> x[0] x[1] </list><list> x[2] </list>",
+            "<list> x[0] </list><list> x[1] x[2] </list>",
+            "<list> </list><list> x[2] </list>"
+          }) {
+        String out =
+            competitionOutput(
+                "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                    + vars(4, 0, 1)
+                    + "</variables><constraints><lex>"
+                    + lists
+                    + "<operator> "
+                    + op
+                    + " </operator></lex></constraints></instance>");
+        assertTrue(out.contains("s UNSUPPORTED"), op + " " + lists + ": " + out);
+      }
+    }
+  }
+
+  /**
+   * An ordered with lengths needs one length less than variables and an operator lt, le, gt or ge:
+   * extra lengths were dropped and any operator (ne) was accepted.
+   */
+  @Test
+  void orderedWithLengthsChecksTheirNumberAndTheOperator() throws IOException {
+    String[][] cases = {
+      {"x[0] x[1] x[2]", "1 1 1", "le"},
+      {"x[0] x[1] x[2]", "1", "le"},
+      {"x[0] x[1]", "0", "ne"},
+      {"x[0] x[1]", "0", "eq"},
+      {"x[0]", "0", "le"}
+    };
+    for (String[] c : cases) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars(3, 0, 2)
+                  + "</variables><constraints><ordered><list> "
+                  + c[0]
+                  + " </list><lengths> "
+                  + c[1]
+                  + " </lengths><operator> "
+                  + c[2]
+                  + " </operator></ordered></constraints></instance>");
+      assertTrue(out.contains("s UNSUPPORTED"), Arrays.toString(c) + ": " + out);
+    }
+    check(
+        vars(3, 0, 3),
+        "<ordered><list> x[] </list><lengths> 1 2 </lengths><operator> le </operator></ordered>",
+        3,
+        0,
+        3,
+        t -> t[0] + 1 <= t[1] && t[1] + 2 <= t[2]);
+    check(
+        vars(3, 0, 3),
+        "<ordered><list> x[] </list><lengths> 0 1 </lengths><operator> gt </operator></ordered>",
+        3,
+        0,
+        3,
+        t -> t[0] > t[1] && t[1] + 1 > t[2]);
+  }
+
+  /**
+   * A tuple of a symbolic table with a symbol that no domain has can never match: it made the
+   * instance s UNSUPPORTED ("bad integer"), and is now dropped from supports and conflicts alike.
+   */
+  @Test
+  void symbolicTableRowsWithASymbolOfNoDomainAreDropped() throws IOException {
+    String vars = "<array id=\"x\" size=\"[2]\" type=\"symbolic\"> a b </array>";
+    int[][] doms = {{0, 1}, {0, 1}};
+    String[] tables = {
+      "<conflicts> (a,c)(a,a) </conflicts>",
+      "<conflicts> (*,c)(a,a) </conflicts>",
+      "<conflicts> (c,*) </conflicts>",
+      "<supports> (a,c)(b,b)(a,b) </supports>",
+      "<supports> (*,c)(b,*) </supports>",
+      "<supports> (c,c) </supports>",
+      "<supports> (c,*)(*,a) </supports>"
+    };
+    List<Predicate<int[]>> relations =
+        List.of(
+            t -> t[0] != 0 || t[1] != 0,
+            t -> t[0] != 0 || t[1] != 0,
+            t -> true,
+            t -> t[1] == 1,
+            t -> t[0] == 1,
+            t -> false,
+            t -> t[1] == 0);
+    for (int k = 0; k < tables.length; k++) {
+      check(
+          vars,
+          "<extension><list> x[0] x[1] </list>" + tables[k] + "</extension>",
+          doms,
+          relations.get(k));
+    }
+    // unary tables, as values and as tuples
+    check(
+        vars,
+        "<extension><list> x[0] </list><supports> a c </supports></extension>",
+        doms,
+        t -> t[0] == 0);
+    check(
+        vars,
+        "<extension><list> x[0] </list><conflicts> (c)(b) </conflicts></extension>",
+        doms,
+        t -> t[0] == 0);
+    // malformed tables stay unsupported: a tuple that is never closed, an empty side of a range
+    // and a range of symbols (not XCSP3) with an end of no domain
+    for (String[] c :
+        new String[][] {
+          {"x[0] x[1]", "<conflicts> (a,c </conflicts>"},
+          {"x[0]", "<supports> ..1 </supports>"},
+          {"x[0]", "<supports> a..zz </supports>"},
+          {"x[0]", "<conflicts> zz..a </conflicts>"}
+        }) {
+      String out =
+          competitionOutput(
+              "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                  + vars
+                  + "</variables><constraints><extension><list> "
+                  + c[0]
+                  + " </list>"
+                  + c[1]
+                  + "</extension></constraints></instance>");
+      assertTrue(
+          out.contains("c bad integer '") && out.contains("s UNSUPPORTED"), c[1] + ": " + out);
+    }
+    // a letter in a table of integer variables stays unsupported
+    String out =
+        competitionOutput(
+            "<instance format=\"XCSP3\" type=\"CSP\"><variables>"
+                + "<var id=\"y\" type=\"symbolic\"> a b </var>"
+                + vars(2, 0, 1)
+                + "</variables><constraints><extension><list> x[0] x[1] </list>"
+                + "<conflicts> (0,c) </conflicts></extension></constraints></instance>");
+    assertTrue(out.contains("s UNSUPPORTED"), out);
   }
 
   /**
@@ -2209,6 +2383,136 @@ class XcspReaderTest {
                   + "</instance>");
       assertTrue(out.contains("s UNSUPPORTED"), heights + ": " + out);
     }
+  }
+
+  /**
+   * Under the virtual clock the watchdog answered at the time limit and its margin on the wall
+   * clock, while the search counts its work and may take longer: at -t 3000 a run of 400 variables
+   * was cut after 4 s of the wall clock, in the middle of a search that needs 7 s, and printed
+   * another last solution from run to run. It now waits as long as the watchdog of the FlatZinc
+   * front end (jacop.virtualClock.wallFactor times as long, here 4). The search's own budget is out
+   * of reach here, so the watchdog ends the run after 8 s, and not after 2 s.
+   */
+  @Test
+  void watchdogWaitsForTheVirtualClock() throws IOException, InterruptedException {
+    String cop = randomCop();
+    Path hard = tmp.resolve("virtual.xml");
+    Files.writeString(hard, cop, StandardCharsets.UTF_8);
+    List<String> command =
+        List.of(
+            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-Djacop.virtualClock=true",
+            "-Djacop.virtualClock.propagationsPerMs=1000000000",
+            "-Djacop.virtualClock.wallFactor=4",
+            "-cp",
+            System.getProperty("java.class.path"),
+            "org.jacop.fz.xcsp.Xcsp2jacop",
+            "--lcg",
+            "off",
+            "-t",
+            "1000",
+            hard.toString());
+    Process p =
+        new ProcessBuilder(command)
+            .redirectError(tmp.resolve("virtual.err").toFile())
+            .redirectOutput(tmp.resolve("virtual.out").toFile())
+            .start();
+    boolean early = p.waitFor(5, TimeUnit.SECONDS);
+    boolean ended = early || p.waitFor(30, TimeUnit.SECONDS);
+    if (!ended) {
+      p.destroyForcibly().waitFor();
+    }
+    String out = Files.readString(tmp.resolve("virtual.out"));
+    assertFalse(early, out);
+    assertTrue(ended, "no watchdog: " + out);
+    assertTrue(out.contains("\ns "), out);
+  }
+
+  // a COP of 60 variables 0..40 with 30 random weighted sums at least a bound, which depth-first
+  // search improves for a long time
+  private static String randomCop() {
+    Random random = new Random(3);
+    int n = 60;
+    StringBuilder xs = new StringBuilder();
+    StringBuilder weights = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      xs.append(" x[").append(i).append(']');
+      weights.append(' ').append(1 + random.nextInt(9));
+    }
+    StringBuilder cop = new StringBuilder("<instance format=\"XCSP3\" type=\"COP\"><variables>");
+    cop.append("<array id=\"x\" size=\"[").append(n).append("]\"> 0..40 </array>");
+    cop.append("</variables><constraints>");
+    for (int k = 0; k < 30; k++) {
+      StringBuilder list = new StringBuilder();
+      StringBuilder coeffs = new StringBuilder();
+      int sum = 0;
+      for (int j = 0; j < 6; j++) {
+        int c = 1 + random.nextInt(9);
+        sum += c;
+        list.append(" x[").append(random.nextInt(n)).append(']');
+        coeffs.append(' ').append(c);
+      }
+      cop.append("<sum><list>").append(list).append(" </list><coeffs>").append(coeffs);
+      cop.append(" </coeffs><condition> (ge,").append(sum * (10 + random.nextInt(16)));
+      cop.append(") </condition></sum>");
+    }
+    cop.append("</constraints><objectives><minimize type=\"sum\"><list>").append(xs);
+    cop.append(" </list><coeffs>").append(weights).append(" </coeffs></minimize></objectives>");
+    cop.append("</instance>");
+    return cop.toString();
+  }
+
+  /**
+   * Under the virtual clock the solver got the time limit less the time it took to read the
+   * instance on the wall clock, which differs from run to run: at -t 3000 a run of 400 variables
+   * printed 366, 367 or 368 solutions. It now gets the whole limit, as the search counts its work
+   * only. Here, at 50 calls of consistency to a millisecond, the run prints as many solutions as
+   * the FlatZinc model solved with the same -t; before, the 100 ms or so of reading in a new JVM
+   * left some 5,000 calls fewer and 139 solutions instead of 145.
+   */
+  @Test
+  void solverGetsTheWholeTimeLimitUnderTheVirtualClock() throws IOException, InterruptedException {
+    Path xml = tmp.resolve("limit.xml");
+    Files.writeString(xml, randomCop(), StandardCharsets.UTF_8);
+    Path fzn = tmp.resolve("limit.fzn");
+    assertEquals(
+        0, Xcsp2jacop.run(new String[] {"--fzn", fzn.toString(), "--fzn-only", xml.toString()}));
+    String xcsp =
+        virtualClockRun("org.jacop.fz.xcsp.Xcsp2jacop", "limit-xcsp", List.of(xml.toString()));
+    String flatzinc =
+        virtualClockRun("org.jacop.fz.Fz2jacop", "limit-fzn", List.of("-a", fzn.toString()));
+    long solutions = xcsp.lines().filter(l -> l.startsWith("o ")).count();
+    assertTrue(solutions > 0, xcsp);
+    assertEquals(flatzinc.lines().filter("----------"::equals).count(), solutions, xcsp);
+  }
+
+  // runs a front end under the virtual clock, 50 calls of consistency to a millisecond, at -t 1000
+  // without learning, and returns what it printed
+  private String virtualClockRun(String main, String name, List<String> args)
+      throws IOException, InterruptedException {
+    List<String> command =
+        new ArrayList<>(
+            List.of(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Djacop.virtualClock=true",
+                "-Djacop.virtualClock.propagationsPerMs=50",
+                "-cp",
+                System.getProperty("java.class.path"),
+                main,
+                "--lcg",
+                "off",
+                "-t",
+                "1000"));
+    command.addAll(args);
+    Process p =
+        new ProcessBuilder(command)
+            .redirectError(tmp.resolve(name + ".err").toFile())
+            .redirectOutput(tmp.resolve(name + ".out").toFile())
+            .start();
+    if (!p.waitFor(60, TimeUnit.SECONDS)) {
+      p.destroyForcibly().waitFor();
+    }
+    return Files.readString(tmp.resolve(name + ".out"));
   }
 
   /**

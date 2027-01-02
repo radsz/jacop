@@ -317,6 +317,73 @@ class FloatPropagationFuzzTest {
     assertTrue(list[2].dom().contains(z), list[2].toString());
   }
 
+  /**
+   * A strict row on floats that differ beyond the precision compared the weighted sum with the
+   * double next to its bound, which the exact weighted sum need not reach: -x2 - 3 x1 {@literal <}
+   * c near 4.5e15 (ulp 1; c and the sums have an ulp of 4) failed at the root, although x1 = p + 1
+   * and x2 = p + 2 give c - 1. The same for {@literal >}, for the negation of {@literal >=} and for
+   * a row on a fine variable whose bound has an ulp above the precision. A row within the precision
+   * still steps to the double next to its bound.
+   */
+  @Test
+  void strictRowAboveThePrecisionKeepsSumsThatAreNoDoubles() {
+    double p = 4503890613728172.0;
+    double c = -18015562454912692.0;
+    for (int kind = 0; kind < 3; kind++) {
+      Store store = new Store();
+      FloatVar x1 = new FloatVar(store, "x1", p, p + 1);
+      FloatVar x2 = new FloatVar(store, "x2", p, p + 2);
+      FloatVar[] list = {x2, x1};
+      store.impose(
+          switch (kind) {
+            case 0 -> new LinearFloat(list, new double[] {-1, -3}, "<", c);
+            case 1 -> new LinearFloat(list, new double[] {1, 3}, ">", -c);
+            default -> new Not(new LinearFloat(list, new double[] {-1, -3}, ">=", c));
+          });
+      assertTrue(store.consistency(), "kind " + kind);
+      assertTrue(x1.dom().contains(p + 1) && x2.dom().contains(p + 2), x1 + " " + x2);
+    }
+    // a decimal 0.1 widened to its floats makes the row no coarse one, but 2e15 + 1.25 has an ulp
+    // of 0.25: the step to 2e15 + 1 left x2 <= 0, while 2 x0 + x2 = 2e15 + 1.1 on x0 = 1e15 + 0.5
+    Store widened = new Store();
+    FloatVar x0 = new FloatVar(widened, "x0", 1e15 + 0.5, 1e15 + 0.875);
+    FloatVar x2 = new FloatVar(widened, "x2", Math.nextDown(0.1), Math.nextUp(0.1));
+    widened.impose(
+        new LinearFloat(new FloatVar[] {x0, x2}, new double[] {2, 1}, "<", 2000000000000001.25));
+    assertTrue(widened.consistency());
+    assertTrue(x0.dom().contains(1e15 + 0.5) && x2.dom().contains(0.1), x0 + " " + x2);
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0, 1);
+    FloatVar y = new FloatVar(store, "y", 0, 1);
+    store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {1, 1}, "<", 1));
+    assertTrue(store.consistency());
+    assertTrue(x.max() == Math.nextDown(1.0) && y.max() == Math.nextDown(1.0), x + " " + y);
+  }
+
+  /**
+   * A disequality between two singletons of floats that differ beyond the precision took the
+   * minimum of one as its value and failed the other: p in q - 0.125..q against q in q..q + 0.25 at
+   * 2^50 failed, although p = q - 0.125 and q = q + 0.25 differ (fuzz seed 1438). The same for the
+   * negation of an equality. Within the precision such singletons are still one value.
+   */
+  @Test
+  void disequalityBetweenSingletonsAboveThePrecisionKeepsTheirOtherFloats() {
+    double q = 0x1p50;
+    for (boolean negated : new boolean[] {false, true}) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", q - 0.125, q);
+      FloatVar y = new FloatVar(store, "y", q, q + 0.25);
+      store.impose(negated ? new Not(new PeqQ(x, y)) : new PneqQ(x, y));
+      assertTrue(store.consistency(), "negated " + negated);
+      assertTrue(x.dom().contains(q - 0.125) && y.dom().contains(q + 0.25), x + " " + y);
+    }
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0.5, 0.5 + 1e-13);
+    FloatVar y = new FloatVar(store, "y", 0.5 + 1e-13, 0.5 + 2e-13);
+    store.impose(new PneqQ(x, y));
+    assertTrue(!store.consistency());
+  }
+
   /** Trials per case of the optimisation check, which runs a whole search per trial. */
   private static final int OPT_TRIALS = Integer.getInteger("floats.fuzz.opt.trials", 20);
 

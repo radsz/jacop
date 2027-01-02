@@ -431,6 +431,229 @@ class AlldifferentRowsTest {
   }
 
   /**
+   * A first solve above the root, under decisions that only make holes (x0, x1 != 2, 3, their
+   * bounds unchanged), took those domains for the Hall cuts: x0 + x1 >= 5 stayed after the
+   * backtrack and cut the optimum 3 * 1 + 2 * 2 + 3 = 10, the search ended at 13. The relaxation
+   * now sees that the domains of its first separation no longer hold and stops solving.
+   */
+  @Test
+  void hallCutsOfAFirstSolveUnderDecisionsDoNotOutliveIt() {
+    Store store = new Store();
+    IntVar[] x = new IntVar[3];
+    for (int i = 0; i < x.length; i++) {
+      // wide enough to get no value columns, whose rows would give the hull without Hall cuts
+      x[i] = new IntVar(store, "x" + i, 1, 200);
+    }
+    IntVar cost = new IntVar(store, "cost", 0, 10_000);
+    store.impose(
+        new LinearInt(new IntVar[] {x[0], x[1], x[2], cost}, new int[] {3, 2, 1, -1}, "==", 0));
+    store.impose(new Alldistinct(x));
+    store.setLevel(1);
+    assertThat(store.consistency()).isTrue();
+    LinearRelaxation r =
+        LinearRelaxation.of(
+            store,
+            cost,
+            false,
+            List.of(),
+            List.of(),
+            java.util.Set.of(),
+            LinearRelaxation.Simplex.DENSE);
+    assertThat(r).isNotNull();
+    store.impose(r);
+    store.setLevel(2);
+    for (int i = 0; i < 2; i++) {
+      x[i].domain.inComplement(2, x[i], 2);
+      x[i].domain.inComplement(2, x[i], 3);
+    }
+    assertThat(store.consistency()).isTrue();
+    assertThat(r.alldiffCuts).isPositive();
+    assertThat(cost.min()).isEqualTo(13);
+    store.removeLevel(2);
+    store.setLevel(1);
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    assertThat(search.labeling(store, new InputOrderSelect<>(store, x, new IndomainMin<>()), cost))
+        .isTrue();
+    assertThat(search.getCostValue()).isEqualTo(10);
+  }
+
+  /**
+   * Once the domains of a first solve under decisions no longer hold, a copy of the relaxation (as
+   * ScratchCopy makes into a store over the root domains) took the Hall domains of that solve,
+   * holes included, for its own first separation: its search ended at 13 in place of 10. The
+   * separators now forget those domains, and the copy takes its own.
+   */
+  @Test
+  void copiesAfterALostFirstSolveTakeTheirOwnHallDomains() {
+    for (boolean withCuts : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar[] x = hallExample(store);
+      IntVar cost = x[3];
+      store.setLevel(1);
+      assertThat(store.consistency()).isTrue();
+      LinearRelaxation r =
+          LinearRelaxation.of(
+              store,
+              cost,
+              false,
+              List.of(),
+              List.of(),
+              java.util.Set.of(),
+              LinearRelaxation.Simplex.DENSE);
+      store.impose(r);
+      store.setLevel(2);
+      for (int i = 0; i < 2; i++) {
+        x[i].domain.inComplement(2, x[i], 2);
+        x[i].domain.inComplement(2, x[i], 3);
+      }
+      assertThat(store.consistency()).isTrue();
+      store.removeLevel(2);
+      store.setLevel(1);
+      assertThat(r.firstSolveLost()).isTrue();
+      Store target = new Store();
+      IntVar[] y = hallExample(target);
+      target.impose(
+          withCuts ? r.copyWithCuts(mapping(x, y, target)) : r.copy(mapping(x, y, target)));
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      IntVar[] decided = Arrays.copyOf(y, 3);
+      assertThat(
+              search.labeling(
+                  target, new InputOrderSelect<>(target, decided, new IndomainMin<>()), y[3]))
+          .as("withCuts %s", withCuts)
+          .isTrue();
+      assertThat(search.getCostValue()).as("withCuts %s", withCuts).isEqualTo(10);
+    }
+  }
+
+  /**
+   * The first solve is lost by the bounds of a column (y, in no all-different, lowered at the level
+   * of the first solve) while the holes of the level below still bound the Hall variables: the
+   * guard of the separations saw them hold and left, and a copy, before or after the level of the
+   * holes was removed, took the Hall domains of the lost solve and ended at 13 in place of 10.
+   */
+  @Test
+  void copiesAfterAFirstSolveLostByTheBoundsTakeTheirOwnHallDomains() {
+    for (boolean holesRemoved : new boolean[] {false, true}) {
+      for (boolean withCuts : new boolean[] {false, true}) {
+        Store store = new Store();
+        IntVar[] x = hallExampleWithY(store);
+        store.setLevel(1);
+        assertThat(store.consistency()).isTrue();
+        LinearRelaxation r =
+            LinearRelaxation.of(
+                store,
+                x[4],
+                false,
+                List.of(),
+                List.of(),
+                java.util.Set.of(),
+                LinearRelaxation.Simplex.DENSE);
+        store.impose(r);
+        store.setLevel(2);
+        for (int i = 0; i < 2; i++) {
+          x[i].domain.inComplement(2, x[i], 2);
+          x[i].domain.inComplement(2, x[i], 3);
+        }
+        store.setLevel(3);
+        x[3].domain.inMax(3, x[3], 3);
+        assertThat(store.consistency()).isTrue();
+        store.removeLevel(3);
+        store.setLevel(2);
+        assertThat(r.firstSolveLost()).isTrue();
+        if (holesRemoved) {
+          store.removeLevel(2);
+          store.setLevel(1);
+        }
+        Store target = new Store();
+        IntVar[] y = hallExampleWithY(target);
+        target.impose(
+            withCuts ? r.copyWithCuts(mapping(x, y, target)) : r.copy(mapping(x, y, target)));
+        DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+        search.setPrintInfo(false);
+        IntVar[] decided = Arrays.copyOf(y, 4);
+        assertThat(
+                search.labeling(
+                    target, new InputOrderSelect<>(target, decided, new IndomainMin<>()), y[4]))
+            .isTrue();
+        assertThat(search.getCostValue())
+            .as("holesRemoved %s withCuts %s", holesRemoved, withCuts)
+            .isEqualTo(10);
+      }
+    }
+  }
+
+  // hallExample with a column y in 0..5 in no all-different: cost = 3 x0 + 2 x1 + x2 + y, the
+  // variables x0, x1, x2, y and the cost
+  private static IntVar[] hallExampleWithY(Store store) {
+    IntVar[] x = new IntVar[5];
+    for (int i = 0; i < 3; i++) {
+      x[i] = new IntVar(store, "x" + i, 1, 200);
+    }
+    x[3] = new IntVar(store, "y", 0, 5);
+    x[4] = new IntVar(store, "cost", 0, 10_000);
+    store.impose(new LinearInt(x, new int[] {3, 2, 1, 1, -1}, "==", 0));
+    store.impose(new Alldistinct(Arrays.copyOf(x, 3)));
+    return x;
+  }
+
+  // the map of each variable of from to the variable of to at its position
+  private static org.jacop.api.VarMap mapping(IntVar[] from, IntVar[] to, Store target) {
+    java.util.Map<org.jacop.core.Var, org.jacop.core.Var> m = new java.util.IdentityHashMap<>();
+    for (int i = 0; i < from.length; i++) {
+      m.put(from[i], to[i]);
+    }
+    return new org.jacop.api.VarMap() {
+      @Override
+      public Store target() {
+        return target;
+      }
+
+      @Override
+      @SuppressWarnings("unchecked")
+      public <V extends org.jacop.core.Var> V get(V v) {
+        return (V) m.get(v);
+      }
+    };
+  }
+
+  /**
+   * The Hall domains are those of the first solve also when the first separation comes later, in
+   * search (org.jacop.lp.capacityRounds=0 with org.jacop.lp.alldiffSearch): taken there, they had
+   * the holes of the decisions above them.
+   */
+  @Test
+  void hallDomainsTakenAtTheRootHoldBelowIt() {
+    Store store = new Store();
+    IntVar[] x = hallExample(store);
+    AlldifferentCuts cuts = new AlldifferentCuts(Arrays.copyOf(x, 3));
+    cuts.takeRoot();
+    store.setLevel(1);
+    for (int i = 0; i < 2; i++) {
+      x[i].domain.inComplement(1, x[i], 2);
+      x[i].domain.inComplement(1, x[i], 3);
+    }
+    // x0 = x1 = 1: the root gives x0 + x1 >= 3, the domains of level 1 would give 5
+    List<AlldifferentCuts.Cut> found = cuts.separate(new double[] {1, 1, Double.NaN}, 10);
+    assertThat(found).anyMatch(c -> c.lower() && c.vars().length == 2 && c.bound() == 3);
+  }
+
+  // x0, x1, x2 over 1..200, all different, cost = 3 x0 + 2 x1 + x2 (optimum 10 at 1, 2, 3); the
+  // last variable returned is the cost
+  private static IntVar[] hallExample(Store store) {
+    IntVar[] x = new IntVar[4];
+    for (int i = 0; i < 3; i++) {
+      // wide enough to get no value columns, whose rows would give the hull without Hall cuts
+      x[i] = new IntVar(store, "x" + i, 1, 200);
+    }
+    x[3] = new IntVar(store, "cost", 0, 10_000);
+    store.impose(new LinearInt(x, new int[] {3, 2, 1, -1}, "==", 0));
+    store.impose(new Alldistinct(Arrays.copyOf(x, 3)));
+    return x;
+  }
+
+  /**
    * Random models with an all-different-except-0 or a global cardinality constraint and a linear
    * objective keep their optimum with the relaxation and the Hall cuts with value copies, at the
    * root and in search; the root bound is not above the optimum.

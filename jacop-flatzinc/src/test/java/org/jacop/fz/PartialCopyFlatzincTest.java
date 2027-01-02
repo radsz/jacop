@@ -121,6 +121,76 @@ class PartialCopyFlatzincTest {
     assertEquals(solutions(separate), solutions(merged));
   }
 
+  // z2 looks like a copy of z1, but its c2 is fixed: c2 = false forces b in the first model and
+  // c2 = true forces z2 = 1 in the second, so neither copy may be merged into z1
+  private static final String FIXED_DEFAULT =
+      """
+      var 1..3: x:: output_var;
+      var bool: b:: output_var;
+      var 1..3: z1;
+      var 1..3: z2;
+      var bool: c1;
+      var bool: c2 = %s;
+      var 1..3: y:: output_var;
+      constraint int_le(z2,y);
+      """
+          + copy("z1", "c1", "x", "b", 1)
+          + copy("z2", "c2", "x", "b", 1)
+          + "solve satisfy;\n";
+
+  @Test
+  void aCopyWithAFixedDefaultLiteralIsNotMerged() throws IOException {
+    for (String c2 : new String[] {"false", "true"}) {
+      String model = FIXED_DEFAULT.formatted(c2);
+      String merged = run(model, "-a");
+      String separate;
+      System.setProperty("org.jacop.fz.partialCopies", "false");
+      try {
+        separate = run(model, "-a");
+      } finally {
+        System.clearProperty("org.jacop.fz.partialCopies");
+      }
+      // c2 = false: b is true and y >= x (6 solutions); c2 = true: z2 = 1, so b only with x = 1
+      // (12)
+      assertEquals(c2.equals("false") ? 6 : 12, solutions(separate).size(), separate);
+      assertEquals(solutions(separate), solutions(merged), c2);
+    }
+  }
+
+  // z2 looks like a copy of z1, but the objective is its c2: merging z2 would drop every
+  // constraint on c2 while the objective still reads it. c2 = 0 needs b, so the optimum is 0
+  private static final String OBJECTIVE_DEFAULT =
+      """
+      var 1..3: x:: output_var;
+      var bool: b:: output_var;
+      var 1..3: z1;
+      var 1..3: z2;
+      var bool: c1;
+      var bool: c2;
+      var 1..3: y:: output_var;
+      constraint int_le(y,z2);
+      constraint int_le(y,z1);
+      """
+          + copy("z1", "c1", "x", "b", 1)
+          + copy("z2", "c2", "x", "b", 1)
+          + "solve minimize c2;\n";
+
+  @Test
+  void aCopyWhoseDefaultLiteralIsTheObjectiveIsNotMerged() throws IOException {
+    // c2 = 0 only with b true; a free c2 gave b = false as the optimum
+    String optimum = run(OBJECTIVE_DEFAULT);
+    assertTrue(optimum.contains("b = true;") && optimum.contains("=========="), optimum);
+    String merged = run(OBJECTIVE_DEFAULT, "-a");
+    String separate;
+    System.setProperty("org.jacop.fz.partialCopies", "false");
+    try {
+      separate = run(OBJECTIVE_DEFAULT, "-a");
+    } finally {
+      System.clearProperty("org.jacop.fz.partialCopies");
+    }
+    assertEquals(solutions(separate), solutions(merged));
+  }
+
   private static Set<String> solutions(String out) {
     Set<String> solutions = new TreeSet<>();
     Arrays.stream(out.split("----------"))

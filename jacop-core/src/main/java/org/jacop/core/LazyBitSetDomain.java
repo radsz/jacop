@@ -64,6 +64,19 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
 
   private static final int CONSTRAINTS_ENTRY = -2;
 
+  /**
+   * An entry that restores the intervals of the holes: those a removal of values replaced (see
+   * clearRanges), or all of them when a change replaced them as a whole (see setRanges). Its ints
+   * are the domain's previous such entry, the index of the first replaced interval, -1 for all of
+   * them, and the number of intervals that replaced them; its object is the replaced intervals.
+   */
+  private static final int HOLES_ENTRY = -3;
+
+  /**
+   * The saved intervals of a HOLES_ENTRY for a domain that had none (null is an unfilled entry).
+   */
+  private static final int[] NO_RANGES = {};
+
   private int minBound;
 
   private int maxBound;
@@ -87,9 +100,15 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   /**
    * The intervals as pairs lo, hi in increasing order, separated by at least one value, when the
    * holes are kept as intervals; null while the domain is an interval. The values are those of the
-   * intervals within the bounds. Never changed once built, so the trail keeps it by reference.
+   * intervals within the bounds. A removal splits an interval in place and saves on the trail only
+   * the intervals it replaced (HOLES_ENTRY); a change that rebuilds all of them installs a new
+   * array and saves the old one. Saving the whole array at every level, as the trail did, kept
+   * memory quadratic in the depth of a variable that loses a value at each level.
    */
   private int[] ranges;
+
+  /** The newest HOLES_ENTRY of this domain on the trail, or -1. */
+  private int rangesEntry = -1;
 
   /** The interval index findHint returned last, a hint only: it may be out of date. */
   private int lastFind;
@@ -112,8 +131,32 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   /** The level at which the constraint lists were last saved, at most stamp. */
   private int constraintsStamp;
 
+  /** The entry of the store's domain trail made at the level of constraintsStamp, or -1. */
+  private int constraintsEntry = -1;
+
   /** The entry of the store's domain trail made at the level of stamp, or -1. */
   private int levelEntry = -1;
+
+  /**
+   * The number of level entries on the trail that hold an image of the domain before their level,
+   * which a change outside search made at that level (see imageLevel).
+   */
+  private int images;
+
+  /**
+   * The values before the level of levelEntry, once rebuilt from the trail, or null: many removals
+   * at a level each make an entry that the rebuilding goes through.
+   */
+  private IntervalDomain previousValues;
+
+  /**
+   * The domain as it was before a level, saved in the level's entry by a change outside search at
+   * that level, which then leaves the other entries of the level useless: the intervals of the
+   * holes (NO_RANGES for none), or the words of the bit set with their stamps and base, and the
+   * newest HOLES_ENTRY before the level.
+   */
+  private record LevelImage(
+      int[] ranges, long[] words, int[] wordStamps, int base, int entryBefore) {}
 
   /** The domain trail of the store of the variable, known from the first change during search. */
   private DomainTrail trail;
@@ -319,7 +362,9 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
 
   /**
    * Removes the values lo..hi, strictly inside the bounds, from the intervals and returns how many
-   * values were removed. The level must have been saved already.
+   * values were removed. The level must have been saved already. Only the intervals that meet
+   * lo..hi are replaced, and the trail keeps them, not the old array: the intervals outside the
+   * bounds stay, as every query is limited to the bounds.
    */
   private int clearRanges(int lo, int hi) {
     int removed = count(lo, hi);
@@ -329,43 +374,129 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     if (ranges == null) {
       setRanges(new int[] {minBound, lo - 1, hi + 1, maxBound}, 2);
     } else {
-      // the intervals within the bounds without lo..hi
-      int n = ranges.length >>> 1;
-      int[] result = new int[ranges.length + 2];
-      int out = 0;
-      for (int i = find(ranges, minBound); i < n && ranges[2 * i] <= maxBound; i++) {
-        int a = Math.max(minBound, ranges[2 * i]);
-        int b = Math.min(maxBound, ranges[2 * i + 1]);
-        if (a < lo) {
-          result[out++] = a;
-          result[out++] = Math.min(b, lo - 1);
-        }
-        if (b > hi) {
-          result[out++] = Math.max(a, hi + 1);
-          result[out++] = b;
-        }
-      }
-      setRanges(result, out >>> 1);
+      splitRanges(lo, hi);
     }
     size -= removed;
     return removed;
   }
 
-  /** It installs intervals given as pairs, the first count of them, as the holes of the domain. */
-  private void setRanges(int[] pairs, int count) {
+  /**
+   * The start and the end of the unused intervals at the end of the array of the intervals, past
+   * every value: a removal splits an interval in place, moving the intervals after it.
+   */
+  private static final int UNUSED = Integer.MAX_VALUE;
+
+  /** Removes the values lo..hi from the intervals, some of which hold values in lo..hi. */
+  private void splitRanges(int lo, int hi) {
+    int[] r = ranges;
+    // the intervals first to last - 1 meet lo..hi; count found the first one
+    int first = findHint(lo);
+    int last = first + 1;
+    if (r[2 * first + 1] < hi) {
+      last = find(r, hi + 1);
+      if (last < r.length >>> 1 && r[2 * last] <= hi) {
+        last++;
+      }
+    }
+    int left = r[2 * first];
+    int right = r[2 * last - 1];
+    int kept = (left < lo ? 1 : 0) + (right > hi ? 1 : 0);
+    if (!hasRoom(r, kept - (last - first))) {
+      // the same intervals with room for more, so no entry saves the old array
+      r = withRoom(r, 1);
+    }
+    saveRanges(first, kept, java.util.Arrays.copyOfRange(r, 2 * first, 2 * last));
+    // the entry is complete: from here the intervals change with no call deeper than saveRanges
+    // made, so no StackOverflowError can leave them changed without an entry or the reverse
+    movePairs(r, last, first + kept);
+    int out = 2 * first;
+    if (left < lo) {
+      r[out++] = left;
+      r[out++] = lo - 1;
+    }
+    if (right > hi) {
+      r[out++] = hi + 1;
+      r[out] = right;
+    }
     bitsVersion++;
-    if (count <= 1) {
-      ranges = null;
-    } else {
-      ranges = pairs.length == 2 * count ? pairs : java.util.Arrays.copyOf(pairs, 2 * count);
+    ranges = r;
+  }
+
+  /** Whether the last more intervals of r are unused, so r can hold more intervals. */
+  private static boolean hasRoom(int[] r, int more) {
+    return more <= 0 || more <= r.length >>> 1 && r[r.length - 2 * more] == UNUSED;
+  }
+
+  /** The intervals of r in an array with room for more intervals, at least twice as long. */
+  private static int[] withRoom(int[] r, int more) {
+    int[] result = java.util.Arrays.copyOf(r, Math.max(2 * r.length, r.length + 2 * more + 8));
+    java.util.Arrays.fill(result, r.length, result.length, UNUSED);
+    return result;
+  }
+
+  /**
+   * Moves the intervals of r from interval from on to start at interval to; the intervals moved out
+   * at the end must be unused, and those left behind there become unused.
+   */
+  private static void movePairs(int[] r, int from, int to) {
+    System.arraycopy(r, 2 * from, r, 2 * to, r.length - 2 * Math.max(from, to));
+    for (int i = r.length - 2 * (from - to); i < r.length; i++) {
+      r[i] = UNUSED;
     }
   }
 
   /**
+   * The intervals a HOLES_ENTRY replaced put back in place of the kept ones that replaced them, in
+   * r, or in a longer copy of r if r has not the room.
+   */
+  private static int[] unsplit(int[] r, int first, int kept, int[] old) {
+    int more = (old.length >>> 1) - kept;
+    int[] result = hasRoom(r, more) ? r : withRoom(r, more);
+    movePairs(result, first + kept, first + (old.length >>> 1));
+    System.arraycopy(old, 0, result, 2 * first, old.length);
+    return result;
+  }
+
+  /**
+   * It installs intervals given as pairs, the first count of them, as the holes of the domain,
+   * during search: the level must have been saved already, and the trail keeps the old intervals.
+   */
+  private void setRanges(int[] pairs, int count) {
+    int[] result;
+    if (count <= 1) {
+      result = null;
+    } else {
+      result = pairs.length == 2 * count ? pairs : java.util.Arrays.copyOf(pairs, 2 * count);
+    }
+    saveRanges(-1, 0, ranges == null ? NO_RANGES : ranges);
+    bitsVersion++;
+    ranges = result;
+  }
+
+  /**
+   * Saves on the trail, at the level of the stamp, if a level entry was made for it, the intervals
+   * of the holes from the interval first on, first -1 for all of them, before kept intervals
+   * replace them.
+   */
+  private void saveRanges(int first, int kept, int[] replaced) {
+    if (levelEntry < 0) {
+      // the stamp is the level the domain was made at, whose changes are never undone
+      return;
+    }
+    int entry = trail.push(this, HOLES_ENTRY, stamp, 3, 1);
+    trail.setInt(entry, 0, rangesEntry);
+    trail.setInt(entry, 1, first);
+    trail.setInt(entry, 2, kept);
+    // written last, it marks the entry complete (see undo)
+    trail.setObject(entry, 1, replaced);
+    rangesEntry = entry;
+  }
+
+  /**
    * Above this many intervals for each word a bit set would take, a domain whose holes are kept as
-   * intervals switches to a bit set: every level saves the intervals in a new array, so a variable
-   * that loses a value at each level (an alldifferent over 65,536 values, debruijn_binary) keeps
-   * memory quadratic in the depth, while a bit set saves only the words that change.
+   * intervals switches to a bit set: a removal moves the intervals after the one it splits, so a
+   * variable that loses a value at each level (an alldifferent over 65,536 values, debruijn_binary)
+   * takes time quadratic in the depth, while a bit set changes only the words.
    */
   private static final int WORDS_PER_INTERVAL = 32;
 
@@ -377,7 +508,12 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   /** Whether the intervals of the holes are many enough to be kept in a bit set instead. */
   private boolean bitsPayOff() {
     long words = (((long) maxBound - minBound) >>> 6) + 1;
-    return words <= (long) WORDS_PER_INTERVAL * (ranges.length >>> 1);
+    if (words > (long) WORDS_PER_INTERVAL * (ranges.length >>> 1)) {
+      return false;
+    }
+    // the intervals within the bounds, the last holding the maximum
+    int intervals = find(ranges, maxBound) - find(ranges, minBound) + 1;
+    return words <= (long) WORDS_PER_INTERVAL * intervals;
   }
 
   /**
@@ -386,11 +522,13 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
    */
   private void rangesToBits(int storeLevel) {
     int[] r = ranges;
+    saveRanges(-1, 0, r);
     createBits(storeLevel);
     ranges = null;
     int n = r.length >>> 1;
     int from = minBound;
-    for (int i = find(r, minBound); i < n && from <= maxBound; i++) {
+    // the unused intervals at the end start past the maximum
+    for (int i = find(r, minBound); i < n && from <= maxBound && r[2 * i] <= maxBound; i++) {
       int a = r[2 * i];
       if (a > from) {
         clearBits(from, Math.min(a - 1, maxBound));
@@ -496,10 +634,11 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     trail.setInt(entry, 3, stamp);
     trail.setInt(entry, 4, levelEntry);
     trail.setInt(entry, 5, bits == null ? 1 : 0);
-    trail.setObject(entry, 1, ranges);
+    previousValues = null;
     // the variable is not visited on backtracking, so undo restores the bounds it keeps; it is
-    // written last and marks the entry complete (see undo)
-    trail.setObject(entry, 2, v);
+    // written last and marks the entry complete (see undo); the intervals of the holes are saved
+    // by their own entries, when they change
+    trail.setObject(entry, 1, v);
     levelEntry = entry;
     stamp = storeLevel;
   }
@@ -510,8 +649,9 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     if (constraintsStamp >= storeLevel) {
       return;
     }
-    int entry = trail.push(this, CONSTRAINTS_ENTRY, storeLevel, 3, 3);
+    int entry = trail.push(this, CONSTRAINTS_ENTRY, storeLevel, 4, 3);
     trail.setInt(entry, 0, constraintsStamp);
+    trail.setInt(entry, 3, constraintsEntry);
     trail.setInt(entry, 1, searchConstraintsToEvaluate);
     trail.setInt(entry, 2, searchConstraintsCloned ? 1 : 0);
     trail.setObject(entry, 1, modelConstraints);
@@ -519,6 +659,7 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     // written last, it marks the entry complete (see undo)
     trail.setObject(entry, 3, searchConstraints);
     constraintsStamp = storeLevel;
+    constraintsEntry = entry;
     // the saved state shares the constraint arrays, so they are copied before they grow
     ownedModelConstraints = null;
     ownedModelConstraintTables = null;
@@ -535,24 +676,31 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     // thrown by a call while saving (as when a deep search overflows the stack) left it before
     // the domain changed, so there is nothing to restore, and the search that unwinds the error
     // backtracks over it
-    if (from.getObject(entry, kind == LEVEL_ENTRY ? 2 : 3) == null) {
+    if (from.getObject(entry, kind == CONSTRAINTS_ENTRY ? 3 : 1) == null) {
       return;
     }
     bitsVersion++;
-    if (kind == LEVEL_ENTRY) {
+    if (kind == HOLES_ENTRY) {
+      undoHoles(from, entry);
+    } else if (kind == LEVEL_ENTRY) {
       minBound = from.getInt(entry, 0);
       maxBound = from.getInt(entry, 1);
       size = from.getInt(entry, 2);
       stamp = from.getInt(entry, 3);
       levelEntry = from.getInt(entry, 4);
-      ranges = (int[]) from.getObject(entry, 1);
+      previousValues = null;
       if (from.getInt(entry, 5) != 0) {
         bits = null;
         wordStamp = null;
       }
-      ((IntVar) from.getObject(entry, 2)).setBounds(minBound, maxBound);
+      LevelImage image = (LevelImage) from.getObject(entry, 2);
+      if (image != null) {
+        restore(image);
+      }
+      ((IntVar) from.getObject(entry, 1)).setBounds(minBound, maxBound);
     } else {
       constraintsStamp = from.getInt(entry, 0);
+      constraintsEntry = from.getInt(entry, 3);
       searchConstraintsToEvaluate = from.getInt(entry, 1);
       searchConstraintsCloned = from.getInt(entry, 2) != 0;
       modelConstraints = (Constraint[][]) from.getObject(entry, 1);
@@ -561,8 +709,36 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     }
   }
 
+  // restores the intervals of the holes a HOLES_ENTRY saved
+  private void undoHoles(DomainTrail from, int entry) {
+    rangesEntry = from.getInt(entry, 0);
+    int[] saved = (int[]) from.getObject(entry, 1);
+    int first = from.getInt(entry, 1);
+    if (first < 0) {
+      ranges = holes(saved);
+    } else {
+      ranges = unsplit(ranges, first, from.getInt(entry, 2), saved);
+    }
+  }
+
+  // puts back the domain a change outside search replaced at the level of the entry
+  private void restore(LevelImage image) {
+    images--;
+    ranges = holes(image.ranges);
+    rangesEntry = image.entryBefore;
+    bits = image.words;
+    wordStamp = image.wordStamps;
+    base = image.base;
+    bitsShared = false;
+  }
+
   @Override
   public void undoWord(int word, int savedStamp, long value) {
+    if (bits == null || word >= bits.length) {
+      // a word of a bit set that a change outside search replaced at this level (see imageLevel):
+      // the level entry, undone next, puts back the whole domain
+      return;
+    }
     bitsVersion++;
     if (bitsShared) {
       bits = bits.clone();
@@ -1486,12 +1662,14 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
   /**
    * Returns this domain as it was at a level: without the changes made above it, which backtracking
    * to that level undoes. The domain itself if it has not changed above the level. Rebuilt from the
-   * trail, as {@link #getPreviousDomain} is; a domain created above the level is returned as it was
-   * created.
+   * trail, as {@link #getPreviousDomain} is, with the model constraint lists of that level (a
+   * constraint imposed above the level is not in them); a domain created above the level is
+   * returned as it was created.
    *
    * @param level the level
    * @return the domain at that level
    */
+  @Override
   public IntDomain domainAtLevel(int level) {
     int entry = levelEntry;
     if (stamp <= level || entry < 0) {
@@ -1501,21 +1679,154 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     while (trail.getInt(entry, 3) > level && trail.getInt(entry, 4) >= 0) {
       entry = trail.getInt(entry, 4);
     }
-    return domainBefore(entry);
+    IntDomain before = domainBefore(entry);
+    modelConstraintsAtLevel(before, level);
+    return before;
+  }
+
+  // gives a domain rebuilt for a level the model constraint lists of this domain at that level:
+  // each
+  // constraints entry saves the lists before its level, the stamp before it and the entry of that
+  // stamp
+  private void modelConstraintsAtLevel(IntDomain before, int level) {
+    Constraint[][] model = modelConstraints;
+    int[] toEvaluate = modelConstraintsToEvaluate;
+    int saved = constraintsStamp;
+    int entry = constraintsEntry;
+    while (saved > level && entry >= 0) {
+      model = (Constraint[][]) trail.getObject(entry, 1);
+      toEvaluate = (int[]) trail.getObject(entry, 2);
+      saved = trail.getInt(entry, 0);
+      entry = trail.getInt(entry, 3);
+    }
+    before.modelConstraints = model;
+    before.modelConstraintsToEvaluate = toEvaluate;
   }
 
   // this domain before the changes of the level whose level entry is given
   private IntDomain domainBefore(int entry) {
+    if (entry != levelEntry || !rangeHoles) {
+      return valuesBefore(entry);
+    }
+    if (previousValues == null) {
+      previousValues = valuesBefore(entry);
+    }
+    return previousValues.cloneLight();
+  }
+
+  // rebuilds this domain before the changes of the level whose level entry is given
+  private IntervalDomain valuesBefore(int entry) {
     int oldMin = trail.getInt(entry, 0);
     int oldMax = trail.getInt(entry, 1);
-    int[] oldRanges = (int[]) trail.getObject(entry, 1);
+    int imaged = images > 0 ? oldestImage(entry) : -1;
+    IntervalDomain oldRanges = rangesBefore(entry, imaged, oldMin, oldMax);
     if (oldRanges != null) {
-      return rangesDomain(oldRanges, oldMin, oldMax);
+      return oldRanges;
     }
     if (trail.getInt(entry, 5) != 0) {
       return new IntervalDomain(oldMin, oldMax);
     }
-    return runs(previousWords(entry), base, oldMin, oldMax);
+    if (imaged < 0) {
+      return runs(previousWords(entry), base, oldMin, oldMax);
+    }
+    LevelImage image = (LevelImage) trail.getObject(imaged, 2);
+    long[] words = image.words.clone();
+    trail.savedWords(this, entry, imaged, words);
+    return runs(words, image.base, oldMin, oldMax);
+  }
+
+  /**
+   * The oldest level entry from the given one on that holds an image of the domain, or -1: the
+   * domain before the given entry is rebuilt from that image and the entries between.
+   */
+  private int oldestImage(int entry) {
+    int found = -1;
+    for (int e = levelEntry; e >= entry; e = trail.getInt(e, 4)) {
+      if (trail.getObject(e, 2) != null) {
+        found = e;
+      }
+      if (trail.getInt(e, 4) < 0) {
+        break;
+      }
+    }
+    return found;
+  }
+
+  /**
+   * The values within lo..hi of the intervals of the holes when the given entry was pushed, or null
+   * if the holes were not kept as intervals then. The newer entries of this domain are undone,
+   * newest first, without building the intervals between: before a removal the intervals are those
+   * after it and the ones it replaced, and before a replacement as a whole the ones it saved.
+   */
+  private IntervalDomain rangesBefore(int entry, int imaged, int lo, int hi) {
+    int[] r = ranges;
+    int newest = rangesEntry;
+    if (imaged >= 0) {
+      r = holes(((LevelImage) trail.getObject(imaged, 2)).ranges);
+      newest = ((LevelImage) trail.getObject(imaged, 2)).entryBefore;
+    }
+    List<int[]> replaced = List.of();
+    for (int e = newest; e > entry; e = trail.getInt(e, 0)) {
+      int[] saved = (int[]) trail.getObject(e, 1);
+      if (trail.getInt(e, 1) < 0) {
+        r = holes(saved);
+        replaced = List.of();
+      } else {
+        if (replaced.isEmpty()) {
+          replaced = new ArrayList<>();
+        }
+        replaced.add(saved);
+      }
+    }
+    if (r == null) {
+      return null;
+    }
+    return replaced.isEmpty() ? rangesDomain(r, lo, hi) : mergedRanges(r, replaced, lo, hi);
+  }
+
+  // the values within lo..hi of the intervals r and the replaced ones, sorted by their start and
+  // merged once
+  private static IntervalDomain mergedRanges(int[] r, List<int[]> replaced, int lo, int hi) {
+    int count = r.length >>> 1;
+    for (int[] pairs : replaced) {
+      count += pairs.length >>> 1;
+    }
+    long[] keys = new long[count];
+    int k = clippedPairs(r, lo, hi, keys, 0);
+    for (int[] pairs : replaced) {
+      k = clippedPairs(pairs, lo, hi, keys, k);
+    }
+    java.util.Arrays.sort(keys, 0, k);
+    IntervalDomain result = new IntervalDomain(k + 1);
+    int i = 0;
+    while (i < k) {
+      int a = (int) (keys[i] >> 32);
+      int b = (int) keys[i];
+      for (i++; i < k && (int) (keys[i] >> 32) <= b + 1L; i++) {
+        b = Math.max(b, (int) keys[i]);
+      }
+      result.unionAdapt(a, b);
+    }
+    return result;
+  }
+
+  // adds to keys from k on the intervals given as pairs clipped to lo..hi, each as its start in the
+  // high half and its end in the low half, and returns the new number of keys
+  private static int clippedPairs(int[] pairs, int lo, int hi, long[] keys, int k) {
+    int n = k;
+    for (int i = 0; i < pairs.length; i += 2) {
+      int a = Math.max(lo, pairs[i]);
+      int b = Math.min(hi, pairs[i + 1]);
+      if (a <= b) {
+        keys[n++] = (long) a << 32 | (b & 0xFFFFFFFFL);
+      }
+    }
+    return n;
+  }
+
+  // the intervals a HOLES_ENTRY saved for a replacement as a whole
+  private static int[] holes(int[] saved) {
+    return saved == NO_RANGES ? null : saved;
   }
 
   /**
@@ -1561,7 +1872,7 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
     if (entry < 0) {
       return IntervalDomain.emptyDomain;
     }
-    if (rangeHoles) {
+    if (rangeHoles || images > 0) {
       IntervalDomain removed = subtractRuns(getPreviousDomain(), this);
       return removed.isEmpty() ? IntervalDomain.emptyDomain : removed;
     }
@@ -1740,6 +2051,7 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
    * @param values the new values, not empty.
    */
   private void assign(IntDomain values) {
+    imageLevel();
     bitsVersion++;
     if (values.isEmpty()) {
       minBound = 0;
@@ -1772,6 +2084,65 @@ public class LazyBitSetDomain extends IntDomain implements DomainTrail.Entry {
       }
       bits = fresh;
     }
+  }
+
+  /**
+   * Before a change outside search replaces the domain at the level of the stamp, keeps in the
+   * level entry the domain before that level, unless an earlier change did. The entries of the
+   * intervals pushed at the level are emptied, as they no longer apply to the intervals, and so are
+   * left alone by undo, and the words saved at the level are ignored (see undoWord): the level
+   * entry puts back the whole domain.
+   */
+  private void imageLevel() {
+    int entry = levelEntry;
+    if (entry < 0) {
+      return;
+    }
+    LevelImage image = (LevelImage) trail.getObject(entry, 2);
+    if (image == null) {
+      image = imageBefore(entry);
+      trail.setObject(entry, 2, image);
+      images++;
+    }
+    for (int e = rangesEntry; e > entry; e = trail.getInt(e, 0)) {
+      trail.setObject(e, 1, null);
+    }
+    rangesEntry = image.entryBefore;
+  }
+
+  // the domain before the level of the given level entry, the level of the stamp
+  private LevelImage imageBefore(int entry) {
+    int before = rangesEntry;
+    while (before > entry) {
+      before = trail.getInt(before, 0);
+    }
+    if (trail.getInt(entry, 5) != 0) {
+      int[] r = exactRangesBefore(entry);
+      return new LevelImage(r == null ? NO_RANGES : r, null, null, base, before);
+    }
+    int[] stamps = wordStamp.clone();
+    for (int i = 0; i < stamps.length; i++) {
+      if (stamps[i] >= stamp) {
+        // the stamp before the level is lower; a lower one only saves the word once more
+        stamps[i] = 0;
+      }
+    }
+    return new LevelImage(NO_RANGES, previousWords(entry), stamps, base, before);
+  }
+
+  /** The array of the intervals as it was when the given entry was pushed, or null for none. */
+  private int[] exactRangesBefore(int entry) {
+    int[] r = ranges == null ? null : ranges.clone();
+    for (int e = rangesEntry; e > entry; e = trail.getInt(e, 0)) {
+      int[] saved = (int[]) trail.getObject(e, 1);
+      int first = trail.getInt(e, 1);
+      if (first < 0) {
+        r = saved == NO_RANGES ? null : saved.clone();
+      } else {
+        r = unsplit(r, first, trail.getInt(e, 2), saved);
+      }
+    }
+    return r;
   }
 
   @Override

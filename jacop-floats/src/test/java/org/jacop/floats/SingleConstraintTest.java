@@ -43,7 +43,9 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.BiFunction;
@@ -787,6 +789,92 @@ class SingleConstraintTest {
     checkNoPointAccepted(x -> new SinPeqR(x, x), new double[] {-1.25, -0.75, -0.5, 1.25, 1.5});
     checkNoPointAccepted(x -> new AsinPeqR(x, x), new double[] {-1.5, -1, -0.5, 0.25, 1.5});
     checkNoPointAccepted(x -> new AtanPeqR(x, x), new double[] {-1.75, -1.5, -1, -0.5, 1.75});
+  }
+
+  /**
+   * A cycle of float orders through a strict one over 1e15..2e15, where an ulp (0.125) is above the
+   * precision, moved each bound by one ulp per pass: the root stalled at a weak fixpoint and the
+   * search timed out (x {@literal <} y with y {@literal <=} x, two strict orders, a 3-cycle, the
+   * mirrored orders, a reified order fixed to 0 or 1). It fails at once. Within the precision (on
+   * 0..1) a strict order is decided as before, and an order without a cycle is kept. A precision
+   * equal to the ulp makes neighbours equal, so a reified equality closes no cycle there (the first
+   * version failed x = y reified true with x {@literal >} y, which has a solution). The rule needs
+   * the coarsest precision of later searches declared (FloatDomain.declarePrecisionBound): a
+   * float_search of precision 1000 accepts the cycle at 1e15, and an undeclared bound keeps the
+   * root as it was.
+   */
+  @Test
+  void testStrictFloatOrderCycleAboveThePrecisionFails() {
+    List<BiFunction<FloatVar[], IntVar[], List<Constraint>>> cycles =
+        List.of(
+            (v, b) -> List.of(new PltQ(v[0], v[1]), new PlteqQ(v[1], v[0])),
+            (v, b) -> List.of(new PltQ(v[0], v[1]), new PltQ(v[1], v[0])),
+            (v, b) -> List.of(new PltQ(v[0], v[1]), new PltQ(v[1], v[2]), new PltQ(v[2], v[0])),
+            (v, b) -> List.of(new PgtQ(v[0], v[1]), new PgteqQ(v[1], v[0])),
+            (v, b) -> List.of(new PltQ(v[0], v[1]), new PeqQ(v[1], v[2]), new PlteqQ(v[2], v[0])),
+            (v, b) ->
+                List.of(
+                    new Reified(new PlteqQ(v[0], v[1]), b[0]),
+                    new XeqC(b[0], 0),
+                    new Reified(new PltQ(v[0], v[1]), b[1]),
+                    new XeqC(b[1], 1)));
+    double precision = FloatDomain.precision();
+    try {
+      // the rule holds only below the coarsest precision a later search sets, which the caller
+      // declares: undeclared or 1000 (a float_search of precision 1000), the root is kept
+      for (double bound : new double[] {precision, Double.NaN, 1000}) {
+        FloatDomain.declarePrecisionBound(bound);
+        for (int k = 0; k < cycles.size(); k++) {
+          for (double[] range : new double[][] {{1e15, 2e15}, {-2e15, -1e15}, {0, 1}}) {
+            boolean fails = bound == precision && range[0] != 0;
+            assertThat(cycleConsistent(cycles.get(k), range))
+                .as("cycle %d over %s, bound %s", k, range[0], bound)
+                .isEqualTo(!fails);
+          }
+        }
+      }
+      FloatDomain.declarePrecisionBound(precision);
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", 1e15, 2e15);
+      FloatVar y = new FloatVar(store, "y", 1e15, 2e15);
+      FloatVar z = new FloatVar(store, "z", 1e15, 2e15);
+      store.impose(new PltQ(x, y));
+      store.impose(new PltQ(y, z));
+      store.impose(new PlteqQ(x, z));
+      assertThat(store.consistency()).isTrue();
+
+      // a precision equal to the ulp (0.125 at 1e15) takes x one ulp above y as equal (PeqQ), so
+      // x = y reified true with x > y has a solution, which the cycle must not remove
+      FloatDomain.setPrecision(0.125);
+      FloatDomain.declarePrecisionBound(0.125);
+      Store eq = new Store();
+      FloatVar p = new FloatVar(eq, "p", 1e15, 1e15 + 100.125);
+      FloatVar q = new FloatVar(eq, "q", 1e15, 1e15 + 100.125);
+      eq.impose(new Reified(new PeqQ(p, q), new IntVar(eq, "b", 1, 1)));
+      eq.impose(new PgtQ(p, q));
+      assertThat(eq.consistency()).isTrue();
+      DepthFirstSearch<FloatVar> search = new DepthFirstSearch<>();
+      search.setPrintInfo(false);
+      assertThat(search.labeling(eq, new SplitSelectFloat<>(eq, new FloatVar[] {p, q}, null)))
+          .isTrue();
+      assertThat(p.min()).isEqualTo(Math.nextUp(q.min()));
+    } finally {
+      FloatDomain.setPrecision(precision);
+      FloatDomain.declarePrecisionBound(Double.NaN);
+    }
+  }
+
+  // the root propagation of a cycle over three variables in range (and two 0/1 variables)
+  private static boolean cycleConsistent(
+      BiFunction<FloatVar[], IntVar[], List<Constraint>> cycle, double[] range) {
+    Store store = new Store();
+    FloatVar[] v = new FloatVar[3];
+    for (int i = 0; i < 3; i++) {
+      v[i] = new FloatVar(store, "x" + i, range[0], range[1]);
+    }
+    IntVar[] b = {new IntVar(store, "b0", 0, 1), new IntVar(store, "b1", 0, 1)};
+    cycle.apply(v, b).forEach(store::impose);
+    return assertTimeoutPreemptively(Duration.ofSeconds(20), () -> store.consistency());
   }
 
   private static void checkNoPointAccepted(Function<FloatVar, Constraint> f, double[] points) {
@@ -3234,5 +3322,190 @@ class SingleConstraintTest {
     assertThat(store.consistency()).isTrue();
     assertThat(x.min()).isEqualTo(-1.0);
     assertThat(x.max()).isEqualTo(2.0);
+  }
+
+  /**
+   * A singleton float domain, one interval within the precision, is a value and stays one interval:
+   * the search takes its variable as fixed for good. float_ne removed a value from inside it at the
+   * level of its last change (a new level failed), and an intersection with a domain with a hole
+   * split it, which left two intervals that are no singleton: under -f a solution then had a float
+   * variable that SimpleSolutionListener found not grounded (float_times(x1, 0.5, x2), float_ne(x2,
+   * x1) at a float_search precision of 1e-6). Removing a value or a range inside it now fails, as
+   * it did at a new level, and an intersection keeps its hull.
+   */
+  @Test
+  void aSingletonFloatDomainStaysOneInterval() {
+    double base = 1.0;
+    double top = base + 1e-12;
+    double inside = base + 5e-13;
+
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", 0.0, 2.0);
+    store.setLevel(1);
+    x.domain.in(store.level, x, base, top);
+    assertThat(x.singleton()).isTrue();
+    assertThatThrownBy(() -> x.domain.inComplement(store.level, x, inside))
+        .isInstanceOf(FailException.class);
+    assertThat(x.singleton()).isTrue();
+
+    Store other = new Store();
+    FloatVar y = new FloatVar(other, "y", 0.0, 2.0);
+    other.setLevel(1);
+    y.domain.in(other.level, y, base, top);
+    assertThatThrownBy(() -> y.domain.inComplement(other.level, y, base + 2e-13, base + 8e-13))
+        .isInstanceOf(FailException.class);
+
+    Store third = new Store();
+    FloatVar z = new FloatVar(third, "z", 0.0, 2.0);
+    third.setLevel(1);
+    z.domain.in(third.level, z, base, top);
+    FloatIntervalDomain holed = new FloatIntervalDomain(0.0, base + 2e-13);
+    holed.unionAdapt(base + 8e-13, 2.0);
+    for (int level = 1; level <= 2; level++) {
+      third.setLevel(level);
+      z.domain.in(third.level, z, holed);
+      assertThat(z.singleton()).isTrue();
+      assertThat(z.min()).isEqualTo(base);
+      assertThat(z.max()).isEqualTo(top);
+    }
+  }
+
+  /**
+   * Two variables fixed within the precision of each other are equal, so w x - w y != 0 fails, as
+   * PneqQ does, and the reified equality is true, with the precision as tolerance for every w. The
+   * bounds of 2 x - 2 y spanned 2e-11, wider than the precision, so x - y != 0 was accepted on x
+   * and y fixed by x = y.
+   */
+  @Test
+  void floatsFixedEqualWithinThePrecisionFailALinearDisequality() {
+    double base = 1.0;
+    double top = base + 5e-12;
+    for (double weight : new double[] {1.0, 2.0, 0.1, 1e9}) {
+      Store store = new Store();
+      FloatVar x = new FloatVar(store, "x", base, top);
+      FloatVar y = new FloatVar(store, "y", base, top);
+      assertThat(x.singleton()).isTrue();
+      store.impose(new PeqQ(x, y));
+      store.impose(
+          new LinearFloat(new FloatVar[] {x, y}, new double[] {weight, -weight}, "!=", 0.0));
+      assertThat(store.consistency()).as("weight %s", weight).isFalse();
+
+      Store other = new Store();
+      FloatVar p = new FloatVar(other, "p", base, top);
+      FloatVar q = new FloatVar(other, "q", base, top);
+      IntVar b = new IntVar(other, "b", 0, 1);
+      other.impose(new PeqQ(p, q));
+      other.impose(
+          new Reified(
+              new LinearFloat(
+                  new FloatVar[] {p, q}, new double[] {weight, -weight}, "==", 0.0, true),
+              b));
+      assertThat(other.consistency()).isTrue();
+      assertThat(b.dom().toString()).as("weight %s", weight).isEqualTo("1");
+    }
+    // the tolerance is the precision, not scaled by the weights: a nonzero sum keeps its answer
+    Store store = new Store();
+    FloatVar x = new FloatVar(store, "x", base, top);
+    FloatVar y = new FloatVar(store, "y", base, top);
+    store.impose(new PeqQ(x, y));
+    store.impose(new LinearFloat(new FloatVar[] {x, y}, new double[] {1e9, -1e9}, "!=", 0.001));
+    assertThat(store.consistency()).isTrue();
+
+    // the same answer whether the point x is fixed before the row (folded into its sum) or after
+    for (boolean before : new boolean[] {true, false}) {
+      Store s = new Store();
+      FloatVar p = new FloatVar(s, "p", 0.0, 2.0);
+      FloatVar q = new FloatVar(s, "q", base, top);
+      if (before) {
+        s.impose(new PeqC(p, base));
+      }
+      s.impose(new LinearFloat(new FloatVar[] {p, q}, new double[] {2.0, -2.0}, "!=", 0.0, true));
+      if (!before) {
+        s.impose(new PeqC(p, base));
+      }
+      assertThat(s.consistency()).as("fixed before %s", before).isFalse();
+    }
+
+    // apart within the precision (disjoint): the equality is false, the disequality true
+    Store apart = new Store();
+    FloatVar u = new FloatVar(apart, "u", base, base + 3e-12);
+    FloatVar v = new FloatVar(apart, "v", base + 5e-12, base + 8e-12);
+    IntVar b1 = new IntVar(apart, "b1", 0, 1);
+    IntVar b2 = new IntVar(apart, "b2", 0, 1);
+    FloatVar[] uv = {u, v};
+    apart.impose(new Reified(new LinearFloat(uv, new double[] {2.0, -2.0}, "==", 0.0, true), b1));
+    apart.impose(new Reified(new LinearFloat(uv, new double[] {2.0, -2.0}, "!=", 0.0, true), b2));
+    assertThat(apart.consistency()).isTrue();
+    assertThat(b1.dom().toString()).isEqualTo("0");
+    assertThat(b2.dom().toString()).isEqualTo("1");
+  }
+
+  /**
+   * A copy of a LinearFloat answers as the original: the copy is built from the variables left
+   * after the fixed ones were folded into the sum, and it took 2 x - 2 y + z == 0 with z fixed to 0
+   * for the pair 2 x - 2 y == 0 that the original was not, so --presolve on, which works on copies,
+   * changed the optimum of a model.
+   */
+  @Test
+  void aLinearFloatCopyAnswersAsTheOriginal() {
+    double base = 1.0;
+    double top = base + 5e-12;
+    List<BiFunction<Store, FloatVar[], FloatVar[]>> rows =
+        List.of(
+            (store, xy) -> new FloatVar[] {xy[0], xy[1]},
+            (store, xy) -> new FloatVar[] {xy[0], xy[1], new FloatVar(store, "z", 0.0, 0.0)},
+            (store, xy) -> new FloatVar[] {xy[0], xy[1], new FloatVar(store, "z", 3.0, 3.0)},
+            (store, xy) -> new FloatVar[] {xy[0], xy[1], xy[0]},
+            (store, xy) -> new FloatVar[] {xy[0], xy[1], new FloatVar(store, "z", 0.0, 5.0)});
+    double[][] weights = {{2, -2}, {2, -2, 1}, {2, -2, 1}, {1, -2, 1}, {2, -2, 0}};
+    double[] sums = {0.0, 0.0, 3.0, 0.0, 0.0};
+    double[][] boxes = {{base, top, base, top}, {base + 2e-12, base + 2e-12, base, top}};
+    for (int r = 0; r < rows.size(); r++) {
+      for (double[] box : boxes) {
+        for (String rel : new String[] {"!=", "=="}) {
+          String[] answers = new String[2];
+          for (int k = 0; k < 2; k++) {
+            Store store = new Store();
+            FloatVar[] xy = {
+              new FloatVar(store, "x", box[0], box[1]), new FloatVar(store, "y", box[2], box[3])
+            };
+            LinearFloat row =
+                new LinearFloat(rows.get(r).apply(store, xy), weights[r], rel, sums[r], true);
+            Store target = store;
+            if (k == 1) {
+              Store copyStore = new Store();
+              Map<Var, Var> copies = new IdentityHashMap<>();
+              row =
+                  row.copy(
+                      new VarMap() {
+                        @Override
+                        public Store target() {
+                          return copyStore;
+                        }
+
+                        @Override
+                        @SuppressWarnings("unchecked")
+                        public <V extends Var> V get(V v) {
+                          return (V)
+                              copies.computeIfAbsent(
+                                  v,
+                                  u ->
+                                      new FloatVar(
+                                          copyStore,
+                                          u.id(),
+                                          ((FloatVar) u).min(),
+                                          ((FloatVar) u).max()));
+                        }
+                      });
+              target = copyStore;
+            }
+            String answer = row.satisfied() + " " + row.notSatisfied();
+            target.impose(row);
+            answers[k] = answer + " " + target.consistency();
+          }
+          assertThat(answers[1]).as("row %d %s box %s", r, rel, box[0]).isEqualTo(answers[0]);
+        }
+      }
+    }
   }
 }

@@ -419,7 +419,13 @@ final class CumulativesExplanation {
 
   // ---------------------------------------------------------------- forbidden and forced times
 
-  // the starts in [lo, hi] are holes or meet a forbidden time of task i on machine k
+  // the most steps of coverStarts, each a hole or a stretch of forbidden times, before it gives up
+  private static final int COVER_STEPS = 1 << 16;
+
+  // the starts in [lo, hi] are holes or meet a forbidden time of task i on machine k. Between two
+  // event times the load, and the tasks and atoms its reason cites, stay the same, with the bounds
+  // of the atoms moving with the time; so one stretch of forbidden times is cited by its first and
+  // last time, and the walk takes a step per hole or event
   private boolean coverStarts(int i, int k, long lo, long hi, EntryList out) {
     IntVar s = c.starts[i];
     int dmin = trail.minBefore(c.durations[i], pos);
@@ -428,43 +434,70 @@ final class CumulativesExplanation {
     }
     collectTimes(k, i);
     long u = lo;
+    int steps = 0;
     while (u <= hi) {
+      if (++steps > COVER_STEPS) {
+        return false;
+      }
       if (excludedAtom(s, (int) u, out)) {
         u++;
         continue;
       }
-      // the latest forbidden time that [u, u + dmin) meets covers the most starts
-      long found = Long.MIN_VALUE;
-      long[] cand = candidates(u, u + dmin - 1);
-      for (int a = cand.length - 1; a >= 0; a--) {
-        if (forbiddenLatest(i, k, cand[a], u + dmin - 1)) {
-          found = lastForbidden;
-          break;
-        }
-      }
+      long found = latestForbidden(i, k, u, dmin);
       if (found == Long.MIN_VALUE || !addForbidden(i, k, found, out)) {
         return false;
       }
-      u = found + 1;
+      long last = lastInStretch(found, dmin, hi);
+      if (last != found && !addForbidden(i, k, last, out)) {
+        return false;
+      }
+      u = last + 1;
     }
     return true;
   }
 
+  // the latest forbidden time that [u, u + dmin) meets, which covers the most starts, or
+  // Long.MIN_VALUE
+  private long latestForbidden(int i, int k, long u, int dmin) {
+    long[] cand = candidates(u, u + dmin - 1);
+    for (int a = cand.length - 1; a >= 0; a--) {
+      if (forbiddenLatest(i, k, cand[a], u + dmin - 1)) {
+        return lastForbidden;
+      }
+    }
+    return Long.MIN_VALUE;
+  }
+
+  // the last of the times found, found + dmin, ... that the walk would cite one by one within the
+  // stretch of found: up to the first that reaches hi, with its window of dmin starts before the
+  // next event time
+  private long lastInStretch(long found, int dmin, long hi) {
+    if (stretchEnd <= found || found >= hi) {
+      return found;
+    }
+    long end = Math.min(stretchEnd, hi + dmin - 1);
+    long steps = Math.min(Math.ceilDiv(hi - found, (long) dmin), (end - found) / dmin);
+    return found + steps * dmin;
+  }
+
   private long lastForbidden;
+
+  // the last time before the next event time after the forbidden time found, or Long.MAX_VALUE
+  private long stretchEnd;
 
   // a forbidden time in [t, limit] at which the load is that of t, the latest one
   private boolean forbiddenLatest(int i, int k, long t, long limit) {
     if (!forbidden(i, k, t)) {
       return false;
     }
-    long next = limit;
+    stretchEnd = Long.MAX_VALUE;
     for (int a = 0; a < timeCount; a++) {
       if (times[a] > t) {
-        next = Math.min(limit, times[a] - 1);
+        stretchEnd = times[a] - 1;
         break;
       }
     }
-    lastForbidden = next;
+    lastForbidden = Math.min(limit, stretchEnd);
     return true;
   }
 

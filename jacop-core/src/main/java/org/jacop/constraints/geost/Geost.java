@@ -1107,7 +1107,12 @@ public class Geost extends Constraint
   /** Whether a box of some shape has a side of length 0; null until first asked. */
   private Boolean zeroSides;
 
-  private boolean hasZeroSides() {
+  /**
+   * Whether a box of some shape has a side of length 0.
+   *
+   * @return true if some box has a side of length 0.
+   */
+  boolean hasZeroSides() {
     if (zeroSides == null) {
       boolean found = false;
       for (Shape shape : shapeRegister) {
@@ -1616,11 +1621,13 @@ public class Geost extends Constraint
   }
 
   // the region [domainFrom, domainTo) that the boxes of o can cover, in longs: wider than
-  // Integer.MAX_VALUE in a wide domain, and the time of o can be beyond IntDomain.MIN_INT..MAX_INT
+  // Integer.MAX_VALUE in a wide domain, and the time of o can be beyond IntDomain.MIN_INT..MAX_INT.
+  // A side of length 0 still covers its point: as an empty region it dropped every constraint,
+  // the allowed area included, and a box of length 0 was not kept inside the area
   private void buildDomainBoxForObject(GeostObject o, Dbox bb) {
     for (int i = 0; i < dimension; i++) {
       domainFrom[i] = (long) o.coords[i].min() + bb.origin[i];
-      domainTo[i] = (long) o.coords[i].max() + bb.origin[i] + bb.length[i];
+      domainTo[i] = (long) o.coords[i].max() + bb.origin[i] + Math.max(bb.length[i], 1);
     }
     domainFrom[dimension] = Integer.MIN_VALUE;
     domainTo[dimension] = Integer.MAX_VALUE + 1L;

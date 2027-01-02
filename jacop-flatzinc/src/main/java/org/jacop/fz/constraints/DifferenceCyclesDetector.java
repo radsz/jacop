@@ -56,7 +56,11 @@ import org.jacop.fz.SimpleNode;
  * the ones that hold make a cycle of negative weight (incremental negative-cycle detection of
  * Cotton and Maler, SAT 2006, after Ramalingam, Song, Joskowicz and Miller, Algorithmica 1999). It
  * is posted only when a conditional difference constraint lies on a cycle of the graph of all of
- * them, as in job shop and RCPSP/max models with precedences chosen by 0/1 variables.
+ * them, as in job shop and RCPSP/max models with precedences chosen by 0/1 variables, or when a
+ * cycle with an offset variable runs through a variable of at least {@value #WIDE} values: bounds
+ * propagation moves the bounds round a cycle that the offsets fixed by search make negative by its
+ * weight at a time, which took 6 s over 0..10^7 for 40 such nodes and ran out of memory under lazy
+ * clause generation, as each round adds bound literals.
  *
  * <p>Setting the system property {@code org.jacop.fz.differenceCycles} to false turns it off.
  *
@@ -72,6 +76,12 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
   // arcs of the elements y = a[index] over arrays of variables, conditional on the index
   private static final boolean ELEMENTS =
       !"false".equalsIgnoreCase(System.getProperty("org.jacop.fz.differenceElements"));
+
+  /**
+   * The narrowest domain of a variable on a cycle with offsets for which the constraint is posted
+   * without conditional arcs.
+   */
+  static final long WIDE = 100_000;
 
   private final Support support;
 
@@ -143,7 +153,7 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
             collect(node);
           }
         });
-    if (bs.stream().allMatch(b -> b == null)) {
+    if (bs.stream().allMatch(b -> b == null) && os.stream().allMatch(o -> o == null)) {
       return;
     }
     int m = xs.size();
@@ -173,8 +183,11 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
     }
     // offset arcs alone are mostly the bounds reasoning that propagation does anyway: on cycles
     // of unit rows without a literal (costas-array, road-cons, city-position, celar) the constraint
-    // cost more than it gained, so it is posted only with conditional arcs
-    if (cycles.conditionalArcs() == 0) {
+    // cost more than it gained, so it is posted only with conditional arcs or over wide variables,
+    // across which propagation creeps at each node where the offsets make a cycle negative (the
+    // widest of the wide-set without conditional arcs is 11815, team-assignment)
+    if (cycles.conditionalArcs() == 0
+        && (cycles.offsetArcs() == 0 || cycles.offsetArcWidth() < WIDE)) {
       return;
     }
     // redundant, so degree-based variable selections see the degrees of the model
@@ -204,6 +217,9 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
           difference(aVar(node, 2), aVar(node, 1), 0, null, 1);
         }
       }
+      case "jacop_maximum" -> extremum(node, true);
+      case "jacop_minimum" -> extremum(node, false);
+      case "jacop_lex_less_int", "jacop_lex_lesseq_int" -> lexFirst(node);
       case "array_var_int_element" -> {
         if (ELEMENTS) {
           element(node, 1);
@@ -277,6 +293,10 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
       offsetRow(node, a, equation);
       return;
     }
+    if (OFFSETS && a != null && a.length == 3) {
+      conditionalOffsetRow(node, a, literal, equation, reified);
+      return;
+    }
     if (a == null || a.length != 2 || a[0] != -a[1] || a[0] == 0 || a[0] == Integer.MIN_VALUE) {
       return;
     }
@@ -343,6 +363,106 @@ public class DifferenceCyclesDetector implements ParserTreeConstants {
       return;
     }
     add(x, y, (int) c, null, 1, z, s);
+  }
+
+  // a row a0 x0 + a1 x1 + a2 x2 <= c (or = c) of unit coefficients that holds when the literal is
+  // 1, and whose negation holds when it is 0 for a reified inequality, as the precedences with a
+  // variable duration of disjunctive scheduling: the arcs of offsetRow under the literal
+  private void conditionalOffsetRow(
+      ASTConstElem node, int[] a, IntVar literal, boolean equation, boolean reified) {
+    for (int k : a) {
+      if (k != 1 && k != -1) {
+        return;
+      }
+    }
+    IntVar[] x = vars((SimpleNode) node.jjtGetChild(1), 3);
+    if (x == null) {
+      return;
+    }
+    long c = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(2));
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        if (a[i] == 1 && a[j] == -1) {
+          int r = 3 - i - j;
+          conditionalOpposite(x[i], x[j], c, x[r], a[r], literal, equation, reified);
+        }
+      }
+    }
+  }
+
+  // u - v + s z <= c (or = c) when literal is 1; for a reified inequality v - u - s z <= -c - 1
+  // when it is 0
+  private void conditionalOpposite(
+      IntVar u,
+      IntVar v,
+      long c,
+      IntVar z,
+      int s,
+      IntVar literal,
+      boolean equation,
+      boolean reified) {
+    offsetArc(u, v, c, z, s, literal, 1);
+    if (equation) {
+      offsetArc(v, u, -c, z, -s, literal, 1);
+    } else if (reified) {
+      offsetArc(v, u, -c - 1, z, -s, literal, 0);
+    }
+  }
+
+  // x - y <= c - s * z when literal == value, for a 0/1 literal
+  private void offsetArc(IntVar x, IntVar y, long c, IntVar z, int s, IntVar literal, int value) {
+    if (z.singleton()) {
+      difference(x, y, c - (long) s * z.value(), literal, value);
+      return;
+    }
+    IntVar b = literal;
+    int holds = value;
+    Support.ControlSubstitution substitution = support.substitutedControl(literal);
+    if (substitution != null) {
+      b = substitution.to();
+      holds = substitution.negated() ? 1 - value : value;
+    }
+    if (b.singleton()) {
+      if (b.value() != holds) {
+        return;
+      }
+      b = null;
+    } else if (b.min() < 0 || b.max() > 1) {
+      return;
+    }
+    if (x == y
+        || x.singleton()
+        || y.singleton()
+        || c < Integer.MIN_VALUE
+        || c > Integer.MAX_VALUE) {
+      return;
+    }
+    add(x, y, (int) c, b, holds, z, s);
+  }
+
+  // m >= x for every x of the list of a maximum, m <= x for a minimum, as for int_max and int_min
+  private void extremum(ASTConstElem node, boolean maximum) {
+    IntVar m = aVar(node, 0);
+    IntVar[] list = vars((SimpleNode) node.jjtGetChild(1), -1);
+    if (!OFFSETS || list == null) {
+      return;
+    }
+    for (IntVar x : list) {
+      if (maximum) {
+        difference(x, m, 0, null, 1);
+      } else {
+        difference(m, x, 0, null, 1);
+      }
+    }
+  }
+
+  // x[0] <= y[0] for x lexicographically below y, when neither is empty
+  private void lexFirst(ASTConstElem node) {
+    IntVar[] x = vars((SimpleNode) node.jjtGetChild(0), -1);
+    IntVar[] y = vars((SimpleNode) node.jjtGetChild(1), -1);
+    if (x != null && y != null && x.length > 0 && y.length > 0) {
+      difference(x[0], y[0], 0, null, 1);
+    }
   }
 
   // y = a[index - first]: for each value j of the index, y - a[j] <= 0 and a[j] - y <= 0 hold

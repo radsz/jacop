@@ -31,6 +31,7 @@
 package org.jacop.fz;
 
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
@@ -147,6 +148,12 @@ final class Portfolio {
   static final String STACK_OVERFLOW =
       "%% Stack overflow exception error; consider option -Xss... for JVM";
 
+  /**
+   * The most memory the portfolio's own thread keeps back to answer when the threads have filled
+   * the heap, as one thread does (Fz2jacop); at most a sixteenth of the heap.
+   */
+  private static final int MEMORY_RESERVE = 8 << 20;
+
   /** How long after the time-out the portfolio answers when a thread has not stopped yet. */
   private static final long STOP_MARGIN_MILLIS = 300;
 
@@ -184,6 +191,9 @@ final class Portfolio {
 
   private final Options options;
   private final List<Worker> workers = new ArrayList<>();
+  // the thread starts of the run of the portfolio, taken in the thread that makes it: a solver
+  // thread that could not start (that of the run, or one of a worker) holds for this run only
+  private final SolverStack.Starts starts = SolverStack.runStarts();
   // learnt clauses and root bounds of the LCG threads
   private final SharedClauses sharedClauses = new SharedClauses();
   // the search tree the threads of SPLIT_SETTING divide among themselves
@@ -233,6 +243,8 @@ final class Portfolio {
   private volatile boolean outOfMemory;
   // a thread's stack overflowed: with no answer the portfolio says so, as one thread does
   private volatile boolean stackOverflow;
+  // given back when the portfolio's own thread runs out of memory, so that it can still answer
+  private byte[] memoryReserve;
   // the times each warning about the model was printed: the most times one thread printed it
   private final Map<String, Integer> warnings = new HashMap<>();
   // the factor the threads divided the objective by (ObjectiveScaling)
@@ -439,13 +451,21 @@ final class Portfolio {
     stdout = System.out;
     dispatch = new PrintStream(new Dispatch(stdout), true, stdout.charset());
     System.setOut(dispatch);
+    long start = System.currentTimeMillis();
+    long timeOutAt = timeOutAt(options, start);
     try {
+      memoryReserve =
+          new byte[(int) Math.min(MEMORY_RESERVE, Runtime.getRuntime().maxMemory() / 16)];
       return run(args, stdout);
+    } catch (OutOfMemoryError _) {
+      return answerOutOfMemory(start, timeOutAt);
     } finally {
+      // the loops allocate nothing: the threads may have filled the heap
+      memoryReserve = null;
       // a thread that has not ended within the wait prints nothing after the run returns: in
       // process, its status line would land in the output of whatever runs next
-      for (Worker w : workers) {
-        w.closeOutput();
+      for (int i = 0; i < workers.size(); i++) {
+        workers.get(i).closeOutput();
       }
       synchronized (lock) {
         returned = true;
@@ -455,6 +475,30 @@ final class Portfolio {
           restoreStdout();
         }
       }
+    }
+  }
+
+  /**
+   * Answers when the portfolio's own thread ran out of memory, which happens when the threads have
+   * filled the heap: stops the threads and prints the answer as at the time-out, with the out of
+   * memory message when there is no solution, as one thread out of memory does. The error escaped
+   * the run, which ended with status 1 and a stack trace, its answer printed by the shutdown hook
+   * (groupsplitter u12g1pref0 flattened with the standard library, -p 2 --lcg off, -Xmx1500m: once
+   * in eight runs). The error may come while the answer is built, which is then built again here.
+   *
+   * @param start when the run started
+   * @param timeOutAt when the time-out passes (System.currentTimeMillis()), 0 without one
+   * @return the exit status: 0, or 1 when every thread rejected the model
+   */
+  private int answerOutOfMemory(long start, long timeOutAt) {
+    memoryReserve = null;
+    outOfMemory = true;
+    for (int i = 0; i < workers.size(); i++) {
+      workers.get(i).stop();
+    }
+    printResult(stdout, timeOutAt > 0 && System.currentTimeMillis() >= timeOutAt, start);
+    synchronized (lock) {
+      return rejected ? 1 : 0;
     }
   }
 
@@ -653,6 +697,10 @@ final class Portfolio {
    * @param timeOutAt when the time-out passes (System.currentTimeMillis()), 0 without one
    */
   private boolean await(long timeOutAt) {
+    Error error = mainErrorForTest;
+    if (error != null) {
+      throw error;
+    }
     synchronized (lock) {
       while (!finished && running > 0) {
         long wait = 0;
@@ -718,72 +766,95 @@ final class Portfolio {
     printResult(out, true, start);
   }
 
-  // prints the answer unless it was printed already; returns whether it printed it now
+  // prints the answer unless it was printed already; returns whether it printed it now. The answer
+  // counts as printed only once its text is built: an out of memory error while it is built leaves
+  // it to be printed again, by the handler of run(String[]) or by the shutdown hook
   private boolean printResult(PrintStream out, boolean timedOut, long start) {
-    StringBuilder s = new StringBuilder();
+    String text;
     synchronized (lock) {
       if (printed) {
         return false;
       }
-      printed = true;
       // no solution of a thread is taken from now on: under -a it would be printed after the
       // answer. The shutdown hook prints while the threads still run
       finished = true;
       lock.notifyAll();
       rejected = !workers.isEmpty() && running == 0 && accepted == 0 && bestSolution == null;
-      // each thread reported its error: a rejected model has no status, as in one thread
-      if (!rejected) {
-        status(s, timedOut);
-      }
-      if (options.getStatistics()) {
-        if (options.searchStatistics()) {
-          s.append("%%%mzn-stat: portfolioThreads=").append(workers.size()).append('\n');
-          if (bestWorker != null) {
-            s.append("%%%mzn-stat: portfolioBest=").append(bestWorker.name).append('\n');
-          }
-          if (imports > 0) {
-            s.append("%%%mzn-stat: portfolioImports=").append(imports).append('\n');
-          }
-          if (dfsTree.joined() > 0) {
-            s.append("%%%mzn-stat: portfolioDfsSplitThreads=")
-                .append(dfsTree.joined())
-                .append("\n%%%mzn-stat: portfolioDfsSplits=")
-                .append(dfsTree.splits())
-                .append("\n%%%mzn-stat: portfolioDfsCubesClosed=")
-                .append(dfsTree.closedCubes())
-                .append("\n%%%mzn-stat: portfolioDfsSplitWaitMillis=")
-                .append(dfsTree.waitedMillis())
-                .append('\n');
-          }
-          if (sharedTree.joined() > 0) {
-            s.append("%%%mzn-stat: portfolioSplitThreads=")
-                .append(sharedTree.joined())
-                .append("\n%%%mzn-stat: portfolioSplits=")
-                .append(sharedTree.splits())
-                .append("\n%%%mzn-stat: portfolioCubesClosed=")
-                .append(sharedTree.closedCubes())
-                .append("\n%%%mzn-stat: portfolioSplitWaitMillis=")
-                .append(sharedTree.waitedMillis())
-                .append('\n');
-          }
-          if (sharedClauses.size() > 0) {
-            s.append("%%%mzn-stat: portfolioSharedClauses=")
-                .append(sharedClauses.size())
-                .append('\n');
-          }
-        }
-        s.append("%%%mzn-stat: solutions=").append(solutions).append('\n');
-        if (optimisation && bestSolution != null) {
-          s.append("%%%mzn-stat: objective=").append(objective(bestCost)).append('\n');
-        }
-        s.append("%%%mzn-stat: solveTime=")
-            .append((System.currentTimeMillis() - start) / 1000.0)
-            .append("\n%%%mzn-stat-end\n");
-      }
+      text = answer(timedOut, start);
+      printed = true;
     }
-    out.print(s);
+    out.print(text);
     out.flush();
     return true;
+  }
+
+  // test hook: the error that building the text of the answer throws while the portfolio keeps its
+  // memory reserve (an out of memory error once the threads have filled the heap)
+  static volatile Error answerErrorForTest;
+
+  // the text of the answer: the status and the statistics; called under the lock
+  private String answer(boolean timedOut, long start) {
+    Error error = answerErrorForTest;
+    if (error != null && memoryReserve != null) {
+      throw error;
+    }
+    StringBuilder s = new StringBuilder();
+    // each thread reported its error: a rejected model has no status, as in one thread
+    if (!rejected) {
+      status(s, timedOut);
+    }
+    if (options.getStatistics()) {
+      if (options.searchStatistics()) {
+        searchStatistics(s);
+      }
+      s.append("%%%mzn-stat: solutions=").append(solutions).append('\n');
+      if (optimisation && bestSolution != null) {
+        s.append("%%%mzn-stat: objective=").append(objective(bestCost)).append('\n');
+      }
+      s.append("%%%mzn-stat: solveTime=")
+          .append((System.currentTimeMillis() - start) / 1000.0)
+          .append("\n%%%mzn-stat-end\n");
+    }
+    return s.toString();
+  }
+
+  // the statistics of the portfolio printed with --search-statistics; called under the lock
+  private void searchStatistics(StringBuilder s) {
+    s.append("%%%mzn-stat: portfolioThreads=").append(workers.size()).append('\n');
+    if (bestWorker != null) {
+      s.append("%%%mzn-stat: portfolioBest=").append(bestWorker.name).append('\n');
+    }
+    if (imports > 0) {
+      s.append("%%%mzn-stat: portfolioImports=").append(imports).append('\n');
+    }
+    treeStatistics(s, "Dfs", dfsTree);
+    treeStatistics(s, "", sharedTree);
+    if (sharedClauses.size() > 0) {
+      s.append("%%%mzn-stat: portfolioSharedClauses=").append(sharedClauses.size()).append('\n');
+    }
+  }
+
+  // the statistics of a search tree the threads divide, once a thread has joined it
+  private static void treeStatistics(StringBuilder s, String kind, SharedTree tree) {
+    if (tree.joined() > 0) {
+      s.append("%%%mzn-stat: portfolio")
+          .append(kind)
+          .append("SplitThreads=")
+          .append(tree.joined())
+          .append("\n%%%mzn-stat: portfolio")
+          .append(kind)
+          .append("Splits=")
+          .append(tree.splits())
+          .append("\n%%%mzn-stat: portfolio")
+          .append(kind)
+          .append("CubesClosed=")
+          .append(tree.closedCubes())
+          .append("\n%%%mzn-stat: portfolio")
+          .append(kind)
+          .append("SplitWaitMillis=")
+          .append(tree.waitedMillis())
+          .append('\n');
+    }
   }
 
   // the best solution (without -a) and the final status, as one thread prints them
@@ -1090,6 +1161,13 @@ final class Portfolio {
   // memory it gave back)
   static volatile Error workerErrorForTest;
 
+  // test hook: the error that the portfolio's own thread throws when it starts to wait for the
+  // threads (an out of memory error once the threads have filled the heap)
+  static volatile Error mainErrorForTest;
+
+  // test hook: what every thread runs when it starts, before it reads its options
+  static volatile Runnable workerStartForTest;
+
   final class Worker {
 
     final String name;
@@ -1100,7 +1178,9 @@ final class Portfolio {
     private final Object output = new Object();
     private boolean outputClosed;
     private final List<Runnable> closes = new CopyOnWriteArrayList<>();
-    private Thread thread;
+    // the thread that solves, which the portfolio joins at its end; set again by run(String,
+    // SimpleNode)
+    private volatile Thread thread;
     // what the thread printed, set before the thread starts
     private final StatusCapture capture = new StatusCapture();
     private volatile boolean ended;
@@ -1114,7 +1194,24 @@ final class Portfolio {
       this.args = args;
     }
 
+    // hands the work to a thread with the stack of a portfolio thread and ends: the thread that
+    // run(String[], PrintStream) made for this worker has the JVM's stack, 1 MB without -Xss, which
+    // a search of a few thousand decisions overflows. The new thread takes the place of this one,
+    // which the portfolio joins at its end, so that a portfolio keeps one thread per worker (under
+    // ulimit -v a second thread per worker took the room the JVM needed). This thread solves when
+    // the new one cannot start.
     private void run(String file, SimpleNode model) {
+      Thread solver =
+          SolverStack.startPortfolio(
+              starts, () -> solve(file, model), Thread.currentThread().getName(), workers.size());
+      if (solver == null) {
+        solve(file, model);
+      } else {
+        thread = solver;
+      }
+    }
+
+    private void solve(String file, SimpleNode model) {
       capture.errors = errors;
       capture.portfolio = Portfolio.this;
       capture.ownSearch = ownSearch;
@@ -1123,8 +1220,20 @@ final class Portfolio {
       try {
         List<String> a = new ArrayList<>(args);
         a.add(file);
+        Runnable started = workerStartForTest;
+        if (started != null) {
+          started.run();
+        }
+        if (stopped) {
+          // the portfolio has its answer, and may have returned: its model file may be gone (the
+          // temporary directory of a test), and the thread has nothing to add. It did not reject
+          // the model
+          ran = true;
+          return;
+        }
         Options opt = new Options(a.toArray(new String[0]));
         opt.portfolioWorker = this;
+        opt.joinSubRun(options);
         Error error = workerErrorForTest;
         if (error != null) {
           throw error;
@@ -1132,9 +1241,7 @@ final class Portfolio {
         if (model != null) {
           ran = Fz2jacop.solveInPortfolio(opt, model) == 0;
         } else {
-          try (FileInputStream in = opt.getFile()) {
-            ran = Fz2jacop.solveInPortfolio(opt, in) == 0;
-          }
+          ran = solve(opt);
         }
       } catch (IOException | RuntimeException e) {
         // the same error in every thread is reported by the first
@@ -1157,6 +1264,31 @@ final class Portfolio {
         CAPTURE.remove();
         ended = true;
         ended(ran, ran && !stopped && capture.complete);
+      }
+    }
+
+    /**
+     * Reads the model file and solves it, for a thread that reads the model itself
+     * (portfolio-one-parse=0). A file that cannot be opened ends the thread, not the JVM, and
+     * prints nothing once the thread is stopped: {@link Options#getFile()} exits on it, and a
+     * thread that read the file after its run had returned and its file was deleted ended the JVM
+     * of a test run (status 1), or turned the answer of a command-line run into exit status 1.
+     *
+     * @param opt the options of the thread
+     * @return true when the thread solved the model (or stopped before it read it)
+     */
+    private boolean solve(Options opt) throws IOException {
+      FileInputStream in;
+      try {
+        in = new FileInputStream(opt.getFileName());
+      } catch (FileNotFoundException e) {
+        if (stopped) {
+          return true;
+        }
+        throw e;
+      }
+      try (in) {
+        return Fz2jacop.solveInPortfolio(opt, in) == 0;
       }
     }
 
@@ -1365,15 +1497,15 @@ final class Portfolio {
       synchronized (output) {
         outputClosed = true;
       }
-      for (Runnable r : closes) {
-        r.run();
+      for (int i = 0; i < closes.size(); i++) {
+        closes.get(i).run();
       }
     }
 
     private void stop() {
       stopped = true;
-      for (Runnable r : stops) {
-        r.run();
+      for (int i = 0; i < stops.size(); i++) {
+        stops.get(i).run();
       }
     }
 

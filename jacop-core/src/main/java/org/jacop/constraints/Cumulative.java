@@ -869,7 +869,7 @@ public class Cumulative extends Constraint implements SatisfiedPresent {
     int tect = t.ect();
     int tlst = t.lst();
     if (est <= tlst) {
-      return tect >= lct ? Math.min(lct - tlst, tdur) : tdur;
+      return tect >= lct ? Math.min(lct - tlst, tdur) : overlapAtEnds(t, est, lct);
     }
     if (tect <= est) {
       return 0;
@@ -878,6 +878,16 @@ public class Cumulative extends Constraint implements SatisfiedPresent {
       return Math.min(tect - est, tdur);
     }
     return Math.min(lct - est, tdur);
+  }
+
+  /**
+   * The least overlap of task t with [est, lct): the overlap is smallest when t starts at its
+   * earliest or at its latest start, as t may stick out of the window on either side.
+   */
+  private static int overlapAtEnds(Task t, int est, int lct) {
+    int atEarliest = t.ect() - Math.max(t.est(), est);
+    int atLatest = Math.min(t.lct(), lct) - t.lst();
+    return Math.max(0, Math.min(atEarliest, atLatest));
   }
 
   private void notFirst(Store store, Task s, List<Task> tasks) {

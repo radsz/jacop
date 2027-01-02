@@ -82,6 +82,12 @@ public class ObstacleObjectFrame extends InternalConstraint {
   long timeSizeOrigin;
   long timeSizeMax;
 
+  /**
+   * Whether the current sweep skips the constrained pieces with a side of length 0, set by {@link
+   * #isFeasible} for {@link #findContainingOutBox}.
+   */
+  private boolean skipZeroSides;
+
   /** It specifies the bounding box of the frame. */
   private Dbox frameBoundingBox;
 
@@ -535,6 +541,7 @@ public class ObstacleObjectFrame extends InternalConstraint {
       return null;
     }
 
+    skipZeroSides = geost.hasZeroSides() && mayJoinBoxes();
     return findContainingOutBox(currentShape, c, min);
   }
 
@@ -551,10 +558,20 @@ public class ObstacleObjectFrame extends InternalConstraint {
   }
 
   private boolean pointOutsideBoundingBox(int[] c, Dbox otherBb) {
-    return pointOutsidePieceOutBox(c, frameBoundingBox, otherBb);
+    return pointOutsideOutBox(c, frameBoundingBox, otherBb);
   }
 
+  /**
+   * Whether the frame piece forbids nothing for the constrained piece at point c: c lies outside
+   * their outbox, or the piece has a side of length 0 and the frame can join several boxes of the
+   * obstacle (see {@link #mayJoinBoxes()}).
+   */
   private boolean pointOutsidePieceOutBox(int[] c, Dbox framePiece, Dbox constrainedPiece) {
+    return skipZeroSides && zeroSide(constrainedPiece)
+        || pointOutsideOutBox(c, framePiece, constrainedPiece);
+  }
+
+  private boolean pointOutsideOutBox(int[] c, Dbox framePiece, Dbox constrainedPiece) {
     // a dimension that is not selected holds every point
     for (int i : selectedDimensions) {
       if (i < obstacle.dimension
@@ -596,6 +613,31 @@ public class ObstacleObjectFrame extends InternalConstraint {
       }
     }
     return null;
+  }
+
+  private boolean zeroSide(Dbox piece) {
+    for (int i : selectedDimensions) {
+      if (i < obstacle.dimension && piece.length[i] == 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether the frame can join several boxes of the obstacle. A piece with a side of length 0 can
+   * then lie in the frame on the border between two of those boxes, where it meets neither of them,
+   * so the frame forbids nothing for such a piece; Geost checks it against the boxes of the
+   * obstacle once both objects are grounded.
+   */
+  private boolean mayJoinBoxes() {
+    ValueEnumeration shapes = obstacle.shapeId.domain.valueEnumeration();
+    while (shapes.hasMoreElements()) {
+      if (geost.getShape(shapes.nextElement()).boxes.size() > 1) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Override

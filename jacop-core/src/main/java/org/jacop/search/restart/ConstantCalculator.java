@@ -57,6 +57,11 @@ public class ConstantCalculator extends Calculator {
     return false;
   }
 
+  @Override
+  public boolean neverGrows() {
+    return true;
+  }
+
   /**
    * Returns a string representation of this constant calculator.
    *

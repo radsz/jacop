@@ -1208,6 +1208,8 @@ public final class ClampedBounds {
         case "jacop_gcc" -> gccValues(support, node);
         case "jacop_bin_packing_capacity" -> binPackingCapacityFunction(support, node);
         case "jacop_weighted_subcircuits" -> weightedSubcircuitsFunction(support, node);
+        case "jacop_count_var_le", "jacop_count_var_ge" -> countRelationBound(support, node, name);
+        case "jacop_chance_table", "jacop_prob_mdd" -> probabilityBound(support, node, name);
         default -> {
           // read by function() alone, or no bound
         }
@@ -1368,6 +1370,35 @@ public final class ClampedBounds {
           increasing ? new IntVar[] {x[i], x[i + 1]} : new IntVar[] {x[i + 1], x[i]},
           b,
           false);
+    }
+  }
+
+  // count(x, y) + k <= c (le) or c + k <= count(x, y) (ge), with the count within 0..n: c is at
+  // least k or at most n - k
+  private void countRelationBound(Support support, ASTConstElem node, String name) {
+    long n = support.getVarArray((SimpleNode) node.jjtGetChild(0)).length;
+    IntVar c = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(2));
+    long k = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(3));
+    functions.add(
+        name.endsWith("_le")
+            ? new long[] {ELEMENT_CONST, id(c), k, INF}
+            : new long[] {ELEMENT_CONST, id(c), -INF, n - k});
+  }
+
+  // the probability p of chance_table is the sum of the weights of the scenarios that hold, that
+  // of prob_mdd floor(scale * Pr) with Pr at most 1 (ProbMdd refuses a node whose probabilities
+  // pass 1): within the sums of the negative and of the positive weights, or 0..scale
+  private void probabilityBound(Support support, ASTConstElem node, String name) {
+    IntVar p = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(8));
+    if (name.equals("jacop_prob_mdd")) {
+      long scale = support.getInt((ASTScalarFlatExpr) node.jjtGetChild(7));
+      functions.add(new long[] {ELEMENT_CONST, id(p), 0, scale});
+      return;
+    }
+    int[] prob = support.getIntArray((SimpleNode) node.jjtGetChild(7));
+    if (prob != null) {
+      long[] sums = signedSums(prob);
+      functions.add(new long[] {ELEMENT_CONST, id(p), sums[0], sums[1]});
     }
   }
 

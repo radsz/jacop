@@ -254,6 +254,21 @@ final class PureClauseModel {
           return false;
         }
       }
+      if (!watchersAllowed(store, v, ignored, shaped)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // the constraints that watch values of v ({@link Store#watchValue}), such as ExactCover, are in
+  // no constraint list of its domain: a model with one is not of clauses alone either
+  private static boolean watchersAllowed(
+      Store store, Var v, Set<Constraint> ignored, Shapes shaped) {
+    for (Constraint c : store.valueWatchers(v)) {
+      if (!allowed(c, ignored, shaped)) {
+        return false;
+      }
     }
     return true;
   }

@@ -1635,6 +1635,24 @@ class CdclSolverTest {
   }
 
   @Test
+  void dimacsFileWithFewerClausesThanItsHeaderIsRejected() throws IOException {
+    // a cut file was read as its prefix: SATISFIABLE for p cnf 3 4 with two clauses
+    String cut = "p cnf 3 4\n1 2 0\n-1 2 0\n";
+    assertThrows(
+        IOException.class,
+        () ->
+            DimacsReader.read(
+                new ByteArrayInputStream(cut.getBytes(StandardCharsets.US_ASCII)),
+                new CdclSolver()));
+    // a complete file, one without a clause count and one whose last clause has no 0 are read
+    for (String cnf : new String[] {"p cnf 2 2\n1 2 0\n-1 0\n", "p cnf 2\n1 0\n", "p cnf 1 1\n1"}) {
+      CdclSolver s = new CdclSolver();
+      DimacsReader.read(new ByteArrayInputStream(cnf.getBytes(StandardCharsets.US_ASCII)), s);
+      assertEquals(CdclSolver.SAT, s.solve(), cnf);
+    }
+  }
+
+  @Test
   void variableEliminationStopsAtItsDeadline() {
     // elimination knew only its effort limit, about 3 s of work: under LCG, on the clauses of 300
     // regular constraints, it and the gate extraction of the substitution ran 2.5 s past -t 5000
@@ -1745,5 +1763,56 @@ class CdclSolverTest {
     } finally {
       Files.deleteIfExists(cnf);
     }
+  }
+
+  // a cut file was answered as its prefix, and bad input, a missing file or --jump 1 ended in a
+  // stack trace with no status line
+  @Test
+  void cdclMainReportsBadInputWithoutAStackTrace() throws Exception {
+    Path dir = Files.createTempDirectory("cdclmain");
+    try {
+      Path cut = dir.resolve("cut.cnf");
+      Files.writeString(cut, "p cnf 3 4\n1 2 0\n-1 2 0\n");
+      Path junk = dir.resolve("junk.cnf");
+      Files.writeString(junk, "p cnf 2 1\n1 x 0\n");
+      Path good = dir.resolve("good.cnf");
+      Files.writeString(good, "p cnf 2 2\n1 2 0\n-1 0\n");
+      String[][] input = {
+        {cut.toString()}, {junk.toString()}, {dir.resolve("missing.cnf").toString()}
+      };
+      for (String[] args : input) {
+        String out = cdclMain(args, 1);
+        assertTrue(out.contains("s UNKNOWN"), out);
+        assertTrue(out.contains("CdclMain: "), out);
+        assertFalse(out.contains("Exception"), out);
+        assertFalse(out.contains("s SATISFIABLE"), out);
+      }
+      String jump = cdclMain(new String[] {"--jump", "1", good.toString()}, 1);
+      assertTrue(jump.contains("usage: CdclMain"), jump);
+      assertFalse(jump.contains("Exception"), jump);
+      assertTrue(cdclMain(new String[] {"-q", good.toString()}, 10).contains("s SATISFIABLE"));
+    } finally {
+      try (var files = Files.list(dir)) {
+        for (Path f : files.toList()) {
+          Files.delete(f);
+        }
+      }
+      Files.delete(dir);
+    }
+  }
+
+  private static String cdclMain(String[] args, int status) throws Exception {
+    List<String> command =
+        new ArrayList<>(
+            List.of(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp",
+                System.getProperty("java.class.path"),
+                CdclMain.class.getName()));
+    command.addAll(Arrays.asList(args));
+    Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertEquals(status, p.waitFor(), Arrays.toString(args) + ": " + out);
+    return out;
   }
 }

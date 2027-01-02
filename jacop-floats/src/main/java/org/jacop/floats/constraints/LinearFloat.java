@@ -175,6 +175,9 @@ public class LinearFloat extends Linear
 
   @Override
   public LinearFloat copy(VarMap map) {
-    return new LinearFloat(map.get(list), weights, rel2String(), sum, decimalWeights, decimalSum);
+    LinearFloat copy =
+        new LinearFloat(map.get(list), weights, rel2String(), sum, decimalWeights, decimalSum);
+    copy.keepPair(this, map);
+    return copy;
   }
 }

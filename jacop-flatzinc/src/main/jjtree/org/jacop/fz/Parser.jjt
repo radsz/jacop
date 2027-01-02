@@ -210,11 +210,25 @@ public class Parser {
 	Solve.checkObjective(model, dict);
 	// so is a search annotation over undeclared symbols or symbols of another type
 	SearchArguments.check(model, dict);
+	// the detectors read rows without terms of coefficient 0, as MiniZinc writes them
+	cc.removeZeroCoefficientTerms(model);
 	cc.removeEntailedDisequalities(model);
-	// generate constraints
-	cc.generateAllConstraints(model);
-	// search
-	solver.solveModel(model, dict, options);
+	// under --proof the sets are mirrored before the constraints change them
+	cc.mirrorSetsForProof(model);
+	// the coarsest precision a float_search sets, before the constraints propagate; only when
+	// the search run here is the only one (a loader's caller may set any precision), and for
+	// this run only
+	if (options.runSearch()) {
+	    SearchPrecisionBound.declare(model, dict);
+	}
+	try {
+	    // generate constraints
+	    cc.generateAllConstraints(model);
+	    // search
+	    solver.solveModel(model, dict, options);
+	} finally {
+	    SearchPrecisionBound.clear();
+	}
     }
 
     // JaCoP integer variables and parameters are 32-bit, so a wider literal is rejected here

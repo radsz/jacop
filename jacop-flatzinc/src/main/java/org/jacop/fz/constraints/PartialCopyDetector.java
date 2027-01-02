@@ -92,6 +92,10 @@ public class PartialCopyDetector implements ParserTreeConstants {
 
   private int merged;
 
+  // the variables of the solve item, read once: a merged copy frees its c, which the solve item
+  // would still read
+  private Set<IntVar> pinned;
+
   /**
    * It creates a detector reading variables through the given support.
    *
@@ -229,8 +233,17 @@ public class PartialCopyDetector implements ParserTreeConstants {
     varImps.computeIfAbsent(v2, x -> new ArrayList<>()).add(new VarImp(v1, b, node));
   }
 
-  /** The clause [c, b] with no negative literals, or null. */
+  /**
+   * The clause [c, b] with no negative literals, or null. It is null too when c is fixed: c is then
+   * no free choice of a default, a copy with c true always takes k and one with c false always
+   * takes x, so the copy is not b ? x : k and dropping its clause would lose that. It is null when
+   * the solve item names c too: the merge drops every constraint on c, so the objective or the
+   * search would read a c no longer tied to the copy.
+   */
   private SimpleNode clauseOf(IntVar c, IntVar b) {
+    if (c.singleton() || pinned().contains(c)) {
+      return null;
+    }
     for (SimpleNode node : binaryClauses.getOrDefault(c, List.of())) {
       IntVar[] pos = support.getVarArray(child(node, 0));
       if (pos[0] == b || pos[1] == b) {
@@ -238,6 +251,15 @@ public class PartialCopyDetector implements ParserTreeConstants {
       }
     }
     return null;
+  }
+
+  // the variables of the solve item of the model that detect reads (its gate gave the root)
+  private Set<IntVar> pinned() {
+    if (pinned == null) {
+      SimpleNode root = support.modelRoot();
+      pinned = root == null ? Set.of() : support.dictionary.solveItemVariables(root);
+    }
+    return pinned;
   }
 
   /** It counts the variables of an argument, array elements included. */

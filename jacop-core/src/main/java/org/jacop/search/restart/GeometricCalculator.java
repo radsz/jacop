@@ -77,6 +77,11 @@ public class GeometricCalculator extends Calculator {
   }
 
   @Override
+  public boolean neverGrows() {
+    return base <= 1 || scale <= 0;
+  }
+
+  @Override
   public void reset() {
     n = 0;
     startRun(scale);

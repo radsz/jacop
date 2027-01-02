@@ -65,6 +65,11 @@ public class LinearCalculator extends Calculator {
     return increment > 0;
   }
 
+  @Override
+  public boolean neverGrows() {
+    return !grows();
+  }
+
   /**
    * Returns a string representation of this linear calculator.
    *

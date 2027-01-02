@@ -348,16 +348,56 @@ public final class FeasibilityPump {
   }
 
   /**
-   * Pumps from the domains the pump was built over.
+   * Pumps from the domains the pump was built over until a wall-clock deadline.
    *
    * @param iterations the most distance problems to solve.
-   * @param deadline the time, in milliseconds of {@link System#currentTimeMillis()}, after which no
-   *     further problem is solved.
+   * @param wallDeadline the time, in milliseconds of {@link System#currentTimeMillis()}, after
+   *     which no further problem is solved.
    * @param rnd the random numbers of the perturbations.
    * @return the last rounding, or null when the relaxation is infeasible or its first solve does
    *     not finish.
    */
-  public Result run(int iterations, long deadline, Random rnd) {
+  public Result run(int iterations, long wallDeadline, Random rnd) {
+    return pump(iterations, new Limit(false, wallDeadline), rnd);
+  }
+
+  /**
+   * Pumps from the domains the pump was built over for a budget of time: on the wall clock from
+   * {@code start}, or under the virtual clock ({@link LpClock#VIRTUAL}) as work of the pump's
+   * simplex, counted at {@code jacop.virtualClock.lpWorkPerMs} to a millisecond, so that the pump
+   * solves the same problems whatever the load of the machine.
+   *
+   * @param iterations the most distance problems to solve.
+   * @param start the start of the budget, in milliseconds of {@link System#currentTimeMillis()}.
+   * @param budgetMillis the budget in milliseconds.
+   * @param rnd the random numbers of the perturbations.
+   * @return the last rounding, or null when the relaxation is infeasible or its first solve does
+   *     not finish.
+   */
+  public Result runForBudget(int iterations, long start, long budgetMillis, Random rnd) {
+    Limit limit =
+        LpClock.VIRTUAL ? new Limit(true, budgetMillis) : new Limit(false, start + budgetMillis);
+    return pump(iterations, limit, rnd);
+  }
+
+  /**
+   * When a run stops: after a time of the wall clock, or once the pump's simplex did the work of a
+   * number of milliseconds.
+   *
+   * @param work whether the limit counts work of the simplex, not the wall clock
+   * @param millis the work in milliseconds, or the time of {@link System#currentTimeMillis()}
+   */
+  private record Limit(boolean work, long millis) {
+
+    boolean passed(RevisedDualSimplex lp) {
+      if (work) {
+        return lp.work() / LpClock.VIRTUAL_WORK_PER_MS > millis;
+      }
+      return System.currentTimeMillis() > millis;
+    }
+  }
+
+  private Result pump(int iterations, Limit stop, Random rnd) {
     int n = columns.size();
     RevisedDualSimplex lp =
         new RevisedDualSimplex(rowColumns, rowWeights, rowLo, rowHi, new double[n]);
@@ -384,35 +424,13 @@ public final class FeasibilityPump {
     double distance;
     boolean integral;
     while (true) {
-      for (int j = 0; j < n; j++) {
-        x[j] = lp.value(j);
-      }
-      for (int i = 0; i < modelVars.length; i++) {
-        values[i] = preferred(i, x);
-      }
-      distance = 0;
-      for (int j : binary) {
-        distance += Math.abs(x[j] - roundingOf(j, values));
-      }
+      distance = round(lp, x, values);
       integral = distance < EPSILON;
-      if (integral || done >= iterations || System.currentTimeMillis() > deadline) {
+      if (integral || done >= iterations || stop.passed(lp)) {
         break;
       }
-      long h = hash(values);
-      boolean cycled = h == last[0];
-      boolean longer = !cycled && (h == last[1] || h == last[2]);
-      if (cycled) {
-        perturb(x, values, rnd, false);
-      } else if (longer || done > 0 && done % 100 == 0) {
-        perturb(x, values, rnd, true);
-      }
-      last[2] = last[1];
-      last[1] = last[0];
-      last[0] = h;
-      Arrays.fill(cost, 0.0d);
-      for (int j : binary) {
-        cost[j] = roundingOf(j, values) == 0 ? 1.0d : -1.0d;
-      }
+      perturbRepeated(last, x, values, rnd, done);
+      distanceCost(cost, values);
       lp.setCost(cost);
       before = lp.pivots();
       status = lp.solvePrimal(limit);
@@ -423,6 +441,44 @@ public final class FeasibilityPump {
       }
     }
     return new Result(modelVars.clone(), values, integral, done, distance);
+  }
+
+  // reads the LP point into x, rounds it into values and returns the distance of the rounding
+  private double round(RevisedDualSimplex lp, double[] x, int[] values) {
+    for (int j = 0; j < x.length; j++) {
+      x[j] = lp.value(j);
+    }
+    for (int i = 0; i < modelVars.length; i++) {
+      values[i] = preferred(i, x);
+    }
+    double distance = 0;
+    for (int j : binary) {
+      distance += Math.abs(x[j] - roundingOf(j, values));
+    }
+    return distance;
+  }
+
+  // perturbs a rounding that repeats one of the last three (their hashes, the latest first)
+  private void perturbRepeated(long[] last, double[] x, int[] values, Random rnd, int done) {
+    long h = hash(values);
+    boolean cycled = h == last[0];
+    boolean longer = !cycled && (h == last[1] || h == last[2]);
+    if (cycled) {
+      perturb(x, values, rnd, false);
+    } else if (longer || done > 0 && done % 100 == 0) {
+      perturb(x, values, rnd, true);
+    }
+    last[2] = last[1];
+    last[1] = last[0];
+    last[0] = h;
+  }
+
+  // the cost of the distance to a rounding: towards 0 or 1 on each 0/1 column
+  private void distanceCost(double[] cost, int[] values) {
+    Arrays.fill(cost, 0.0d);
+    for (int j : binary) {
+      cost[j] = roundingOf(j, values) == 0 ? 1.0d : -1.0d;
+    }
   }
 
   // the rounding of a 0/1 column under the values of the store's variables

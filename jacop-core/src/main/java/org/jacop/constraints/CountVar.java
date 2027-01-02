@@ -38,6 +38,7 @@ import java.util.stream.Stream;
 import org.jacop.api.Copyable;
 import org.jacop.api.VarMap;
 import org.jacop.api.Violation;
+import org.jacop.core.IntDomain;
 import org.jacop.core.IntVar;
 import org.jacop.core.IntervalDomain;
 import org.jacop.core.Store;
@@ -63,6 +64,9 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
   /** The value to which is any variable is equal to makes the constraint count it. */
   private final IntVar value;
 
+  /** The positions of the list that hold the value variable itself, each always counted. */
+  private final int repeats;
+
   /**
    * It constructs a CountVar constraint.
    *
@@ -82,6 +86,7 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
 
     this.counter = counter;
     this.value = value;
+    this.repeats = (int) Arrays.stream(list).filter(v -> v == value).count();
 
     setScope(
         Stream.concat(
@@ -266,6 +271,11 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
   }
 
   private void countEqualAndMaybe() {
+    boundByRepeats();
+    // moving the value's bounds to list values changes no count, so it needs no second pass
+    boolean pruned = value.store.propagationHasOccurred;
+    restrictValueToList();
+    value.store.propagationHasOccurred = pruned;
     int numberEq = numberEqual();
     int numberMayBe = 0;
     int start = position();
@@ -287,6 +297,121 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
     countEq = numberEq;
     countMayBe = numberMayBe;
     countStart = start;
+  }
+
+  /**
+   * Bounds the counter by the positions that hold the value variable itself, which always equal it:
+   * until the value is fixed they are undecided, so the count of the decided ones misses them. When
+   * the counter allows no more than them, a fixed list variable cannot be the value. Not under a
+   * proof, whose steps follow the rows of the constraints.
+   */
+  private void boundByRepeats() {
+    Store store = value.store;
+    if (repeats == 0 || value.singleton() || store.isProofLogging()) {
+      return;
+    }
+    int least = numberEqual() + repeats;
+    counter.domain.inMin(store.level, counter, least);
+    if (counter.max() == least) {
+      for (int i = position(); i < list.length; i++) {
+        IntVar v = list[i];
+        if (v != value && v.singleton()) {
+          value.domain.inComplement(store.level, value, v.value());
+        }
+      }
+    }
+  }
+
+  /**
+   * Keeps the bounds of the value within the union of the domains of the undecided list variables
+   * when the counter needs at least one occurrence: one of them equals the value. The decided
+   * variables miss the value's domain, since no variable is counted while the value is not fixed. A
+   * value of at most {@link #SMALL_VALUE_DOMAIN} values is pruned value by value instead. Not under
+   * a proof, whose steps follow the rows of the constraints.
+   */
+  private void restrictValueToList() {
+    // the span, not the size, which a large bit set counts word by word
+    if (counter.min() >= 1 && (long) value.max() - value.min() >= SMALL_VALUE_DOMAIN) {
+      keepValueWithinList();
+    }
+  }
+
+  /** The positions of the list that held the value's minimum and maximum when last checked. */
+  private int minSupport;
+
+  private int maxSupport;
+
+  /** The least list value at least the value's minimum, and the largest at most its maximum. */
+  private long lowest;
+
+  private long highest;
+
+  /** The most moves of the value's bounds to values of the list, per call. */
+  private static final int BOUND_MOVES = 8;
+
+  // the bounds of the value within the union of the domains of the list variables not decided
+  // before, with no union built: the bounds move to the nearest list values up to BOUND_MOVES
+  // times (past holes of the value), the rest left to the next call
+  private void keepValueWithinList() {
+    Store store = value.store;
+    int start = position();
+    if (repeats > 0 || value.singleton() || store.isProofLogging() || start == list.length) {
+      return;
+    }
+    for (int moves = 0; moves < BOUND_MOVES && !boundsHeld(start); moves++) {
+      if (lowest > highest) {
+        // no list variable can take the value; the counts fail it
+        return;
+      }
+      value.domain.in(store.level, value, (int) lowest, (int) highest);
+    }
+  }
+
+  // whether list variables from start on hold both bounds of the value; if not, sets lowest and
+  // highest. The walk starts at the positions that held the bounds last time, hints that need no
+  // restoring, so a search that fixes the list in order finds the next holders at once.
+  private boolean boundsHeld(int start) {
+    int min = value.min();
+    int max = value.max();
+    int width = list.length - start;
+    int from = Math.floorMod(minSupport - start, width);
+    boolean minHeld = false;
+    boolean maxHeld = list[start + Math.floorMod(maxSupport - start, width)].domain.contains(max);
+    lowest = Long.MAX_VALUE;
+    highest = Long.MIN_VALUE;
+    for (int k = 0; k < width && !(minHeld && maxHeld); k++) {
+      int i = start + (from + k) % width;
+      IntDomain d = list[i].domain;
+      if (!minHeld && d.contains(min)) {
+        minHeld = true;
+        minSupport = i;
+      }
+      if (!maxHeld && d.contains(max)) {
+        maxHeld = true;
+        maxSupport = i;
+      }
+      lowest = Math.min(lowest, after(d, min));
+      highest = Math.max(highest, before(d, max));
+    }
+    lowest = minHeld ? min : lowest;
+    highest = maxHeld ? max : highest;
+    return minHeld && maxHeld;
+  }
+
+  // the least value of d at least a, or Long.MAX_VALUE
+  private static long after(IntDomain d, int a) {
+    if (d.max() < a) {
+      return Long.MAX_VALUE;
+    }
+    return d.min() >= a ? d.min() : d.nextValue(a);
+  }
+
+  // the largest value of d at most a, or Long.MIN_VALUE
+  private static long before(IntDomain d, int a) {
+    if (d.min() > a) {
+      return Long.MIN_VALUE;
+    }
+    return d.max() <= a ? d.max() : d.previousValue(a);
   }
 
   @Override
@@ -318,9 +443,44 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
 
     if (start == list.length) {
       counter.domain.inComplement(store.level, counter, numberEq);
+    } else if (counter.singleton()) {
+      pruneNegation(store, start, numberEq, numberMayBe);
     }
 
     updateState(numberEq, start);
+  }
+
+  /**
+   * Prunes the negation with a fixed counter: a counter of 0 with none counted needs an occurrence,
+   * so the value is within the list's domains, and a fixed value with one variable left that may
+   * take it lets that variable decide the count.
+   */
+  private void pruneNegation(Store store, int start, int numberEq, int numberMayBe) {
+    if (counter.value() == 0 && numberEq == 0) {
+      keepValueWithinList();
+    }
+    if (numberMayBe == 1 && value.singleton()) {
+      fixLastOpen(store, start, numberEq);
+    }
+  }
+
+  /**
+   * In the negation, with the value and the counter fixed and one variable left that may take the
+   * value, that variable decides the count: it takes the value when the counter is the count of the
+   * others, and loses it when the counter is one more. Not under a proof, whose steps follow the
+   * rows of the constraints.
+   */
+  private void fixLastOpen(Store store, int start, int numberEq) {
+    if (store.isProofLogging()) {
+      return;
+    }
+    // the counting put the only variable that may take the value last
+    IntVar v = list[start];
+    if (counter.value() == numberEq) {
+      v.domain.inValue(store.level, v, value.value());
+    } else if (counter.value() == numberEq + 1) {
+      v.domain.inComplement(store.level, v, value.value());
+    }
   }
 
   @Override
@@ -386,80 +546,196 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
   @Override
   public boolean explain(AtomicTrail trail, int entry, EntryList out) {
     IntVar v = trail.variable(entry);
+    if (v == counter) {
+      return explainCounter(trail, entry, out);
+    }
+    if (v == value) {
+      return explainValue(trail, entry, out);
+    }
+    for (int i = 0; i < list.length; i++) {
+      if (list[i] == v) {
+        return explainListVariable(trail, entry, i, out);
+      }
+    }
+    return false;
+  }
+
+  private boolean explainCounter(AtomicTrail trail, int entry, EntryList out) {
     int kind = trail.kind(entry);
     int mark = out.size();
-    if (v == counter) {
-      if (kind == AtomicTrail.NE) {
-        return false;
-      }
-      int bound = trail.skippedBound(entry);
-      if (kind == AtomicTrail.GE) {
-        int w = fixedValue(trail, entry);
-        if (w != Integer.MIN_VALUE && addCounted(trail, entry, w, bound, -1, out)) {
-          trail.addSkippedHoles(entry, bound, out);
-          citeValue(trail, entry, w, out);
-          return true;
-        }
-      } else if (addRuledOut(trail, entry, list.length - bound, -1, out)) {
-        trail.addSkippedHoles(entry, bound, out);
-        return true;
-      }
-      out.truncate(mark);
+    if (kind == AtomicTrail.NE) {
       return false;
     }
-    int least = trail.minBefore(counter, entry);
-    if (v == value) {
-      if (kind == AtomicTrail.NE && explainValueOut(trail, entry, trail.value(entry), out)) {
+    int bound = trail.skippedBound(entry);
+    if (kind == AtomicTrail.GE) {
+      int w = fixedValue(trail, entry);
+      if (w != Integer.MIN_VALUE && addCounted(trail, entry, w, bound, -1, out)) {
+        trail.addSkippedHoles(entry, bound, out);
+        citeValue(trail, entry, w, out);
         return true;
       }
-      out.truncate(mark);
-      // every list variable not ruled out equals the value, and one of them misses the atom's
-      // values
-      if (least < 1) {
-        return false;
-      }
-      for (int i = 0; i < list.length; i++) {
-        if (list[i] != value
-            && list[i] != counter
-            && within(trail, entry, list[i], out)
-            && addRuledOut(trail, entry, list.length - least, i, out)) {
-          trail.addBoundReaching(counter, entry, true, least, out);
-          return true;
-        }
-        out.truncate(mark);
-      }
+    } else if (addRuledOut(trail, entry, list.length - bound, -1, out)) {
+      trail.addSkippedHoles(entry, bound, out);
+      return true;
+    }
+    out.truncate(mark);
+    return false;
+  }
+
+  private boolean explainValue(AtomicTrail trail, int entry, EntryList out) {
+    int kind = trail.kind(entry);
+    int mark = out.size();
+    int least = trail.minBefore(counter, entry);
+    if (kind == AtomicTrail.NE && explainValueOut(trail, entry, trail.value(entry), out)) {
+      return true;
+    }
+    out.truncate(mark);
+    // every list variable not ruled out equals the value, and one of them misses the atom's
+    // values
+    if (least < 1) {
       return false;
     }
     for (int i = 0; i < list.length; i++) {
-      if (list[i] != v || v == counter) {
-        continue;
-      }
-      int w = fixedValue(trail, entry);
-      if (w != Integer.MIN_VALUE && removesOnly(trail, entry, w)) {
-        // the counter allows no more than the others counted
-        int most = trail.maxBefore(counter, entry);
-        if (addCounted(trail, entry, w, most, i, out)) {
-          trail.addBoundReaching(counter, entry, false, most, out);
-          if (kind != AtomicTrail.NE) {
-            // a bound that steps over w and the holes behind it
-            boolean ge = kind == AtomicTrail.GE;
-            trail.addBoundReaching(v, entry, ge, w, out);
-            trail.addSkippedHoles(entry, ge ? w + 1 : w - 1, out);
-          }
-          citeValue(trail, entry, w, out);
-          return true;
-        }
-        out.truncate(mark);
-      }
-      // the counter needs every other variable not ruled out, and this one, which equals the value
-      if (within(trail, entry, value, out)
+      if (list[i] != value
+          && list[i] != counter
+          && within(trail, entry, list[i], out)
           && addRuledOut(trail, entry, list.length - least, i, out)) {
         trail.addBoundReaching(counter, entry, true, least, out);
         return true;
       }
       out.truncate(mark);
+    }
+    if (explainValueInList(trail, entry, out)) {
+      trail.addBoundReaching(counter, entry, true, 1, out);
+      return true;
+    }
+    return false;
+  }
+
+  // no list variable takes the atom's values: with an occurrence needed, the value is within the
+  // union of the list's domains
+  private boolean explainValueInList(AtomicTrail trail, int entry, EntryList out) {
+    int mark = out.size();
+    boolean found =
+        trail.kind(entry) == AtomicTrail.NE
+            ? allExclude(trail, entry, trail.value(entry), out)
+            : allMissRemoved(trail, entry, out);
+    if (!found) {
+      out.truncate(mark);
+    }
+    return found;
+  }
+
+  // cites why no list variable takes a, when the value is not in the list
+  private boolean allExclude(AtomicTrail trail, int entry, int a, EntryList out) {
+    for (IntVar x : list) {
+      if (x == value || !excludes(trail, x, entry, a, out)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // cites why no list variable takes a value a bound entry of the value removes
+  private boolean allMissRemoved(AtomicTrail trail, int entry, EntryList out) {
+    // the values the atom removes from the value's range before it, up to the computed bound
+    int bound = trail.skippedBound(entry);
+    boolean ge = trail.kind(entry) == AtomicTrail.GE;
+    long lo = ge ? trail.minBefore(value, entry) : bound + 1L;
+    long hi = ge ? bound - 1L : trail.maxBefore(value, entry);
+    boolean ranged = false;
+    for (IntVar x : list) {
+      if (x == value) {
+        return false;
+      }
+      if (!beyond(trail, entry, x, out)) {
+        if (!missesRange(trail, x, entry, lo, hi, out)) {
+          return false;
+        }
+        ranged = true;
+      }
+    }
+    if (ranged) {
+      trail.addBoundReaching(value, entry, ge, ge ? lo : hi, out);
+    }
+    trail.addSkippedHoles(entry, bound, out);
+    return true;
+  }
+
+  // cites why x is at least (GE) or at most (LE) the entry's computed bound before it
+  private static boolean beyond(AtomicTrail trail, int entry, IntVar x, EntryList out) {
+    int bound = trail.skippedBound(entry);
+    boolean ge = trail.kind(entry) == AtomicTrail.GE;
+    if (ge ? trail.minBefore(x, entry) < bound : trail.maxBefore(x, entry) > bound) {
       return false;
     }
+    trail.addBoundReaching(x, entry, ge, bound, out);
+    return true;
+  }
+
+  // cites why x takes no value of lo..hi that the value may take before the entry
+  private boolean missesRange(
+      AtomicTrail trail, IntVar x, int entry, long lo, long hi, EntryList out) {
+    if (lo > hi) {
+      return true;
+    }
+    int xMin = trail.minBefore(x, entry);
+    int xMax = trail.maxBefore(x, entry);
+    long from = Math.max(lo, xMin);
+    long to = Math.min(hi, xMax);
+    if (from > to) {
+      // x lies beyond one end of the range
+      boolean above = xMin > hi;
+      trail.addBoundReaching(x, entry, above, above ? hi + 1 : lo - 1, out);
+      return true;
+    }
+    if (to - from >= OVERLAP_WIDTH) {
+      return false;
+    }
+    if (from > lo) {
+      trail.addBoundReaching(x, entry, true, from, out);
+    }
+    if (to < hi) {
+      trail.addBoundReaching(x, entry, false, to, out);
+    }
+    for (long a = from; a <= to; a++) {
+      if (!trail.excludedBefore(x, (int) a, entry, out)
+          && !trail.excludedBefore(value, (int) a, entry, out)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private boolean explainListVariable(AtomicTrail trail, int entry, int i, EntryList out) {
+    IntVar v = list[i];
+    int kind = trail.kind(entry);
+    int mark = out.size();
+    int least = trail.minBefore(counter, entry);
+    int w = fixedValue(trail, entry);
+    if (w != Integer.MIN_VALUE && removesOnly(trail, entry, w)) {
+      // the counter allows no more than the others counted
+      int most = trail.maxBefore(counter, entry);
+      if (addCounted(trail, entry, w, most, i, out)) {
+        trail.addBoundReaching(counter, entry, false, most, out);
+        if (kind != AtomicTrail.NE) {
+          // a bound that steps over w and the holes behind it
+          boolean ge = kind == AtomicTrail.GE;
+          trail.addBoundReaching(v, entry, ge, w, out);
+          trail.addSkippedHoles(entry, ge ? w + 1 : w - 1, out);
+        }
+        citeValue(trail, entry, w, out);
+        return true;
+      }
+      out.truncate(mark);
+    }
+    // the counter needs every other variable not ruled out, and this one, which equals the value
+    if (within(trail, entry, value, out)
+        && addRuledOut(trail, entry, list.length - least, i, out)) {
+      trail.addBoundReaching(counter, entry, true, least, out);
+      return true;
+    }
+    out.truncate(mark);
     return false;
   }
 
@@ -541,8 +817,15 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
 
   @Override
   public boolean explainNegated(AtomicTrail trail, int entry, EntryList out) {
+    IntVar v = trail.variable(entry);
+    if (v == value) {
+      return explainNegatedValue(trail, entry, out);
+    }
+    if (v != counter) {
+      return explainNegatedListVariable(trail, entry, out);
+    }
     // the counter differs from the count once every variable is counted or ruled out
-    if (trail.variable(entry) != counter || trail.kind(entry) != AtomicTrail.NE) {
+    if (trail.kind(entry) != AtomicTrail.NE) {
       return false;
     }
     int w = fixedValue(trail, entry);
@@ -556,6 +839,83 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
     }
     out.truncate(mark);
     return false;
+  }
+
+  // a counter of 0 needs an occurrence, and no list variable takes the atom's values
+  private boolean explainNegatedValue(AtomicTrail trail, int entry, EntryList out) {
+    if (trail.minBefore(counter, entry) == 0
+        && trail.maxBefore(counter, entry) == 0
+        && explainValueInList(trail, entry, out)) {
+      trail.addBoundReaching(counter, entry, true, 0, out);
+      trail.addBoundReaching(counter, entry, false, 0, out);
+      return true;
+    }
+    return false;
+  }
+
+  // the last variable that may take the fixed value decides the count against the fixed counter:
+  // it takes the value when as many others are counted as the counter, and loses it when one
+  // fewer are, the others being ruled out
+  private boolean explainNegatedListVariable(AtomicTrail trail, int entry, EntryList out) {
+    int i = onlyPosition(trail.variable(entry));
+    int w = fixedValue(trail, entry);
+    int c = trail.minBefore(counter, entry);
+    if (i < 0 || w == Integer.MIN_VALUE || c != trail.maxBefore(counter, entry)) {
+      return false;
+    }
+    boolean removesW = removesOnly(trail, entry, w);
+    if (!removesW && !keeps(trail, entry, w) || removesW && c < 1) {
+      return false;
+    }
+    int others = removesW ? c - 1 : c;
+    int mark = out.size();
+    if (addCounted(trail, entry, w, others, i, out)
+        && addRuledOut(trail, entry, list.length - 1 - others, i, out)) {
+      if (removesW) {
+        addStepOver(trail, entry, w, out);
+      }
+      trail.addBoundReaching(counter, entry, true, c, out);
+      trail.addBoundReaching(counter, entry, false, c, out);
+      citeValue(trail, entry, w, out);
+      return true;
+    }
+    out.truncate(mark);
+    return false;
+  }
+
+  // the position of x in the list when it occurs once and is neither the value nor the counter,
+  // else -1
+  private int onlyPosition(IntVar x) {
+    int at = -1;
+    for (int i = 0; i < list.length; i++) {
+      if (list[i] == x) {
+        if (at >= 0) {
+          return -1;
+        }
+        at = i;
+      }
+    }
+    return x == value || x == counter ? -1 : at;
+  }
+
+  // whether the entry's atom holds for its variable equal to w
+  private static boolean keeps(AtomicTrail trail, int entry, int w) {
+    int a = trail.value(entry);
+    return switch (trail.kind(entry)) {
+      case AtomicTrail.GE -> w >= a;
+      case AtomicTrail.LE -> w <= a;
+      default -> w != a;
+    };
+  }
+
+  // a bound entry that removes only w steps over w and the holes behind it
+  private static void addStepOver(AtomicTrail trail, int entry, int w, EntryList out) {
+    int kind = trail.kind(entry);
+    if (kind != AtomicTrail.NE) {
+      boolean ge = kind == AtomicTrail.GE;
+      trail.addBoundReaching(trail.variable(entry), entry, ge, w, out);
+      trail.addSkippedHoles(entry, ge ? w + 1 : w - 1, out);
+    }
   }
 
   @Override

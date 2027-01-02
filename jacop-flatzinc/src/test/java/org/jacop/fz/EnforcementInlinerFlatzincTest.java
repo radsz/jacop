@@ -229,6 +229,34 @@ class EnforcementInlinerFlatzincTest {
     assertEquals(optimum(run(model, false)), optimum(out));
   }
 
+  // t is fixed true, so the clause [t, c] holds whatever c is and c -> z = 1 forces nothing. Read
+  // as the unit clause [c], c became the literal z = 1, which forced z = 1, then x = 1 when b is
+  // true, and the model was claimed unsatisfiable; its optimum is x = 0 with b and c false
+  @Test
+  void aClauseSatisfiedByAFixedLiteralForcesNothing() throws IOException {
+    String model =
+        """
+        var 0..1: x:: output_var;
+        var bool: b:: output_var;
+        var bool: t = true;
+        var {-1,0,2}: y;
+        var bool: d;
+        var 0..1: z;
+        var bool: e:: output_var;
+        var bool: c;
+        constraint int_eq_imp(x,y,b);
+        constraint int_eq_imp(y,1,d);
+        constraint bool_clause([d,b],[]);
+        constraint int_eq_imp(z,1,e);
+        constraint int_eq_imp(z,x,b);
+        constraint int_eq_imp(z,1,c);
+        constraint bool_clause([t,c],[]);
+        solve maximize x;
+        """;
+    String out = run(model, true);
+    assertTrue(out.contains("x = 0;") && out.contains("=========="), out);
+  }
+
   // the last printed solution, fixed in the model, must satisfy it without inlining
   private void assertSolution(String model, String out, String message) throws IOException {
     String[] parts = out.split("----------");

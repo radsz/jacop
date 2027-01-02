@@ -38,6 +38,8 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryPoolMXBean;
 import java.lang.management.MemoryUsage;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.text.NumberFormat;
@@ -974,8 +976,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     // split-bounds disjointness reasons: on for fixed search, where binpack_11 goes from 293k to
     // 7.5k failures and wide-quick at 240 s takes 0.944 of the time; off under -f, where costas
     // and blocks-world lost on three paired rounds at 600 s (total 1.038). Set before any solver
-    // (root probing, decomposition bounds) explains.
-    ShiftExplanation.setSplitBounds(!options.freeSearch());
+    // (root probing, decomposition bounds) explains; the copies of the decomposition bounds and
+    // the store presolve derives take it from the store.
+    ShiftExplanation.setSplitBounds(store, !options.freeSearch());
+    store.setProofRefusal(this::proofRefused);
     initProbe();
     dictionary = table;
     output = table;
@@ -1006,6 +1010,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (opt.portfolioWorker() != null) {
       opt.portfolioWorker().searchStarts();
     }
+
+    // under the virtual clock the time-outs of the searches count their work from here
+    opt.startVirtualSearchClock(store);
+    opt.measureVirtualTimeWith(this::virtualMillisSpent);
 
     int count = node.jjtGetNumChildren();
     if (count == 1) {
@@ -1961,13 +1969,16 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   /**
-   * The constraint of the objective whose variables are those of the objective's defining equation,
-   * if exactly one constraint has them and the reformulated equation has no more variables. The
-   * reformulated equation implies it, so it is replaced instead of kept next to the reformulated
-   * equation: on vrp under lazy clause generation the two equations of 1,800 terms halve the node
-   * rate. A longer reformulated equation, expanded through intermediate variables, is only added:
-   * on routing-flexible it propagates less than the chain of definitions it expands, and replacing
-   * the definition lost a proof.
+   * The constraint of the objective that states the objective's defining equation, if exactly one
+   * constraint states it and the reformulated equation has no more variables. The reformulated
+   * equation implies it, so it is replaced instead of kept next to the reformulated equation: on
+   * vrp under lazy clause generation the two equations of 1,800 terms halve the node rate. A longer
+   * reformulated equation, expanded through intermediate variables, is only added: on
+   * routing-flexible it propagates less than the chain of definitions it expands, and replacing the
+   * definition lost a proof. The constraint is matched by its relation, not by its variables: a
+   * term of coefficient 0, a repeated or fixed variable makes the posted equation's variables
+   * differ from the defining equation's, and the channel of the objective's value literals then had
+   * those variables and was removed.
    */
   private static Constraint objectiveDefinition(
       IntVar objective, ObjectivePresolve presolve, Constraint equation) {
@@ -1975,31 +1986,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (vars == null || equation.arguments().size() > vars.length) {
       return null;
     }
-    Set<Var> definition = Collections.newSetFromMap(new IdentityHashMap<>());
-    for (IntVar v : vars) {
-      if (!v.singleton()) {
-        definition.add(v);
-      }
-    }
-    Set<Constraint> candidates = Collections.newSetFromMap(new IdentityHashMap<>());
-    for (Constraint[] cs : objective.dom().modelConstraints) {
-      if (cs != null) {
-        for (Constraint c : cs) {
-          if (c != null) {
-            candidates.add(c);
-          }
-        }
-      }
-    }
     Constraint found = null;
-    for (Constraint c : candidates) {
-      Set<Var> scope = Collections.newSetFromMap(new IdentityHashMap<>());
-      for (Var v : c.arguments()) {
-        if (!v.singleton()) {
-          scope.add(v);
-        }
-      }
-      if (scope.equals(definition)) {
+    for (Constraint c : modelConstraints(objective)) {
+      if (presolve.statesDefinition(c)) {
         if (found != null) {
           return null;
         }
@@ -2007,6 +1996,21 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       }
     }
     return found;
+  }
+
+  /** The constraints of the model over a variable, each once. */
+  private static Set<Constraint> modelConstraints(IntVar v) {
+    Set<Constraint> constraints = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (Constraint[] cs : v.dom().modelConstraints) {
+      if (cs != null) {
+        for (Constraint c : cs) {
+          if (c != null) {
+            constraints.add(c);
+          }
+        }
+      }
+    }
+    return constraints;
   }
 
   /**
@@ -3387,8 +3391,83 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       postCollectedClauses();
       return false;
     }
+    checkProofFiles();
     mirrorSetVariables();
     return true;
+  }
+
+  /**
+   * Under --proof, opens the two files the LCG search will write, before it: a file that cannot be
+   * opened (a missing directory, a name too long) is reported, and the search goes on as without
+   * --proof.
+   */
+  private void checkProofFiles() {
+    if (options.proof() == null) {
+      return;
+    }
+    String error = proofFileError(options.proof() + ".opb");
+    if (error == null) {
+      error = proofFileError(options.proof() + ".pbp");
+    }
+    if (error != null) {
+      IO.println("%% --proof: no proof written, " + error);
+      options.dropProof();
+      if (dictionary.rootTrail != null) {
+        dictionary.rootTrail.detach();
+        dictionary.rootTrail = null;
+      }
+    }
+  }
+
+  // why a file cannot be opened for writing, or null; it is opened without being changed: an
+  // existing file is opened for appending, a new one is deleted again, and what is no file (a
+  // device, a pipe) is left to the search
+  private static String proofFileError(String name) {
+    Path path;
+    try {
+      path = Path.of(name);
+    } catch (InvalidPathException e) {
+      return e.getMessage();
+    }
+    if (Files.exists(path) && !Files.isRegularFile(path)) {
+      return null;
+    }
+    boolean existed = Files.exists(path, LinkOption.NOFOLLOW_LINKS);
+    try {
+      new FileOutputStream(name, true).close();
+      if (!existed) {
+        Files.delete(path);
+      }
+    } catch (FileNotFoundException e) {
+      return e.getMessage();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return null;
+  }
+
+  /**
+   * Under --proof, the LCG solver of this search refuses a proof of a model with a constraint the
+   * OPB model cannot state ({@link Store#setProofRefusal}), once it has closed both files with
+   * nothing written to them: the files are deleted. Refused by {@link LcgSolver#setProof}, before
+   * the search, the run writes no proof and goes on as without --proof; refused once the search has
+   * started, the search ends with the solver's exception.
+   */
+  private void proofRefused(String reason) {
+    if (options.proof() == null) {
+      return;
+    }
+    Constraints.deleteProofFiles(options.proof());
+    if (lcg.proof() != null) {
+      // the search has started: the exception reports it
+      return;
+    }
+    IO.println("%% --proof: no proof written, " + reason);
+    options.dropProof();
+    if (dictionary.rootTrail != null) {
+      dictionary.rootTrail.detach();
+      dictionary.rootTrail = null;
+    }
   }
 
   private void reportLcgIgnored(String reason) {
@@ -3417,12 +3496,34 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     for (int i = 0; i < store.size(); i++) {
       if (store.vars[i] instanceof SetVar s
           && !s.singleton()
+          && s.lcgMirror() == null
           && (!unused.contains(s) || s.sizeConstraints() > 0)) {
         sets.add(s);
       }
     }
     for (SetVar s : sets) {
       store.impose(new SetMirror(s));
+    }
+    dropProofOverChangedSets();
+  }
+
+  /**
+   * Under --proof, writes no proof when a set is not stated as declared ({@link
+   * Tables#setsNotStatedAsDeclared}); the search goes on as without --proof.
+   */
+  private void dropProofOverChangedSets() {
+    if (options.proof() == null) {
+      return;
+    }
+    String reason = dictionary.setsNotStatedAsDeclared(store);
+    if (reason == null) {
+      return;
+    }
+    IO.println("%% --proof: no proof written, " + reason);
+    options.dropProof();
+    if (dictionary.rootTrail != null) {
+      dictionary.rootTrail.detach();
+      dictionary.rootTrail = null;
     }
   }
 
@@ -3599,7 +3700,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
   }
 
   // the most elements of a set variable that LCG mirrors by 0/1 variables
-  private static final int MAX_MIRRORED_ELEMENTS = 1 << 20;
+  static final int MAX_MIRRORED_ELEMENTS = 1 << 20;
 
   // -Djacop.lcg.probe=share: root probing of the 0/1 variables and small domains before LCG
   // search, for at most this share of the time left; 0 is off, the default of model search
@@ -4909,11 +5010,7 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     if (options.debug()) {
       FzConsole.println("% clausal model: " + cnf.numVars() + " variables solved by JaSAT");
     }
-    if (options.getTimeOut() > 0 && CdclSolver.VIRTUAL_CLOCK) {
-      solver.setDeadline(solver.now() + options.getTimeOut() * 1_000_000L);
-    } else if (options.getTimeOut() > 0) {
-      solver.setDeadline(System.nanoTime() + options.getRemainingTimeOut() * 1_000_000L);
-    }
+    setClausalDeadline(solver);
     String dump = System.getProperty("org.jacop.fz.clausal.dump");
     if (dump != null) {
       try (java.io.Writer w = Files.newBufferedWriter(Path.of(dump))) {
@@ -5051,6 +5148,48 @@ public class Solve<T extends Var> implements ParserTreeConstants {
    * @param deadline the deadline of LCG search, a time of its clock
    * @param clock the clock of LCG search, still running
    */
+  // the JaSAT solver of the clausal model, kept for the virtual time the run spent
+  private CdclSolver clausalSat;
+
+  // sets the time-out of the JaSAT solver of the clausal model
+  private void setClausalDeadline(CdclSolver solver) {
+    clausalSat = solver;
+    if (options.getTimeOut() > 0 && CdclSolver.VIRTUAL_CLOCK) {
+      solver.setDeadline(solver.now() + options.getTimeOut() * 1_000_000L);
+    } else if (options.getTimeOut() > 0) {
+      solver.setDeadline(System.nanoTime() + options.getRemainingTimeOut() * 1_000_000L);
+    }
+  }
+
+  /**
+   * The virtual milliseconds the run spent of its time-out under the virtual clock. Each engine
+   * counts the time-out on its own clock: the depth-first and free searches the calls of
+   * consistency since the search started, LCG and JaSAT the work of their solver from its start,
+   * which goes on counting the work of the store once LCG gave way. LCG and JaSAT get the whole
+   * time-out on their clock whatever ran before them, so once one ran its clock is the one that
+   * ends the run, and the calls of consistency, which also count the propagation inside LCG, are
+   * not; without them the calls are.
+   *
+   * @return the milliseconds
+   */
+  long virtualMillisSpent() {
+    long sat = -1;
+    LcgSolver solver = lcg;
+    if (solver != null) {
+      sat = solver.sat().now() / 1_000_000L;
+    }
+    SlowLcg slow = slowLcg;
+    if (slow != null) {
+      sat = Math.max(sat, slow.now() / 1_000_000L);
+    }
+    for (CdclSolver s : new CdclSolver[] {pureSat, clausalSat}) {
+      if (s != null) {
+        sat = Math.max(sat, s.now() / 1_000_000L);
+      }
+    }
+    return sat >= 0 ? sat : options.virtualSearchMillisSpent();
+  }
+
   record SlowLcg(
       long conflicts, long decisions, int peakSearchDepth, long deadline, LongSupplier clock) {
     static SlowLcg of(LcgSolver solver) {
@@ -8536,11 +8675,17 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   /**
    * The time the check of the model's own lex-leader constraints may take: at most 10 s, and a
-   * twentieth of the time left (flener_et_al_15_350_100 of opd takes 3 s for 363 of them).
+   * twentieth of the time left (flener_et_al_15_350_100 of opd takes 3 s for 363 of them). Under
+   * the virtual clock the check counts its steps ({@link SymmetryBreaking#LEX_STEP_NANOS}) and gets
+   * a twentieth of the whole time-out: on the wall clock a loaded machine cut it short and local
+   * search ran without the model's lex-leader constraints (flener_et_al_15_350_100 at -t 90000 -f:
+   * 25, or 45 under load).
    */
   private long modelLexCheck() {
     long check = 10_000_000_000L;
-    if (options.getTimeOut() > 0) {
+    if (options.getTimeOut() > 0 && CdclSolver.VIRTUAL_CLOCK) {
+      check = Math.min(check, options.getTimeOut() * 1_000_000L / 20);
+    } else if (options.getTimeOut() > 0) {
       check = Math.min(check, options.getRemainingTimeOut() * 1_000_000L / 20);
     }
     return check;
@@ -9065,7 +9210,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     long feasiblePatience =
         Long.parseLong(
             options.freeConfig("maxsat-patience", Long.toString(Math.min(3000, budget / 2))));
-    boolean[] stopped = {false};
+    // hard clauses that fail by unit propagation have no assignment: no local search to wait for
+    boolean[] stopped = {model.hardPropagationFails()};
     if (worker != null) {
       worker.onStop(() -> stopped[0] = true);
     }
@@ -9456,53 +9602,72 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       return null;
     }
     long start = System.currentTimeMillis();
+    long budget = pumpBudget();
+    FeasibilityPump pump = FeasibilityPump.of(store, pumpTables(), definedIntVariables());
+    if (pump != null) {
+      pumpResult =
+          pump.runForBudget(
+              Integer.parseInt(options.freeConfig("pump-iterations", "200")),
+              start,
+              budget,
+              new Random(options.getRandomSeed()));
+    }
+    if (options.searchStatistics()) {
+      printPumpStatistics(pump, start);
+    }
+    return pumpResult == null ? null : new Hint(pumpResult.vars(), pumpResult.values());
+  }
+
+  // the milliseconds of the feasibility pump: pump-max, else a tenth of the time left, at most 30 s
+  private long pumpBudget() {
     long budget = Long.parseLong(options.freeConfig("pump-max", "0"));
     if (budget <= 0) {
       budget =
           options.getTimeOut() > 0 ? Math.min(30_000, options.getRemainingTimeOut() / 10) : 30_000;
     }
-    List<LinearForm> tables =
-        dictionary.tables().isEmpty()
-            ? List.of()
-            : TableCliques.rows(
-                    dictionary.tables(),
-                    options.lcg() ? implications(sat.collectedClauses()) : Map.of(),
-                    FeasibilityPump.HULL_DOMAIN)
-                .all();
+    return budget;
+  }
+
+  // the rows of the convex hulls of the tables for the feasibility pump
+  private List<LinearForm> pumpTables() {
+    return dictionary.tables().isEmpty()
+        ? List.of()
+        : TableCliques.rows(
+                dictionary.tables(),
+                options.lcg() ? implications(sat.collectedClauses()) : Map.of(),
+                FeasibilityPump.HULL_DOMAIN)
+            .all();
+  }
+
+  // the integer variables that the model defines
+  private List<IntVar> definedIntVariables() {
     List<IntVar> defined = new ArrayList<>();
     for (Var v : dictionary.definedVariables) {
       if (v instanceof IntVar x) {
         defined.add(x);
       }
     }
-    FeasibilityPump pump = FeasibilityPump.of(store, tables, defined);
-    if (pump != null) {
-      pumpResult =
-          pump.run(
-              Integer.parseInt(options.freeConfig("pump-iterations", "200")),
-              start + budget,
-              new Random(options.getRandomSeed()));
-    }
-    if (options.searchStatistics()) {
-      IO.println(
-          "%%%mzn-stat: pumpTime="
-              + (System.currentTimeMillis() - start) / 1000.0
-              + "\n%%%mzn-stat: pumpRows="
-              + (pump == null ? 0 : pump.rows())
-              + "\n%%%mzn-stat: pumpColumns="
-              + (pump == null ? 0 : pump.binaryColumns())
-              + (pumpResult == null
-                  ? ""
-                  : "\n%%%mzn-stat: pumpIterations="
-                      + pumpResult.iterations()
-                      + "\n%%%mzn-stat: pumpIntegral="
-                      + pumpResult.integral()
-                      + "\n%%%mzn-stat: pumpDistance="
-                      + String.format(Locale.ROOT, "%.2f", pumpResult.distance())
-                      + "\n%%%mzn-stat: pumpPivots="
-                      + pump.pivots()));
-    }
-    return pumpResult == null ? null : new Hint(pumpResult.vars(), pumpResult.values());
+    return defined;
+  }
+
+  private void printPumpStatistics(FeasibilityPump pump, long start) {
+    IO.println(
+        "%%%mzn-stat: pumpTime="
+            + (System.currentTimeMillis() - start) / 1000.0
+            + "\n%%%mzn-stat: pumpRows="
+            + (pump == null ? 0 : pump.rows())
+            + "\n%%%mzn-stat: pumpColumns="
+            + (pump == null ? 0 : pump.binaryColumns())
+            + (pumpResult == null
+                ? ""
+                : "\n%%%mzn-stat: pumpIterations="
+                    + pumpResult.iterations()
+                    + "\n%%%mzn-stat: pumpIntegral="
+                    + pumpResult.integral()
+                    + "\n%%%mzn-stat: pumpDistance="
+                    + String.format(Locale.ROOT, "%.2f", pumpResult.distance())
+                    + "\n%%%mzn-stat: pumpPivots="
+                    + (pump == null ? 0 : pump.pivots())));
   }
 
   /**
@@ -13272,9 +13437,9 @@ public class Solve<T extends Var> implements ParserTreeConstants {
 
   /**
    * Handles option -a. For satisfaction problems it asks for all solutions, which restart search
-   * cannot enumerate; -n N searches without restarts instead, unless on_restart built-ins restrict
-   * the runs. For optimization it only prints every improving solution, which restart search does
-   * as it finds them, so the search itself is left as it is.
+   * cannot enumerate; -a and -n N search without restarts instead, unless on_restart built-ins
+   * restrict the runs. For optimization it only prints every improving solution, which restart
+   * search does as it finds them, so the search itself is left as it is.
    */
   private void ensureAllSolutionsIfRequested(DepthFirstSearch<T> masterLabel, int solveKind) {
     if (!options.getAll()) {
@@ -13282,12 +13447,10 @@ public class Solve<T extends Var> implements ParserTreeConstants {
     }
     if (restartCalculator != null) {
       // the FreeSearch engine finds all solutions without restarts
-      if (solveKind == 0
-          && !useFreeSearchEngine(null)
-          && options.getNumberSolutions() != Integer.MAX_VALUE
-          && dictionary.onRestart == null) {
-        // -n N asks for at most N solutions, which the search without restarts finds: the restarts
-        // only change the order of the search (an on_restart built-in would change its space)
+      if (solveKind == 0 && !useFreeSearchEngine(null) && dictionary.onRestart == null) {
+        // -a asks for all solutions and -n N for at most N, which the search without restarts
+        // finds: the restarts only change the order of the search (an on_restart built-in would
+        // change its space)
         restartCalculator = null;
         searchForAll(masterLabel);
         return;
@@ -13873,6 +14036,8 @@ public class Solve<T extends Var> implements ParserTreeConstants {
       case INT_SEARCH, BOOL_SEARCH -> withSelect(int_search(s));
       case SET_SEARCH -> withSelect(set_search(s));
       case FLOAT_SEARCH -> withSelect(float_search(s));
+      // a warm_start (or warm_start_array) is a search over its hinted variables, as in seq_search
+      case WARM_START -> withSelect(warm_start_search(s));
       // a seq_search or a priority_search already has the heuristics of its own sub-searches
       case SEQ_SEARCH -> {
         DepthFirstSearch<T> sub = sub_search(s, null, false);

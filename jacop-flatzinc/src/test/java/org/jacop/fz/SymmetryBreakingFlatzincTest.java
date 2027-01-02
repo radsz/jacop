@@ -32,6 +32,7 @@ package org.jacop.fz;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -1003,6 +1004,49 @@ class SymmetryBreakingFlatzincTest {
     assertEquals(1, precedences(on), on);
     // value precedence: x0 = 1, and the first other colour is 2
     assertTrue(on.contains("x0 = 1;"), on);
+  }
+
+  /**
+   * A value precedence chain of k values over n variables removes up to k - 1 values of each
+   * variable on one branch, which lazy clause generation keeps as a solver variable each: 2000
+   * variables of 2001 interchangeable values made 2 million atoms, and 8000 ran out of a 1 GB heap.
+   * Only the first values of a chain that long are posted.
+   */
+  @Test
+  void aLongPrecedenceChainRemovesBoundedValuesOnABranch()
+      throws IOException, InterruptedException {
+    int[] chain = new int[927];
+    Arrays.setAll(chain, i -> i);
+    int[] prefix = SymmetryBreaking.chainPrefix(8000, chain);
+    assertEquals(132, prefix.length);
+    assertTrue(8000L * (prefix.length - 1) <= SymmetryBreaking.MAX_CHAIN_REMOVALS);
+    assertSame(chain, SymmetryBreaking.chainPrefix(1000, chain));
+
+    int n = 2000;
+    Random random = new Random(1);
+    StringBuilder fzn = new StringBuilder();
+    fzn.append("array [1..").append(n).append("] of var 0..").append(n).append(": x;\n");
+    for (int i = 2; i <= n; i++) {
+      fzn.append("constraint int_ne(x[1],x[").append(i).append("]);\n");
+    }
+    for (int k = 0; k < 2 * n; k++) {
+      int a = 1 + random.nextInt(n);
+      int b = 1 + (a + random.nextInt(n - 1)) % n;
+      fzn.append("constraint int_ne(x[").append(a).append("],x[").append(b).append("]);\n");
+    }
+    fzn.append("solve satisfy;\n");
+    String out =
+        FlatzincJvm.run(
+            tmp,
+            fzn.toString(),
+            List.of("-Xmx1g", "-Djacop.virtualClock=true"),
+            List.of("--search-statistics"));
+    assertTrue(out.contains("----------"), out);
+    assertEquals(1, precedences(out), out);
+    Matcher atoms = Pattern.compile("lcgAtoms=(\\d+)").matcher(out);
+    assertTrue(atoms.find(), out);
+    // 1,990,288 atoms with the whole chain of 2001 values, under a million with its first 525
+    assertTrue(Long.parseLong(atoms.group(1)) < 1_300_000, out);
   }
 
   @Test

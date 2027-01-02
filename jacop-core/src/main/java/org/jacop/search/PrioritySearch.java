@@ -181,6 +181,21 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
   }
 
   /**
+   * The sub-searches of the priority search besides its child searches, whose time-outs start with
+   * its labeling.
+   *
+   * @return the depth-first searches run below this one
+   */
+  @Override
+  List<DepthFirstSearch<?>> subSearches() {
+    List<DepthFirstSearch<?>> sub = super.subSearches();
+    if (search != null) {
+      sub.addAll(search);
+    }
+    return sub;
+  }
+
+  /**
    * Initializes the search before labeling: sets store, solution listener variables, and handles
    * level raising.
    *
@@ -199,6 +214,7 @@ public class PrioritySearch<T extends Var> extends DepthFirstSearch<T> {
     for (DepthFirstSearch<T> dfs : search) {
       dfs.setStore(store);
     }
+    startPendingTimeOuts(store);
 
     boolean raisedLevel = false;
     if (store.raiseLevelBeforeConsistency) {

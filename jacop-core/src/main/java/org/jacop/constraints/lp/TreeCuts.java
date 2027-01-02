@@ -76,6 +76,11 @@ public final class TreeCuts {
   private final int[] tail;
   private final int[] head;
 
+  // the bounds at which the rows of the cuts took the literals that are not columns, the least
+  // maximum of a node and the greatest minimum of an edge, null before the first row
+  private int[] foldedMax;
+  private int[] foldedMin;
+
   /** A cut {@code sum y[edges] - sum x[nodes] <= 0}, over indexes of the node and edge Booleans. */
   public static final class Cut {
     private final int[] cutNodes;
@@ -149,6 +154,68 @@ public final class TreeCuts {
     IntVar[] all = Arrays.copyOf(nodes, nodes.length + edges.length);
     System.arraycopy(edges, 0, all, nodes.length, edges.length);
     return all;
+  }
+
+  // the literal of index i in literals()
+  private IntVar literal(int i) {
+    return i < nodes.length ? nodes[i] : edges[i - nodes.length];
+  }
+
+  private void startFolding() {
+    if (foldedMax == null) {
+      foldedMax = new int[nodes.length + edges.length];
+      foldedMin = new int[foldedMax.length];
+      Arrays.fill(foldedMax, Integer.MAX_VALUE);
+      Arrays.fill(foldedMin, Integer.MIN_VALUE);
+    }
+  }
+
+  /**
+   * It returns the maximum of a literal now, for a row that takes it as a constant (it is not a
+   * column), and remembers it: the row holds while the literal stays at most that.
+   *
+   * @param i the index of the literal in {@link #literals}
+   * @return its maximum
+   */
+  public int foldMax(int i) {
+    startFolding();
+    int v = literal(i).max();
+    foldedMax[i] = Math.min(foldedMax[i], v);
+    return v;
+  }
+
+  /**
+   * It returns the minimum of a literal now, for a row that takes it as a constant (it is not a
+   * column), and remembers it: the row holds while the literal stays at least that.
+   *
+   * @param i the index of the literal in {@link #literals}
+   * @return its minimum
+   */
+  public int foldMin(int i) {
+    startFolding();
+    int v = literal(i).min();
+    foldedMin[i] = Math.max(foldedMin[i], v);
+    return v;
+  }
+
+  /**
+   * Whether the bounds that the rows took for the literals that are not columns ({@link #foldMax},
+   * {@link #foldMin}) still hold: rows made at a first solve above the root fold the literals as
+   * the decisions left them, and once that level is removed they may cut solutions.
+   *
+   * @return true before the first row or while those bounds hold
+   */
+  public boolean rootHolds() {
+    if (foldedMax == null) {
+      return true;
+    }
+    for (int i = 0; i < foldedMax.length; i++) {
+      IntVar v = literal(i);
+      if (v.max() > foldedMax[i] || v.min() < foldedMin[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

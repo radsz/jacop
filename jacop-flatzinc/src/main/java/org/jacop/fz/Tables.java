@@ -78,6 +78,7 @@ import org.jacop.fz.constraints.TableVariableElimination;
 import org.jacop.fz.constraints.ZeroSumDetector;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.LinearForm;
+import org.jacop.set.constraints.SetMirror;
 import org.jacop.set.core.BoundSetDomain;
 import org.jacop.set.core.SetVar;
 
@@ -148,6 +149,90 @@ public class Tables {
 
   /** Whether --proof wrote the proof that the root propagation fails. */
   boolean rootFailureProved;
+
+  /**
+   * Under --proof, the sets of the constraints, found before any constraint was translated and
+   * mirrored then unless already fixed: the proof states them as declared.
+   */
+  final Set<SetVar> setsStatedAsDeclared = Collections.newSetFromMap(new IdentityHashMap<>());
+
+  /** Under --proof, why the sets were not mirrored before the translation, or null. */
+  String setsNotMirrored;
+
+  /** Whether a set made while the constraints are translated is mirrored before its first one. */
+  boolean mirrorsSetsBeforeConstraints;
+
+  /** The open elements of the sets mirrored so far before their first constraint. */
+  long mirroredElements;
+
+  /**
+   * Under --proof, mirrors each set of a constraint about to be posted that has no constraint yet,
+   * such as one a decomposition made, as the sets of the model were before the translation: its
+   * domain as made, which the constraints that define it imply, becomes the domain the proof
+   * states, and each later change has a reason. A set with a constraint but no mirror is left to
+   * {@link #setsNotStatedAsDeclared}, and so are all once the sets have too many elements to
+   * mirror.
+   *
+   * @param store the store of the model
+   * @param c the constraint about to be posted
+   */
+  public void mirrorNewSetsOf(Store store, Constraint c) {
+    if (!mirrorsSetsBeforeConstraints || setsNotMirrored != null) {
+      return;
+    }
+    for (Var v : c.arguments()) {
+      if (v instanceof SetVar s
+          && !s.singleton()
+          && s.lcgMirror() == null
+          && s.sizeConstraints() == 0) {
+        mirroredElements += (long) s.domain.lub().getSize() - s.domain.glb().getSize();
+        if (mirroredElements > Solve.MAX_MIRRORED_ELEMENTS) {
+          setsNotMirrored =
+              "the sets have more than " + Solve.MAX_MIRRORED_ELEMENTS + " open elements to mirror";
+          return;
+        }
+        SetMirror mirror = new SetMirror(s);
+        store.impose(mirror);
+        setsStatedAsDeclared.add(s);
+        stateAsMade(mirror);
+      }
+    }
+  }
+
+  // the root trail states a variable it first sees at a change with its domain after that change:
+  // seen now, the variables of a mirror made after the trail was attached are stated as made, and
+  // each change by the constraints posted next has a reason
+  private void stateAsMade(SetMirror mirror) {
+    if (rootTrail != null) {
+      for (IntVar x : mirror.mirrorVariables()) {
+        rootTrail.rootDomain(x);
+      }
+    }
+  }
+
+  /**
+   * Under --proof, why the proof cannot state the sets of the model as declared: they were not
+   * mirrored before the translation, or a set that was not has a constraint now, so that its domain
+   * may have changed without a reason. A mirror made now would state the set as the propagation
+   * left it, and a proof over it may hold its contradiction in the model.
+   *
+   * @param store the store of the model
+   * @return the reason, or null if the proof states every set with a constraint as declared
+   */
+  String setsNotStatedAsDeclared(Store store) {
+    if (setsNotMirrored != null) {
+      return setsNotMirrored;
+    }
+    for (int i = 0; i < store.size(); i++) {
+      if (store.vars[i] instanceof SetVar s
+          && !s.singleton()
+          && !setsStatedAsDeclared.contains(s)
+          && s.sizeConstraints() > (s.lcgMirror() == null ? 0 : 1)) {
+        return "set " + s.id() + " was constrained without being mirrored first";
+      }
+    }
+    return null;
+  }
 
   // a constraint whose constant arguments alone admit no solution, whatever the domains
   private boolean unsatisfiableByArguments;
@@ -1691,7 +1776,7 @@ public class Tables {
     mapValues(constantTable, t.constantTable, map);
     mapValues(constantTableBoolean, t.constantTableBoolean, map);
     mapValues(constantFloatTable, t.constantFloatTable, map);
-    aliasTable.forEach((k, v) -> t.putAlias(map.get(k), map.get(v)));
+    aliasTable.forEach((k, v) -> t.mapAlias(map.get(k), map.get(v)));
     aliasTargets.forEach(v -> t.aliasTargets.add(map.get(v)));
     t.intTable.putAll(intTable);
     t.floatTable.putAll(floatTable);
@@ -1796,6 +1881,18 @@ public class Tables {
     t.numberFloatVariables = numberFloatVariables;
     t.numberSetVariables = numberSetVariables;
     return t;
+  }
+
+  /**
+   * Copies an alias into tables mapped by presolve. Presolve may merge an alias and its variable
+   * into one variable of the child store (int_eq(y, x) with y an alias of x), and that variable is
+   * no alias of itself: kept, it was a search variable listed as an alias, which the default search
+   * took for a Boolean.
+   */
+  private void mapAlias(IntVar alias, IntVar to) {
+    if (alias != to) {
+      putAlias(alias, to);
+    }
   }
 
   private static <K, V extends Var> void mapValues(Map<K, V> from, Map<K, V> to, VarMap map) {
@@ -3294,5 +3391,47 @@ public class Tables {
       s.append(", ");
     }
     s.append("}\n");
+  }
+
+  /**
+   * The variables named in the solve item of a parsed model: the objective and the variables of its
+   * annotations, the elements of named arrays included.
+   *
+   * @param astTree the root of the parsed model.
+   * @return the variables, compared by identity.
+   */
+  public Set<IntVar> solveItemVariables(SimpleNode astTree) {
+    Set<IntVar> vars = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (int i = 0; i < astTree.jjtGetNumChildren(); i++) {
+      SimpleNode node = (SimpleNode) astTree.jjtGetChild(i);
+      if (node.getId() == ParserTreeConstants.JJTMODELEND) {
+        namedVariables(node, vars);
+      }
+    }
+    return vars;
+  }
+
+  private void namedVariables(Node node, Set<IntVar> vars) {
+    String ident =
+        switch (node) {
+          case ASTScalarFlatExpr e -> e.getIdent();
+          case ASTVariableExpr e -> e.getIdent();
+          case ASTSolveExpr e -> e.getIdent();
+          case ASTAnnExpr e -> e.getIdent();
+          default -> null;
+        };
+    if (ident != null) {
+      IntVar v = variableTable.get(ident);
+      if (v != null) {
+        vars.add(v);
+      }
+      IntVar[] a = variableArrayTable.get(ident);
+      if (a != null) {
+        Collections.addAll(vars, a);
+      }
+    }
+    for (int i = 0; i < node.jjtGetNumChildren(); i++) {
+      namedVariables(node.jjtGetChild(i), vars);
+    }
   }
 }

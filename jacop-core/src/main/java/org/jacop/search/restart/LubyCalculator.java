@@ -62,6 +62,11 @@ public class LubyCalculator extends Calculator {
     return scale > 0;
   }
 
+  @Override
+  public boolean neverGrows() {
+    return !grows();
+  }
+
   /** {@inheritDoc} */
   @Override
   public void reset() {

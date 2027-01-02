@@ -91,7 +91,7 @@ public class ChanceSum extends Constraint
 
   static final AtomicInteger idNumber = new AtomicInteger(0);
 
-  // the loads are kept as arrays over 0..max(c)
+  // the capacities below which a pruning is explained by its own reason
   private static final int CAP_LIMIT = 1 << 24;
 
   /**
@@ -203,18 +203,16 @@ public class ChanceSum extends Constraint
     return IntDomain.BOUND;
   }
 
-  // the load arrays over 0..cap, reallocated when the capacity grew (after a restart)
+  // the load arrays over 0..cap, kept when the capacity shrinks and made again only when it grows
   private void ensureCap(int cap) {
-    if (cap >= CAP_LIMIT) {
-      throw new IllegalArgumentException(
-          "ChanceSum needs a capacity below " + CAP_LIMIT + ", has " + cap);
-    }
-    if (load == null || load.cap != cap) {
+    if (load == null || load.lo.length <= cap) {
       load = new LoadDistribution(cap);
       other = new LoadDistribution(cap);
       cumLo = new double[cap + 1];
       cumHi = new double[cap + 1];
     }
+    load.reset(cap);
+    other.reset(cap);
   }
 
   /**
@@ -250,15 +248,23 @@ public class ChanceSum extends Constraint
       largest += (long) x[i].max() * w[i].max();
     }
     int cap = (int) Math.min(c.max(), largest);
-    if (cap >= CAP_LIMIT) {
-      sparseConsistency(store, cap);
-      return;
-    }
-    ensureCap(cap);
     long[] m = new long[n];
-    load.clear();
     for (int i = 0; i < n; i++) {
       m[i] = x[i].min();
+    }
+    // both forms prune the same; arrays over 0..cap only pay when many loads can occur
+    if (LoadDistribution.sparse(w, m, n, cap)) {
+      sparseConsistency(store, cap, m);
+    } else {
+      denseConsistency(store, cap, m);
+    }
+  }
+
+  // the propagation with the loads kept in arrays over 0..cap
+  private void denseConsistency(Store store, int cap, long[] m) {
+    int n = x.length;
+    ensureCap(cap);
+    for (int i = 0; i < n; i++) {
       if (m[i] > 0) {
         load.add(w[i], pLo[i], pHi[i], m[i]);
       }
@@ -267,11 +273,13 @@ public class ChanceSum extends Constraint
     if (compare(range[0], range[1], m, n, w, cap) < 0) {
       throw Store.failException;
     }
-    load.cumulative(cumLo, cumHi);
+    int top = load.cumulative(cumLo, cumHi);
 
-    // the capacity: the smallest t with Pr(L <= t) >= alpha
-    int t = Math.max(c.min(), 0);
-    while (t < cap && compare(cumLo[t], cumHi[t], m, n, w, t) < 0) {
+    // the capacity: the smallest t with Pr(L <= t) >= alpha; a load that cannot occur keeps the
+    // probability of the load before it
+    int start = Math.max(c.min(), 0);
+    int t = start;
+    while (t < cap && (t > start && load.hi[t] <= 0 || below(t, top, m))) {
       t++;
     }
     if (t > c.min()) {
@@ -279,51 +287,57 @@ public class ChanceSum extends Constraint
     }
 
     for (int j = 0; j < n; j++) {
-      IntVar v = x[j];
-      if (v.singleton()) {
-        continue;
-      }
-      LoadDistribution rest = load;
-      if (m[j] > 0) {
-        rest = other;
-        rest.clear();
-        for (int i = 0; i < n; i++) {
-          if (i != j && m[i] > 0) {
-            rest.add(w[i], pLo[i], pHi[i], m[i]);
-          }
-        }
-        rest.cumulative(cumLo, cumHi);
-      }
-      // the largest value of x[j] that keeps the probability, by bisection: it holds at the minimum
-      long good = v.min();
-      long bad = (long) v.max() + 1;
-      while (bad - good > 1) {
-        long mid = (good + bad) >>> 1;
-        if (holdsWith(j, mid, m, cap)) {
-          good = mid;
-        } else {
-          bad = mid;
-        }
-      }
-      if (bad <= v.max()) {
-        v.domain.inMax(store.level, v, (int) good);
-      }
-      if (m[j] > 0) {
-        load.cumulative(cumLo, cumHi);
+      if (!x[j].singleton()) {
+        pruneDense(store, j, m, cap);
       }
     }
   }
 
-  /**
-   * The capacity and the largest load both reach the limit of the arrays: the distributions are
-   * kept exactly over the loads they can take, a sparse form of the same propagation.
-   */
-  private void sparseConsistency(Store store, int cap) {
-    int n = x.length;
-    long[] m = new long[n];
-    for (int i = 0; i < n; i++) {
-      m[i] = x[i].min();
+  // whether Pr(L <= t) < alpha for the load L in cumLo and cumHi, of the given top
+  private boolean below(int t, int top, long[] m) {
+    int u = Math.min(t, top);
+    return compare(cumLo[u], cumHi[u], m, x.length, w, t) < 0;
+  }
+
+  // lowers the maximum of x[j] to the largest value that keeps the probability
+  private void pruneDense(Store store, int j, long[] m, int cap) {
+    IntVar v = x[j];
+    int top = load.top;
+    if (m[j] > 0) {
+      other.reset(cap);
+      for (int i = 0; i < x.length; i++) {
+        if (i != j && m[i] > 0) {
+          other.add(w[i], pLo[i], pHi[i], m[i]);
+        }
+      }
+      top = other.cumulative(cumLo, cumHi);
     }
+    // by bisection: it holds at the minimum
+    long good = v.min();
+    long bad = (long) v.max() + 1;
+    while (bad - good > 1) {
+      long mid = (good + bad) >>> 1;
+      if (holdsWith(j, mid, m, cap, top)) {
+        good = mid;
+      } else {
+        bad = mid;
+      }
+    }
+    if (bad <= v.max()) {
+      v.domain.inMax(store.level, v, (int) good);
+    }
+    if (m[j] > 0) {
+      load.cumulative(cumLo, cumHi);
+    }
+  }
+
+  /**
+   * The capacity and the largest load are too large for arrays over them, or few loads can occur:
+   * the distributions are kept exactly over the loads they can take, a sparse form of the same
+   * propagation.
+   */
+  private void sparseConsistency(Store store, int cap, long[] m) {
+    int n = x.length;
     SparseLoad load = new SparseLoad(m, cap);
     // the capacity: the smallest load t with Pr(L <= t) >= alpha, at most cap
     int q = load.quantile();
@@ -426,8 +440,9 @@ public class ChanceSum extends Constraint
     }
   }
 
-  // whether Pr(L' + W[j] * value <= cap) >= alpha, L' the load without j in cumLo and cumHi
-  private boolean holdsWith(int j, long value, long[] m, int cap) {
+  // whether Pr(L' + W[j] * value <= cap) >= alpha, L' the load without j in cumLo and cumHi, of
+  // the given top
+  private boolean holdsWith(int j, long value, long[] m, int cap, int top) {
     double lo = 0;
     double hi = 0;
     Dist d = w[j];
@@ -436,8 +451,9 @@ public class ChanceSum extends Constraint
       if (rest < 0) {
         break;
       }
-      lo = LoadDistribution.down(lo + LoadDistribution.down(pLo[j][k] * cumLo[(int) rest]));
-      hi = LoadDistribution.up(hi + LoadDistribution.up(pHi[j][k] * cumHi[(int) rest]));
+      int u = (int) Math.min(rest, top);
+      lo = LoadDistribution.down(lo + LoadDistribution.down(pLo[j][k] * cumLo[u]));
+      hi = LoadDistribution.up(hi + LoadDistribution.up(pHi[j][k] * cumHi[u]));
     }
     if (hi < alphaLo) {
       return false;
@@ -515,19 +531,41 @@ public class ChanceSum extends Constraint
     double[] fractions =
         total > 0 ? new double[] {1.0 / 64, 1.0 / 16, 1.0 / 4, 1.0 / 2, 1} : new double[] {1};
     for (double f : fractions) {
-      double s0 = Math.max(total * f, 1e-9);
-      double root = Math.sqrt(s0);
-      long[] coef = new long[n + 1];
-      for (int i = 0; i < n; i++) {
-        double a = mu[i] - k * spread[i] / (2 * root);
-        // one unit below the scaled value covers the rounding of the doubles
-        coef[i] = (long) Math.floor(a * SCALE) - 1;
+      LinearForm row = cantelliRow(vars, mu, spread, k, Math.sqrt(Math.max(total * f, 1e-9)));
+      if (row != null) {
+        rows.add(row);
       }
-      coef[n] = -SCALE;
-      long rhs = (long) Math.ceil(k * root / 2 * SCALE) + 1;
-      rows.add(new LinearForm(vars, coef, rhs, LinearForm.LE));
     }
     return rows;
+  }
+
+  // the scaled values of a row stay below this magnitude, so that the unit of rounding added to
+  // them cannot wrap a long
+  private static final double ROW_LIMIT = 0x1p62;
+
+  /**
+   * The row of the Cantelli inequality for sqrt(s0) = root, or null when a scaled coefficient or
+   * the right-hand side does not fit a long (small alpha with a large variance): a cast would
+   * saturate and the unit of rounding then wrap, giving a row that is not implied.
+   */
+  private static LinearForm cantelliRow(
+      IntVar[] vars, double[] mu, double[] spread, double k, double root) {
+    int n = mu.length;
+    long[] coef = new long[n + 1];
+    for (int i = 0; i < n; i++) {
+      double scaled = Math.floor((mu[i] - k * spread[i] / (2 * root)) * SCALE);
+      if (!(Math.abs(scaled) < ROW_LIMIT)) {
+        return null;
+      }
+      // one unit below the scaled value covers the rounding of the doubles
+      coef[i] = (long) scaled - 1;
+    }
+    coef[n] = -SCALE;
+    double right = Math.ceil(k * root / 2 * SCALE);
+    if (!(Math.abs(right) < ROW_LIMIT)) {
+      return null;
+    }
+    return new LinearForm(vars, coef, (long) right + 1, LinearForm.LE);
   }
 
   // ---- lazy clause generation
@@ -556,36 +594,38 @@ public class ChanceSum extends Constraint
     if (cap >= CAP_LIMIT) {
       return false;
     }
-    // the items of positive load, largest expected load first
+    List<Integer> items = itemsByLoad(m);
+    Dist[] dists = new Dist[items.size()];
+    long[] mult = new long[items.size()];
+    int used = brokenPrefix(items, m, cap, dists, mult);
+    if (used < 0) {
+      return false;
+    }
+    addReason(trail, position, hypVar, items, mult, used, out);
+    return true;
+  }
+
+  // the items of positive load, largest expected load first
+  private List<Integer> itemsByLoad(long[] m) {
     List<Integer> items = new ArrayList<>();
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < x.length; i++) {
       if (m[i] > 0) {
         items.add(i);
       }
     }
     items.sort((p, q) -> Double.compare(mean[q] * m[q], mean[p] * m[p]));
-    Dist[] dists = new Dist[items.size()];
-    long[] mult = new long[items.size()];
-    LoadDistribution prefix = new LoadDistribution((int) cap);
-    double[] r = new double[2];
-    int used = 0;
-    boolean broken = false;
-    prefix.atMost(cap, r);
-    if (compare(r[0], r[1], mult, 0, dists, cap) < 0) {
-      broken = true;
-    }
-    while (!broken && used < items.size()) {
-      int i = items.get(used);
-      dists[used] = w[i];
-      mult[used] = m[i];
-      used++;
-      prefix.add(w[i], pLo[i], pHi[i], m[i]);
-      prefix.atMost(cap, r);
-      broken = compare(r[0], r[1], mult, used, dists, cap) < 0;
-    }
-    if (!broken) {
-      return false;
-    }
+    return items;
+  }
+
+  // adds the lower bounds of the first used items and the upper bound of c, but the hypothesis
+  private void addReason(
+      AtomicTrail trail,
+      int position,
+      IntVar hypVar,
+      List<Integer> items,
+      long[] mult,
+      int used,
+      EntryList out) {
     for (int k = 0; k < used; k++) {
       IntVar v = x[items.get(k)];
       if (v != hypVar) {
@@ -595,7 +635,40 @@ public class ChanceSum extends Constraint
     if (c != hypVar) {
       trail.addUpperBound(c, position, out);
     }
-    return true;
+  }
+
+  /**
+   * Fills dists and mult with the weights and multipliers of the items in order, and returns the
+   * length of the shortest prefix whose load alone has Pr(load &lt;= cap) &lt; alpha, or -1.
+   */
+  private int brokenPrefix(List<Integer> items, long[] m, long cap, Dist[] dists, long[] mult) {
+    int size = items.size();
+    long largest = 0;
+    for (int k = 0; k < size; k++) {
+      int i = items.get(k);
+      dists[k] = w[i];
+      mult[k] = m[i];
+      largest = Math.min(cap, largest + m[i] * w[i].max());
+    }
+    // the loads above the largest one are never reached, so arrays over 0..largest give the same
+    // enclosures; without arrays every comparison is exact
+    int top = (int) largest;
+    LoadDistribution prefix =
+        LoadDistribution.sparse(dists, mult, size, top) ? null : new LoadDistribution(top);
+    double[] r = {0, 1};
+    for (int used = 0; used <= size; used++) {
+      if (prefix != null) {
+        if (used > 0) {
+          int i = items.get(used - 1);
+          prefix.add(w[i], pLo[i], pHi[i], m[i]);
+        }
+        prefix.atMost(cap, r);
+      }
+      if (compare(r[0], r[1], mult, used, dists, cap) < 0) {
+        return used;
+      }
+    }
+    return -1;
   }
 
   @Override

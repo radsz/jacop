@@ -166,9 +166,27 @@ public class Count extends AbstractCount
 
     if (start == list.length) {
       counter.domain.inComplement(store.level, counter, numberEq);
+    } else if (numberMayBe == 1 && counter.singleton() && !store.isProofLogging()) {
+      fixLastOpen(store, start, numberEq);
     }
 
     updateState(numberEq, start);
+  }
+
+  /**
+   * In the negation, with the counter fixed and one variable left that may take the value, that
+   * variable decides the count: it takes the value when the counter is the count of the others, and
+   * loses it when the counter is one more. Not under a proof, whose steps follow the rows of the
+   * constraints.
+   */
+  private void fixLastOpen(Store store, int start, int numberEq) {
+    // the counting put the only variable that may take the value last
+    IntVar v = list[start];
+    if (counter.value() == numberEq) {
+      v.domain.inValue(store.level, v, value);
+    } else if (counter.value() == numberEq + 1) {
+      v.domain.inComplement(store.level, v, value);
+    }
   }
 
   @Override
@@ -221,6 +239,13 @@ public class Count extends AbstractCount
     return getClass() == Count.class
         && new CountExplanation(trail, list, value, counter, 0, 0, trail.size())
             .explainFailure(out);
+  }
+
+  @Override
+  public boolean explainNegated(AtomicTrail trail, int entry, EntryList out) {
+    return getClass() == Count.class
+        && new CountExplanation(trail, list, value, counter, 0, 0, entry)
+            .explainNegated(entry, out);
   }
 
   @Override

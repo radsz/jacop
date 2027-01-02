@@ -96,13 +96,17 @@ public class ZeroSumDetector implements ParserTreeConstants {
 
   private final Set<IntVar> solveItem;
 
-  /** A sum defining s: its node, the variables, their weights (as s = sum(w * x)) and m. */
+  /**
+   * A sum defining s: its node, the variables, their weights (as s = sum(w * x)), m and the bound
+   * of each term at which it is least, read with m: posting may move the bounds before the rewrite.
+   */
   private static final class Definition {
     private final ASTConstElem node;
     private final IntVar s;
     private final IntVar[] x;
     private final int[] w;
     private final long least;
+    private final int[] v;
 
     Definition(ASTConstElem node, IntVar s, IntVar[] x, int[] w, long least) {
       this.node = node;
@@ -110,6 +114,10 @@ public class ZeroSumDetector implements ParserTreeConstants {
       this.x = x;
       this.w = w;
       this.least = least;
+      this.v = new int[x.length];
+      for (int i = 0; i < x.length; i++) {
+        v[i] = w[i] > 0 ? x[i].min() : x[i].max();
+      }
     }
 
     ASTConstElem node() {
@@ -336,7 +344,7 @@ public class ZeroSumDetector implements ParserTreeConstants {
         replaced.add(u.node);
         controls++;
         for (int i = 0; i < d.x.length; i++) {
-          implication(u.b, d.x[i], d.w[i] > 0 ? d.x[i].min() : d.x[i].max());
+          implication(u.b, d, i);
         }
       }
       replaced.add(d.node);
@@ -401,8 +409,15 @@ public class ZeroSumDetector implements ParserTreeConstants {
     return satisfaction;
   }
 
+  // b -> x[i] = v[i] for a term of d; a term of weight 0 does not change the sum
+  private void implication(IntVar b, Definition d, int i) {
+    if (d.w[i] != 0) {
+      implication(b, d.x[i], d.v[i]);
+    }
+  }
+
   private void implication(IntVar b, IntVar x, int v) {
-    if (x.min() >= 0 && x.max() <= 1) {
+    if (x.min() >= 0 && x.max() <= 1 && (v == 0 || v == 1)) {
       if (v == 1) {
         fncs.poseClause(new IntVar[] {x}, new IntVar[] {b});
       } else {

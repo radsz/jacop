@@ -81,7 +81,9 @@ class SetConstraints implements ParserTreeConstants {
     SetVar v1 = support.getSetVariable(node, 0);
     IntVar v2 = support.getVariable((ASTScalarFlatExpr) node.jjtGetChild(1));
 
-    if (v2.singleton()) {
+    if (v2.singleton() && support.options.proof() == null) {
+      // under --proof a constraint: the proof model states the set as declared, and a cardinality
+      // that propagation fixed would otherwise narrow it without a reason
       v1.domain.inCardinality(store.level, v1, v2.min(), v2.max());
 
       if (support.options.debug()) {
@@ -122,8 +124,11 @@ class SetConstraints implements ParserTreeConstants {
           new SetVar(
               store,
               new BoundSetDomain(
-                  selected.domain.glb().intersect(weighted),
-                  selected.domain.lub().intersect(weighted)));
+                  // under --proof from no element in: the constraint puts them in with reasons
+                  support.options.proof() != null
+                      ? new IntervalDomain()
+                      : selected.domain.glb().intersect(weighted),
+                  declaredLub(selected).intersect(weighted)));
       support.pose(
           new AintersectBeqC(
               selected, new SetVar(store, new BoundSetDomain(weighted, weighted)), part));
@@ -287,14 +292,23 @@ class SetConstraints implements ParserTreeConstants {
     support.pose(new Reified(c, v3));
   }
 
+  // the least upper bound of a set as the proof model states it: under --proof, as it was when
+  // the set was mirrored, so that a helper set made over it does not carry the propagation since
+  private IntDomain declaredLub(SetVar v) {
+    if (support.options.proof() != null && v.lcgMirror() != null) {
+      return v.lcgMirror().rootLub();
+    }
+    return v.domain.lub();
+  }
+
   void gen_set_symdiff(SimpleNode node) {
     SetVar v1 = support.getSetVariable(node, 0);
     SetVar v2 = support.getSetVariable(node, 1);
     SetVar v3 = support.getSetVariable(node, 2);
 
     // v1 \ v2 and v2 \ v1 may hold elements of a constant set beyond JaCoP's range
-    SetVar t1 = new SetVar(store, new BoundSetDomain(new IntervalDomain(), v1.domain.lub()));
-    SetVar t2 = new SetVar(store, new BoundSetDomain(new IntervalDomain(), v2.domain.lub()));
+    SetVar t1 = new SetVar(store, new BoundSetDomain(new IntervalDomain(), declaredLub(v1)));
+    SetVar t2 = new SetVar(store, new BoundSetDomain(new IntervalDomain(), declaredLub(v2)));
 
     support.pose(new AdiffBeqC(v1, v2, t1));
 

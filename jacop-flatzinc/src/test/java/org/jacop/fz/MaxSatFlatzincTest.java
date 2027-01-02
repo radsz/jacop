@@ -30,6 +30,7 @@
 package org.jacop.fz;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -313,6 +314,91 @@ class MaxSatFlatzincTest {
       }
       assertTrue(cost(model.soft(), model.w(), a) <= lastCost(solution), tag + solution);
     }
+  }
+
+  // hard clauses b2 and not b2, or b2, (not b2 or b3) and not b3: without -t the local search
+  // waited its patience of 3 s of wall clock for an assignment of the hard clauses, which cannot
+  // exist, before the solver answered
+  @Test
+  void localSearchDoesNotRunOnHardClausesThatFailByPropagation() throws IOException {
+    String[] hard = {
+      "constraint bool_clause([b2],[]);\nconstraint bool_clause([],[b2]);\n",
+      "constraint bool_clause([b2],[]);\nconstraint bool_clause([b3],[b2]);\n"
+          + "constraint bool_clause([],[b3]);\n"
+    };
+    for (String clauses : hard) {
+      String model =
+          "var bool: b2 :: output_var;\n"
+              + "var bool: b3 :: output_var;\n"
+              + "var bool: r2 :: var_is_introduced :: is_defined_var;\n"
+              + "var 0..1: ri0;\n"
+              + "var 0..1: ri2 :: var_is_introduced :: is_defined_var;\n"
+              + "var -10..5: cost :: output_var :: is_defined_var;\n"
+              + clauses
+              + "constraint array_bool_or([b2,b3],r2) :: defines_var(r2);\n"
+              + "constraint bool2int(r2,ri2) :: defines_var(ri2);\n"
+              + "constraint int_lin_eq([5,-10,-1],[ri0,ri2,cost],0) :: defines_var(cost);\n"
+              + "solve minimize cost;\n";
+      Path fzn = tmp.resolve("contradiction.fzn");
+      Files.writeString(fzn, model, StandardCharsets.UTF_8);
+      ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+      PrintStream originalOut = System.out;
+      try (PrintStream capture = new PrintStream(buffer, true, StandardCharsets.UTF_8)) {
+        System.setOut(capture);
+        new Fz2jacop()
+            .callMain(new String[] {"--lcg", "on", "--search-statistics", fzn.toString()});
+      } finally {
+        System.setOut(originalOut);
+      }
+      String out = buffer.toString(StandardCharsets.UTF_8);
+      assertTrue(out.contains("=====UNSATISFIABLE====="), clauses + out);
+      assertTrue(out.contains("maxsatVariables="), "the model is read as MaxSAT\n" + clauses + out);
+      assertTrue(out.contains("maxsatFlips=0\n"), clauses + out);
+    }
+  }
+
+  // unit propagation over the hard clauses fails only on clauses without a model, and finds a
+  // unit in a clause that repeats its literal
+  @Test
+  void hardClausePropagationFailsOnlyWithoutAModel() {
+    assertTrue(
+        HardClausePropagation.fails(List.of(new int[] {1, 1}, new int[] {0, 2}, new int[] {3}), 2));
+    assertTrue(
+        HardClausePropagation.fails(List.of(new int[] {2}, new int[] {3, 4}, new int[] {5}), 3));
+    assertFalse(HardClausePropagation.fails(List.of(new int[] {0, 1}, new int[] {1}), 1));
+    Random random = new Random(41);
+    int failed = 0;
+    for (int trial = 0; trial < 20_000; trial++) {
+      int n = 1 + random.nextInt(5);
+      List<int[]> clauses = new ArrayList<>();
+      for (int k = random.nextInt(9); k > 0; k--) {
+        int[] c = new int[1 + random.nextInt(3)];
+        for (int i = 0; i < c.length; i++) {
+          c[i] = 2 * random.nextInt(n) + random.nextInt(2);
+        }
+        clauses.add(c);
+      }
+      if (HardClausePropagation.fails(clauses, n)) {
+        failed++;
+        for (int a = 0; a < 1 << n; a++) {
+          assertFalse(model(clauses, a), "a model of clauses that fail, trial " + trial);
+        }
+      }
+    }
+    assertTrue(failed > 1000, "failures " + failed);
+  }
+
+  private static boolean model(List<int[]> clauses, int a) {
+    for (int[] c : clauses) {
+      boolean s = false;
+      for (int l : c) {
+        s |= ((a >> (l >> 1)) & 1) == 1 - (l & 1);
+      }
+      if (!s) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private String run(String model, String... options) throws IOException {

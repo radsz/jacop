@@ -30,11 +30,16 @@
 
 package org.jacop.fz;
 
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -126,10 +131,13 @@ import org.jacop.fz.constraints.TokenAggregationDetector;
 import org.jacop.fz.constraints.TranslationTilingDetector;
 import org.jacop.fz.constraints.WeightedCompletionDetector;
 import org.jacop.fz.constraints.XorSystemDetector;
+import org.jacop.fz.constraints.ZeroCoefficientTerms;
 import org.jacop.fz.constraints.ZeroSumDetector;
 import org.jacop.jasat.lcg.LcgSolver;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.satwrapper.SatTranslation;
+import org.jacop.set.constraints.SetMirror;
+import org.jacop.set.core.SetVar;
 
 /**
  * The part of the parser responsible for parsing constraints.
@@ -188,6 +196,19 @@ public class Constraints implements ParserTreeConstants {
     debug = options.debug();
     // before any constraint is imposed: the proof derives the propagation while the model is read
     store.setProofLogging(options.proof() != null);
+  }
+
+  /**
+   * Removes the terms of coefficient 0 from the linear rows, before {@link #generateAllConstraints}
+   * and its detectors read them; see {@link ZeroCoefficientTerms}. Off under --proof, which encodes
+   * the rows as given.
+   *
+   * @param astTree the model
+   */
+  void removeZeroCoefficientTerms(SimpleNode astTree) {
+    if (ZeroCoefficientTerms.enabled() && support.options.proof() == null) {
+      new ZeroCoefficientTerms(support).remove(astTree);
+    }
   }
 
   /**
@@ -1029,14 +1050,7 @@ public class Constraints implements ParserTreeConstants {
   }
 
   private Set<IntVar> solveItemVariables(SimpleNode astTree) {
-    Set<IntVar> vars = Collections.newSetFromMap(new IdentityHashMap<>());
-    for (int i = 0; i < astTree.jjtGetNumChildren(); i++) {
-      SimpleNode node = (SimpleNode) astTree.jjtGetChild(i);
-      if (node.getId() == JJTMODELEND) {
-        namedVariables(node, vars);
-      }
-    }
-    return vars;
+    return dictionary.solveItemVariables(astTree);
   }
 
   /**
@@ -1093,30 +1107,6 @@ public class Constraints implements ParserTreeConstants {
     // the equality posted for var x = y stays on those variables
     dictionary.addDeclaredEqualities(vars);
     return vars;
-  }
-
-  private void namedVariables(Node node, Set<IntVar> vars) {
-    String ident =
-        switch (node) {
-          case ASTScalarFlatExpr e -> e.getIdent();
-          case ASTVariableExpr e -> e.getIdent();
-          case ASTSolveExpr e -> e.getIdent();
-          case ASTAnnExpr e -> e.getIdent();
-          default -> null;
-        };
-    if (ident != null) {
-      IntVar v = dictionary.variableTable.get(ident);
-      if (v != null) {
-        vars.add(v);
-      }
-      IntVar[] a = dictionary.variableArrayTable.get(ident);
-      if (a != null) {
-        Collections.addAll(vars, a);
-      }
-    }
-    for (int i = 0; i < node.jjtGetNumChildren(); i++) {
-      namedVariables(node.jjtGetChild(i), vars);
-    }
   }
 
   private void generateConstraint(SimpleNode constraintWithAnnotations, boolean implied)
@@ -1349,6 +1339,80 @@ public class Constraints implements ParserTreeConstants {
   /** Helper record for IntVar and integer value pair. */
   private record IntVarAndValue(IntVar x, int v) {}
 
+  /**
+   * Under --proof with lazy clause generation, mirrors the sets that occur in the constraints by
+   * integer variables before any constraint is translated, so that the root trail, attached before
+   * the constraints are, records the declared domains of the mirrors, and each change of a set as
+   * the translation propagates it becomes a change of its mirror with the constraint that made it
+   * as reason. A mirror made after the translation states the set as the propagation left it, which
+   * the proof cannot derive (a set constraint that changed a set and failed left a proof that did
+   * not check, or one whose model already held the contradiction). When the sets have too many
+   * elements to mirror, none is, and the run writes no proof ({@link
+   * Tables#setsNotStatedAsDeclared}).
+   *
+   * @param astTree the model
+   */
+  void mirrorSetsForProof(SimpleNode astTree) {
+    Options options = support.options;
+    if (options.proof() == null || !options.lcg() || hasFloatVariables()) {
+      return;
+    }
+    Set<SetVar> sets = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (int i = 0; i < astTree.jjtGetNumChildren(); i++) {
+      SimpleNode items = (SimpleNode) astTree.jjtGetChild(i);
+      if (items.getId() == JJTCONSTRAINTITEMS) {
+        collectSets(items, sets);
+      }
+    }
+    long open = 0;
+    for (SetVar s : sets) {
+      open += (long) s.domain.lub().getSize() - s.domain.glb().getSize();
+    }
+    if (open > Solve.MAX_MIRRORED_ELEMENTS) {
+      dictionary.setsNotMirrored =
+          "the sets of the constraints have more than "
+              + Solve.MAX_MIRRORED_ELEMENTS
+              + " open elements to mirror";
+      return;
+    }
+    for (SetVar s : sets) {
+      if (!s.singleton() && s.lcgMirror() == null) {
+        store.impose(new SetMirror(s));
+      }
+      dictionary.setsStatedAsDeclared.add(s);
+    }
+    dictionary.mirroredElements = open;
+    dictionary.mirrorsSetsBeforeConstraints = true;
+  }
+
+  // the set variables a node of a constraint item names, as a variable, an array or an element
+  private void collectSets(Node node, Set<SetVar> sets) {
+    if (node instanceof ASTScalarFlatExpr e && (e.getType() == 2 || e.getType() == 3)) {
+      addSets(e, sets);
+    }
+    for (int i = 0; i < node.jjtGetNumChildren(); i++) {
+      collectSets(node.jjtGetChild(i), sets);
+    }
+  }
+
+  private void addSets(ASTScalarFlatExpr e, Set<SetVar> sets) {
+    SetVar v = e.getType() == 2 ? dictionary.getSetVariable(e.getIdent()) : null;
+    if (v != null) {
+      sets.add(v);
+      return;
+    }
+    SetVar[] a = dictionary.getSetVariableArrayOrNull(e.getIdent());
+    if (a == null) {
+      return;
+    }
+    // an element of the array, or all of them where the index is not one of its positions
+    if (e.getType() == 3 && e.getInt() >= 0 && e.getInt() < a.length) {
+      sets.add(a[e.getInt()]);
+    } else {
+      sets.addAll(Arrays.asList(a));
+    }
+  }
+
   private boolean hasFloatVariables() {
     for (int i = 0; i < store.size(); i++) {
       if (store.vars[i] instanceof FloatVar) {
@@ -1407,15 +1471,69 @@ public class Constraints implements ParserTreeConstants {
     return false;
   }
 
-  // --proof: the model fails at the root, which the proof derives
+  // --proof: the model fails at the root, which the proof derives; without a proof when a set
+  // cannot be mirrored or a constraint has no encoding, and then without the files: the model
+  // still fails, and is unsatisfiable
   private void proveRootFailure(String prefix) {
+    // a set the proof would state as the propagation left it: no proof
+    if (dictionary.setsNotStatedAsDeclared(store) != null || !mirrorSetVariables()) {
+      return;
+    }
     try (OutputStream model = new FileOutputStream(prefix + ".opb");
         OutputStream proof = new FileOutputStream(prefix + ".pbp")) {
       LcgSolver.proveRootFailure(store, dictionary.rootTrail, model, proof);
       dictionary.rootTrail = null;
       dictionary.rootFailureProved = true;
+    } catch (UnsupportedOperationException e) {
+      deleteProofFiles(prefix);
+    } catch (FileNotFoundException e) {
+      // a file that cannot be opened: the model still fails, without a proof
+      deleteProofFiles(prefix);
+      IO.println("%% --proof: no proof written, " + e.getMessage());
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  // the two files of a proof that is not written, where they are files: a link (to /dev/null) or
+  // a device stays
+  static void deleteProofFiles(String prefix) {
+    try {
+      for (String suffix : new String[] {".opb", ".pbp"}) {
+        Path file = Path.of(prefix + suffix);
+        if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+          Files.delete(file);
+        }
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /**
+   * Mirrors the set variables that have constraints by integer variables, as Solve does before an
+   * LCG search: LcgSolver takes no other set variable, and the model can fail while it is
+   * translated, before Solve runs. A set whose domain the failure left empty (no cardinality, or a
+   * greatest lower bound outside the least upper bound) has no mirror.
+   *
+   * @return false if a set variable that LcgSolver needs mirrored cannot be
+   */
+  private boolean mirrorSetVariables() {
+    List<SetVar> sets = new ArrayList<>();
+    for (int i = 0; i < store.size(); i++) {
+      if (store.vars[i] instanceof SetVar s
+          && !s.singleton()
+          && s.sizeConstraints() > 0
+          && s.lcgMirror() == null) {
+        if (s.domain.card().isEmpty() || !s.domain.lub().contains(s.domain.glb())) {
+          return false;
+        }
+        sets.add(s);
+      }
+    }
+    for (SetVar s : sets) {
+      store.impose(new SetMirror(s));
+    }
+    return true;
   }
 }

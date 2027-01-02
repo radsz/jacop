@@ -264,6 +264,7 @@ public class Shape {
       scaledBoundingBox.origin[i] = relative ? 0 : boundingBox.origin[i] * 4;
       scaledBoundingBox.length[i] = boundingBox.length[i] * 4;
     }
+    enlargeFlatSides(scaledBoundingBox);
 
     scaledBoundingBox.subtractAll(rescaledBoxes, into);
 
@@ -272,6 +273,21 @@ public class Shape {
       Dbox.dispatchBox(b);
     }
     Dbox.dispatchBox(scaledBoundingBox);
+  }
+
+  /**
+   * A side of length 0 of the bounding box gets the extra quarter units of the boxes: the scaled
+   * bounding box was empty there, so a shape of several boxes with a side of length 0 had no holes
+   * and its frame covered the gaps between them. Other sides keep their scale, so other frames do
+   * not change.
+   */
+  private static void enlargeFlatSides(Dbox scaledBoundingBox) {
+    for (int i = 0; i < scaledBoundingBox.length.length; i++) {
+      if (scaledBoundingBox.length[i] == 0) {
+        scaledBoundingBox.origin[i]--;
+        scaledBoundingBox.length[i] = 2;
+      }
+    }
   }
 
   /**

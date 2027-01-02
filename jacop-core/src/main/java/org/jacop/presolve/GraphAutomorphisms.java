@@ -195,6 +195,25 @@ public final class GraphAutomorphisms {
   private long workLimit;
   private long deadline;
 
+  // the elements of cells copied or scanned, which the adjacency reads do not count: a cell of n
+  // interchangeable vertices without edges is copied at each of the n levels of each search for an
+  // automorphism, n^3 in all for no adjacency read (int_ne between 4000 variables of 0..4000 ran
+  // 15 s, the 1 s budget aside, and 8000 did not end)
+  private long cellWork;
+  private long cellWorkLimit;
+
+  /** How many times the work limit the cell scans may take; they are cheaper than the reads. */
+  static final long CELL_WORK_FACTOR = 8;
+
+  /**
+   * The most elements the candidate cells of the levels of a search may hold at once, about 128 MB;
+   * a search that needs more stops, as at the end of its budget.
+   */
+  static final long MAX_LIVE_CELLS = 1L << 25;
+
+  // the elements copied since the candidate cells were last counted, plus that count
+  private long copiedCells;
+
   /**
    * Prepares the search on a graph.
    *
@@ -271,7 +290,8 @@ public final class GraphAutomorphisms {
    * Searches for generators.
    *
    * @param maxWork the largest number of adjacency entries the search reads; the search stops when
-   *     it has read more.
+   *     it has read more, or when it has copied or scanned {@link #CELL_WORK_FACTOR} times as many
+   *     elements of cells.
    * @param maxNanos the longest time the search runs, in nanoseconds.
    * @return the generators found.
    */
@@ -279,6 +299,10 @@ public final class GraphAutomorphisms {
     work = 0;
     workLimit = maxWork;
     deadline = System.nanoTime() + maxNanos;
+    cellWork = 0;
+    cellWorkLimit =
+        maxWork > Long.MAX_VALUE / CELL_WORK_FACTOR ? Long.MAX_VALUE : CELL_WORK_FACTOR * maxWork;
+    copiedCells = 0;
     List<Permutation> generators = new ArrayList<>();
     if (n == 0) {
       return new Result(generators, true);
@@ -556,6 +580,7 @@ public final class GraphAutomorphisms {
   }
 
   private int smallest(int cell) {
+    spendCells((long) cellEnd[cell] - cell);
     int best = Integer.MAX_VALUE;
     for (int i = cell; i < cellEnd[cell]; i++) {
       best = Math.min(best, elems[i]);
@@ -564,7 +589,48 @@ public final class GraphAutomorphisms {
   }
 
   private int[] cellElements(int cell) {
+    int size = cellEnd[cell] - cell;
+    spendCells(size);
+    copied(size);
     return Arrays.copyOfRange(elems, cell, cellEnd[cell]);
+  }
+
+  /** Charges a scan of cell elements to the budget, and checks the clock as {@link #spend} does. */
+  private void spendCells(long w) {
+    cellWork += w;
+    if (cellWork > cellWorkLimit) {
+      throw new OutOfBudget();
+    }
+    if ((cellWork & 0xFFFF) < w && System.nanoTime() > deadline) {
+      throw new OutOfBudget();
+    }
+  }
+
+  /**
+   * Counts a copy of a cell, which a search for an automorphism keeps as the candidates of a level
+   * until it reaches that level again. The count is a bound on what the candidate cells hold: once
+   * it exceeds {@link #MAX_LIVE_CELLS} they are counted, and the search stops if they hold more
+   * than half of it. So they never hold more than {@link #MAX_LIVE_CELLS} and one cell, and a count
+   * over the levels comes after at least half of it was copied.
+   */
+  private void copied(int size) {
+    copiedCells += size;
+    if (copiedCells > MAX_LIVE_CELLS) {
+      copiedCells = liveCells();
+      if (copiedCells > MAX_LIVE_CELLS / 2) {
+        throw new OutOfBudget();
+      }
+    }
+  }
+
+  private long liveCells() {
+    long live = 0;
+    if (candidates != null) {
+      for (int[] c : candidates) {
+        live += c == null ? 0 : c.length;
+      }
+    }
+    return live;
   }
 
   /**

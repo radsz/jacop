@@ -164,6 +164,11 @@ public final class AtomicTrail implements DomainChangeRecorder, RemoveLevelLate 
     lateVariables = 0;
   }
 
+  // the store whose changes are recorded, for its settings of the explanations
+  Store store() {
+    return store;
+  }
+
   /**
    * Domains with more values than this keep only the bounds of a domain {@link #in} copies into
    * them while the changes are recorded; {@code -Djacop.lcg.holeLimit} changes it.

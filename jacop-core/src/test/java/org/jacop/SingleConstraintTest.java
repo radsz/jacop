@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.io.StringReader;
+import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -242,6 +243,7 @@ import org.jacop.constraints.graph.Reachable;
 import org.jacop.constraints.knapsack.Knapsack;
 import org.jacop.constraints.knapsack.KnapsackDP;
 import org.jacop.constraints.knapsack.KnapsackRowBounds;
+import org.jacop.constraints.lp.LinearRelaxation;
 import org.jacop.constraints.lp.TreeCuts;
 import org.jacop.constraints.netflow.Arithmetic;
 import org.jacop.constraints.netflow.NetworkBuilder;
@@ -271,6 +273,7 @@ import org.jacop.core.ValueEnumeration;
 import org.jacop.core.Var;
 import org.jacop.lcg.AtomicTrail;
 import org.jacop.lcg.EntryList;
+import org.jacop.lcg.ExplanationChecker;
 import org.jacop.lcg.LinearForm;
 import org.jacop.search.ConsistencyListener;
 import org.jacop.search.CreditCalculator;
@@ -4233,6 +4236,166 @@ class SingleConstraintTest extends TestHelper {
     assertThat(value.singleton(0)).isTrue();
   }
 
+  /**
+   * count_var([x1, x2, x3], y, c) with c at least 1: one of the list equals y, so the bounds of y
+   * are values of their domains. The value domain, too large to be checked value by value, stayed
+   * wide and the search refuted it one value at a time, out of memory (F126 clue 1).
+   */
+  @Test
+  void countVarKeepsAWideValueWithinTheListWhenCountedAtLeastOnce() {
+    Store store = new Store();
+    IntVar x1 = new IntVar(store, "x1", 0, 5);
+    IntVar x2 = new IntVar(store, "x2", 0, 0);
+    x2.addDom(100, 100);
+    IntVar x3 = new IntVar(store, "x3", 300, 300);
+    IntVar y = new IntVar(store, "y", -20_000_000, 20_000_000);
+    IntVar c = new IntVar(store, "c", 1, 3);
+    store.impose(new CountVar(new IntVar[] {x1, x2, x3}, c, y));
+    assertThat(store.consistency()).isTrue();
+    // the bounds of the value move to values of the list, the holes stay for the search
+    assertThat(y.dom()).hasToString("{0..300}");
+
+    // under lazy clause generation the value takes the bounds of the union, each with a reason of
+    // the constraint's own that the checker accepts
+    store = new Store();
+    IntVar[] x = {
+      new IntVar(store, "x1", 0, 5), new IntVar(store, "x2", 0, 5), new IntVar(store, "x3", 0, 5)
+    };
+    y = new IntVar(store, "y", -20_000_000, 20_000_000);
+    c = new IntVar(store, "c", 0, 3);
+    CountVar count = new CountVar(x, c, y);
+    store.impose(count);
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    c.domain.inMin(store.level, c, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(y.dom()).hasToString("{0..5}");
+    ExplanationChecker checker = new ExplanationChecker(trail);
+    int explained = 0;
+    for (int e = 0; e < trail.size(); e++) {
+      if (trail.variable(e) == y) {
+        EntryList reason = new EntryList();
+        assertThat(count.explain(trail, e, reason)).isTrue();
+        assertThat(checker.checkReason(e, reason)).isNull();
+        explained++;
+      }
+    }
+    assertThat(explained).isEqualTo(2);
+    trail.detach();
+  }
+
+  /**
+   * count_reif([3, v1], 2, c, b) with b false: once c is fixed and v1 is the only variable left
+   * that may be 2, v1 decides the count. The negation pruned nothing until every variable was
+   * fixed, and the search refuted v1 one value at a time, out of memory (F126 clue 4).
+   */
+  @Test
+  void negatedCountFixesTheLastVariableThatMayTakeTheValue() {
+    for (int c = 0; c <= 1; c++) {
+      Store store = new Store();
+      IntVar three = new IntVar(store, "three", 3, 3);
+      IntVar v1 = new IntVar(store, "v1", -400_000_000, 400_000_003);
+      IntVar counter = new IntVar(store, "c", 0, 1);
+      IntVar b = new IntVar(store, "b", 0, 1);
+      Reified reified = new Reified(new Count(new IntVar[] {three, v1}, counter, 2), b);
+      store.impose(reified);
+      assertThat(store.consistency()).isTrue();
+      AtomicTrail trail = new AtomicTrail(store);
+      store.setLevel(store.level + 1);
+      b.domain.in(store.level, b, 0, 0);
+      counter.domain.in(store.level, counter, c, c);
+      assertThat(store.consistency()).isTrue();
+      // a count of 0 needs v1 = 2 to differ, a count of 1 needs v1 != 2
+      if (c == 0) {
+        assertThat(v1.singleton(2)).isTrue();
+      } else {
+        assertThat(v1.domain.contains(2)).isFalse();
+        assertThat(v1.getSize()).isEqualTo(800_000_003);
+      }
+      ExplanationChecker checker = new ExplanationChecker(trail);
+      int explained = 0;
+      for (int e = 0; e < trail.size(); e++) {
+        if (trail.variable(e) == v1) {
+          EntryList reason = new EntryList();
+          assertThat(reified.explain(trail, e, reason)).isTrue();
+          assertThat(checker.checkReason(e, reason)).isNull();
+          explained++;
+        }
+      }
+      assertThat(explained).isEqualTo(c == 0 ? 2 : 1);
+      trail.detach();
+    }
+  }
+
+  /**
+   * count_var_reif([v1, v2], -1, c, b), the value a fixed variable: with b false, c fixed and v1
+   * the only variable left that may be -1, v1 decides the count, as in the negated Count.
+   */
+  @Test
+  void negatedCountVarFixesTheLastVariableThatMayTakeTheValue() {
+    for (int c = 0; c <= 1; c++) {
+      Store store = new Store();
+      IntVar v1 = new IntVar(store, "v1", -400_000_000, 400_000_000);
+      IntVar v2 = new IntVar(store, "v2", 0, 1);
+      IntVar y = new IntVar(store, "y", -1, -1);
+      IntVar counter = new IntVar(store, "c", 0, 2);
+      IntVar b = new IntVar(store, "b", 0, 1);
+      store.impose(new Reified(new CountVar(new IntVar[] {v1, v2}, counter, y), b));
+      assertThat(store.consistency()).isTrue();
+      store.setLevel(store.level + 1);
+      b.domain.in(store.level, b, 0, 0);
+      counter.domain.in(store.level, counter, c, c);
+      assertThat(store.consistency()).isTrue();
+      if (c == 0) {
+        assertThat(v1.singleton(-1)).isTrue();
+      } else {
+        assertThat(v1.domain.contains(-1)).isFalse();
+      }
+    }
+  }
+
+  /**
+   * count_var_reif([v3, v2], v1, c, b) with b false and c = 0: the count differs from 0, so v1
+   * equals a list variable and is within their domains. The wide v1 stayed open and the search
+   * refuted it one value at a time, out of memory (a sibling of F126 clue 1 in the negation).
+   */
+  @Test
+  void negatedCountVarWithCounterZeroKeepsTheValueWithinTheList() {
+    for (boolean lcg : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar v3 = new IntVar(store, "v3", -1, 0);
+      IntVar v2 = new IntVar(store, "v2", 0, 1);
+      v2.addDom(3, 3);
+      IntVar v1 = new IntVar(store, "v1", -19_999_998, 2);
+      IntVar counter = new IntVar(store, "c", 0, 6);
+      IntVar b = new IntVar(store, "b", 0, 1);
+      Reified reified = new Reified(new CountVar(new IntVar[] {v3, v2}, counter, v1), b);
+      store.impose(reified);
+      assertThat(store.consistency()).isTrue();
+      AtomicTrail trail = lcg ? new AtomicTrail(store) : null;
+      store.setLevel(store.level + 1);
+      b.domain.in(store.level, b, 0, 0);
+      counter.domain.in(store.level, counter, 0, 0);
+      assertThat(store.consistency()).isTrue();
+      assertThat(v1.dom()).hasToString("{-1..1}");
+      if (lcg) {
+        ExplanationChecker checker = new ExplanationChecker(trail);
+        int explained = 0;
+        for (int e = 0; e < trail.size(); e++) {
+          if (trail.variable(e) == v1) {
+            EntryList reason = new EntryList();
+            assertThat(reified.explain(trail, e, reason)).isTrue();
+            assertThat(checker.checkReason(e, reason)).isNull();
+            explained++;
+          }
+        }
+        assertThat(explained).isEqualTo(2);
+        trail.detach();
+      }
+    }
+  }
+
   @Test
   void countVarRemovesListValuesThatNoValueSupports() {
     // Two variables must equal the value. With x1 = 1 the value 1 occurs three times and the value
@@ -4270,6 +4433,76 @@ class SingleConstraintTest extends TestHelper {
     assertThat(x0.singleton(0)).isTrue();
     assertThat(x1.singleton(0)).isTrue();
     assertThat(value.singleton(0)).isTrue();
+  }
+
+  /**
+   * x mod y = y has no solution, the remainder being below the divisor in absolute value, but the
+   * bounds of y and z, read as two variables, moved one value per pass: over ±5·10^8 the
+   * consistency did not end.
+   */
+  @Test
+  void modOfItselfFailsAtOnce() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -500_000_000, 500_000_000);
+    IntVar y = new IntVar(store, "y", -500_000_000, 500_000_000);
+    store.impose(new XmodYeqZ(x, y, y));
+    assertThat(assertTimeoutPreemptively(Duration.ofSeconds(5), store::consistency)).isFalse();
+
+    store = new Store();
+    x = new IntVar(store, "x", 7, 7);
+    y = new IntVar(store, "y", -3, 3);
+    store.impose(new XmodYeqZ(x, y, y));
+    assertThat(store.consistency()).isFalse();
+  }
+
+  /**
+   * A list position that holds the value variable itself always equals it, but it counted only once
+   * the value was fixed: count([x, y, z], x, k) with k != 1 kept k = 0 and the search took it first
+   * and enumerated y and z (a time-out over ±5·10^8). The counter is at least the number of such
+   * positions, and when it allows no more, a fixed list variable is not the value. Every solution
+   * of small models is kept (counted against the brute force).
+   */
+  @Test
+  void countVarCountsTheValueInTheList() {
+    Store store = new Store();
+    IntVar x = new IntVar(store, "x", -500_000_000, 500_000_000);
+    IntVar y = new IntVar(store, "y", -500_000_000, 500_000_000);
+    IntVar z = new IntVar(store, "z", -500_000_000, 500_000_000);
+    IntVar k = new IntVar(store, "k", 0, 3);
+    store.impose(new CountVar(new IntVar[] {x, y, x, z}, k, x));
+    assertThat(store.consistency()).isTrue();
+    assertThat(k.min()).isEqualTo(2);
+
+    store = new Store();
+    x = new IntVar(store, "x", 0, 4);
+    y = new IntVar(store, "y", 3, 3);
+    k = new IntVar(store, "k", 0, 1);
+    store.impose(new CountVar(new IntVar[] {x, y}, k, x));
+    assertThat(store.consistency()).isTrue();
+    assertThat(k.singleton(1)).isTrue();
+    assertThat(x.domain.contains(3)).isFalse();
+
+    for (int[] shape : new int[][] {{0, 1, 0}, {0, 1, 2, 0}, {1, 0, 2}, {0, 0, 1}}) {
+      store = new Store();
+      IntVar[] v = new IntVar[3];
+      for (int i = 0; i < 3; i++) {
+        v[i] = new IntVar(store, "v" + i, 0, 2);
+      }
+      IntVar c = new IntVar(store, "c", 0, shape.length);
+      IntVar[] list = Arrays.stream(shape).mapToObj(i -> v[i]).toArray(IntVar[]::new);
+      store.impose(new CountVar(list, c, v[0]));
+      // each assignment of v0, v1, v2 has one count, within 0..length
+      long expected = 27;
+      IntVar[] all = {v[0], v[1], v[2], c};
+      DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+      search.getSolutionListener().searchAll(true);
+      search.getSolutionListener().recordSolutions(false);
+      search.setPrintInfo(false);
+      search.labeling(store, new SimpleSelect<>(all, null, new IndomainMin<>()));
+      assertThat((long) search.getSolutionListener().solutionsNo())
+          .as(Arrays.toString(shape))
+          .isEqualTo(expected);
+    }
   }
 
   @Test
@@ -8083,6 +8316,136 @@ class SingleConstraintTest extends TestHelper {
     assertThat(new Nooverlap(inside, false).notSatisfied()).isFalse();
     assertThat(new Nooverlap(inside, true).satisfied()).isFalse();
     assertThat(new Nooverlap(inside, true).notSatisfied()).isTrue();
+  }
+
+  private static IntVar[] fixedVars(Store store, int... values) {
+    IntVar[] x = new IntVar[values.length];
+    for (int i = 0; i < values.length; i++) {
+      x[i] = new IntVar(store, values[i], values[i]);
+    }
+    return x;
+  }
+
+  // satisfied() of ValuePrecede looked for a t after the first s, so a sequence without t, or with
+  // its s before every t but no t after it, was never satisfied
+  @Test
+  void testValuePrecedeSatisfiedAtGround() {
+    Store store = new Store();
+    assertThat(new ValuePrecede(0, 1, fixedVars(store, 0)).satisfied()).isTrue();
+    assertThat(new ValuePrecede(1, -1, fixedVars(store, 2, 1, 0, 0, 0)).satisfied()).isTrue();
+    assertThat(new ValuePrecede(0, 1, fixedVars(store, 2, 3)).satisfied()).isTrue();
+    assertThat(new ValuePrecede(0, 1, fixedVars(store, 0, 1)).satisfied()).isTrue();
+    assertThat(new ValuePrecede(0, 1, fixedVars(store, 1, 0)).satisfied()).isFalse();
+    assertThat(new ValuePrecede(1, 1, fixedVars(store, 1)).satisfied()).isFalse();
+    IntVar open = new IntVar(store, 0, 1);
+    assertThat(new ValuePrecede(0, 1, new IntVar[] {open, new IntVar(store, 0, 0)}).satisfied())
+        .isFalse();
+  }
+
+  // satisfied() of Subcircuit waited for a count of grounded variables that its own consistency
+  // never updates, so it was false on every subcircuit
+  @Test
+  void testSubcircuitSatisfiedAtGround() {
+    for (int[] successors : new int[][] {{1, 2}, {3, 2, 5, 1, 4}, {2, 1}}) {
+      Store store = new Store();
+      Subcircuit c = new Subcircuit(fixedVars(store, successors));
+      store.impose(c);
+      assertThat(store.consistency()).isTrue();
+      assertThat(c.satisfied()).as(Arrays.toString(successors)).isTrue();
+    }
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, 1, 2), new IntVar(store, 1, 2)};
+    Subcircuit c = new Subcircuit(x);
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    assertThat(c.satisfied()).isFalse();
+  }
+
+  // satisfied() of Binpacking always answered false
+  @Test
+  void testBinpackingSatisfiedAtGround() {
+    Store store = new Store();
+    Binpacking c = new Binpacking(fixedVars(store, 0, 1), fixedVars(store, 2, 3), new int[] {2, 3});
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    assertThat(c.satisfied()).isTrue();
+    assertThat(
+            new Binpacking(fixedVars(store, -1), fixedVars(store, 0), new int[] {0}, -1)
+                .satisfied())
+        .isTrue();
+    assertThat(
+            new Binpacking(fixedVars(store, 0, 0), fixedVars(store, 2, 3), new int[] {2, 3})
+                .satisfied())
+        .isFalse();
+    assertThat(
+            new Binpacking(fixedVars(store, 0, 2), fixedVars(store, 2, 3), new int[] {2, 3}, 0)
+                .satisfied())
+        .isFalse();
+    IntVar[] bins = fixedVars(store, 0, 1, 1);
+    IntVar[] loads = fixedVars(store, 2, 3);
+    int[] w = {2, 3, 0};
+    assertThat(new Binpacking(bins, loads, w, 0, fixedVars(store, 1, 2)).satisfied()).isTrue();
+    assertThat(new Binpacking(bins, loads, w, 0, fixedVars(store, 1, 1)).satisfied()).isFalse();
+    IntVar openZero = new IntVar(store, 0, 1);
+    assertThat(
+            new Binpacking(
+                    new IntVar[] {bins[0], bins[1], openZero}, loads, w, 0, fixedVars(store, 1, 2))
+                .satisfied())
+        .isFalse();
+    assertThat(new Binpacking(new IntVar[] {bins[0], bins[1], openZero}, loads, w, 0).satisfied())
+        .isTrue();
+  }
+
+  // satisfied() of Diff2 counted a rectangle of size 0 inside another one as an overlap
+  @Test
+  void testDiff2SatisfiedWithZeroSizeRectangles() {
+    Store store = new Store();
+    Diff2 c =
+        new Diff2(
+            fixedVars(store, 3, 3, 3),
+            fixedVars(store, 3, 1, 2),
+            fixedVars(store, 2, 0, 1),
+            fixedVars(store, 0, 2, 2));
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    assertThat(c.satisfied()).isTrue();
+
+    // a length that may still be 1 keeps the pair undecided
+    store = new Store();
+    Diff2 open =
+        new Diff2(
+            fixedVars(store, 0, 0),
+            fixedVars(store, 0, 0),
+            new IntVar[] {new IntVar(store, 1, 1), new IntVar(store, 0, 1)},
+            fixedVars(store, 1, 1));
+    store.impose(open);
+    store.setLevel(store.level + 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(open.satisfied()).isFalse();
+  }
+
+  // satisfied() of AmongVar trusted a count of grounded Y that lags behind the Y it grounded
+  // itself, so a ground solution reached by search was not satisfied
+  @Test
+  void testAmongVarSatisfiedAtGroundAfterSearch() {
+    Store store = new Store();
+    IntVar[] x = {new IntVar(store, 1, 2), new IntVar(store, -1, 0), new IntVar(store, 0, 0)};
+    x[2].addDom(2, 2);
+    IntVar[] y = {new IntVar(store, 1, 2), new IntVar(store, 2, 2)};
+    IntVar n = new IntVar(store, 2, 4);
+    AmongVar c = new AmongVar(x, y, n);
+    store.impose(c);
+    assertThat(store.consistency()).isTrue();
+    IntVar[] decided = {x[0], x[1], y[0]};
+    int[] removed = {1, -1, 1};
+    for (int i = 0; i < decided.length; i++) {
+      store.setLevel(store.level + 1);
+      decided[i].domain.inComplement(store.level, decided[i], removed[i]);
+      assertThat(store.consistency()).isTrue();
+    }
+    assertThat(x[2].value()).isEqualTo(2);
+    assertThat(n.value()).isEqualTo(2);
+    assertThat(c.satisfied()).isTrue();
   }
 
   private static IntVar[] rectangle(Store store, int x, int y, int width, int height) {
@@ -11974,6 +12337,47 @@ class SingleConstraintTest extends TestHelper {
     return v;
   }
 
+  /**
+   * Tree cuts take a node Boolean that is not a column of the relaxation as the constant of its
+   * bound: made at a first solve above the root under n0 <= 0, a cut kept that bound after the
+   * backtrack and the search ended at one edge of the triangle in place of two. The relaxation now
+   * stops solving once the bounds its tree cuts took no longer hold.
+   */
+  @Test
+  void treeCutsOfAFirstSolveUnderDecisionsDoNotOutliveIt() {
+    Store store = new Store();
+    IntVar[] n = new IntVar[3];
+    IntVar[] e = new IntVar[3];
+    for (int i = 0; i < 3; i++) {
+      n[i] = new IntVar(store, "n" + i, 0, 1);
+      e[i] = new IntVar(store, "e" + i, 0, 1);
+    }
+    IntVar cost = new IntVar(store, "cost", -3, 0);
+    store.impose(
+        new LinearInt(new IntVar[] {e[0], e[1], e[2], cost}, new int[] {1, 1, 1, 1}, "==", 0));
+    store.impose(new LinearInt(new IntVar[] {e[0], e[1], e[2]}, new int[] {2, 2, 3}, "<=", 6));
+    store.impose(new Forest(n, e, new int[] {0, 1, 0}, new int[] {1, 2, 2}));
+    store.setLevel(1);
+    assertThat(store.consistency()).isTrue();
+    LinearRelaxation r =
+        LinearRelaxation.of(
+            store, cost, false, List.of(), List.of(), Set.of(), LinearRelaxation.Simplex.DENSE);
+    store.impose(r);
+    store.setLevel(2);
+    n[0].domain.inMax(2, n[0], 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(r.treeCuts).isPositive();
+    store.removeLevel(2);
+    store.setLevel(1);
+    IntVar[] all = {e[0], e[1], e[2], n[0], n[1], n[2]};
+    DepthFirstSearch<IntVar> search = new DepthFirstSearch<>();
+    search.setPrintInfo(false);
+    assertThat(
+            search.labeling(store, new InputOrderSelect<>(store, all, new IndomainMax<>()), cost))
+        .isTrue();
+    assertThat(search.getCostValue()).isEqualTo(-2);
+  }
+
   @Test
   void forestCutsHoldOnEveryForest() {
     // the generalized subtour elimination cuts of a Forest (SuccessorForestDetector) cut off a
@@ -12206,6 +12610,215 @@ class SingleConstraintTest extends TestHelper {
             e));
     assertThat(store.consistency()).isTrue();
     assertThat(e[1].singleton(2)).isTrue();
+  }
+
+  /**
+   * An interval of a span that starts with the master (its start is s0) ends it only if it can last
+   * as long as the master. Its latest end s0.max() + 2 bounded the master's end, and s0 &lt;= end -
+   * d0.min() lowered s0 by one value per pass: jacop_span(b1, v1, v0, [b0, b0], [v0, v1], [v2, 2])
+   * with v1 over 8 * 10^8 values ran out of memory at the root (F126 clue 9).
+   */
+  @Test
+  void spanWithAnIntervalStartingWithTheMasterDoesNotCrawl() {
+    Store store = new Store();
+    int[] events = new int[1];
+    IntVar v0 = new IntVar(store, "v0", 0, 3);
+    IntVar v1 =
+        new IntVar(store, "v1", -399_999_999, 400_000_002) {
+          @Override
+          public void domainHasChanged(int event) {
+            events[0]++;
+            super.domainHasChanged(event);
+          }
+        };
+    IntVar v2 = new IntVar(store, "v2", 0, 1);
+    IntVar b0 = new IntVar(store, "b0", 0, 1);
+    IntVar b1 = new IntVar(store, "b1", 0, 1);
+    store.impose(
+        new org.jacop.constraints.Span(
+            b1,
+            v1,
+            v0,
+            new IntVar[] {b0, b0},
+            new IntVar[] {v0, v1},
+            new IntVar[] {v2, new IntVar(store, 2, 2)}));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    v0.domain.in(1, v0, 3, 3);
+    boolean consistent =
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> store.consistency());
+    assertThat(consistent).isTrue();
+    // the master lasts 3, so interval 1 (2 long) starts it and interval 0 ends it: 3 + v2 = v1 + 3
+    assertThat(v1.dom().toString()).isEqualTo("{0..1}");
+    assertThat(b0.singleton(1) && b1.singleton(1)).isTrue();
+    assertThat(events[0]).as("changes of v1").isLessThan(5);
+    // every solution of the relation on a small v1 is kept
+    assertThat(spanSolutions(-6, 8, true)).isEqualTo(spanSolutions(-6, 8, false));
+  }
+
+  /**
+   * The relations of an interval to the master were propagated bound by bound as if the variables
+   * they share were distinct: an interval starting at the master's duration v0 and lasting 2 ends
+   * at v0 + 2, after the master's end 0 + v0, and the bound of v0 fell by 2 per pass from 4 * 10^8
+   * (the span of AC401-review s1, s2 and s3, which ran out of memory with -f).
+   */
+  @Test
+  void spanWithRepeatedVariablesDoesNotCrawl() {
+    for (int shape = 0; shape < 3; shape++) {
+      Store store = new Store();
+      int[] events = new int[1];
+      IntVar v0 =
+          new IntVar(store, "v0", shape == 0 ? 74_000 : shape == 1 ? 561_000 : 0, 400_000_000) {
+            @Override
+            public void domainHasChanged(int event) {
+              events[0]++;
+              super.domainHasChanged(event);
+            }
+          };
+      IntVar b0 = new IntVar(store, "b0", 0, 1);
+      IntVar b1 = new IntVar(store, "b1", 0, 1);
+      IntVar zero = new IntVar(store, 0, 0);
+      IntVar two = new IntVar(store, 2, 2);
+      store.impose(
+          shape == 1
+              ? new org.jacop.constraints.Span(
+                  b1,
+                  zero,
+                  v0,
+                  new IntVar[] {b1, b1},
+                  new IntVar[] {zero, two},
+                  new IntVar[] {two, v0})
+              : new org.jacop.constraints.Span(
+                  b0,
+                  zero,
+                  v0,
+                  new IntVar[] {b1, b1},
+                  new IntVar[] {zero, v0},
+                  new IntVar[] {zero, two}));
+      boolean consistent =
+          assertTimeoutPreemptively(Duration.ofSeconds(20), () -> store.consistency());
+      // present, the master contains an interval that ends 2 after it: it is absent, 0 long
+      assertThat(consistent).as("shape " + shape).isEqualTo(shape == 2);
+      assertThat(events[0]).as("changes of v0, shape " + shape).isLessThan(10);
+    }
+    // two intervals that share v0 contradict each other: v1 <= v0 and v0 + 2 <= v1 (AC401 review
+    // n2); passes lowered the bounds by 2 each, and a cap on them left the root unrefuted
+    Store store = new Store();
+    IntVar v0 = new IntVar(store, "v0", -400_000_000, 400_000_000);
+    IntVar v1 = new IntVar(store, "v1", -400_000_000, -5);
+    IntVar one = new IntVar(store, 1, 1);
+    store.impose(
+        new org.jacop.constraints.Span(
+            one,
+            v1,
+            new IntVar(store, 0, 0),
+            new IntVar[] {one, one},
+            new IntVar[] {v0, new IntVar(store, 2, 2)},
+            new IntVar[] {v0, v0}));
+    assertThat(assertTimeoutPreemptively(Duration.ofSeconds(20), () -> store.consistency()))
+        .isFalse();
+    for (int run = 0; run < 400; run++) {
+      int searched = repeatedSpanSolutions(new Random(run), true);
+      if (searched >= 0) {
+        assertThat(searched)
+            .as("run " + run)
+            .isEqualTo(repeatedSpanSolutions(new Random(run), false));
+      }
+    }
+  }
+
+  // the solutions of a span whose starts and durations are drawn from a few variables, so they
+  // repeat, by search or by the relation on all tuples
+  private static int repeatedSpanSolutions(Random random, boolean search) {
+    Store store = new Store();
+    IntVar[] pool = new IntVar[2 + random.nextInt(3)];
+    for (int k = 0; k < pool.length; k++) {
+      int lo = random.nextInt(4) - 1;
+      pool[k] = new IntVar(store, "w" + k, lo, lo + random.nextInt(4));
+    }
+    IntVar[] presences = {
+      new IntVar(store, "b0", 0, 1), new IntVar(store, "b1", 0, 1), new IntVar(store, 1, 1)
+    };
+    int n = 1 + random.nextInt(3);
+    IntVar p0 = presences[random.nextInt(3)];
+    IntVar s0 = pool[random.nextInt(pool.length)];
+    IntVar d0 = pool[random.nextInt(pool.length)];
+    IntVar[] p = new IntVar[n];
+    IntVar[] st = new IntVar[n];
+    IntVar[] du = new IntVar[n];
+    for (int i = 0; i < n; i++) {
+      p[i] = presences[random.nextInt(3)];
+      st[i] = pool[random.nextInt(pool.length)];
+      du[i] = pool[random.nextInt(pool.length)];
+    }
+    IntVar[] vars = new IntVar[pool.length + 2];
+    System.arraycopy(pool, 0, vars, 0, pool.length);
+    vars[pool.length] = presences[0];
+    vars[pool.length + 1] = presences[1];
+    if (!search) {
+      List<IntVar> order = Arrays.asList(vars);
+      return bruteForce(
+              vars,
+              t -> {
+                java.util.function.ToIntFunction<IntVar> value =
+                    x -> x == presences[2] ? 1 : t[order.indexOf(x)];
+                int present = 0;
+                long start = Long.MAX_VALUE;
+                long end = Long.MIN_VALUE;
+                for (int i = 0; i < n; i++) {
+                  if (value.applyAsInt(p[i]) == 1) {
+                    present++;
+                    start = Math.min(start, value.applyAsInt(st[i]));
+                    end = Math.max(end, (long) value.applyAsInt(st[i]) + value.applyAsInt(du[i]));
+                  }
+                }
+                if (value.applyAsInt(p0) == 0) {
+                  return present == 0 && value.applyAsInt(d0) == 0;
+                }
+                return present >= 1
+                    && value.applyAsInt(s0) == start
+                    && (long) value.applyAsInt(s0) + value.applyAsInt(d0) == end;
+              })
+          .size();
+    }
+    try {
+      store.impose(new org.jacop.constraints.Span(p0, s0, d0, p, st, du));
+    } catch (IllegalArgumentException e) {
+      return -1;
+    }
+    return countSolutions(store, vars, new Random(1));
+  }
+
+  // the solutions of the span above with v1 in lo..hi, by search or by the relation on all tuples
+  private static int spanSolutions(int lo, int hi, boolean search) {
+    Store store = new Store();
+    IntVar v0 = new IntVar(store, "v0", 0, 3);
+    IntVar v1 = new IntVar(store, "v1", lo, hi);
+    IntVar v2 = new IntVar(store, "v2", 0, 1);
+    IntVar b0 = new IntVar(store, "b0", 0, 1);
+    IntVar b1 = new IntVar(store, "b1", 0, 1);
+    IntVar[] vars = {v0, v1, v2, b0, b1};
+    if (!search) {
+      // present intervals (v0, v2) and (v1, 2) when b0; the master (v1, v0) when b1, 0 long if not
+      return bruteForce(
+              vars,
+              t ->
+                  t[3] == 0
+                      ? t[4] == 0 && t[0] == 0
+                      : t[4] == 1
+                          && t[1] == Math.min(t[0], t[1])
+                          && t[1] + t[0] == Math.max(t[0] + t[2], t[1] + 2))
+          .size();
+    }
+    store.impose(
+        new org.jacop.constraints.Span(
+            b1,
+            v1,
+            v0,
+            new IntVar[] {b0, b0},
+            new IntVar[] {v0, v1},
+            new IntVar[] {v2, new IntVar(store, 2, 2)}));
+    return countSolutions(store, vars, new Random(1));
   }
 
   /**
@@ -16347,6 +16960,34 @@ class SingleConstraintTest extends TestHelper {
     y.domain.in(1, y, 0, 0);
     assertThat(store.consistency()).isTrue();
     assertThat(z.min()).isZero();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.setLevel(1);
+    x.domain.in(1, x, 0, 0);
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.min()).isZero();
+  }
+
+  /**
+   * The same over a variable spanning more than 64 values, whose LazyBitSetDomain is changed in
+   * place and has no previous domain: the reparametrisation took x as pruned by x >= 50 for its
+   * root domain, made x < 50 forbidden for good and failed x = 0 after the backtrack.
+   */
+  @Test
+  void costNetworkBoundFirstPropagatedUnderADecisionReadsTheRootOfADomainChangedInPlace() {
+    Store store = new Store();
+    int[] values = IntStream.rangeClosed(0, 100).toArray();
+    IntVar x = new IntVar(store, "x", 0, 100);
+    IntVar z = new IntVar(store, "z", 0, 1000);
+    CostNetwork network = new CostNetwork(new int[][] {values});
+    for (int a = 0; a < values.length; a++) {
+      network.addUnary(0, a, a);
+    }
+    store.impose(new CostNetworkBound(z, false, new IntVar[] {x}, network));
+    store.setLevel(1);
+    x.domain.inMin(1, x, 50);
+    assertThat(store.consistency()).isTrue();
+    assertThat(z.min()).isEqualTo(50);
     store.removeLevel(1);
     store.setLevel(0);
     store.setLevel(1);
@@ -20669,6 +21310,89 @@ class SingleConstraintTest extends TestHelper {
     }
   }
 
+  /**
+   * A task of height 3 and duration 1 on a machine of bound 0 fits nowhere. The explanation of the
+   * failure cited a forbidden time for every start of 1..10^8, one by one (F126 clue 3: out of
+   * memory over 1..4*10^8); the load is the same at all of them, so the stretch is cited by its
+   * first and last time.
+   */
+  @Test
+  void cumulativesExplainsATaskThatFitsNowhereOverAWideStartRangeAtOnce() {
+    Store store = new Store();
+    IntVar s = new IntVar(store, "s", 1, 100_000_000);
+    IntVar d = new IntVar(store, "d", 1, 1);
+    IntVar h = new IntVar(store, "h", 3, 3);
+    IntVar m = new IntVar(store, "m", 1, 1);
+    IntVar b = new IntVar(store, "b", 0, 5);
+    Cumulatives cumulatives =
+        new Cumulatives(
+            new IntVar[] {s},
+            new IntVar[] {d},
+            new IntVar[] {h},
+            new IntVar[] {m},
+            new IntVar[] {b},
+            true,
+            1);
+    store.impose(cumulatives);
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 0, 0);
+    assertThat(store.consistency()).isFalse();
+    EntryList reason = new EntryList();
+    // microseconds now, about ten seconds before
+    boolean own =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(5), () -> cumulatives.explainFailure(trail, reason));
+    assertThat(own).isTrue();
+    assertThat(new ExplanationChecker(trail).checkFailure(cumulatives, reason)).isNull();
+    trail.detach();
+  }
+
+  /**
+   * A task fixed over 0..4999 on a machine of bound 1 keeps a task of duration 1 at 5000 or later.
+   * The reason, a forbidden time per start, is the constraint's own (a cap on the walk of the
+   * starts once gave it up for the generic reason).
+   */
+  @Test
+  void cumulativesExplainsAStartPushedPastALongTaskByItsOwnReason() {
+    Store store = new Store();
+    IntVar sA = new IntVar(store, "sA", 0, 0);
+    IntVar dA = new IntVar(store, "dA", 5000, 5000);
+    IntVar sB = new IntVar(store, "sB", 0, 6000);
+    IntVar one = new IntVar(store, "one", 1, 1);
+    IntVar b = new IntVar(store, "b", 1, 2);
+    Cumulatives cumulatives =
+        new Cumulatives(
+            new IntVar[] {sA, sB},
+            new IntVar[] {dA, one},
+            new IntVar[] {one, one},
+            new IntVar[] {one, one},
+            new IntVar[] {b},
+            true,
+            1);
+    store.impose(cumulatives);
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(sB.min()).isEqualTo(5000);
+    ExplanationChecker checker = new ExplanationChecker(trail);
+    int explained = 0;
+    for (int e = 0; e < trail.size(); e++) {
+      if (trail.variable(e) == sB) {
+        EntryList reason = new EntryList();
+        assertThat(cumulatives.explain(trail, e, reason)).isTrue();
+        assertThat(checker.checkReason(e, reason)).isNull();
+        assertThat(reason.size()).isEqualTo(1);
+        explained++;
+      }
+    }
+    assertThat(explained).isEqualTo(1);
+    trail.detach();
+  }
+
   @Test
   void fsmTuplesReachMaxValue() {
     // Fsm.transformIntoTuples walked the values of each arc with an int, which never passes
@@ -21259,6 +21983,62 @@ class SingleConstraintTest extends TestHelper {
     store.impose(new LinearInt(new IntVar[] {x, y, t}, new int[] {1, -1, 1}, "==", 2_000_000_000));
     store.impose(new Values(new IntVar[] {x, y}, n));
     assertThat(countAllSolutions(store, new IntVar[] {x, y, n, t})).isEqualTo(10);
+  }
+
+  @Test
+  void valuesCliquesReadTheRootValuesOfADomainChangedInPlace() {
+    // z = x + y forces z != x only if y cannot be 0 at the root. y spans more than 64 values, so
+    // its LazyBitSetDomain is changed in place and has no previous domain: ValuesCliques took y
+    // as pruned by the decision y >= 5 for its root domain, linked x and z for the whole search
+    // and so failed x = z = 3 with y = 0 and one value after the backtrack
+    Store store = new Store();
+    IntVar y = new IntVar(store, "y", 0, 100);
+    IntVar x = new IntVar(store, "x", 0, 10);
+    IntVar z = new IntVar(store, "z", 0, 110);
+    IntVar n = new IntVar(store, "n", 1, 2);
+    store.impose(new XplusYeqZ(x, y, z));
+    store.impose(new Values(new IntVar[] {x, z}, n));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    y.domain.inMin(1, y, 5);
+    assertThat(store.consistency()).isTrue();
+    store.removeLevel(1);
+    store.setLevel(0);
+    store.setLevel(1);
+    y.domain.in(1, y, 0, 0);
+    x.domain.in(1, x, 3, 3);
+    assertThat(store.consistency()).isTrue();
+    assertThat(n.value()).isEqualTo(1);
+  }
+
+  @Test
+  void valuesCliquesReadTheRootConstraintsOfADomainChangedInPlace() {
+    // x != y imposed by a decision above the root: ValuesCliques read the constraints of x from
+    // its LazyBitSetDomain as it was then, which is changed in place, linked x and y for the whole
+    // search and so failed x = y = 3 with one value in the other branch
+    for (int hi : new int[] {100, 100_000}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, hi);
+      IntVar y = new IntVar(store, "y", 0, hi);
+      IntVar n = new IntVar(store, "n", 1, 2);
+      store.impose(new Values(new IntVar[] {x, y}, n));
+      assertThat(store.consistency()).isTrue();
+      store.setLevel(1);
+      store.impose(new XneqY(x, y));
+      assertThat(store.consistency()).isTrue();
+      store.setLevel(2);
+      x.domain.in(2, x, 0, 5);
+      assertThat(store.consistency()).isTrue();
+      store.removeLevel(2);
+      store.setLevel(1);
+      store.removeLevel(1);
+      store.setLevel(0);
+      store.setLevel(1);
+      x.domain.in(1, x, 3, 3);
+      y.domain.in(1, y, 3, 3);
+      assertThat(store.consistency()).as("hi " + hi).isTrue();
+      assertThat(n.value()).isEqualTo(1);
+    }
   }
 
   @Test
@@ -23547,6 +24327,58 @@ class SingleConstraintTest extends TestHelper {
   }
 
   @Test
+  void hybridTableExplanationSkipsTheHolesOfASparseColumn() {
+    // the reason that row 2 is dead walks the values of each column between its excluded values:
+    // the skip over a hole of the root domain set a copy of the loop variable, so the walk visited
+    // every missing value, 4 s for 4 * 10^8 of them; here three columns miss 10^9 values each,
+    // about
+    // 30 s before the fix, and each explanation must take under a second
+    Store store = new Store();
+    IntVar b = new IntVar(store, "b", 0, 1);
+    IntVar[] xs = new IntVar[3];
+    for (int k = 0; k < xs.length; k++) {
+      xs[k] = new IntVar(store, "x" + k, -500_000_000, -500_000_000);
+      xs[k].addDom(-499_999_990, -499_999_990);
+      xs[k].addDom(500_000_000, 500_000_000);
+      xs[k].addDom(500_000_010, 500_000_010);
+    }
+    Restriction notIn = Restriction.notIn(-500_000_000, 500_000_010);
+    Restriction[][] rows = {
+      {Restriction.eq(0), Restriction.any(), Restriction.any(), Restriction.any()},
+      {Restriction.eq(1), notIn, notIn, notIn}
+    };
+    IntVar[] scope = {b, xs[0], xs[1], xs[2]};
+    store.impose(new HybridTable(scope, rows));
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    for (IntVar x : xs) {
+      store.setLevel(store.level + 1);
+      x.domain.inComplement(store.level, x, -499_999_990);
+      assertThat(store.consistency()).isTrue();
+      store.setLevel(store.level + 1);
+      x.domain.inComplement(store.level, x, 500_000_000);
+      assertThat(store.consistency()).isTrue();
+    }
+    assertThat(b.singleton(0)).as(b.toString()).isTrue();
+    ExplanationChecker checker = new ExplanationChecker(trail);
+    int explained = 0;
+    for (int e = 0; e < trail.size(); e++) {
+      if (trail.variable(e) == b && trail.reason(e) instanceof HybridTable) {
+        int entry = e;
+        EntryList reason = new EntryList();
+        assertThat(
+                assertTimeoutPreemptively(
+                    Duration.ofSeconds(1), () -> trail.explain(entry, reason)))
+            .isTrue();
+        assertThat(checker.checkReason(entry, reason)).isNull();
+        explained++;
+      }
+    }
+    assertThat(explained).isOne();
+    trail.detach();
+  }
+
+  @Test
   void cumulativeUnaryRechecksATaskWhoseDurationIsAStartItPruned() {
     // s2 is the start of task 2 and the duration of tasks 1 and 3: task 3 may have no duration,
     // so the call set it aside, and then fixed s2 = 3 from task 2; task 3 = [0, 3) overlaps
@@ -24190,5 +25022,244 @@ class SingleConstraintTest extends TestHelper {
         assertThat(store.consistency()).isFalse();
       }
     }
+  }
+
+  // Constraint.removeConstraint() returned before it cleared the first run the store owes after a
+  // level was removed when the constraint has no variables: the removed constraint ran again at
+  // the next consistency call, and failed the store once its state had changed.
+  @Test
+  void removedEmptyScopeConstraintDoesNotRunAgain() {
+    for (boolean empty : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 3);
+      FailingTemporary c = empty ? new FailingTemporary() : new FailingTemporary(x);
+      store.impose(c);
+      store.setLevel(1);
+      assertThat(store.consistency()).isTrue();
+      store.removeLevel(1);
+      store.setLevel(0);
+      c.fail = true;
+      c.removeConstraint();
+      int runs = c.runs;
+      assertThat(store.consistency()).as("empty scope " + empty).isTrue();
+      assertThat(c.runs).as("empty scope " + empty).isEqualTo(runs);
+      assertThat(c.firstRunOwed()).as("empty scope " + empty).isFalse();
+      assertThat(x.dom().getSize()).isEqualTo(4);
+    }
+  }
+
+  // A constraint without variables that removes itself in its own run keeps the first call the
+  // store owes it after its level is removed: clearing it there listed the constraint once more in
+  // the store's owed first calls every time the level was removed
+  @Test
+  void emptyScopeConstraintRemovedInItsOwnRunIsListedOnce() throws ReflectiveOperationException {
+    Field owed = Store.class.getDeclaredField("undoneRunsSize");
+    owed.setAccessible(true);
+    for (boolean empty : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar x = new IntVar(store, "x", 0, 3);
+      FailingTemporary c = empty ? new FailingTemporary() : new FailingTemporary(x);
+      c.removeItself = true;
+      store.impose(c);
+      for (int i = 1; i <= 100; i++) {
+        store.setLevel(1);
+        assertThat(store.consistency()).as("empty scope " + empty).isTrue();
+        store.removeLevel(1);
+        store.setLevel(0);
+        assertThat(c.runs).as("empty scope " + empty).isEqualTo(i);
+        assertThat(owed.getInt(store))
+            .as("empty scope " + empty + ", cycle " + i)
+            .isLessThanOrEqualTo(1);
+      }
+    }
+  }
+
+  /** A temporary constraint that counts its runs and fails once told to. */
+  private static final class FailingTemporary extends Constraint {
+    boolean fail;
+    boolean removeItself;
+    int runs;
+
+    FailingTemporary(IntVar... xs) {
+      numberId = 1;
+      setScope(xs);
+    }
+
+    @Override
+    public void consistency(Store store) {
+      runs++;
+      if (fail) {
+        throw Store.failException;
+      }
+      if (removeItself) {
+        removeConstraint();
+      }
+    }
+
+    @Override
+    public int getDefaultConsistencyPruningEvent() {
+      return IntDomain.ANY;
+    }
+
+    @Override
+    public String toString() {
+      return "FailingTemporary";
+    }
+  }
+
+  /**
+   * DisjointConditional let no rectangle of length 0 lie on the common border of two touching
+   * rectangles, so it lost solutions or failed at the root (r3 = (2, 1, 2, 0) between r1 at y = -1
+   * and r2 at y = 1). The solutions are counted against a brute force of the relation.
+   */
+  @Test
+  void disjointConditionalLetsASegmentLieOnTheBorderOfTouchingRectangles() {
+    int[][][] instances = {
+      {{2}, {-1, 0}, {2}, {2}, {1}, {1}, {2}, {2}, {2}, {1}, {2}, {0, 2}, {1}, {2, 1}},
+      {
+        {0},
+        {-2, -1, 0},
+        {2},
+        {2},
+        {-1},
+        {-2, -1, 0},
+        {2},
+        {2},
+        {0, 1},
+        {0},
+        {1},
+        {0, 1, 2},
+        {0, 1},
+        {1, 3}
+      }
+    };
+    for (int[][] instance : instances) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[13];
+      for (int k = 0; k < 13; k++) {
+        v[k] = valuesVar(store, "v" + k, instance[k]);
+      }
+      IntVar[][] rectangles = new IntVar[3][];
+      for (int k = 0; k < 3; k++) {
+        rectangles[k] = Arrays.copyOfRange(v, 4 * k, 4 * k + 4);
+      }
+      int p = instance[13][0] - 1;
+      int q = instance[13][1] - 1;
+      int expected = bruteForce(v, t -> disjointConditionalHolds(t, p, q)).size();
+      store.impose(
+          new DisjointConditional(
+              rectangles, List.of(List.of(p + 1, q + 1)), List.of(v[12]), true));
+      assertThat(countSolutions(store, v, new Random(1)))
+          .as(Arrays.deepToString(instance))
+          .isEqualTo(expected)
+          .isPositive();
+    }
+  }
+
+  private static boolean disjointConditionalHolds(int[] t, int p, int q) {
+    for (int i = 0; i < 3; i++) {
+      for (int j = i + 1; j < 3; j++) {
+        boolean excepted = (i == p && j == q || i == q && j == p) && t[12] == 0;
+        if (!excepted && rectanglesOverlap(t, 4 * i, 4 * j)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private static boolean rectanglesOverlap(int[] t, int a, int b) {
+    for (int d = 0; d < 2; d++) {
+      if (t[a + d] + t[a + 2 + d] <= t[b + d] || t[b + d] + t[b + 2 + d] <= t[a + d]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Mdd.addTuple used the index -1 of a value outside the domain of its variable: at the first
+   * variable it threw ArrayIndexOutOfBoundsException, at a later one it wrote the last cell of the
+   * node before, so (1, 2) became a solution. Such a tuple is skipped, as Mdd(vars, table) does.
+   */
+  @Test
+  void mddAddTupleSkipsATupleWithAValueOutsideTheDomain() {
+    int[][][] tables = {
+      {{1, 0}},
+      {{0, 1}},
+      {{1, 1}, {2, 0}},
+      {{2, 2}, {1, 0}},
+      {{1, 1}, {2, 2}, {1, 0}},
+      {{1, 1}, {1, 3}},
+      {{1, 1}, {2, 3}}
+    };
+    for (int[][] table : tables) {
+      Store store = new Store();
+      IntVar[] x = {new IntVar(store, "x0", 1, 2), new IntVar(store, "x1", 1, 2)};
+      int expected =
+          bruteForce(x, t -> Arrays.stream(table).anyMatch(row -> Arrays.equals(row, t))).size();
+      Mdd mdd = new Mdd(x);
+      for (int[] tuple : table) {
+        mdd.addTuple(tuple);
+      }
+      store.impose(new ExtensionalSupportMdd(mdd));
+      assertThat(countSolutions(store, x, new Random(1)))
+          .as(Arrays.deepToString(table))
+          .isEqualTo(expected);
+    }
+  }
+
+  /**
+   * The minimal overlap that edge finding of the old Cumulative gave a task with its start before
+   * the window of a task set, or its end after it, was the whole duration. t2 (start 0..3, length
+   * 3) was found not to fit with t0 and t1 in 0..5, so it was pushed after them to start 4, though
+   * s2 = 3 is a solution. The solutions are counted against a brute force.
+   */
+  @Test
+  void oldCumulativeEdgeFindingTakesTheLeastOverlapOfATaskThatSticksOut() {
+    int[][][] instances = {
+      {{3}, {2}, {1}, {0}, {3}, {2}, {0, 1, 2, 3}, {3}, {1}, {2}},
+      {{2, 3}, {0, 2}, {1}, {0}, {1, 3}, {2, 3}, {0, 1, 2, 3}, {2, 3}, {1}, {2, 3}}
+    };
+    for (int[][] instance : instances) {
+      Store store = new Store();
+      IntVar[] v = new IntVar[10];
+      for (int k = 0; k < 10; k++) {
+        v[k] = valuesVar(store, "v" + k, instance[k]);
+      }
+      int expected = bruteForce(v, SingleConstraintTest::cumulativeHoldsWithLimit).size();
+      store.impose(
+          new org.jacop.constraints.Cumulative(
+              new IntVar[] {v[0], v[3], v[6]},
+              new IntVar[] {v[1], v[4], v[7]},
+              new IntVar[] {v[2], v[5], v[8]},
+              v[9],
+              true,
+              false,
+              false));
+      assertThat(countSolutions(store, v, new Random(1)))
+          .as(Arrays.deepToString(instance))
+          .isEqualTo(expected)
+          .isPositive();
+    }
+  }
+
+  /** Tasks (start, duration, resource) at 0, 3, 6 and the limit at 9; loads peak at a start. */
+  private static boolean cumulativeHoldsWithLimit(int[] t) {
+    for (int i = 0; i < 9; i += 3) {
+      if (t[i + 2] > t[9]) {
+        return false;
+      }
+      int load = 0;
+      for (int j = 0; j < 9; j += 3) {
+        if (t[j + 1] > 0 && t[j] <= t[i] && t[i] < t[j] + t[j + 1]) {
+          load += t[j + 2];
+        }
+      }
+      if (t[i + 1] > 0 && load > t[9]) {
+        return false;
+      }
+    }
+    return true;
   }
 }
