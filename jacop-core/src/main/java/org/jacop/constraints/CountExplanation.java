@@ -153,6 +153,73 @@ final class CountExplanation {
   }
 
   /**
+   * Adds to {@code out} the reason of an entry of a counted variable made by the negation, the
+   * count differing from a fixed counter: the others are all fixed to the value or unable to take
+   * it, so the variable takes the value when as many others are fixed to it as the counter, and
+   * loses it when one fewer are.
+   *
+   * @param entry the entry
+   * @param out where the reason entries are added
+   * @return false when there is no reason of this kind
+   */
+  boolean explainNegated(int entry, EntryList out) {
+    IntVar y = trail.variable(entry);
+    if (counter == null || y == counter || counterInList() || occurrences(y) != 1) {
+      return false;
+    }
+    int c = counterMin();
+    if (c != counterMax()) {
+      return false;
+    }
+    int mark = out.size();
+    int lo = trail.removedMin(entry);
+    int hi = trail.removedMax(entry);
+    // an entry that keeps the value follows from y = value; one that removes it must remove
+    // nothing else that y had, since only y != value follows
+    boolean removesValue = lo <= value && value <= hi;
+    int others = removesValue ? c - 1 : c;
+    if (removesValue && !removesOnlyValue(y, entry, lo, hi, out) || others < 0) {
+      out.truncate(mark);
+      return false;
+    }
+    addCounterMin(out);
+    addCounterMax(out);
+    if (fixed(others, y, out) && excluded(list.length - 1 - others, y, out)) {
+      return true;
+    }
+    out.truncate(mark);
+    return false;
+  }
+
+  // whether the values lo..hi other than the counted one were out of y's bounds before the entry,
+  // adding those bounds
+  private boolean removesOnlyValue(IntVar y, int entry, int lo, int hi, EntryList out) {
+    if (lo < value) {
+      if (trail.minBefore(y, entry) != value) {
+        return false;
+      }
+      trail.addLowerBound(y, entry, out);
+    }
+    if (hi > value) {
+      if (trail.maxBefore(y, entry) != value) {
+        return false;
+      }
+      trail.addUpperBound(y, entry, out);
+    }
+    return true;
+  }
+
+  private int occurrences(IntVar y) {
+    int occurrences = 0;
+    for (IntVar x : list) {
+      if (x == y) {
+        occurrences++;
+      }
+    }
+    return occurrences;
+  }
+
+  /**
    * Tells whether every value of lo..hi other than the counted one was removed from y before the
    * entry, adding the removals to {@code out}: a bound moved past the counted value skips the holes
    * next to it, and only the counted value is removed.

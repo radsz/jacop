@@ -1682,10 +1682,12 @@ class LcgFuzzTest {
         case 11 -> new XplusYeqC(p[0], p[1], c + 2);
         case 12 -> new Member(pick(x, 3), p[0]);
         case 13 ->
-            switch (rnd.nextInt(4)) {
+            switch (rnd.nextInt(5)) {
               case 0 -> new XeqC(bool(), rnd.nextInt(2));
               case 1 -> new CountVar(pick(x, 3), p[0], p[1]);
               case 2 -> new AndBoolSimple(bool(), bool(), bool());
+              // Count under Not and Reified, whose negation prunes the list
+              case 3 -> new Count(pick(x, 3), p[0], c);
               default -> new OrBoolSimple(bool(), bool(), bool());
             };
         case 14 -> new Not(primitive(depth - 1));

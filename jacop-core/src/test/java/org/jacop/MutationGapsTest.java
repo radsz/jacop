@@ -48,6 +48,7 @@ import org.jacop.constraints.AtMost;
 import org.jacop.constraints.ChannelOrder;
 import org.jacop.constraints.ConjunctionSum;
 import org.jacop.constraints.Constraint;
+import org.jacop.constraints.Count;
 import org.jacop.constraints.CountVar;
 import org.jacop.constraints.ElementInteger;
 import org.jacop.constraints.ElementIntegerFast;
@@ -917,24 +918,64 @@ class MutationGapsTest {
   }
 
   /**
+   * Reified Count: with b false the negation fixes the last variable that may take the value, and
+   * Count explains it by the fixed counter and the others fixed to the value or unable to take it
+   * (CountExplanation.explainNegated).
+   */
+  @Test
+  void reifiedCountReasons() {
+    Counts n =
+        check(
+            18,
+            1500,
+            rnd -> {
+              Store store = new Store();
+              IntVar[] x = holed(store, rnd, 2 + rnd.nextInt(3), -1, 3);
+              IntVar c = new IntVar(store, "c", 0, x.length);
+              IntVar b = new IntVar(store, "b", 0, 1);
+              int value = rnd.nextInt(3);
+              Predicate<int[]> relation =
+                  t -> {
+                    long count = Arrays.stream(t, 0, x.length).filter(v -> v == value).count();
+                    return (count == t[x.length]) == (t[x.length + 1] == 1);
+                  };
+              return new Instance(
+                  store,
+                  new Reified(new Count(x, c, value), b),
+                  withLast(withLast(x, c), b),
+                  relation);
+            });
+    golden(n, 1031, 2152, 63, 159, 6277);
+    assertTrue(n.atoms > 1000, "atoms " + n);
+  }
+
+  /**
    * CountVar with a value of more than 64 values: a counter of at least 1 keeps the bounds of the
    * value on values of the list, explained by every list variable missing the removed values
-   * (CountVar.explainValueInList).
+   * (CountVar.explainValueInList); the reified form with b false and a counter of 0 does the same
+   * (the value branch of CountVar.explainNegated).
    */
   @Test
   void countVarWideValueReasons() {
-    Counts plain = check(19, 1000, rnd -> countVarWide(rnd));
+    Counts plain = check(19, 1000, rnd -> countVarWide(rnd, false));
     golden(plain, 3140, 5541, 143, 404, 3816);
     assertTrue(plain.atoms > 1000, "atoms " + plain);
+    Counts reified = check(20, 1000, rnd -> countVarWide(rnd, true));
+    golden(reified, 1484, 4390, 31, 176, 5008);
+    assertTrue(reified.atoms > 1000, "atoms " + reified);
   }
 
-  private static Instance countVarWide(Random rnd) {
+  private static Instance countVarWide(Random rnd, boolean reified) {
     Store store = new Store();
     IntVar[] x = holed(store, rnd, 2 + rnd.nextInt(2), -2, 3);
-    IntVar c = new IntVar(store, "c", 0, x.length);
+    IntVar c = new IntVar(store, "c", 0, reified ? 1 : x.length);
     IntVar y = new IntVar(store, "y", -40, 40);
     CountVar count = new CountVar(x, c, y);
-    return new Instance(store, count, withLast(withLast(x, c), y));
+    if (!reified) {
+      return new Instance(store, count, withLast(withLast(x, c), y));
+    }
+    IntVar b = new IntVar(store, "b", 0, 1);
+    return new Instance(store, new Reified(count, b), withLast(withLast(withLast(x, c), y), b));
   }
 
   /**

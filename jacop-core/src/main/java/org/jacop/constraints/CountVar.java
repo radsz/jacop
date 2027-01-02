@@ -443,9 +443,44 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
 
     if (start == list.length) {
       counter.domain.inComplement(store.level, counter, numberEq);
+    } else if (counter.singleton()) {
+      pruneNegation(store, start, numberEq, numberMayBe);
     }
 
     updateState(numberEq, start);
+  }
+
+  /**
+   * Prunes the negation with a fixed counter: a counter of 0 with none counted needs an occurrence,
+   * so the value is within the list's domains, and a fixed value with one variable left that may
+   * take it lets that variable decide the count.
+   */
+  private void pruneNegation(Store store, int start, int numberEq, int numberMayBe) {
+    if (counter.value() == 0 && numberEq == 0) {
+      keepValueWithinList();
+    }
+    if (numberMayBe == 1 && value.singleton()) {
+      fixLastOpen(store, start, numberEq);
+    }
+  }
+
+  /**
+   * In the negation, with the value and the counter fixed and one variable left that may take the
+   * value, that variable decides the count: it takes the value when the counter is the count of the
+   * others, and loses it when the counter is one more. Not under a proof, whose steps follow the
+   * rows of the constraints.
+   */
+  private void fixLastOpen(Store store, int start, int numberEq) {
+    if (store.isProofLogging()) {
+      return;
+    }
+    // the counting put the only variable that may take the value last
+    IntVar v = list[start];
+    if (counter.value() == numberEq) {
+      v.domain.inValue(store.level, v, value.value());
+    } else if (counter.value() == numberEq + 1) {
+      v.domain.inComplement(store.level, v, value.value());
+    }
   }
 
   @Override
@@ -782,8 +817,15 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
 
   @Override
   public boolean explainNegated(AtomicTrail trail, int entry, EntryList out) {
+    IntVar v = trail.variable(entry);
+    if (v == value) {
+      return explainNegatedValue(trail, entry, out);
+    }
+    if (v != counter) {
+      return explainNegatedListVariable(trail, entry, out);
+    }
     // the counter differs from the count once every variable is counted or ruled out
-    if (trail.variable(entry) != counter || trail.kind(entry) != AtomicTrail.NE) {
+    if (trail.kind(entry) != AtomicTrail.NE) {
       return false;
     }
     int w = fixedValue(trail, entry);
@@ -797,6 +839,83 @@ public class CountVar extends AbstractCount implements Violation, Copyable<Count
     }
     out.truncate(mark);
     return false;
+  }
+
+  // a counter of 0 needs an occurrence, and no list variable takes the atom's values
+  private boolean explainNegatedValue(AtomicTrail trail, int entry, EntryList out) {
+    if (trail.minBefore(counter, entry) == 0
+        && trail.maxBefore(counter, entry) == 0
+        && explainValueInList(trail, entry, out)) {
+      trail.addBoundReaching(counter, entry, true, 0, out);
+      trail.addBoundReaching(counter, entry, false, 0, out);
+      return true;
+    }
+    return false;
+  }
+
+  // the last variable that may take the fixed value decides the count against the fixed counter:
+  // it takes the value when as many others are counted as the counter, and loses it when one
+  // fewer are, the others being ruled out
+  private boolean explainNegatedListVariable(AtomicTrail trail, int entry, EntryList out) {
+    int i = onlyPosition(trail.variable(entry));
+    int w = fixedValue(trail, entry);
+    int c = trail.minBefore(counter, entry);
+    if (i < 0 || w == Integer.MIN_VALUE || c != trail.maxBefore(counter, entry)) {
+      return false;
+    }
+    boolean removesW = removesOnly(trail, entry, w);
+    if (!removesW && !keeps(trail, entry, w) || removesW && c < 1) {
+      return false;
+    }
+    int others = removesW ? c - 1 : c;
+    int mark = out.size();
+    if (addCounted(trail, entry, w, others, i, out)
+        && addRuledOut(trail, entry, list.length - 1 - others, i, out)) {
+      if (removesW) {
+        addStepOver(trail, entry, w, out);
+      }
+      trail.addBoundReaching(counter, entry, true, c, out);
+      trail.addBoundReaching(counter, entry, false, c, out);
+      citeValue(trail, entry, w, out);
+      return true;
+    }
+    out.truncate(mark);
+    return false;
+  }
+
+  // the position of x in the list when it occurs once and is neither the value nor the counter,
+  // else -1
+  private int onlyPosition(IntVar x) {
+    int at = -1;
+    for (int i = 0; i < list.length; i++) {
+      if (list[i] == x) {
+        if (at >= 0) {
+          return -1;
+        }
+        at = i;
+      }
+    }
+    return x == value || x == counter ? -1 : at;
+  }
+
+  // whether the entry's atom holds for its variable equal to w
+  private static boolean keeps(AtomicTrail trail, int entry, int w) {
+    int a = trail.value(entry);
+    return switch (trail.kind(entry)) {
+      case AtomicTrail.GE -> w >= a;
+      case AtomicTrail.LE -> w <= a;
+      default -> w != a;
+    };
+  }
+
+  // a bound entry that removes only w steps over w and the holes behind it
+  private static void addStepOver(AtomicTrail trail, int entry, int w, EntryList out) {
+    int kind = trail.kind(entry);
+    if (kind != AtomicTrail.NE) {
+      boolean ge = kind == AtomicTrail.GE;
+      trail.addBoundReaching(trail.variable(entry), entry, ge, w, out);
+      trail.addSkippedHoles(entry, ge ? w + 1 : w - 1, out);
+    }
   }
 
   @Override

@@ -4285,6 +4285,117 @@ class SingleConstraintTest extends TestHelper {
     trail.detach();
   }
 
+  /**
+   * count_reif([3, v1], 2, c, b) with b false: once c is fixed and v1 is the only variable left
+   * that may be 2, v1 decides the count. The negation pruned nothing until every variable was
+   * fixed, and the search refuted v1 one value at a time, out of memory (F126 clue 4).
+   */
+  @Test
+  void negatedCountFixesTheLastVariableThatMayTakeTheValue() {
+    for (int c = 0; c <= 1; c++) {
+      Store store = new Store();
+      IntVar three = new IntVar(store, "three", 3, 3);
+      IntVar v1 = new IntVar(store, "v1", -400_000_000, 400_000_003);
+      IntVar counter = new IntVar(store, "c", 0, 1);
+      IntVar b = new IntVar(store, "b", 0, 1);
+      Reified reified = new Reified(new Count(new IntVar[] {three, v1}, counter, 2), b);
+      store.impose(reified);
+      assertThat(store.consistency()).isTrue();
+      AtomicTrail trail = new AtomicTrail(store);
+      store.setLevel(store.level + 1);
+      b.domain.in(store.level, b, 0, 0);
+      counter.domain.in(store.level, counter, c, c);
+      assertThat(store.consistency()).isTrue();
+      // a count of 0 needs v1 = 2 to differ, a count of 1 needs v1 != 2
+      if (c == 0) {
+        assertThat(v1.singleton(2)).isTrue();
+      } else {
+        assertThat(v1.domain.contains(2)).isFalse();
+        assertThat(v1.getSize()).isEqualTo(800_000_003);
+      }
+      ExplanationChecker checker = new ExplanationChecker(trail);
+      int explained = 0;
+      for (int e = 0; e < trail.size(); e++) {
+        if (trail.variable(e) == v1) {
+          EntryList reason = new EntryList();
+          assertThat(reified.explain(trail, e, reason)).isTrue();
+          assertThat(checker.checkReason(e, reason)).isNull();
+          explained++;
+        }
+      }
+      assertThat(explained).isEqualTo(c == 0 ? 2 : 1);
+      trail.detach();
+    }
+  }
+
+  /**
+   * count_var_reif([v1, v2], -1, c, b), the value a fixed variable: with b false, c fixed and v1
+   * the only variable left that may be -1, v1 decides the count, as in the negated Count.
+   */
+  @Test
+  void negatedCountVarFixesTheLastVariableThatMayTakeTheValue() {
+    for (int c = 0; c <= 1; c++) {
+      Store store = new Store();
+      IntVar v1 = new IntVar(store, "v1", -400_000_000, 400_000_000);
+      IntVar v2 = new IntVar(store, "v2", 0, 1);
+      IntVar y = new IntVar(store, "y", -1, -1);
+      IntVar counter = new IntVar(store, "c", 0, 2);
+      IntVar b = new IntVar(store, "b", 0, 1);
+      store.impose(new Reified(new CountVar(new IntVar[] {v1, v2}, counter, y), b));
+      assertThat(store.consistency()).isTrue();
+      store.setLevel(store.level + 1);
+      b.domain.in(store.level, b, 0, 0);
+      counter.domain.in(store.level, counter, c, c);
+      assertThat(store.consistency()).isTrue();
+      if (c == 0) {
+        assertThat(v1.singleton(-1)).isTrue();
+      } else {
+        assertThat(v1.domain.contains(-1)).isFalse();
+      }
+    }
+  }
+
+  /**
+   * count_var_reif([v3, v2], v1, c, b) with b false and c = 0: the count differs from 0, so v1
+   * equals a list variable and is within their domains. The wide v1 stayed open and the search
+   * refuted it one value at a time, out of memory (a sibling of F126 clue 1 in the negation).
+   */
+  @Test
+  void negatedCountVarWithCounterZeroKeepsTheValueWithinTheList() {
+    for (boolean lcg : new boolean[] {false, true}) {
+      Store store = new Store();
+      IntVar v3 = new IntVar(store, "v3", -1, 0);
+      IntVar v2 = new IntVar(store, "v2", 0, 1);
+      v2.addDom(3, 3);
+      IntVar v1 = new IntVar(store, "v1", -19_999_998, 2);
+      IntVar counter = new IntVar(store, "c", 0, 6);
+      IntVar b = new IntVar(store, "b", 0, 1);
+      Reified reified = new Reified(new CountVar(new IntVar[] {v3, v2}, counter, v1), b);
+      store.impose(reified);
+      assertThat(store.consistency()).isTrue();
+      AtomicTrail trail = lcg ? new AtomicTrail(store) : null;
+      store.setLevel(store.level + 1);
+      b.domain.in(store.level, b, 0, 0);
+      counter.domain.in(store.level, counter, 0, 0);
+      assertThat(store.consistency()).isTrue();
+      assertThat(v1.dom()).hasToString("{-1..1}");
+      if (lcg) {
+        ExplanationChecker checker = new ExplanationChecker(trail);
+        int explained = 0;
+        for (int e = 0; e < trail.size(); e++) {
+          if (trail.variable(e) == v1) {
+            EntryList reason = new EntryList();
+            assertThat(reified.explain(trail, e, reason)).isTrue();
+            assertThat(checker.checkReason(e, reason)).isNull();
+            explained++;
+          }
+        }
+        assertThat(explained).isEqualTo(2);
+        trail.detach();
+      }
+    }
+  }
+
   @Test
   void countVarRemovesListValuesThatNoValueSupports() {
     // Two variables must equal the value. With x1 = 1 the value 1 occurs three times and the value
