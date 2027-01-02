@@ -20990,6 +20990,89 @@ class SingleConstraintTest extends TestHelper {
     }
   }
 
+  /**
+   * A task of height 3 and duration 1 on a machine of bound 0 fits nowhere. The explanation of the
+   * failure cited a forbidden time for every start of 1..10^8, one by one (F126 clue 3: out of
+   * memory over 1..4*10^8); the load is the same at all of them, so the stretch is cited by its
+   * first and last time.
+   */
+  @Test
+  void cumulativesExplainsATaskThatFitsNowhereOverAWideStartRangeAtOnce() {
+    Store store = new Store();
+    IntVar s = new IntVar(store, "s", 1, 100_000_000);
+    IntVar d = new IntVar(store, "d", 1, 1);
+    IntVar h = new IntVar(store, "h", 3, 3);
+    IntVar m = new IntVar(store, "m", 1, 1);
+    IntVar b = new IntVar(store, "b", 0, 5);
+    Cumulatives cumulatives =
+        new Cumulatives(
+            new IntVar[] {s},
+            new IntVar[] {d},
+            new IntVar[] {h},
+            new IntVar[] {m},
+            new IntVar[] {b},
+            true,
+            1);
+    store.impose(cumulatives);
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 0, 0);
+    assertThat(store.consistency()).isFalse();
+    EntryList reason = new EntryList();
+    // microseconds now, about ten seconds before
+    boolean own =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(5), () -> cumulatives.explainFailure(trail, reason));
+    assertThat(own).isTrue();
+    assertThat(new ExplanationChecker(trail).checkFailure(cumulatives, reason)).isNull();
+    trail.detach();
+  }
+
+  /**
+   * A task fixed over 0..4999 on a machine of bound 1 keeps a task of duration 1 at 5000 or later.
+   * The reason, a forbidden time per start, is the constraint's own (a cap on the walk of the
+   * starts once gave it up for the generic reason).
+   */
+  @Test
+  void cumulativesExplainsAStartPushedPastALongTaskByItsOwnReason() {
+    Store store = new Store();
+    IntVar sA = new IntVar(store, "sA", 0, 0);
+    IntVar dA = new IntVar(store, "dA", 5000, 5000);
+    IntVar sB = new IntVar(store, "sB", 0, 6000);
+    IntVar one = new IntVar(store, "one", 1, 1);
+    IntVar b = new IntVar(store, "b", 1, 2);
+    Cumulatives cumulatives =
+        new Cumulatives(
+            new IntVar[] {sA, sB},
+            new IntVar[] {dA, one},
+            new IntVar[] {one, one},
+            new IntVar[] {one, one},
+            new IntVar[] {b},
+            true,
+            1);
+    store.impose(cumulatives);
+    assertThat(store.consistency()).isTrue();
+    AtomicTrail trail = new AtomicTrail(store);
+    store.setLevel(store.level + 1);
+    b.domain.in(store.level, b, 1, 1);
+    assertThat(store.consistency()).isTrue();
+    assertThat(sB.min()).isEqualTo(5000);
+    ExplanationChecker checker = new ExplanationChecker(trail);
+    int explained = 0;
+    for (int e = 0; e < trail.size(); e++) {
+      if (trail.variable(e) == sB) {
+        EntryList reason = new EntryList();
+        assertThat(cumulatives.explain(trail, e, reason)).isTrue();
+        assertThat(checker.checkReason(e, reason)).isNull();
+        assertThat(reason.size()).isEqualTo(1);
+        explained++;
+      }
+    }
+    assertThat(explained).isEqualTo(1);
+    trail.detach();
+  }
+
   @Test
   void fsmTuplesReachMaxValue() {
     // Fsm.transformIntoTuples walked the values of each arc with an int, which never passes
