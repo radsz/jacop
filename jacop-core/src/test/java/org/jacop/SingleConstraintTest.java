@@ -12613,6 +12613,215 @@ class SingleConstraintTest extends TestHelper {
   }
 
   /**
+   * An interval of a span that starts with the master (its start is s0) ends it only if it can last
+   * as long as the master. Its latest end s0.max() + 2 bounded the master's end, and s0 &lt;= end -
+   * d0.min() lowered s0 by one value per pass: jacop_span(b1, v1, v0, [b0, b0], [v0, v1], [v2, 2])
+   * with v1 over 8 * 10^8 values ran out of memory at the root (F126 clue 9).
+   */
+  @Test
+  void spanWithAnIntervalStartingWithTheMasterDoesNotCrawl() {
+    Store store = new Store();
+    int[] events = new int[1];
+    IntVar v0 = new IntVar(store, "v0", 0, 3);
+    IntVar v1 =
+        new IntVar(store, "v1", -399_999_999, 400_000_002) {
+          @Override
+          public void domainHasChanged(int event) {
+            events[0]++;
+            super.domainHasChanged(event);
+          }
+        };
+    IntVar v2 = new IntVar(store, "v2", 0, 1);
+    IntVar b0 = new IntVar(store, "b0", 0, 1);
+    IntVar b1 = new IntVar(store, "b1", 0, 1);
+    store.impose(
+        new org.jacop.constraints.Span(
+            b1,
+            v1,
+            v0,
+            new IntVar[] {b0, b0},
+            new IntVar[] {v0, v1},
+            new IntVar[] {v2, new IntVar(store, 2, 2)}));
+    assertThat(store.consistency()).isTrue();
+    store.setLevel(1);
+    v0.domain.in(1, v0, 3, 3);
+    boolean consistent =
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> store.consistency());
+    assertThat(consistent).isTrue();
+    // the master lasts 3, so interval 1 (2 long) starts it and interval 0 ends it: 3 + v2 = v1 + 3
+    assertThat(v1.dom().toString()).isEqualTo("{0..1}");
+    assertThat(b0.singleton(1) && b1.singleton(1)).isTrue();
+    assertThat(events[0]).as("changes of v1").isLessThan(5);
+    // every solution of the relation on a small v1 is kept
+    assertThat(spanSolutions(-6, 8, true)).isEqualTo(spanSolutions(-6, 8, false));
+  }
+
+  /**
+   * The relations of an interval to the master were propagated bound by bound as if the variables
+   * they share were distinct: an interval starting at the master's duration v0 and lasting 2 ends
+   * at v0 + 2, after the master's end 0 + v0, and the bound of v0 fell by 2 per pass from 4 * 10^8
+   * (the span of AC401-review s1, s2 and s3, which ran out of memory with -f).
+   */
+  @Test
+  void spanWithRepeatedVariablesDoesNotCrawl() {
+    for (int shape = 0; shape < 3; shape++) {
+      Store store = new Store();
+      int[] events = new int[1];
+      IntVar v0 =
+          new IntVar(store, "v0", shape == 0 ? 74_000 : shape == 1 ? 561_000 : 0, 400_000_000) {
+            @Override
+            public void domainHasChanged(int event) {
+              events[0]++;
+              super.domainHasChanged(event);
+            }
+          };
+      IntVar b0 = new IntVar(store, "b0", 0, 1);
+      IntVar b1 = new IntVar(store, "b1", 0, 1);
+      IntVar zero = new IntVar(store, 0, 0);
+      IntVar two = new IntVar(store, 2, 2);
+      store.impose(
+          shape == 1
+              ? new org.jacop.constraints.Span(
+                  b1,
+                  zero,
+                  v0,
+                  new IntVar[] {b1, b1},
+                  new IntVar[] {zero, two},
+                  new IntVar[] {two, v0})
+              : new org.jacop.constraints.Span(
+                  b0,
+                  zero,
+                  v0,
+                  new IntVar[] {b1, b1},
+                  new IntVar[] {zero, v0},
+                  new IntVar[] {zero, two}));
+      boolean consistent =
+          assertTimeoutPreemptively(Duration.ofSeconds(20), () -> store.consistency());
+      // present, the master contains an interval that ends 2 after it: it is absent, 0 long
+      assertThat(consistent).as("shape " + shape).isEqualTo(shape == 2);
+      assertThat(events[0]).as("changes of v0, shape " + shape).isLessThan(10);
+    }
+    // two intervals that share v0 contradict each other: v1 <= v0 and v0 + 2 <= v1 (AC401 review
+    // n2); passes lowered the bounds by 2 each, and a cap on them left the root unrefuted
+    Store store = new Store();
+    IntVar v0 = new IntVar(store, "v0", -400_000_000, 400_000_000);
+    IntVar v1 = new IntVar(store, "v1", -400_000_000, -5);
+    IntVar one = new IntVar(store, 1, 1);
+    store.impose(
+        new org.jacop.constraints.Span(
+            one,
+            v1,
+            new IntVar(store, 0, 0),
+            new IntVar[] {one, one},
+            new IntVar[] {v0, new IntVar(store, 2, 2)},
+            new IntVar[] {v0, v0}));
+    assertThat(assertTimeoutPreemptively(Duration.ofSeconds(20), () -> store.consistency()))
+        .isFalse();
+    for (int run = 0; run < 400; run++) {
+      int searched = repeatedSpanSolutions(new Random(run), true);
+      if (searched >= 0) {
+        assertThat(searched)
+            .as("run " + run)
+            .isEqualTo(repeatedSpanSolutions(new Random(run), false));
+      }
+    }
+  }
+
+  // the solutions of a span whose starts and durations are drawn from a few variables, so they
+  // repeat, by search or by the relation on all tuples
+  private static int repeatedSpanSolutions(Random random, boolean search) {
+    Store store = new Store();
+    IntVar[] pool = new IntVar[2 + random.nextInt(3)];
+    for (int k = 0; k < pool.length; k++) {
+      int lo = random.nextInt(4) - 1;
+      pool[k] = new IntVar(store, "w" + k, lo, lo + random.nextInt(4));
+    }
+    IntVar[] presences = {
+      new IntVar(store, "b0", 0, 1), new IntVar(store, "b1", 0, 1), new IntVar(store, 1, 1)
+    };
+    int n = 1 + random.nextInt(3);
+    IntVar p0 = presences[random.nextInt(3)];
+    IntVar s0 = pool[random.nextInt(pool.length)];
+    IntVar d0 = pool[random.nextInt(pool.length)];
+    IntVar[] p = new IntVar[n];
+    IntVar[] st = new IntVar[n];
+    IntVar[] du = new IntVar[n];
+    for (int i = 0; i < n; i++) {
+      p[i] = presences[random.nextInt(3)];
+      st[i] = pool[random.nextInt(pool.length)];
+      du[i] = pool[random.nextInt(pool.length)];
+    }
+    IntVar[] vars = new IntVar[pool.length + 2];
+    System.arraycopy(pool, 0, vars, 0, pool.length);
+    vars[pool.length] = presences[0];
+    vars[pool.length + 1] = presences[1];
+    if (!search) {
+      List<IntVar> order = Arrays.asList(vars);
+      return bruteForce(
+              vars,
+              t -> {
+                java.util.function.ToIntFunction<IntVar> value =
+                    x -> x == presences[2] ? 1 : t[order.indexOf(x)];
+                int present = 0;
+                long start = Long.MAX_VALUE;
+                long end = Long.MIN_VALUE;
+                for (int i = 0; i < n; i++) {
+                  if (value.applyAsInt(p[i]) == 1) {
+                    present++;
+                    start = Math.min(start, value.applyAsInt(st[i]));
+                    end = Math.max(end, (long) value.applyAsInt(st[i]) + value.applyAsInt(du[i]));
+                  }
+                }
+                if (value.applyAsInt(p0) == 0) {
+                  return present == 0 && value.applyAsInt(d0) == 0;
+                }
+                return present >= 1
+                    && value.applyAsInt(s0) == start
+                    && (long) value.applyAsInt(s0) + value.applyAsInt(d0) == end;
+              })
+          .size();
+    }
+    try {
+      store.impose(new org.jacop.constraints.Span(p0, s0, d0, p, st, du));
+    } catch (IllegalArgumentException e) {
+      return -1;
+    }
+    return countSolutions(store, vars, new Random(1));
+  }
+
+  // the solutions of the span above with v1 in lo..hi, by search or by the relation on all tuples
+  private static int spanSolutions(int lo, int hi, boolean search) {
+    Store store = new Store();
+    IntVar v0 = new IntVar(store, "v0", 0, 3);
+    IntVar v1 = new IntVar(store, "v1", lo, hi);
+    IntVar v2 = new IntVar(store, "v2", 0, 1);
+    IntVar b0 = new IntVar(store, "b0", 0, 1);
+    IntVar b1 = new IntVar(store, "b1", 0, 1);
+    IntVar[] vars = {v0, v1, v2, b0, b1};
+    if (!search) {
+      // present intervals (v0, v2) and (v1, 2) when b0; the master (v1, v0) when b1, 0 long if not
+      return bruteForce(
+              vars,
+              t ->
+                  t[3] == 0
+                      ? t[4] == 0 && t[0] == 0
+                      : t[4] == 1
+                          && t[1] == Math.min(t[0], t[1])
+                          && t[1] + t[0] == Math.max(t[0] + t[2], t[1] + 2))
+          .size();
+    }
+    store.impose(
+        new org.jacop.constraints.Span(
+            b1,
+            v1,
+            v0,
+            new IntVar[] {b0, b0},
+            new IntVar[] {v0, v1},
+            new IntVar[] {v2, new IntVar(store, 2, 2)}));
+    return countSolutions(store, vars, new Random(1));
+  }
+
+  /**
    * Alternative unifies the master with its present interval value by value and Span makes the
    * master present once its duration loses 0, so a hole in a domain must wake them.
    */
